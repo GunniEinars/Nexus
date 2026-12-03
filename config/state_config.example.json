@@ -1,0 +1,6 @@
+{
+  "_comment": "Optional runtime overrides: copy to <state_dir>/config.json. Re-read every supervisor tick, so changes apply without a restart. The headless architect runner writes 'architect_session' here. Keys: max_workers, model, tick_seconds, fast_fail_seconds, max_auto_retries, retry_backoff_seconds, auto_architect, architect_model, architect_permission_mode, architect_max_activations_per_day, lease_stale_seconds, worker_overrun_hours, housekeeping_every_ticks, janitor, architect_prompt_file.",
+  "auto_architect": false,
+  "tick_seconds": 30,
+  "max_workers": 3
+}

@@ -1,0 +1,66 @@
+{
+  "_comment": "Installation configuration of the AI Development Command Center. Copy to command_center.json in the directory you run commands from, or point ADCC_CONFIG at it. Relative paths resolve against this file's directory. Keys starting with '_' are ignored. Every key is documented in docs/ARCHITECTURE.md section 'Configuration'.",
+
+  "root": "<ABSOLUTE WORKSPACE ROOT, e.g. C:/Users/you/Build/Workspace>",
+  "state_dir": "state",
+  "repo": "<ABSOLUTE PATH OF THE INTEGRATION CHECKOUT worktrees are created from>",
+  "base_branch": "<integration branch, e.g. main>",
+  "worktree_parent": null,
+  "worktree_prefix": "wt-",
+  "worktree_links": [],
+  "main_checkout": "<ABSOLUTE PATH OF THE ARCHITECT'S MAIN CHECKOUT>",
+  "python": "<ABSOLUTE PATH OF python.exe used for runners>",
+
+  "worker_command": ["<ABSOLUTE PATH OF kilo.exe>"],
+  "architect_command": ["<ABSOLUTE PATH OF claude.exe>"],
+  "session_process_names": ["kilo.exe", "claude.exe"],
+  "extra_path": ["<user-space tool dirs prepended to worker PATH, e.g. node, cargo>"],
+
+  "set_cargo_target_dir": true,
+  "cargo_target_prefix": "cargo-target-ws",
+  "build_dir_patterns": ["cargo-target-[^/]+/", "wt-[^/]+/.*?/target/"],
+
+  "lock_dir": "locks",
+  "heavy_lock": null,
+  "native_lock": null,
+  "lane_queue_stale_seconds": 600,
+  "state_lock_timeout_seconds": 60,
+  "wait_event_poll_seconds": 20,
+
+  "guard_loaded_marker": "~/.config/kilo/content-free-guard.loaded",
+  "architect_prompt_file": null,
+  "preamble_file": null,
+  "privacy_guard_script": null,
+  "export_task_env": true,
+
+  "native": {
+    "instances_root": null,
+    "isolation_env": {
+      "APPDATA": "roaming",
+      "LOCALAPPDATA": "local",
+      "WEBVIEW2_USER_DATA_FOLDER": "wv2"
+    },
+    "browser_args": "",
+    "app_window_classes": ["Tauri Window"],
+    "internal_window_classes": ["Tao Thread Event Target", "MSCTFIME UI", "IME"],
+    "app_exe_name_patterns": [],
+    "webview_exe": "msedgewebview2.exe",
+    "abandoned_min_age_s": 1800
+  },
+
+  "runtime": {
+    "max_workers": 3,
+    "model": "<provider/worker-model-id>",
+    "tick_seconds": 30,
+    "fast_fail_seconds": 120,
+    "max_auto_retries": 3,
+    "retry_backoff_seconds": [120, 600, 1800],
+    "auto_architect": false,
+    "architect_model": "<architect-model-id>",
+    "architect_permission_mode": "auto",
+    "architect_max_activations_per_day": 12,
+    "lease_stale_seconds": 5400,
+    "worker_overrun_hours": 6,
+    "housekeeping_every_ticks": 10
+  }
+}

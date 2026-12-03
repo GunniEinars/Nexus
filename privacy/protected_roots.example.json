@@ -1,0 +1,38 @@
+{
+  "_comment": "Guard configuration template. Copy to protected_roots.json (local, gitignored) and replace every <placeholder>. Entries that still start with '<' are ignored. 'roots' are expanded paths (~ and %VAR% allowed); 'markers' are lower-case substrings matched after slash normalisation (they also catch $env:/%VAR% spellings); 'protected_path_patterns' and 'app_command_patterns' are case-insensitive regexes. Add a real-source location here before any agent session works near it.",
+  "roots": [
+    "<absolute path of the owner-only acceptance / real-source root>",
+    "<%LOCALAPPDATA%/your-installed-application-data>",
+    "<absolute path of the Command Center state dir>/logs",
+    "%TEMP%/kilo",
+    "~/.local/share/kilo"
+  ],
+  "markers": [
+    "<lower-case marker of the acceptance root, e.g. a unique folder name>",
+    "<lower-case marker of installed application data>",
+    "temp/kilo",
+    "tmp/kilo",
+    "share/kilo/kilo.db",
+    "share/kilo/log",
+    "<state dir name>/logs"
+  ],
+  "protected_path_patterns": [
+    "(?:^|[/\\\\\\s\"'=(,;|])<real-source-qualification-prefix>[^/\\\\\\s\"';|)]*"
+  ],
+  "app_command_patterns": [
+    "(?:^|[\\s\"'=/(\\\\])<your_app_bridge>\\.(?:py|exe)\\b",
+    "(?:^|[\\s\"'=/(\\\\])<YourAppName>[^/\\s\"']*\\.exe\\b"
+  ],
+  "sqlite_rule": {
+    "_comment": "Optional. A directory holding db_name whose query returns a source root not containing a synthetic marker is protected. Leave db_name null to disable.",
+    "db_name": null,
+    "query": "SELECT DISTINCT source_root FROM runs",
+    "synthetic_source_markers": ["/pytest-", "/pytest-of-", "<your synthetic sets marker>"]
+  },
+  "source_file_extensions": ["pdf", "dwg", "dxf", "docx", "xlsx", "xlsm", "doc", "xls", "ifc"],
+  "family_code_pattern": null,
+  "vocab_sources": [
+    {"dir": "<absolute path of your repository's source package>", "pattern": "*.py", "mode": "python"},
+    {"dir": "<absolute path of another source tree>", "pattern": "*.ts", "mode": "identifiers"}
+  ]
+}

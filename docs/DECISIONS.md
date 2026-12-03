@@ -1,0 +1,124 @@
+# Decisions and incidents
+
+Architectural decisions of the orchestration harness, distilled from the source harness's README and from
+this extraction. Numbers are referenced from code and prompts (`DECISIONS Dn`); keep them stable and append new
+entries at the end.
+
+## D1 — No part of the system terminates processes
+
+The owner had authorised ending verified, abandoned development processes. When the automation tried, the Claude
+Code safety classifier refused process termination (twice). Decision: the system never terminates processes.
+
+- `janitor.py` only *detects* orphans (executable in the configured build output, parent gone with pid-reuse
+  check, older than 60 min, idle < 2 s CPU over >= 10 min), reports each once (`orphan_detected`) and marks the
+  build directory unusable; the runner then gives workers the next free `<cargo_target_prefix>-N` as
+  `CARGO_TARGET_DIR`. The directory becomes usable again once the orphan is gone.
+- Workers close everything they start; on a locked-file build failure they use a fresh target directory instead of
+  touching the other process. `worker_overrun` makes the architect inspect/continue/redirect/park — never kill.
+- The source `orphans.py` had an owner-only `terminate` subcommand behind a narrowly scoped Claude Code permission
+  rule. **It was not carried into this project**; `orphans.py` here supports `list` only. Automatic termination
+  would require a new, explicit owner decision recorded here.
+
+## D2 — Native app lifecycle (blank-window incident)
+
+Two blank application windows were found on the owner's desktop. Both were dev builds started by a worker whose
+session had ended; both used one WebView2 data folder, so neither got a WebView2 process (blank). Decision:
+`native.py launch` is the only way to start a native test instance — it requires the native (or heavy) lane lock,
+creates a fresh isolated root with every configured isolation variable, registers owner/pid/data dir/purpose, and
+verifies the launch (WebView child + window within the wait) or reports `failed_blank_no_webview` and closes the
+window. The supervisor closes a package's registered instances when its worker run ends and (when
+`native.app_exe_name_patterns` is configured) gracefully closes unregistered app windows from the build output that
+are older than 30 min with no live worker/architect ancestor. Installed applications are never launched or closed.
+
+## D3 — Two lock lanes instead of one heavy lock
+
+One heavy lock serialised everything: a ~2 h real-corpus batch blocked three workers' native builds and synthetic
+screenshot sessions. Decision: two lanes, each one job at a time — **heavy** (full test suites, benchmark runs,
+real-corpus runs, > 5 min jobs) and **native** (native builds/tests and native app sessions; one native session at
+a time also prevents two app instances colliding on one WebView2 folder). Orphaned locks of finished packages are
+cleared on both lanes (owner task not RUNNING and recorded pid gone; locks of non-supervised holders are never
+cleared automatically).
+
+## D4 — Native OS file dialogs are off limits (privacy incident)
+
+A worker's UI-Automation query on an application's Save-As dialog printed file names from the operating system's
+last-used (real) folder — the isolated app root does not isolate OS dialogs. Decision: every worker and architect
+prompt forbids automating, inspecting or screenshotting Open/Save-As/folder-picker dialogs; reports go through the
+application's command layer; `native.graceful_close` returns `blocked_by_dialog` instead of acting on a dialog. The
+raw worker transcript folder (`<state>/logs/`) is a protected location in the privacy guard; architect output goes
+to `<state>/arch-logs/`.
+
+## D5 — Pause before unblocking
+
+A tick that had already started read PAUSE once; marking a dependency MERGED and pausing a second later let two
+dependants dispatch from the older integration head. Decision: dispatch re-checks PAUSE before each launch, and the
+architect procedure is `pause` FIRST, then `set <dep> MERGED`, finish the follow-up commits, then `resume`. The
+supervisor picks up code changes only after a restart.
+
+## D6 — Close only the app window (close-harness root cause)
+
+Every native instance lingered window-less after `native.py close`: `graceful_close` posted WM_CLOSE to every
+visible top-level window, including the event-loop helper window that the Tao/Tauri runtime flags visible
+(`Tao Thread Event Target`), which destroyed the event loop's message target. Decision: close only the configured
+app window classes (`native.app_window_classes`, default `Tauri Window`), falling back to non-internal windows.
+Instances stuck before the fix cannot be closed gracefully.
+
+## D7 — FIFO lane tickets
+
+A benchmark campaign released and re-acquired the heavy lane between runs faster than waiters could poll, starving
+qualification for 40+ minutes. Decision: `heavy_acquire` keeps a ticket per waiting package in `<lane>.queue/`
+(refreshed on every attempt, stale after `lane_queue_stale_seconds`) and admits a free lane only to the oldest live
+ticket; a package that re-requests immediately queues behind everyone already waiting.
+
+## D8 — Worker-reported numbers are verified, never trusted
+
+Reported by the owner for this extraction (the incident is not described in the source README): a worker
+reported lane wait/hold times that it had not measured. Decision: the worker preamble requires every number in a
+report to come from a command run in that session, and the architect prompt forbids accepting a number (test count,
+timing, lane wait) that the architect did not reproduce or trace to a recorded artefact (run records, lock files,
+event files). Run records (`<state>/runs/`) and events carry supervisor-measured times for this purpose.
+
+## D9 — Retry `tasks.json` replace/read on Windows sharing violations (found during extraction)
+
+The stub-worker tests exposed a race in the source harness: a detached runner reads `tasks.json` without the state
+lock, and Windows refuses `os.replace` onto a file another process has open (`PermissionError`, which aborted the
+supervisor tick). With 30 s ticks and slow model workers this is rare; with fast workers it is reproducible.
+Decision: `save_tasks` and `load_tasks` retry for up to ~2.5 s on `PermissionError`. This is the only intentional
+behaviour change to the supervisor logic.
+
+## D10 — Extraction: one configuration interface, otherwise identical behaviour
+
+All hardcoded constants of the source (`ROOT`, `STATE`, lock paths, worker/architect binaries, the integration
+checkout, `EXTRA_PATH`, base branch, worktree parent/prefix, build-dir naming, Python path, model ids,
+application-specific names) moved behind one JSON file (`ADCC_CONFIG` or `./command_center.json`; see
+ARCHITECTURE "Configuration"). Deviations from the source code, all deliberate:
+
+| Change | Reason |
+|---|---|
+| run record key `kilo_pid` -> `worker_pid` | worker CLI is configurable |
+| architect output in `<state>/arch-logs/` (source code wrote to `logs/`; the source README already said `arch-logs/`) | `logs/` is a protected location the architect cannot read |
+| runner exports `ADCC_TASK_ID`, `ADCC_ATTEMPT`, `ADCC_STATE_DIR`, `ADCC_DONE_FILE` (`export_task_env`) | lets non-LLM workers (test stubs) find their done file |
+| `supervise --max-ticks N` | bounded mode for tests and the end-to-end check |
+| `orch.py new ...` (`make_task.py`) | generic replacement of a per-release task generator |
+| configurable `housekeeping_every_ticks`, `state_lock_timeout_seconds`, `wait_event_poll_seconds`, `lane_queue_stale_seconds` | tests; defaults equal the source values |
+| placeholder values (`<...>`) refused at load / dispatch | copying the example unedited fails fast instead of burning retries |
+| `node_modules` junction -> configurable `worktree_links` (default none) | application-specific |
+| abandoned-window sweep matches `native.app_exe_name_patterns` (empty = disabled) | application-specific names |
+| `native.py`: isolation variables, browser args, window classes, WebView exe configurable; unused `heavy_owner()` dropped | application-specific |
+| `orphans.py terminate` dropped | D1 |
+| privacy guard: roots/markers/patterns/app commands/sqlite rule/vocabulary sources are configuration; `markers` subcommand; self-test builds its own temporary configuration; hook fallback reads configured markers | application-specific values out of code |
+| Kilo plugin template loads markers from the guard configuration; if that fails every call is checked and refused when the guard is unavailable | keeps the source plugin's fail-closed property without a duplicated marker list |
+
+## D11 — No elevation on the workstation
+
+The owner's workstation is company-managed without administrator rights: no process started by this system may
+raise a UAC prompt (no installers, winget, msiexec, RunAs, global npm). User-space installs only. The rule is in
+AGENTS.md, the worker preamble (rule 5) and the architect prompt. Workers get configured user-space tool
+directories on PATH (`extra_path`).
+
+## D12 — Restarting the supervisor safely
+
+`stop`, then wait until `<state>/supervisor.pid` disappears using a wall-clock deadline, then `resume` and start
+`supervise` again; verify with `status` that the PID changed. Never use bash `$SECONDS` for the wait: in a
+persistent shell it counts from shell start, which once made the wait skip, `resume` removed STOP early and the new
+instance (correctly) refused to start as a duplicate.

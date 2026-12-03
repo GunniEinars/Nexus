@@ -1,0 +1,143 @@
+"""Shared fixtures: a disposable synthetic git repository, a temporary state dir and stub worker/architect.
+
+No test launches the real worker (Kilo) or architect (Claude): both commands point at tests/stubs/*.py and
+auto_architect is false unless a test switches it on with the stub architect.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "command_center"
+STUBS = Path(__file__).resolve().parent / "stubs"
+sys.path.insert(0, str(SRC))
+sys.path.insert(0, str(ROOT / "privacy"))
+
+import orch  # noqa: E402
+
+GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+
+
+def git(*args, cwd=None):
+    return subprocess.run(["git", *GIT_ID, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+class Env:
+    def __init__(self, tmp: Path, runtime: dict | None = None, extra: dict | None = None):
+        self.tmp = tmp
+        self.repo = tmp / "repo"
+        self.ws = tmp / "ws"
+        self.repo.mkdir()
+        self.ws.mkdir()
+        git("init", "-q", "-b", "main", str(self.repo))
+        (self.repo / "README.md").write_text("synthetic repository\n", encoding="utf-8")
+        git("add", "README.md", cwd=self.repo)
+        git("commit", "-q", "-m", "initial", cwd=self.repo)
+        rt = {"tick_seconds": 0.2, "max_workers": 3, "auto_architect": False, "fast_fail_seconds": 30,
+              "max_auto_retries": 2, "retry_backoff_seconds": [0.3, 0.6], "model": "stub/model",
+              "architect_model": "stub-architect", "housekeeping_every_ticks": 1000000}
+        rt.update(runtime or {})
+        cfg = {
+            "root": str(self.ws), "state_dir": "state", "repo": str(self.repo), "base_branch": "main",
+            "main_checkout": str(self.repo), "python": sys.executable,
+            "worker_command": [sys.executable, str(STUBS / "stub_worker.py")],
+            "architect_command": [sys.executable, str(STUBS / "stub_architect.py")],
+            "session_process_names": ["no-such-session-process.exe"],
+            "guard_loaded_marker": str(tmp / "guard.loaded"),
+            "state_lock_timeout_seconds": 2, "wait_event_poll_seconds": 0.2,
+            "runtime": rt,
+        }
+        cfg.update(extra or {})
+        self.config_file = self.ws / "command_center.json"
+        self.config_file.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        orch.configure(self.config_file)
+        orch.ensure_dirs()
+        self.state = orch.STATE
+
+    # ------------------------------------------------------------ helpers
+    def prompt(self, name: str, mode: str) -> str:
+        p = self.state / "prompts" / f"{name}.md"
+        p.write_text(f"Synthetic task {name}.\nSTUB-MODE: {mode}\n", encoding="utf-8")
+        return str(p)
+
+    def task(self, tid: str, mode: str = "done", depends=(), priority=50, **kw) -> dict:
+        t = {"id": tid, "kind": "synthetic", "priority": priority,
+             "worktree": str(self.ws / f"wt-{tid.lower()}"), "branch": tid.lower(), "base": "main",
+             "prompt_file": self.prompt(tid, mode), "depends_on": list(depends)}
+        t.update(kw)
+        return t
+
+    def add(self, *tasks):
+        for t in tasks:
+            orch.add_task(dict(t))
+
+    def tasks(self) -> dict:
+        return orch.load_tasks()
+
+    def state_of(self, tid: str) -> str:
+        return self.tasks()[tid]["state"]
+
+    def events(self, kind: str | None = None, task: str | None = None) -> list[dict]:
+        out = []
+        for p in sorted((self.state / "events").glob("*.json")):
+            ev = json.loads(p.read_text(encoding="utf-8"))
+            if (kind is None or ev["kind"] == kind) and (task is None or ev["task"] == task):
+                out.append(ev)
+        return out
+
+    def drive(self, pred, timeout: float = 40.0, step: float = 0.1):
+        """Run supervisor ticks in-process until pred() is true."""
+        end = time.time() + timeout
+        while time.time() < end:
+            orch.tick(orch.config())
+            if pred():
+                return True
+            time.sleep(step)
+        raise AssertionError("condition not reached within timeout; states: "
+                             + json.dumps({k: v.get("state") for k, v in self.tasks().items()}))
+
+    def cli(self, *args, timeout: float = 60) -> subprocess.CompletedProcess:
+        env = dict(os.environ, ADCC_CONFIG=str(self.config_file))
+        return subprocess.run([sys.executable, str(SRC / "orch.py"), *args], capture_output=True, text=True,
+                              env=env, timeout=timeout)
+
+    def wait_runners_gone(self, timeout: float = 60.0) -> None:
+        """Every runner the test started must have exited by itself before cleanup (nothing is killed)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            live = [t for t in self.tasks().values()
+                    if t.get("runner_pid") and orch.alive(t["runner_pid"], t.get("runner_start"))]
+            if not live:
+                return
+            time.sleep(0.2)
+        raise AssertionError("runner processes still alive after timeout")
+
+
+@pytest.fixture
+def env(tmp_path):
+    e = Env(tmp_path)
+    yield e
+    e.wait_runners_gone()
+
+
+@pytest.fixture
+def make_env(tmp_path):
+    made = []
+
+    def factory(runtime=None, extra=None, sub="e"):
+        d = tmp_path / sub
+        d.mkdir()
+        e = Env(d, runtime, extra)
+        made.append(e)
+        return e
+
+    yield factory
+    for e in made:
+        e.wait_runners_gone()

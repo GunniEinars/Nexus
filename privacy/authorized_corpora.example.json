@@ -1,0 +1,11 @@
+{
+  "_comment": "Synthetic example for privacy/authorized_corpora.json. The real registry is local and gitignored. Copy this file, replace each placeholder root with the absolute path of the authorised set, and keep sha256sums true; authorized_corpus() verifies every SHA256SUMS entry before returning a root. A placeholder root is refused.",
+  "corpus-a": {
+    "root": "<absolute path to the authorised corpus-a set>",
+    "sha256sums": true
+  },
+  "corpus-b": {
+    "root": "<absolute path to the authorised corpus-b set>",
+    "sha256sums": true
+  }
+}

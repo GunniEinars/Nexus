@@ -1,0 +1,23 @@
+# Local installation configuration (holds real paths)
+command_center.json
+
+# Runtime state, locks, worktrees and build output
+state/
+locks/
+*.lease
+native-instances/
+cargo-target-*/
+wt-*/
+
+# Privacy guard: local registries and derived vocabulary (never commit)
+privacy/protected_roots.json
+privacy/authorized_corpora.json
+privacy/authorized_corpora.json.bak*
+privacy/identifier_vocab.json
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/

@@ -1,0 +1,47 @@
+"""Stub worker CLI used instead of Kilo in tests (no model, no network, no paid session).
+
+Invoked by the runner exactly like the real worker: `<stub> run --format json --dir WT -m MODEL --title T [-s S] PROMPT`.
+Behaviour is selected by a line in the prompt text: `STUB-MODE: <mode> [seconds]`
+
+  done [s]        sleep s (default 0), write a file + commit in the worktree, write the done file, exit 0
+  fail            exit 1 immediately (provider/auth-style fast failure)
+  exit0 s         sleep s, exit 0 without a done file  (-> worker_stopped)
+  exit1 s         sleep s, exit 1 without a done file  (-> worker_failed when slower than fast_fail_seconds)
+
+The done-file path comes from ADCC_DONE_FILE (exported by the runner when export_task_env is true).
+Every mode first prints a JSON event with a sessionID, as the real worker CLI does.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+prompt = sys.argv[-1] if len(sys.argv) > 1 else ""
+m = re.search(r"STUB-MODE:\s*(\w+)(?:\s+([\d.]+))?", prompt)
+mode, secs = (m.group(1), float(m.group(2) or 0)) if m else ("done", 0.0)
+task = os.environ.get("ADCC_TASK_ID", "unknown")
+resumed = "-s" in sys.argv
+print(json.dumps({"type": "session", "sessionID": f"stub-session-{task}", "resumed": resumed}), flush=True)
+
+if mode == "fail":
+    print(json.dumps({"type": "error", "message": "stub fast failure"}), flush=True)
+    sys.exit(1)
+time.sleep(secs)
+if mode == "exit0":
+    sys.exit(0)
+if mode == "exit1":
+    sys.exit(1)
+
+# done
+with open("stub-output.txt", "a", encoding="utf-8") as f:
+    f.write(f"{task} attempt {os.environ.get('ADCC_ATTEMPT')}\n")
+git = ["git", "-c", "user.name=stub", "-c", "user.email=stub@example.invalid"]
+subprocess.run(git + ["add", "stub-output.txt"], check=True, capture_output=True)
+subprocess.run(git + ["commit", "-m", f"{task}: stub work"], check=True, capture_output=True)
+head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+done = os.environ["ADCC_DONE_FILE"]
+with open(done, "w", encoding="utf-8") as f:
+    json.dump({"status": "AWAITING_REVIEW", "head": head, "report": "none", "summary": "stub worker finished"}, f)
+sys.exit(0)

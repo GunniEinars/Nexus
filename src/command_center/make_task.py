@@ -1,0 +1,70 @@
+"""Generic task builder: render a worker prompt (preamble + package section) and build a task record.
+
+Generic re-implementation of the source harness's per-release task generator (which hardcoded package lists,
+branches and ports). Used by `orch.py new ...`; `orch.py add <task.json>` still accepts a hand-written record.
+
+Placeholders replaced in the preamble and the package-specific section:
+  {ID} {ID_LOWER} {WORKTREE} {BRANCH} {BASE} {PHASE} {CDP_PORT} {STATE_DIR} {DONE_FILE}
+  {ORCH} {NATIVE} {PYTHON} {MAIN_CHECKOUT} {GUARD} {NATIVE_ROOT}
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import orch
+
+
+def add_arguments(ap: argparse.ArgumentParser) -> None:
+    ap.add_argument("--id", required=True)
+    ap.add_argument("--branch", required=True)
+    ap.add_argument("--base", default=None, help="base ref (default: configured base_branch)")
+    ap.add_argument("--worktree", default=None, help="default: <worktree_parent>/<worktree_prefix><branch>")
+    ap.add_argument("--phase", default="", help="binding specification file for the worker")
+    ap.add_argument("--specific", default=None, help="package-specific prompt section appended to the preamble")
+    ap.add_argument("--preamble", default=None, help="default: configured preamble_file")
+    ap.add_argument("--priority", type=int, default=50)
+    ap.add_argument("--depends", default="", help="comma-separated task ids that must be MERGED first")
+    ap.add_argument("--cdp-port", type=int, default=None)
+    ap.add_argument("--model", default=None, help="per-task worker model override")
+    ap.add_argument("--state", default="READY", help="initial state (READY, HOLD, ...)")
+
+
+def render(text: str, values: dict[str, str]) -> str:
+    for key, value in values.items():
+        text = text.replace("{" + key + "}", value)
+    return text
+
+
+def build(ns: argparse.Namespace) -> dict:
+    orch._need()
+    S = orch.S
+    tid = ns.id
+    worktree = Path(ns.worktree) if ns.worktree else S.worktree_parent / f"{S.worktree_prefix}{ns.branch}"
+    base = ns.base or S.base_branch
+    here = Path(orch.__file__).resolve().parent
+    values = {
+        "ID": tid, "ID_LOWER": tid.lower(), "WORKTREE": worktree.as_posix(), "BRANCH": ns.branch, "BASE": base,
+        "PHASE": ns.phase, "CDP_PORT": str(ns.cdp_port or ""), "STATE_DIR": orch.STATE.as_posix(),
+        "DONE_FILE": (orch.DONE / f"{tid}.json").as_posix(), "ORCH": (here / "orch.py").as_posix(),
+        "NATIVE": (here / "native.py").as_posix(), "PYTHON": Path(S.python).as_posix(),
+        "MAIN_CHECKOUT": S.main_checkout.as_posix(), "GUARD": S.privacy_guard_script.as_posix(),
+        "NATIVE_ROOT": S.native_instances_root.as_posix(),
+    }
+    preamble = Path(ns.preamble) if ns.preamble else S.preamble_file
+    text = preamble.read_text(encoding="utf-8") if preamble.is_file() else ""
+    if ns.specific:
+        text += Path(ns.specific).read_text(encoding="utf-8")
+    if not text.strip():
+        raise SystemExit(f"no prompt text: preamble {preamble} missing and no --specific section given")
+    orch.PROMPTS.mkdir(parents=True, exist_ok=True)
+    prompt = orch.PROMPTS / f"{tid}.md"
+    prompt.write_text(render(text, values), encoding="utf-8")
+    task = {"id": tid, "kind": "package", "priority": ns.priority, "worktree": worktree.as_posix(),
+            "branch": ns.branch, "base": base, "prompt_file": str(prompt),
+            "depends_on": [d.strip() for d in ns.depends.split(",") if d.strip()], "state": ns.state}
+    if ns.cdp_port:
+        task["cdp_port"] = ns.cdp_port
+    if ns.model:
+        task["model"] = ns.model
+    return task

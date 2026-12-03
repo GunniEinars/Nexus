@@ -1,0 +1,15 @@
+[project]
+name = "ai-development-command-center"
+version = "0.1.0"
+description = "Local supervisor for coding-agent workers (Kilo CLI) and a principal architect (Claude Code), with a content-free privacy guard."
+readme = "README.md"
+requires-python = ">=3.12"
+# Runtime: Python standard library only (ctypes, json, subprocess, argparse, sqlite3). Platform: Windows.
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

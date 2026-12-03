@@ -1,0 +1,886 @@
+"""Local orchestration supervisor: coding-agent workers (Kilo CLI) and a principal architect (Claude Code).
+
+Development tooling only. Platform: Windows (process liveness via kernel32, detached process flags).
+State lives in the configured state directory (local, never sent anywhere).
+
+Single writer of tasks.json: this module, under a file lock (state.lock). The architect changes task
+state only through the CLI (`orch.py set ...`), workers never touch it; a worker signals completion by
+writing <state>/done/<task>.json.
+
+Configuration: see adcc_settings.py (ADCC_CONFIG or ./command_center.json) and docs/ARCHITECTURE.md.
+
+Commands (see README.md):
+  status                       one-screen summary
+  add <task.json>              register a task (architect)
+  new --id ID --branch B ...   render a worker prompt from the preamble and register a task
+  set <id> <state> [--note T]  architect state change (READY, ACCEPTED, NEEDS_FIX, ...)
+  supervise [--max-ticks N]    daemon loop (dispatch, monitor, events, architect activation)
+  wait-event [--timeout S]     block until an unacknowledged event exists; print it
+  ack <event_id...>            acknowledge events
+  lease acquire|release|show|heartbeat   architect authority lease
+  heavy acquire|release|show [--lane native]   shared heavy-job / native lane locks
+  pause | resume | stop        PAUSE file (no new dispatch) / STOP file (daemon exits; workers keep running)
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from ctypes import wintypes
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import adcc_settings as _settings  # noqa: E402
+
+# ---------------------------------------------------------------- configuration-derived paths
+# Rebuilt by configure(); module-level names are kept so the structure matches the original harness.
+S: _settings.Settings | None = None
+ROOT = STATE = TASKS = EVENTS = DONE = RUNS = LOGS = PROMPTS = LEASE = HEAVY = NATIVE_LOCK = CONFIG = None
+PY = sys.executable
+GUARD_LOADED: Path | None = None
+
+
+def configure(path: str | os.PathLike | None = None) -> _settings.Settings:
+    """Load the installation settings and rebuild every derived path."""
+    global S, ROOT, STATE, TASKS, EVENTS, DONE, RUNS, LOGS, PROMPTS, LEASE, HEAVY, NATIVE_LOCK, CONFIG, PY
+    global GUARD_LOADED
+    S = _settings.load(path)
+    ROOT = S.root
+    STATE = S.state
+    TASKS = STATE / "tasks.json"
+    EVENTS = STATE / "events"
+    DONE = STATE / "done"
+    RUNS = STATE / "runs"
+    LOGS = STATE / "logs"
+    PROMPTS = STATE / "prompts"
+    LEASE = STATE / "architect.lease"
+    HEAVY = S.heavy_lock
+    NATIVE_LOCK = S.native_lock  # lane for native builds + native app sessions
+    CONFIG = STATE / "config.json"
+    PY = S.python
+    GUARD_LOADED = S.guard_loaded_marker
+    if "janitor" in sys.modules:  # keep the janitor's ownership rule in step with a re-configuration
+        sys.modules["janitor"].configure_ownership(S.root, S.build_dir_patterns)
+    return S
+
+
+def _need() -> None:
+    if S is None:
+        configure()
+
+
+def lane_file(lane: str) -> Path:
+    _need()
+    return NATIVE_LOCK if lane == "native" else HEAVY
+
+
+# Task states. Supervisor owns READY->RUNNING->WORKER_DONE|WORKER_STOPPED|WORKER_FAILED.
+# Architect owns REVIEWING, NEEDS_FIX (re-dispatchable via CONTINUE), ACCEPTED, MERGED, PARKED.
+DISPATCHABLE = {"READY", "CONTINUE"}
+DEP_SATISFIED = {"MERGED"}  # only merged work unblocks dependants (new worktrees branch from the base branch)
+# Events that wake the architect (others are informational only).
+TRIGGER_KINDS = {"worker_done", "worker_stopped", "worker_failed", "dispatch_failed", "supervisor_error",
+                 "worker_overrun"}  # orphan_detected is informational: the janitor already avoids the dir
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def ensure_dirs() -> None:
+    _need()
+    for d in (STATE, EVENTS, DONE, RUNS, LOGS, PROMPTS, HEAVY.parent, NATIVE_LOCK.parent):
+        d.mkdir(parents=True, exist_ok=True)
+
+
+def config() -> dict:
+    """Runtime knobs: defaults <- install 'runtime' block <- <state>/config.json (re-read every tick)."""
+    _need()
+    cfg = dict(S.runtime_defaults)
+    if CONFIG.exists():
+        cfg.update(json.loads(CONFIG.read_text(encoding="utf-8")))
+    return cfg
+
+
+# ---------------------------------------------------------------- process liveness (PID + creation time)
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_k32.OpenProcess.restype = wintypes.HANDLE
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def proc_start(pid: int) -> int | None:
+    """Creation time (FILETIME as int) of a live process, or None if it is gone."""
+    if not pid:
+        return None
+    h = _k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not h:
+        return None
+    try:
+        code = wintypes.DWORD()
+        if not _k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:
+            return None
+        c, e, k, u = (wintypes.FILETIME() for _ in range(4))
+        if not _k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)):
+            return None
+        return (c.dwHighDateTime << 32) | c.dwLowDateTime
+    finally:
+        _k32.CloseHandle(h)
+
+
+def alive(pid: int, start: int | None) -> bool:
+    s = proc_start(pid)
+    return s is not None and (start is None or s == start)
+
+
+def session_ancestor(pid: int) -> int:
+    """Nearest ancestor that is a worker / architect CLI session (else the given pid)."""
+    _need()
+
+    class PE(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_void_p), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_char * 260)]
+    _k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snap = _k32.CreateToolhelp32Snapshot(0x2, 0)
+    procs = {}
+    e = PE(); e.dwSize = ctypes.sizeof(PE)
+    ok = _k32.Process32First(snap, ctypes.byref(e))
+    while ok:
+        procs[e.th32ProcessID] = (e.th32ParentProcessID, e.szExeFile.decode(errors="replace").lower())
+        ok = _k32.Process32Next(snap, ctypes.byref(e))
+    _k32.CloseHandle(snap)
+    cur, seen = pid, set()
+    while cur in procs and cur not in seen:
+        seen.add(cur)
+        parent, name = procs[cur]
+        if name in S.session_process_names and proc_start(cur):
+            return cur
+        cur = parent
+    return pid
+
+
+# ---------------------------------------------------------------- state lock + tasks
+class StateLock:
+    @property
+    def path(self) -> Path:
+        _need()
+        return STATE / "state.lock"
+
+    def __enter__(self):
+        path = self.path
+        deadline = time.time() + S.state_lock_timeout_seconds
+        while True:
+            try:
+                self.fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(self.fd, f"{os.getpid()} {proc_start(os.getpid())}".encode())
+                return self
+            except FileExistsError:
+                try:
+                    pid, start = path.read_text().split()
+                    if not alive(int(pid), int(start)):
+                        path.unlink(missing_ok=True)
+                        continue
+                except (ValueError, OSError):
+                    pass
+                if time.time() > deadline:
+                    raise SystemExit(f"state.lock held for >{S.state_lock_timeout_seconds:g} s")
+                time.sleep(0.2)
+
+    def __exit__(self, *a):
+        os.close(self.fd)
+        self.path.unlink(missing_ok=True)
+
+
+def load_tasks() -> dict:
+    _need()
+    for i in range(50):  # a concurrent os.replace can briefly deny access on Windows (DECISIONS D9)
+        try:
+            return json.loads(TASKS.read_text(encoding="utf-8")) if TASKS.exists() else {}
+        except PermissionError:
+            if i == 49:
+                raise
+            time.sleep(0.05)
+    return {}
+
+
+def save_tasks(tasks: dict) -> None:
+    tmp = TASKS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(tasks, indent=2, ensure_ascii=False), encoding="utf-8")
+    # Windows refuses to replace a file another process has open (a detached runner reading tasks.json
+    # without the lock). Retry briefly instead of failing the tick (found during extraction; DECISIONS D9).
+    for i in range(50):
+        try:
+            os.replace(tmp, TASKS)
+            return
+        except PermissionError:
+            if i == 49:
+                raise
+            time.sleep(0.05)
+
+
+def history(task: dict, text: str) -> None:
+    task.setdefault("history", []).append(f"{now()} {text}")
+
+
+# ---------------------------------------------------------------- events (exactly once per id)
+def emit(kind: str, task_id: str, **data) -> str:
+    _need()
+    EVENTS.mkdir(parents=True, exist_ok=True)
+    seq = len(list(EVENTS.glob(f"*-{task_id}-*.json"))) + 1
+    eid = f"{datetime.now().strftime('%Y%m%dT%H%M%S')}-{task_id}-{kind}-{seq}"
+    path = EVENTS / f"{eid}.json"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return eid
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, f, indent=2)
+    return eid
+
+
+def pending_events() -> list[dict]:
+    _need()
+    out = []
+    for p in sorted(EVENTS.glob("*.json")):
+        ev = json.loads(p.read_text(encoding="utf-8"))
+        if not ev.get("acked"):
+            out.append(ev)
+    return out
+
+
+def ack(ids: list[str]) -> None:
+    _need()
+    for p in EVENTS.glob("*.json"):
+        ev = json.loads(p.read_text(encoding="utf-8"))
+        if ev["id"] in ids or ids == ["all"]:
+            ev["acked"] = True
+            ev["acked_at"] = now()
+            p.write_text(json.dumps(ev, indent=2), encoding="utf-8")
+
+
+# ---------------------------------------------------------------- locks: architect lease + lane locks
+def lease_read() -> dict | None:
+    _need()
+    return json.loads(LEASE.read_text(encoding="utf-8")) if LEASE.exists() else None
+
+
+def lease_free(cfg: dict) -> bool:
+    ls = lease_read()
+    if not ls:
+        return True
+    if not alive(ls.get("pid", 0), ls.get("pid_start")):
+        return True
+    if ls.get("mode") == "interactive":
+        return False  # an open interactive session keeps authority; it is woken by wait-event
+    beat = ls.get("heartbeat_epoch", 0)
+    return time.time() - beat > cfg["lease_stale_seconds"]
+
+
+def lease_acquire(holder: str, pid: int, mode: str) -> None:
+    cfg = config()
+    cur = lease_read()
+    if cur and cur.get("holder") != holder and not lease_free(cfg):
+        raise SystemExit(f"lease held by {cur.get('holder')} (pid {cur.get('pid')}); refusing")
+    LEASE.write_text(json.dumps({"holder": holder, "pid": pid, "pid_start": proc_start(pid), "mode": mode,
+                                 "acquired": now(), "heartbeat_epoch": time.time()}, indent=2), encoding="utf-8")
+
+
+def _ticket(package: str) -> str:
+    return f"{re.sub(r'[^A-Za-z0-9_.-]', '_', package)}.json"
+
+
+def _lane_queue_admits(package: str, lock: Path) -> bool:
+    """FIFO fairness: refresh the caller's ticket; admit only the oldest live waiter.
+
+    A package that releases and immediately re-requests gets a fresh ticket behind everyone already waiting,
+    so a long benchmark campaign cannot starve other work. Tickets not refreshed for
+    `lane_queue_stale_seconds` (default 10 minutes) are stale.
+    """
+    _need()
+    qdir = lock.parent / (lock.stem + ".queue")
+    qdir.mkdir(parents=True, exist_ok=True)
+    mine = qdir / _ticket(package)
+    nowt = time.time()
+    try:
+        first = json.loads(mine.read_text(encoding="utf-8")).get("first", nowt)
+    except (OSError, ValueError):
+        first = nowt
+    mine.write_text(json.dumps({"package": package, "first": first, "last": nowt}), encoding="utf-8")
+    oldest = (first, package)
+    for ticket in qdir.glob("*.json"):
+        try:
+            data = json.loads(ticket.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if nowt - float(data.get("last", 0)) > S.lane_queue_stale_seconds:
+            ticket.unlink(missing_ok=True)
+            continue
+        oldest = min(oldest, (float(data.get("first", nowt)), str(data.get("package"))))
+    return oldest[1] == package
+
+
+def _lane_queue_done(package: str, lock: Path) -> None:
+    qdir = lock.parent / (lock.stem + ".queue")
+    (qdir / _ticket(package)).unlink(missing_ok=True)
+
+
+def heavy_acquire(package: str, summary: str, pid: int, lock: Path | None = None) -> bool:
+    lock = lock or lane_file("heavy")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    if not _lane_queue_admits(package, lock):
+        return False
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f"{package} {now()} {summary}\npid={pid} pid_start={proc_start(pid)}\n")
+    _lane_queue_done(package, lock)
+    return True
+
+
+def heavy_state(lock: Path | None = None) -> str:
+    lock = lock or lane_file("heavy")
+    if not lock.exists():
+        return "free"
+    txt = lock.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"pid=(\d+) pid_start=(\w+)", txt)
+    age_h = (time.time() - lock.stat().st_mtime) / 3600
+    if m:
+        live = alive(int(m.group(1)), None if m.group(2) == "None" else int(m.group(2)))
+        return f"held ({'pid alive' if live else 'pid gone'}, {age_h:.1f} h): {txt.splitlines()[0]}"
+    return f"held (no pid, {age_h:.1f} h): {txt.splitlines()[0]}"
+
+
+def clear_orphan_heavy_lock(tasks: dict) -> None:
+    for lock in (HEAVY, NATIVE_LOCK):
+        _clear_orphan_lock(tasks, lock)
+
+
+def _clear_orphan_lock(tasks: dict, lock: Path) -> None:
+    """Release a lane lock left by a package whose worker run has ended and whose recorded pid is gone."""
+    if not lock.exists():
+        return
+    txt = lock.read_text(encoding="utf-8", errors="replace")
+    owner = txt.split(" ", 1)[0]
+    t = tasks.get(owner)
+    if t is None or t.get("state") == "RUNNING":
+        return  # not a supervised package (architect/manual) or still running
+    m = re.search(r"pid=(\d+) pid_start=(\w+)", txt)
+    if m and alive(int(m.group(1)), None if m.group(2) == "None" else int(m.group(2))):
+        return
+    lock.unlink(missing_ok=True)
+    emit("heavy_lock_released", owner, reason="owner task not running and recorded pid gone", lock=txt[:200])
+
+
+def cargo_target_dir() -> str:
+    """Shared worker target dir, rotated away from any dir an orphaned process holds (janitor report)."""
+    _need()
+    import janitor
+    bad = {d.lower() for d in janitor.poisoned_dirs(STATE / "janitor.json")}
+    prefix = S.cargo_target_prefix
+    for n in range(0, 20):
+        name = prefix if n == 0 else f"{prefix}-{n + 1}"
+        cand = (ROOT / name).as_posix()
+        if cand.lower() not in bad:
+            return cand
+    return (ROOT / f"{prefix}-{int(time.time())}").as_posix()
+
+
+def close_native(package: str) -> None:
+    """Gracefully close every registered native instance of a package whose worker run ended."""
+    try:
+        import native
+        for path, rec in native.records():
+            if rec["package"] != package or rec.get("closed"):
+                continue
+            result = native.graceful_close(rec["pid"], pid_start=rec.get("pid_start"))
+            if result in native.CLOSED_OK:
+                rec["closed"] = now()
+            rec["close"] = result
+            path.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+            if result != "already_exited":
+                emit("native_closed_after_worker", package, pid=rec["pid"], result=result)
+    except Exception as exc:  # noqa: BLE001
+        emit("supervisor_error", "NATIVE", error=str(exc)[:300])
+
+
+_SWEPT: set[str] = set()
+
+
+def sweep_unregistered_apps() -> None:
+    """App windows from build output that are unregistered and have no live worker/architect ancestor."""
+    _need()
+    patterns = [p.lower() for p in S.native.get("app_exe_name_patterns") or []]
+    if not patterns:
+        return  # sweep disabled until the installation names its app executables
+    import janitor
+    import native
+    registered = {rec["pid"] for _p, rec in native.records() if not rec.get("closed")}
+    parents = janitor.snapshot()
+    for pid in parents:
+        info = janitor.info(pid)
+        if not info or not janitor.owned(info["path"]):
+            continue
+        name = info["path"].rsplit("/", 1)[-1].lower()
+        if not any(p in name for p in patterns):
+            continue  # app executables only (tests are janitor's business)
+        if pid in registered or session_ancestor(pid) != pid:
+            continue  # registered, or still owned by a live worker/architect session
+        if time.time() - info["created"] < float(S.native.get("abandoned_min_age_s", 1800)):
+            continue
+        key = f"{pid}:{int(info['created'])}"
+        if key in _SWEPT:
+            continue  # handled once; never retried
+        _SWEPT.add(key)
+        if not native.tree_windows(pid):
+            continue  # window-less: nothing to close gracefully; the janitor reports it once
+        result = native.graceful_close(pid)
+        emit("native_abandoned_closed", "NATIVE", pid=pid, path=info["path"],
+             age_min=round((time.time() - info["created"]) / 60), webview_children=native.webview_children(pid)
+             if result != "closed" else None, result=result)
+
+
+# ---------------------------------------------------------------- worker launch
+DETACHED = 0x00000008 | 0x00000200 | 0x01000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | BREAKAWAY_FROM_JOB
+
+
+def spawn_detached(args: list[str], cwd: Path) -> subprocess.Popen:
+    try:
+        return subprocess.Popen(args, cwd=str(cwd), creationflags=DETACHED | 0x08000000, close_fds=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:  # job without breakaway permission
+        return subprocess.Popen(args, cwd=str(cwd), creationflags=0x00000008 | 0x00000200 | 0x08000000,
+                                close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+
+
+def ensure_worktree(task: dict) -> None:
+    _need()
+    wt = Path(task["worktree"])
+    if wt.exists():
+        return
+    if S.repo is None:
+        raise RuntimeError("configuration key 'repo' is not set; cannot create worktrees")
+    repo = S.repo
+    br = task["branch"]
+    exists = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", br],
+                            capture_output=True).returncode == 0
+    cmd = ["git", "-C", str(repo), "worktree", "add", str(wt), br] if exists else \
+          ["git", "-C", str(repo), "worktree", "add", "-b", br, str(wt), task.get("base") or S.base_branch]
+    subprocess.run(cmd, check=True, capture_output=True)
+    link_worktree_dirs(wt)
+
+
+def link_worktree_dirs(wt: Path) -> None:
+    """Junction configured directories (e.g. a dependency folder) from the main checkout into a new worktree."""
+    for rel in S.worktree_links:
+        target = wt / rel
+        src = S.main_checkout / rel
+        if target.parent.is_dir() and not target.exists() and src.is_dir():
+            subprocess.run([os.environ.get("ComSpec", "C:/Windows/System32/cmd.exe"), "/c", "mklink", "/J",
+                            str(target), str(src)], capture_output=True)
+
+
+def launch(task: dict, cfg: dict) -> None:
+    tid = task["id"]
+    attempt = task.get("attempts", 0) + 1
+    if str(task.get("model", cfg["model"])).startswith("<"):
+        raise RuntimeError("worker model is a placeholder; set runtime.model in the configuration")
+    ensure_worktree(task)
+    (DONE / f"{tid}.json").unlink(missing_ok=True)
+    prompt_file = Path(task["prompt_file"]) if not task.get("continue_prompt_file") else Path(task["continue_prompt_file"])
+    run_rec = RUNS / f"{tid}-{attempt}.json"
+    log = LOGS / f"{tid}-{attempt}.jsonl"
+    p = spawn_detached([PY, str(Path(__file__)), "_runworker", tid, str(attempt), str(prompt_file),
+                        str(run_rec), str(log)], Path(task["worktree"]))
+    task.update(state="RUNNING", attempts=attempt, runner_pid=p.pid, runner_start=proc_start(p.pid),
+                run_record=str(run_rec), started=now(), started_epoch=time.time())
+    task.pop("continue_prompt_file", None)
+    history(task, f"dispatched attempt {attempt} runner pid {p.pid}")
+    emit("dispatched", tid, attempt=attempt, worktree=task["worktree"])
+
+
+def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) -> None:
+    """Detached runner: one worker CLI run, then a run record with the exit code. Session id from json events."""
+    cfg = config()
+    tasks = load_tasks()
+    task = tasks[tid]
+    text = Path(prompt_file).read_text(encoding="utf-8")
+    marker = GUARD_LOADED
+    guard_before = marker.stat().st_mtime if marker and marker.exists() else 0
+    args = [*S.worker_command, "run", "--format", "json", "--dir", task["worktree"], "-m",
+            task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
+    if task.get("session_id") and task.get("resume_session", True) and int(attempt) > 1:
+        args += ["-s", task["session_id"]]
+    args.append(text)
+    rec = {"task": tid, "attempt": int(attempt), "start": now(), "start_epoch": time.time(), "pid": os.getpid()}
+    Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    with open(log, "w", encoding="utf-8") as out:
+        env = dict(os.environ)
+        env["PATH"] = os.pathsep.join(S.extra_path + [env.get("PATH", "")])
+        if S.set_cargo_target_dir:
+            env["CARGO_TARGET_DIR"] = cargo_target_dir()
+        if S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
+            env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_STATE_DIR=str(STATE),
+                       ADCC_DONE_FILE=str(DONE / f"{tid}.json"))
+        proc = subprocess.Popen(args, cwd=task["worktree"], stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT, creationflags=0x08000000, env=env)
+        rec["worker_pid"] = proc.pid
+        Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+        code = proc.wait()
+    session = None
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.search(r'"sessionID"\s*:\s*"([^"]+)"', line)
+                if m:
+                    session = m.group(1)
+                    break
+    except OSError:
+        pass
+    rec.update(end=now(), end_epoch=time.time(), exit_code=code, session_id=session,
+               guard_loaded_advanced=(marker.stat().st_mtime if marker and marker.exists() else 0) > guard_before)
+    Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+
+
+def branch_head(task: dict) -> str | None:
+    r = subprocess.run(["git", "-C", task["worktree"], "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+    return r.stdout.strip() or None
+
+
+def dirty(task: dict) -> int:
+    r = subprocess.run(["git", "-C", task["worktree"], "status", "--porcelain"], capture_output=True, text=True)
+    return len([x for x in r.stdout.splitlines() if x.strip()])
+
+
+# ---------------------------------------------------------------- supervisor tick
+def tick(cfg: dict) -> None:
+    with StateLock():
+        tasks = load_tasks()
+        running = 0
+        for tid, t in tasks.items():
+            if t.get("state") != "RUNNING":
+                continue
+            if alive(t.get("runner_pid", 0), t.get("runner_start")):
+                running += 1
+                continue
+            rec = json.loads(Path(t["run_record"]).read_text(encoding="utf-8")) if Path(t["run_record"]).exists() else {}
+            if rec.get("session_id"):
+                t["session_id"] = rec["session_id"]
+            done_file = DONE / f"{tid}.json"
+            done = json.loads(done_file.read_text(encoding="utf-8")) if done_file.exists() else None
+            dur = rec.get("end_epoch", time.time()) - t.get("started_epoch", time.time())
+            info = dict(exit_code=rec.get("exit_code"), duration_s=round(dur), head=branch_head(t),
+                        dirty_files=dirty(t), session_id=t.get("session_id"),
+                        guard_loaded_advanced=rec.get("guard_loaded_advanced"))
+            close_native(tid)
+            if done:
+                t["state"] = "WORKER_DONE"
+                history(t, f"worker done: {done.get('status')} head {info['head']}")
+                emit("worker_done", tid, done=done, **info)
+            elif rec.get("exit_code") not in (0, None) and dur < cfg["fast_fail_seconds"] \
+                    and t.get("auto_retries", 0) < cfg["max_auto_retries"]:
+                n = t.get("auto_retries", 0)
+                t["auto_retries"] = n + 1
+                t["state"] = "RETRY_WAIT"
+                t["retry_at"] = time.time() + cfg["retry_backoff_seconds"][min(n, len(cfg["retry_backoff_seconds"]) - 1)]
+                history(t, f"fast failure exit {rec.get('exit_code')} after {round(dur)} s; auto-retry {n + 1}")
+                emit("worker_fast_fail_retry", tid, **info)
+            else:
+                t["state"] = "WORKER_STOPPED" if rec.get("exit_code") == 0 else "WORKER_FAILED"
+                history(t, f"worker exited without done file ({t['state']}, exit {rec.get('exit_code')})")
+                emit("worker_stopped" if rec.get("exit_code") == 0 else "worker_failed", tid, **info)
+        for tid, t in tasks.items():
+            if t.get("state") == "RETRY_WAIT" and time.time() >= t.get("retry_at", 0):
+                t["state"] = "CONTINUE"
+                t.setdefault("continue_prompt_file", t["prompt_file"])
+        clear_orphan_heavy_lock(tasks)
+        paused = (STATE / "PAUSE").exists()
+        if not paused:
+            for tid, t in sorted(tasks.items(), key=lambda kv: kv[1].get("priority", 50)):
+                if running >= cfg["max_workers"]:
+                    break
+                if t.get("state") not in DISPATCHABLE:
+                    continue
+                if any(tasks.get(d, {}).get("state") not in DEP_SATISFIED for d in t.get("depends_on", [])):
+                    continue
+                if (STATE / "PAUSE").exists():  # a pause issued during this tick wins (pause race incident)
+                    paused = True
+                    break
+                try:
+                    launch(t, cfg)
+                    running += 1
+                except Exception as exc:  # noqa: BLE001 - recorded, never silently retried
+                    t["state"] = "DISPATCH_FAILED"
+                    history(t, f"dispatch failed: {exc}")
+                    emit("dispatch_failed", tid, error=str(exc)[:400])
+        save_tasks(tasks)
+    maybe_activate_architect(cfg)
+    housekeeping(cfg)
+    (STATE / "supervisor.json").write_text(json.dumps({"pid": os.getpid(), "pid_start": proc_start(os.getpid()),
+                                                       "last_tick": now(), "running": running,
+                                                       "paused": paused}, indent=2), encoding="utf-8")
+
+
+_TICKS = {"n": 0}
+
+
+def housekeeping(cfg: dict) -> None:
+    """Every N ticks (default 10, first tick included): orphan detection (no termination), overrun notice."""
+    _TICKS["n"] += 1
+    every = max(1, int(cfg.get("housekeeping_every_ticks", 10)))
+    if (_TICKS["n"] - 1) % every != 0:
+        return
+    try:
+        import janitor
+        janitor.run(STATE / "janitor.json", cfg.get("janitor", {}), emit)
+        sweep_unregistered_apps()
+    except Exception as exc:  # noqa: BLE001 - detection must never stop the supervisor
+        emit("supervisor_error", "JANITOR", error=str(exc)[:300])
+    limit = cfg.get("worker_overrun_hours", 6) * 3600
+    with StateLock():
+        tasks = load_tasks()
+        changed = False
+        for tid, t in tasks.items():
+            if t.get("state") == "RUNNING" and not t.get("overrun_reported") \
+                    and time.time() - t.get("started_epoch", time.time()) > limit:
+                t["overrun_reported"] = True
+                changed = True
+                emit("worker_overrun", tid, hours=round((time.time() - t["started_epoch"]) / 3600, 1),
+                     head=branch_head(t), dirty_files=dirty(t))
+        if changed:
+            save_tasks(tasks)
+
+
+def maybe_activate_architect(cfg: dict) -> None:
+    if not cfg["auto_architect"] or not lease_free(cfg):
+        return
+    real = [e for e in pending_events() if e["kind"] in TRIGGER_KINDS]
+    if not real:
+        return
+    log = STATE / "architect-activations.json"
+    acts = json.loads(log.read_text(encoding="utf-8")) if log.exists() else []
+    today = datetime.now().strftime("%Y-%m-%d")
+    if sum(1 for a in acts if a["time"].startswith(today)) >= cfg["architect_max_activations_per_day"]:
+        return
+    if str(cfg["architect_model"]).startswith("<"):
+        raise RuntimeError("architect model is a placeholder; set runtime.architect_model in the configuration")
+    prompt = Path(cfg.get("architect_prompt_file") or S.architect_prompt_file).read_text(encoding="utf-8")
+    args = [*S.architect_command, "-p", "--model", cfg["architect_model"], "--permission-mode",
+            cfg["architect_permission_mode"], "--output-format", "json"]
+    if cfg.get("architect_session"):
+        args += ["--resume", cfg["architect_session"]]
+    args.append(prompt)
+    arch_logs = STATE / "arch-logs"  # architect output is kept apart from raw worker transcripts (logs/)
+    arch_logs.mkdir(parents=True, exist_ok=True)
+    out = arch_logs / f"architect-{datetime.now().strftime('%Y%m%dT%H%M%S')}.json"
+    p = spawn_detached([PY, str(Path(__file__)), "_runarchitect", str(out), json.dumps(args)], S.main_checkout)
+    # The runner pid holds the lease for the whole architect run; it releases it on exit.
+    lease_acquire(f"headless-runner-{p.pid}", p.pid, "headless")
+    acts.append({"time": datetime.now().isoformat(timespec="seconds"), "runner_pid": p.pid, "events": [e["id"] for e in real]})
+    log.write_text(json.dumps(acts, indent=2), encoding="utf-8")
+
+
+def runarchitect(out: str, args_json: str) -> None:
+    args = json.loads(args_json)
+    with open(out, "w", encoding="utf-8") as f:
+        code = subprocess.run(args, cwd=str(S.main_checkout), stdin=subprocess.DEVNULL, stdout=f,
+                              stderr=subprocess.STDOUT, creationflags=0x08000000).returncode
+    ls = lease_read()  # the runner holds the lease while the architect runs (launcher pid may differ from ours)
+    if ls and str(ls.get("holder", "")).startswith("headless-runner"):
+        LEASE.unlink(missing_ok=True)
+    try:
+        sid = json.loads(Path(out).read_text(encoding="utf-8")).get("session_id")
+    except (ValueError, OSError):
+        sid = None
+    if sid:
+        cfg = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+        cfg["architect_session"] = sid
+        CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    emit("architect_run_ended", "ARCHITECT", exit_code=code, session_id=sid)
+
+
+def supervise(max_ticks: int | None = None) -> None:
+    """Daemon loop. Exits when <state>/STOP exists, or after max_ticks ticks (bounded mode; addition)."""
+    ensure_dirs()
+    me = STATE / "supervisor.pid"
+    if me.exists():
+        try:
+            pid, start = me.read_text().split()
+            if alive(int(pid), int(start)):
+                raise SystemExit(f"supervisor already running (pid {pid})")
+        except ValueError:
+            pass
+    me.write_text(f"{os.getpid()} {proc_start(os.getpid())}")
+    emit("supervisor_started", "SUPERVISOR", pid=os.getpid())
+    n = 0
+    try:
+        while not (STATE / "STOP").exists():
+            cfg = config()
+            try:
+                tick(cfg)
+            except SystemExit:
+                raise
+            except Exception as exc:  # noqa: BLE001 - keep the daemon alive, record the fault
+                emit("supervisor_error", "SUPERVISOR", error=str(exc)[:400])
+            n += 1
+            if max_ticks is not None and n >= max_ticks:
+                break
+            time.sleep(cfg["tick_seconds"])
+        emit("supervisor_stopped", "SUPERVISOR", pid=os.getpid(), ticks=n)
+    finally:
+        me.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------- CLI
+def status() -> None:
+    tasks = load_tasks()
+    sup = json.loads((STATE / "supervisor.json").read_text(encoding="utf-8")) if (STATE / "supervisor.json").exists() else {}
+    sup_alive = alive(sup.get("pid", 0), sup.get("pid_start")) if sup else False
+    print(f"supervisor: {'RUNNING' if sup_alive else 'NOT RUNNING'} pid={sup.get('pid')} last_tick={sup.get('last_tick')}"
+          f" paused={(STATE / 'PAUSE').exists()} stop_requested={(STATE / 'STOP').exists()}")
+    ls = lease_read()
+    print(f"architect lease: {ls.get('holder') + ' pid ' + str(ls.get('pid')) + ' ' + ls.get('mode') if ls else 'free'}"
+          f" ({'free/stale' if lease_free(config()) else 'held'})")
+    print(f"heavy lock: {heavy_state(HEAVY)}")
+    print(f"native lane lock: {heavy_state(NATIVE_LOCK)}")
+    try:
+        import janitor
+        bad = sorted(janitor.poisoned_dirs(STATE / "janitor.json"))
+        print(f"orphan-held build dirs (avoided): {', '.join(bad) if bad else 'none'}; worker CARGO_TARGET_DIR: {cargo_target_dir()}")
+    except Exception:  # noqa: BLE001
+        pass
+    print(f"pending events: {len(pending_events())}")
+    for tid, t in sorted(tasks.items(), key=lambda kv: kv[1].get("priority", 50)):
+        extra = ""
+        if t.get("state") == "RUNNING":
+            extra = f" pid={t.get('runner_pid')} since {t.get('started')}"
+        print(f"  {tid:<16} {t.get('state'):<15} att={t.get('attempts', 0)} {t.get('branch', ''):<14}{extra}")
+
+
+def add_task(new: dict) -> None:
+    with StateLock():
+        tasks = load_tasks()
+        if new["id"] in tasks:
+            raise SystemExit(f"task {new['id']} exists")
+        new.setdefault("state", "READY")
+        history(new, "added")
+        tasks[new["id"]] = new
+        save_tasks(tasks)
+    print(f"added {new['id']} ({new['state']})")
+
+
+def main(argv: list[str] | None = None) -> None:
+    configure()
+    ensure_dirs()
+    ap = argparse.ArgumentParser(prog="orch")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+    a = sub.add_parser("add"); a.add_argument("file")
+    nw = sub.add_parser("new", help="render a worker prompt from the preamble and register a task")
+    import make_task
+    make_task.add_arguments(nw)
+    s = sub.add_parser("set"); s.add_argument("id"); s.add_argument("state"); s.add_argument("--note", default="")
+    s.add_argument("--continue-prompt")
+    sv = sub.add_parser("supervise"); sv.add_argument("--max-ticks", type=int, default=None)
+    w = sub.add_parser("wait-event"); w.add_argument("--timeout", type=float, default=3300)
+    k = sub.add_parser("ack"); k.add_argument("ids", nargs="+")
+    l = sub.add_parser("lease"); l.add_argument("op", choices=["acquire", "release", "show", "heartbeat"])
+    l.add_argument("--holder", default="interactive"); l.add_argument("--pid", type=int, default=0)
+    l.add_argument("--mode", default="interactive")
+    h = sub.add_parser("heavy"); h.add_argument("op", choices=["acquire", "release", "show"])
+    h.add_argument("--package", default=""); h.add_argument("--summary", default=""); h.add_argument("--pid", type=int, default=0)
+    h.add_argument("--lane", choices=["heavy", "native"], default="heavy")
+    for c in ("pause", "resume", "stop"):
+        sub.add_parser(c)
+    r = sub.add_parser("_runworker"); r.add_argument("rest", nargs=5)
+    ra = sub.add_parser("_runarchitect"); ra.add_argument("out"); ra.add_argument("args_json")
+    ns = ap.parse_args(argv)
+
+    if ns.cmd == "status":
+        status()
+    elif ns.cmd == "add":
+        add_task(json.loads(Path(ns.file).read_text(encoding="utf-8")))
+    elif ns.cmd == "new":
+        add_task(make_task.build(ns))
+    elif ns.cmd == "set":
+        with StateLock():
+            tasks = load_tasks()
+            if ns.id not in tasks:
+                raise SystemExit(f"unknown task {ns.id}")
+            t = tasks[ns.id]
+            if t.get("state") == "RUNNING" and alive(t.get("runner_pid", 0), t.get("runner_start")):
+                raise SystemExit(f"{ns.id} is running (pid {t['runner_pid']}); refusing state change")
+            if ns.continue_prompt:
+                t["continue_prompt_file"] = ns.continue_prompt
+            t["state"] = ns.state
+            history(t, f"architect -> {ns.state} {ns.note}".strip())
+            save_tasks(tasks)
+        print(f"{ns.id} -> {ns.state}")
+    elif ns.cmd == "supervise":
+        supervise(ns.max_ticks)
+    elif ns.cmd == "wait-event":
+        end = time.time() + ns.timeout
+        while time.time() < end:
+            evs = [e for e in pending_events() if e["kind"] in TRIGGER_KINDS | {"architect_run_ended", "worker_fast_fail_retry"}]
+            if evs:
+                for e in evs:
+                    print(json.dumps({k: v for k, v in e.items() if k != "acked"}, ensure_ascii=True))
+                return
+            time.sleep(S.wait_event_poll_seconds)
+        print("wait-event: timeout, no new events")
+    elif ns.cmd == "ack":
+        ack(ns.ids)
+    elif ns.cmd == "lease":
+        if ns.op == "acquire":
+            lease_acquire(ns.holder, ns.pid, ns.mode)
+        elif ns.op == "heartbeat":
+            ls = lease_read()
+            if not ls or ls.get("holder") != ns.holder:
+                raise SystemExit("not the lease holder")
+            ls["heartbeat_epoch"] = time.time()
+            LEASE.write_text(json.dumps(ls, indent=2), encoding="utf-8")
+        elif ns.op == "release":
+            ls = lease_read()
+            if ls and ls.get("holder") == ns.holder:
+                LEASE.unlink()
+        print(json.dumps(lease_read(), indent=2))
+    elif ns.cmd == "heavy":
+        if ns.op == "acquire":
+            lock = lane_file(ns.lane)
+            ok = heavy_acquire(ns.package, ns.summary, ns.pid or session_ancestor(os.getpid()), lock)
+            print("acquired" if ok else f"busy: {heavy_state(lock)}")
+            sys.exit(0 if ok else 3)
+        elif ns.op == "release":
+            lock = lane_file(ns.lane)
+            if lock.exists() and ns.package and lock.read_text(encoding="utf-8").startswith(ns.package + " "):
+                lock.unlink()
+                print("released")
+            else:
+                print(f"not released: {heavy_state(lock)}")
+        else:
+            print(f"heavy: {heavy_state(HEAVY)}")
+            print(f"native: {heavy_state(NATIVE_LOCK)}")
+    elif ns.cmd == "pause":
+        (STATE / "PAUSE").write_text(now())
+    elif ns.cmd == "resume":
+        (STATE / "PAUSE").unlink(missing_ok=True)
+        (STATE / "STOP").unlink(missing_ok=True)
+    elif ns.cmd == "stop":
+        (STATE / "STOP").write_text(now())
+    elif ns.cmd == "_runworker":
+        runworker(*ns.rest)
+    elif ns.cmd == "_runarchitect":
+        runarchitect(ns.out, ns.args_json)
+
+
+if __name__ == "__main__":
+    main()

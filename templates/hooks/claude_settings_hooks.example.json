@@ -1,0 +1,17 @@
+{
+  "_comment": "Merge the 'hooks' block into ~/.claude/settings.json (user scope) or a project's .claude/settings.json. Replace <PYTHON> and <ABSOLUTE PATH TO> with absolute paths. The hook receives the tool call as JSON on stdin; exit code 2 refuses the call and its stderr is shown to the model. Do not paste this file over an existing settings.json: merge only the hooks block.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Read|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"<PYTHON>\" \"<ABSOLUTE PATH TO>/privacy/content_free.py\" hook-claude",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
