@@ -14,7 +14,7 @@ Endpoints (JSON unless noted):
   GET /v1/health
   GET /v1/projects
   GET /v1/projects/{id}/snapshot
-  GET /v1/projects/{id}/events?after=SEQ&limit=N&task=ID
+  GET /v1/projects/{id}/events?after=SEQ&limit=N&task=ID&run=RUN_ID
   GET /v1/projects/{id}/events/{seq}/content
   GET /v1/projects/{id}/stream?after=SEQ        text/event-stream: replay after SEQ, then live
 """
@@ -116,7 +116,8 @@ class Backend:
                           "started": t.get("started"), "write_scope": t.get("write_scope")})
         snap = {"api_version": API_VERSION, "project_id": pid, "generated_at_utc": _utc(),
                 "supervisor": self.supervisor(pid), "tasks": tasks, "tasks_source": "tasks.json (authoritative)",
-                "runs": [], "head_seq": None, "drift": None, "lease": None}
+                "runs": [], "head_seq": None, "drift": None, "lease": None,
+                "auth_hold": (state / "AUTH_HOLD").read_text(encoding="utf-8")[:500] if (state / "AUTH_HOLD").exists() else None}
         try:
             snap["lease"] = json.loads((state / "architect.lease").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -142,13 +143,17 @@ class Backend:
                 db.close()
         return snap
 
-    def events(self, pid: str, after: int, limit: int, task: str | None = None) -> list[dict]:
+    def events(self, pid: str, after: int, limit: int, task: str | None = None, run: str | None = None) -> list[dict]:
         db = self._db(pid)
         if db is None:
             return []
         try:
-            q = "SELECT * FROM events WHERE seq > ?" + (" AND task_id = ?" if task else "") + " ORDER BY seq LIMIT ?"
-            rows = db.execute(q, (after, task, limit) if task else (after, limit)).fetchall()
+            q, args = "SELECT * FROM events WHERE seq > ?", [after]
+            if task:
+                q, args = q + " AND task_id = ?", args + [task]
+            if run:
+                q, args = q + " AND run_id = ?", args + [run]
+            rows = db.execute(q + " ORDER BY seq LIMIT ?", args + [limit]).fetchall()
             out = []
             for r in rows:
                 d = dict(r)
@@ -252,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, self.backend.snapshot(pid))
                 if rest == ["events"]:
                     after, limit = int(q.get("after", 0)), max(1, min(int(q.get("limit", 500)), 2000))
-                    evs = self.backend.events(pid, after, limit, q.get("task"))
+                    evs = self.backend.events(pid, after, limit, q.get("task"), q.get("run"))
                     return self._send(200, {"events": evs, "next_after": evs[-1]["seq"] if evs else after})
                 if len(rest) == 3 and rest[0] == "events" and rest[2] == "content":
                     c = self.backend.content(pid, int(rest[1]))

@@ -41,6 +41,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "message.final": ("role", "chars"),
     "reasoning.observed": ("chars",),            # provider exposed a reasoning block; never fabricated
     "tool.started": ("tool", "call_id"), "tool.completed": ("tool", "call_id", "status"),
+    "tool.progress": ("tool", "call_id"),         # additive (2026-12-04): long-running tool heartbeat
     "step.completed": ("reason",),
     "usage.observed": ("cost_basis",),
     # task lifecycle and governance

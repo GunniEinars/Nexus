@@ -13,7 +13,7 @@ export interface StreamStatus {
 export interface Bridge {
   projects(): Promise<ProjectSummary[]>;
   snapshot(projectId: string): Promise<Snapshot>;
-  events(projectId: string, after: number, limit?: number, taskId?: string): Promise<EventPage>;
+  events(projectId: string, after: number, limit?: number, taskId?: string, runId?: string): Promise<EventPage>;
   content(projectId: string, seq: number): Promise<EventContent | null>;
   /** Live events with seq > after, in order, without duplicates; resumes from the last delivered seq. */
   subscribe(projectId: string, after: number, onEvent: (e: DccEvent) => void,
@@ -43,9 +43,10 @@ export class TauriBridge implements Bridge {
     return this.get<Snapshot>(`/v1/projects/${assertProjectId(projectId)}/snapshot`);
   }
 
-  events(projectId: string, after: number, limit = 500, taskId?: string): Promise<EventPage> {
+  events(projectId: string, after: number, limit = 500, taskId?: string, runId?: string): Promise<EventPage> {
     const q = new URLSearchParams({ after: String(after), limit: String(limit) });
     if (taskId) q.set("task", taskId);
+    if (runId) q.set("run", runId);
     return this.get<EventPage>(`/v1/projects/${assertProjectId(projectId)}/events?${q}`);
   }
 
@@ -104,9 +105,9 @@ export class FakeBridge implements Bridge {
     if (!s) throw new Error("unknown project");
     return s;
   }
-  async events(projectId: string, after: number, limit = 500, taskId?: string) {
+  async events(projectId: string, after: number, limit = 500, taskId?: string, runId?: string) {
     const evs = (this.data.events[projectId] ?? [])
-      .filter((e) => e.seq > after && (!taskId || e.task_id === taskId)).slice(0, limit);
+      .filter((e) => e.seq > after && (!taskId || e.task_id === taskId) && (!runId || e.run_id === runId)).slice(0, limit);
     return { events: evs, next_after: evs.length ? evs[evs.length - 1].seq : after };
   }
   async content(projectId: string, seq: number) {

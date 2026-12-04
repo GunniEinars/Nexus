@@ -68,6 +68,8 @@ export interface Snapshot {
   head_seq: number | null;
   drift: string[] | null;
   lease: Lease | null;
+  /** Reason text when principal activations are halted after an auth-route mismatch (D25); null otherwise. */
+  auth_hold: string | null;
   configured: { worker_model: string | null; architect_model: string | null; max_workers: number | null;
                 auto_architect: boolean | null; source: string };
 }
