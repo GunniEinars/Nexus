@@ -3,7 +3,7 @@
 One centrally maintained runtime, explicitly isolated project state (DECISIONS D16). Nothing is copied into a
 managed project's repository.
 
-Data root: ``DCC_DATA_ROOT`` or ``%LOCALAPPDATA%/DevelopmentCommandCenter``::
+Data root: ``DCC_DATA_ROOT`` or ``%USERPROFILE%/.dcc`` (D18)::
 
   projects/<id>/project.json         identity: id, canonical repo root, root commit, base branch, runtime pin
   projects/<id>/command_center.json  installation config read by orch.py (generated once, then owner-edited)
@@ -56,9 +56,10 @@ def now() -> str:
 
 
 def data_root() -> Path:
+    """DCC_DATA_ROOT, else %USERPROFILE%/.dcc. Not %LOCALAPPDATA%: the Microsoft Store Python silently
+    redirects writes there into its package LocalCache, invisible to other processes (DECISIONS D18)."""
     v = os.environ.get("DCC_DATA_ROOT")
-    base = Path(v) if v else Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "DevelopmentCommandCenter"
-    return base.resolve()
+    return (Path(v) if v else Path.home() / ".dcc").resolve()
 
 
 def git(*args: str, cwd: Path | str | None = None, check: bool = True) -> str:

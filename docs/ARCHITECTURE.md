@@ -195,7 +195,7 @@ Runtime knobs (`runtime` block, overridden by `<state>/config.json`, re-read eve
 ## Activation and runtime snapshots (`dcc.py`, D16)
 
 ```
-<DCC_DATA_ROOT or %LOCALAPPDATA%/DevelopmentCommandCenter>/
+<DCC_DATA_ROOT or %USERPROFILE%/.dcc>/ (D18)
   projects/<id>/project.json          identity: id, canonical repo root, root commit, base branch, runtime pin
   projects/<id>/command_center.json   generated once by `project init`, then owner-edited (never overwritten)
   projects/<id>/state/                the orch state directory of this project (layout above)

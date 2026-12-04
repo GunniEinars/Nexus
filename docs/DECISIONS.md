@@ -157,7 +157,7 @@ unreadable file younger than 10 s is treated as another starter in progress (ref
 
 Copying the harness into each managed project duplicates code and lets a project's edits change its own
 supervisor. Decision (`src/command_center/dcc.py`): a per-user data root (`DCC_DATA_ROOT` or
-`%LOCALAPPDATA%/DevelopmentCommandCenter`) holds `projects/<id>/` (identity, generated config, state, worktrees,
+`%USERPROFILE%/.dcc`, D18) holds `projects/<id>/` (identity, generated config, state, worktrees,
 supervisor console log) and `runtime/<commit12>/` snapshots created with `git archive` from a **commit** (never
 the working tree) plus a SHA-256 manifest. `runtime promote` runs the snapshot's own test suite and records
 the result; `supervisor start` runs the promoted snapshot (or an explicit pin / `--runtime dev`) and refuses a
@@ -173,3 +173,12 @@ A worker of the DCC project itself could start a supervisor, snapshot or promote
 refuses `project init`, `runtime snapshot|promote` and `supervisor start` when `ADCC_TASK_ID` is set (the
 runner exports it for every managed task, `export_task_env`), and the worker preamble forbids starting
 orchestration runs.
+
+## D18 — Data root outside %LOCALAPPDATA% (Microsoft Store Python virtualization)
+
+Observed 2026-12-04: with the Microsoft Store Python 3.12 (the interpreter on this workstation), a write to
+`%LOCALAPPDATA%\DevelopmentCommandCenter` landed in
+`%LOCALAPPDATA%\Packages\PythonSoftwareFoundation.Python.3.12_...\LocalCache\Local\DevelopmentCommandCenter`
+(MSIX file-system virtualization) — invisible to non-Store processes such as a future desktop UI. Decision: the
+default data root is `%USERPROFILE%\.dcc`; `DCC_DATA_ROOT` overrides it. Revisit when the desktop application
+chooses its storage location (DCC-01/DCC-10).
