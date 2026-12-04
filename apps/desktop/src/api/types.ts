@@ -111,3 +111,50 @@ export interface EventContent {
   text: string;
   trust: "untrusted";
 }
+
+// ---- Owner commands (D35, D36). "accepted" means stored in the inbox, never "executed".
+export type CommandKind =
+  | "pause" | "resume" | "drain" | "stop" | "emergency_stop" | "set_priority" | "set_task_state"
+  | "cancel_task" | "cancel_principal" | "owner_message" | "approve";
+export type CommandState = "accepted" | "executing" | "succeeded" | "failed" | "rejected";
+
+export interface CommandRecord {
+  command_id: string;
+  kind: CommandKind;
+  args: Record<string, unknown>;
+  issued_by: string;
+  issued_at_utc: string;
+  state: CommandState;
+  result: Record<string, unknown> | null;
+  updated_at_utc: string;
+}
+
+export interface CommandReceipt {
+  command_id: string;
+  state: CommandState;
+  duplicate: boolean;
+  supervisor_running: boolean;
+  note: string;
+}
+
+// ---- Conversation (owner messages + principal activity). Text is untrusted display data.
+export interface ConversationItem extends Omit<DccEvent, "has_content" | "raw_ref"> {
+  content: string | null;
+  trust: "untrusted" | null;
+}
+
+export interface OwnerMessage {
+  message_id: string;
+  created_utc: string;
+  path: string | null;
+  state: "queued" | "delivered" | "answered" | "failed";
+  command_id: string | null;
+  activation: string | null;
+  session_id: string | null;
+}
+
+export interface ConversationPage {
+  items: ConversationItem[];
+  next_after: number;
+  messages: OwnerMessage[];
+}

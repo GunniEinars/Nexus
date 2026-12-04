@@ -75,6 +75,78 @@ fn api_get(path: String) -> Result<String, String> {
     }
 }
 
+/// POST an owner command into the project's durable inbox (D36). Only this path is writable; the API validates the
+/// contract and returns 202 "accepted" — execution is the supervisor's and is observed separately.
+#[tauri::command]
+fn api_post_command(project_id: String, body: String) -> Result<String, String> {
+    if !valid_project(&project_id) || body.len() > 65536 {
+        return Err("invalid command request".into());
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&body).map_err(|_| "body is not JSON".to_string())?;
+    if !parsed.is_object() {
+        return Err("body must be an object".into());
+    }
+    let ep = endpoint()?;
+    let resp = ureq::post(&format!("{}/v1/projects/{}/commands", ep.url, project_id))
+        .set("Authorization", &format!("Bearer {}", ep.token))
+        .set("Content-Type", "application/json")
+        .timeout(Duration::from_secs(15))
+        .send_string(&body);
+    match resp {
+        Ok(r) => r.into_string().map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(code, r)) => Err(format!("HTTP {code}: {}", r.into_string().unwrap_or_default())),
+        Err(e) => Err(format!("API unreachable: {e}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct Launcher {
+    python: String,
+}
+
+/// Start/stop a project's supervisor or start the local API through the stable DCC launcher (promoted runtime
+/// only). A supervisor started here is a child of the desktop app, not of an IDE session (DCC-08).
+#[tauri::command(async)]
+fn dcc_control(action: String, project_id: Option<String>) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    let root = data_root();
+    let launcher = root.join("bin").join("dcc.py");
+    let info: Launcher = serde_json::from_str(
+        &std::fs::read_to_string(root.join("bin").join("launcher.json"))
+            .map_err(|_| "no promoted DCC runtime (bin/launcher.json missing)".to_string())?,
+    )
+    .map_err(|e| format!("invalid launcher.json: {e}"))?;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED: u32 = 0x0000_0008 | 0x0000_0200; // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    let pid = project_id.unwrap_or_default();
+    let args: Vec<String> = match action.as_str() {
+        "supervisor_start" | "supervisor_stop" | "supervisor_status" => {
+            if !valid_project(&pid) {
+                return Err("invalid project id".into());
+            }
+            vec!["supervisor".into(), action.trim_start_matches("supervisor_").into(), pid]
+        }
+        "api_start" => {
+            std::process::Command::new(&info.python)
+                .arg(&launcher)
+                .args(["api", "serve"])
+                .creation_flags(DETACHED | CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("could not start the API: {e}"))?;
+            return Ok("API starting".into());
+        }
+        _ => return Err("unknown action".into()),
+    };
+    let out = std::process::Command::new(&info.python)
+        .arg(&launcher)
+        .args(&args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("could not run the DCC launcher: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    if out.status.success() { Ok(text) } else { Err(text) }
+}
+
 #[derive(Default)]
 struct Streams(Mutex<HashMap<String, Arc<AtomicBool>>>);
 
@@ -166,7 +238,7 @@ fn api_unsubscribe(streams: State<Streams>, stream: String) {
 fn main() {
     tauri::Builder::default()
         .manage(Streams::default())
-        .invoke_handler(tauri::generate_handler![api_get, api_subscribe, api_unsubscribe])
+        .invoke_handler(tauri::generate_handler![api_get, api_post_command, dcc_control, api_subscribe, api_unsubscribe])
         .run(tauri::generate_context!())
         .expect("error while running the Development Command Center");
 }

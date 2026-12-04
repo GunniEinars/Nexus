@@ -1,95 +1,151 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App, fmt } from "./App";
 import { FakeBridge } from "./api/bridge";
-import type { DccEvent, Snapshot } from "./api/types";
+import type { ConversationItem, DccEvent, Snapshot } from "./api/types";
+import { stateVisual, UI_STATES } from "./design/states";
+import { stateCounts } from "./views/MissionControl";
+import { buildTurns, SafeMarkdown } from "./views/PrincipalWorkspace";
 
 const sup = { running: true, pid: 42, last_tick: "t", paused: false, stop_requested: false, runtime: "abc" };
 const snap: Snapshot = {
-  api_version: 1, project_id: "p1", generated_at_utc: "t", supervisor: sup, tasks_source: "tasks.json (authoritative)",
+  api_version: 1, project_id: "p1", generated_at_utc: "t", supervisor: sup, tasks_source: "sqlite (authoritative)",
   tasks: [
     { id: "T1", state: "RUNNING", attempts: 1, branch: "t1", base: "main", worktree: null, depends_on: [], priority: 50, model: null, session_id: null, started: null, write_scope: null },
     { id: "T2", state: "READY", attempts: 0, branch: "t2", base: "main", worktree: null, depends_on: ["T1", "X"], priority: 50, model: null, session_id: null, started: null, write_scope: null },
+    { id: "T3", state: "WORKER_FAILED", attempts: 2, branch: "t3", base: "main", worktree: null, depends_on: [], priority: 50, model: null, session_id: null, started: null, write_scope: null },
   ],
   runs: [], head_seq: 1, drift: [], lease: null, auth_hold: null,
   configured: { worker_model: "deepseek/deepseek-flash", architect_model: "opus", max_workers: 3, auto_architect: true, source: "configuration, not an observation" },
 };
-const ev = (seq: number, kind: string): DccEvent => ({
-  seq, event_id: `e${seq}`, kind, observed_at_utc: "t", recorded_at_utc: "t", project_id: "p1", mission_id: null,
+const ev = (seq: number, kind: string, extra: Partial<DccEvent> = {}): DccEvent => ({
+  seq, event_id: `e${seq}`, kind, observed_at_utc: new Date().toISOString(), recorded_at_utc: "t", project_id: "p1", mission_id: null,
   task_id: "T1", attempt: 1, run_id: null, source: "supervisor", actor_role: "supervisor", actor_id: null,
   provider: null, model: null, session_id: null, provenance: "supervisor_measured", visibility: "project_local",
-  payload: {}, raw_ref: null, has_content: false,
+  payload: {}, raw_ref: null, has_content: false, ...extra,
 });
+const project = { id: "p1", name: "Project One", repo: null, base_branch: "main", supervisor: sup, event_store: true, head_seq: 1 };
 
-// vitest globals are off, so testing-library cannot register its automatic cleanup: unmount between tests.
+function bridgeWith(overrides: Partial<Snapshot> = {}) {
+  return new FakeBridge({ projects: [project], snapshots: { p1: { ...snap, ...overrides } }, events: { p1: [ev(1, "task.created")] } });
+}
+
 afterEach(cleanup);
 
-describe("App", () => {
-  it("shows real state, dependencies, unknowns and live events without duplicates", async () => {
-    const bridge = new FakeBridge({ projects: [{ id: "p1", name: "Project One", repo: null, base_branch: "main", supervisor: sup, event_store: true, head_seq: 1 }],
-                                    snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] } });
-    render(<App bridge={bridge} />);
-    expect(await screen.findByText(/T1 \(RUNNING\), X \(missing\)/)).toBeTruthy();
-    expect(screen.getByText("task.created")).toBeTruthy();
-    await act(async () => { bridge.push(ev(2, "tool.completed")); bridge.push(ev(2, "tool.completed")); });
-    expect(screen.getAllByText("tool.completed")).toHaveLength(1);
+describe("design system", () => {
+  it("maps every harness state, and anything unknown never looks like success", () => {
+    expect(stateVisual("MERGED").ui).toBe("integrated");
+    expect(stateVisual("WORKER_DONE").ui).toBe("submitted");
+    expect(stateVisual("SOMETHING_NEW").ui).toBe("unknown");
+    expect(stateVisual(undefined).tone).toBe("faint");
+    const labels = new Set(UI_STATES.map((s) => s));
+    expect(labels.size).toBe(11);
+  });
+
+  it("V01: no colour literals outside tokens.css", () => {
+    const files = import.meta.glob(["./**/*.{ts,tsx,css}", "!./**/*.test.tsx", "!./design/tokens.css"],
+                                   { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+    expect(Object.keys(files).length).toBeGreaterThan(10);
+    const offenders = Object.entries(files)
+      .filter(([, src]) => /#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(src.replace(/\/\/.*$/gm, "")))
+      .map(([p]) => p);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("App shell", () => {
+  it("shows mission control with real counts, team, attention and unknowns", async () => {
+    render(<App bridge={bridgeWith()} />);
+    expect(await screen.findByText("Needs attention")).toBeTruthy();
+    expect(screen.getByText(/T3 failed/)).toBeTruthy();
+    expect(screen.getByText("Principal engineer")).toBeTruthy();
+    expect(stateCounts(snap.tasks).map(([s]) => s)).toEqual(["failed", "active", "waiting"]);
     expect(fmt(null)).toBe("unknown");
   });
 
-  const run = { run_id: "T1-1", task_id: "T1", attempt: 1, role: "worker", provider: "kilo", model: "deepseek/deepseek-flash",
-                session_id: null, started_utc: "t", ended_utc: null, exit_code: null, last_seq: 3 };
-  const project = { id: "p1", name: "Project One", repo: null, base_branch: "main", supervisor: sup, event_store: true, head_seq: 3 };
-  const runEv: DccEvent = { ...ev(3, "message.final"), run_id: "T1-1", source: "kilo", actor_role: "worker",
-                            payload: { role: "assistant", chars: 5 }, has_content: true, visibility: "transcript" };
-  const makeBridge = (s: Snapshot = { ...snap, runs: [run], head_seq: 3 }) => new FakeBridge({
-    projects: [project], snapshots: { p1: s }, events: { p1: [ev(1, "task.created"), ev(2, "legacy.scope_wait"), runEv] },
-    content: { "p1:3": { seq: 3, kind: "message.final", text: "<b>hi</b>", trust: "untrusted" } },
+  it("navigates sections by rail and Alt+number and keeps the health bar", async () => {
+    render(<App bridge={bridgeWith()} />);
+    await screen.findByText("Needs attention");
+    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Activity");
+    fireEvent.keyDown(window, { key: "2", altKey: true });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Principal");
+    expect(screen.getByLabelText("Message to the principal")).toBeTruthy();
+    expect(document.querySelector(".health")).toBeTruthy();
   });
 
-  it("navigates between views by mouse and keyboard with the health bar on every view", async () => {
-    render(<App bridge={makeBridge()} />);
-    const dashboard = await screen.findByRole("tab", { name: "Dashboard" });
-    expect(dashboard.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("status", { name: "Health" })).toBeTruthy();
-
-    act(() => { dashboard.focus(); });
-    fireEvent.keyDown(dashboard, { key: "ArrowRight" });
-    const plan = screen.getByRole("tab", { name: "Plan" });
-    expect(plan.getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(plan);
-    expect(screen.getByRole("region", { name: "Critical path" })).toBeTruthy();
-    expect(screen.getByRole("status", { name: "Health" })).toBeTruthy();
-
-    fireEvent.keyDown(plan, { key: "End" });
-    expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByText(/3 of 3 events/)).toBeTruthy();
-    expect(screen.getByRole("status", { name: "Health" })).toBeTruthy();
-
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Activity" }), { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: "Dashboard" }).getAttribute("aria-selected")).toBe("true");
-
-    fireEvent.click(screen.getByRole("tab", { name: "Runs" }));
-    expect(screen.getByRole("status", { name: "Health" })).toBeTruthy();
-    expect(screen.getByText("Select a run to inspect it.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "T1-1" }));
-    const show = await screen.findByRole("button", { name: /Show provider text/ });
-    fireEvent.click(show);
-    expect(await screen.findByText("<b>hi</b>")).toBeTruthy();
-    expect(screen.getByText("untrusted provider output")).toBeTruthy();
+  it("toggles the theme with Ctrl+Shift+L", async () => {
+    render(<App bridge={bridgeWith()} />);
+    await screen.findByText("Needs attention");
+    const before = document.documentElement.dataset.theme;
+    fireEvent.keyDown(window, { key: "L", ctrlKey: true, shiftKey: true });
+    expect(document.documentElement.dataset.theme).not.toBe(before);
   });
 
-  it("shows the auth hold prominently on every view", async () => {
-    render(<App bridge={makeBridge({ ...snap, runs: [run], head_seq: 3, auth_hold: "route mismatch" })} />);
-    expect((await screen.findAllByRole("alert")).some((a) => a.textContent?.includes("route mismatch"))).toBe(true);
-    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
-    expect(screen.getAllByRole("alert").some((a) => a.textContent?.includes("route mismatch"))).toBe(true);
+  it("controls submit durable commands and report 'accepted', never 'executed'", async () => {
+    const b = bridgeWith();
+    render(<App bridge={b} />);
+    await screen.findByText("Needs attention");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Pause/ })); });
+    expect(b.submitted.map((s) => s.kind)).toEqual(["pause"]);
+    expect(await screen.findByText("accepted (not yet executed)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Emergency stop/ }));
+    expect(b.submitted.length).toBe(1);                                   // needs confirmation first
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm" })); });
+    expect(b.submitted.map((s) => s.kind)).toEqual(["pause", "emergency_stop"]);
   });
 
-  it("shows a health bar with unknown stream before any project is selected", async () => {
-    render(<App bridge={new FakeBridge({ projects: [], snapshots: {}, events: {} })} />);
-    expect(await screen.findByText("No registered projects.")).toBeTruthy();
-    const bar = screen.getByRole("status", { name: "Health" });
-    expect(bar.textContent).toContain("reachable");
-    expect(bar.textContent).toContain("unknown");
+  it("sends an owner message from the principal workspace as a command", async () => {
+    const b = bridgeWith();
+    render(<App bridge={b} />);
+    await screen.findByText("Needs attention");
+    fireEvent.keyDown(window, { key: "2", altKey: true });
+    fireEvent.change(screen.getByLabelText("Message to the principal"), { target: { value: "Status please" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Send/ })); });
+    expect(b.submitted[0]).toMatchObject({ kind: "owner_message", args: { text: "Status please", mode: "message" } });
+  });
+
+  it("shows the auth hold prominently", async () => {
+    render(<App bridge={bridgeWith({ auth_hold: "claude: unexpected api key source" })} />);
+    expect(await screen.findAllByText(/unexpected api key source/)).toBeTruthy();
+  });
+
+  it("offers to start the local API when it is unreachable", async () => {
+    const b = bridgeWith();
+    b.projects = async () => { throw new Error("API unreachable"); };
+    render(<App bridge={b} />);
+    const btn = await screen.findByRole("button", { name: "Start local API" });
+    await act(async () => { fireEvent.click(btn); });
+    expect(b.controls).toEqual([{ action: "api_start", projectId: undefined }]);
+  });
+});
+
+describe("principal workspace", () => {
+  const item = (seq: number, kind: string, role: string, extra: Partial<ConversationItem> = {}): ConversationItem => ({
+    ...ev(seq, kind, { actor_role: role }), content: null, trust: null, ...extra,
+  } as ConversationItem);
+
+  it("folds tool calls into one group between owner and principal turns", () => {
+    const turns = buildTurns([
+      item(1, "owner.instruction", "owner", { content: "hi", payload: { message_id: "M1", mode: "message" } }),
+      item(2, "session.started", "principal", { model: "claude-opus-5-5" }),
+      item(3, "tool.started", "principal", { payload: { tool: "Bash", call_id: "c1" } }),
+      item(4, "tool.completed", "principal", { payload: { tool: "Bash", call_id: "c1", status: "completed" } }),
+      item(5, "tool.started", "principal", { payload: { tool: "Read", call_id: "c2" } }),
+      item(6, "message.final", "principal", { content: "**Done**", model: "claude-opus-5-5" }),
+    ]);
+    expect(turns.map((t) => t.type)).toEqual(["owner", "session", "tools", "principal"]);
+    const tools = turns[2];
+    expect(tools.type === "tools" && tools.tools.map((x) => [x.name, x.status])).toEqual([["Bash", "completed"], ["Read", null]]);
+  });
+
+  it("renders untrusted markdown without HTML, scripts or live links", () => {
+    const { container } = render(<SafeMarkdown text={'# Title\n\n<script>alert(1)</script><b>raw</b>\n\n[click](https://evil.example) ![x](https://evil.example/a.png)\n\n| a | b |\n|---|---|\n| 1 | 2 |'} />);
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("b")).toBeNull();
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(within(container).getByText("Title")).toBeTruthy();
+    expect(container.querySelector("table")).toBeTruthy();
   });
 });

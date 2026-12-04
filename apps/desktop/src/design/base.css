@@ -1,0 +1,74 @@
+/* Global base styles and primitive styles. Tokens only (design/tokens.css). */
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0; background: var(--bg-canvas); color: var(--fg); font: var(--text-base) / var(--lh) var(--font-ui);
+  -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01";
+}
+button, input, textarea, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+h1, h2, h3 { color: var(--fg-strong); margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+h1 { font-size: var(--text-xl); } h2 { font-size: var(--text-md); } h3 { font-size: var(--text-base); }
+a { color: var(--blue); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 500; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.04em;
+     color: var(--fg-muted); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 6px var(--s-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
+tbody tr:hover { background: var(--bg-hover); }
+pre, code, .mono, kbd { font-family: var(--font-mono); font-size: var(--text-sm); }
+pre { white-space: pre-wrap; word-break: break-word; margin: 0; }
+::selection { background: var(--blue-soft); }
+
+/* legacy utility classes still used by views */
+.muted { color: var(--fg-muted); } .ok { color: var(--emerald); } .warn { color: var(--amber); }
+.error { color: var(--rose); } .untrusted { white-space: pre-wrap; word-break: break-word; }
+.events { list-style: none; padding: 0; margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); }
+
+/* tones */
+.tone-blue { --tone: var(--blue); --tone-soft: var(--blue-soft); }
+.tone-violet { --tone: var(--violet); --tone-soft: var(--violet-soft); }
+.tone-emerald { --tone: var(--emerald); --tone-soft: var(--emerald-soft); }
+.tone-amber { --tone: var(--amber); --tone-soft: var(--amber-soft); }
+.tone-rose { --tone: var(--rose); --tone-soft: var(--rose-soft); }
+.tone-cyan { --tone: var(--cyan); --tone-soft: var(--cyan-soft); }
+.tone-slate { --tone: var(--slate); --tone-soft: var(--slate-soft); }
+.tone-faint { --tone: var(--fg-faint); --tone-soft: transparent; }
+
+/* primitives */
+.badge { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 999px;
+         background: var(--tone-soft); color: var(--tone); font-size: var(--text-xs); font-weight: 500; white-space: nowrap; }
+.agent-mark { display: inline-grid; place-items: center; flex: none; background: var(--tone-soft); color: var(--tone);
+              font-size: var(--text-xs); font-weight: 650; border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); }
+.agent-mark.shape-circle { border-radius: 999px; } .agent-mark.shape-square { border-radius: var(--r-md); }
+.agent-mark.shape-hex { clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); border: none; }
+.agent-mark.shape-diamond { transform: rotate(45deg); border-radius: var(--r-sm); }
+.agent-mark.shape-diamond > span { transform: rotate(-45deg); }
+.kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px;
+       border-radius: var(--r-sm); font-size: var(--text-xs); color: var(--fg-muted); background: var(--bg-raised); }
+.panel { background: var(--bg-panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-1);
+         min-width: 0; display: flex; flex-direction: column; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+              padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); }
+.panel-title { font-size: var(--text-sm); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-muted); }
+.panel-actions { display: flex; gap: var(--s-2); align-items: center; }
+.panel-body { padding: var(--s-3) var(--s-4); min-width: 0; overflow: auto; }
+.empty { padding: var(--s-6) var(--s-4); text-align: center; color: var(--fg-muted); }
+.empty-title { color: var(--fg); font-weight: 500; margin-bottom: var(--s-1); }
+.unknown { color: var(--fg-faint); font-style: italic; }
+.ts { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--s-3); border-radius: var(--r-md);
+       border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--fg); cursor: pointer;
+       font-size: var(--text-sm); transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast); }
+.btn:hover { background: var(--bg-hover); border-color: var(--fg-faint); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.primary { background: var(--blue); border-color: var(--blue); color: var(--fg-on-accent); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.danger { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 40%, var(--line-strong)); }
+.btn.ghost { background: transparent; border-color: transparent; }
+
+/* live event highlight (only for events that arrive live, never on replay) */
+@keyframes signal { from { background: var(--tone-soft); } to { background: transparent; } }
+.signal { animation: signal 600ms var(--ease-out) 1; }
+@media (prefers-reduced-motion: reduce) { .signal { animation: none; } }

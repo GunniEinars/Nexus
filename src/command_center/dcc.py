@@ -345,6 +345,7 @@ def install_launcher() -> Path:
     p = data_root() / "bin" / "dcc.py"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(LAUNCHER, encoding="utf-8")
+    write_json(p.parent / "launcher.json", {"python": sys.executable})  # read by the desktop app (dcc_control)
     return p
 
 

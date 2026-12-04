@@ -1,6 +1,7 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
-import type { DccEvent, EventContent, EventPage, ProjectSummary, Snapshot } from "./types";
+import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage,
+  ProjectSummary, Snapshot } from "./types";
 
 export type Unsubscribe = () => void;
 
@@ -15,6 +16,13 @@ export interface Bridge {
   snapshot(projectId: string): Promise<Snapshot>;
   events(projectId: string, after: number, limit?: number, taskId?: string, runId?: string): Promise<EventPage>;
   content(projectId: string, seq: number): Promise<EventContent | null>;
+  /** Submit an owner command. Resolves with the inbox receipt ("accepted"), NOT with its execution. */
+  command(projectId: string, kind: CommandKind, args: Record<string, unknown>, commandId?: string): Promise<CommandReceipt>;
+  commandStatus(projectId: string, commandId: string): Promise<CommandRecord | null>;
+  commands(projectId: string, limit?: number): Promise<CommandRecord[]>;
+  conversation(projectId: string, after: number): Promise<ConversationPage>;
+  /** Supervisor/API lifecycle through the DCC launcher (promoted runtime); resolves with the launcher's output. */
+  control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string): Promise<string>;
   /** Live events with seq > after, in order, without duplicates; resumes from the last delivered seq. */
   subscribe(projectId: string, after: number, onEvent: (e: DccEvent) => void,
             onStatus: (s: StreamStatus) => void): Unsubscribe;
@@ -48,6 +56,36 @@ export class TauriBridge implements Bridge {
     if (taskId) q.set("task", taskId);
     if (runId) q.set("run", runId);
     return this.get<EventPage>(`/v1/projects/${assertProjectId(projectId)}/events?${q}`);
+  }
+
+  async command(projectId: string, kind: CommandKind, args: Record<string, unknown>,
+                commandId: string = newCommandId()): Promise<CommandReceipt> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const text = await invoke<string>("api_post_command", {
+      projectId: assertProjectId(projectId), body: JSON.stringify({ command_id: commandId, kind, args }),
+    });
+    return JSON.parse(text) as CommandReceipt;
+  }
+
+  async commandStatus(projectId: string, commandId: string): Promise<CommandRecord | null> {
+    try {
+      return await this.get<CommandRecord>(`/v1/projects/${assertProjectId(projectId)}/commands/${encodeURIComponent(commandId)}`);
+    } catch {
+      return null;
+    }
+  }
+
+  async commands(projectId: string, limit = 50): Promise<CommandRecord[]> {
+    return (await this.get<{ commands: CommandRecord[] }>(`/v1/projects/${assertProjectId(projectId)}/commands?limit=${limit}`)).commands;
+  }
+
+  async control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string): Promise<string> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<string>("dcc_control", { action, projectId: projectId ?? null });
+  }
+
+  conversation(projectId: string, after: number): Promise<ConversationPage> {
+    return this.get<ConversationPage>(`/v1/projects/${assertProjectId(projectId)}/conversation?after=${after}&limit=1000`);
   }
 
   async content(projectId: string, seq: number): Promise<EventContent | null> {
@@ -92,10 +130,38 @@ export class TauriBridge implements Bridge {
   }
 }
 
+/** Client-generated command id (idempotency key): a retry of the same submission reuses it. */
+export function newCommandId(): string {
+  const r = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return `ui-${r}`;
+}
+
 /** In-memory bridge for tests and the explicitly labelled demo mode (never used for real state). */
 export class FakeBridge implements Bridge {
   constructor(public data: { projects: ProjectSummary[]; snapshots: Record<string, Snapshot>;
-                             events: Record<string, DccEvent[]>; content?: Record<string, EventContent> }) {}
+                             events: Record<string, DccEvent[]>; content?: Record<string, EventContent>;
+                             commands?: CommandRecord[]; conversation?: Record<string, ConversationPage> }) {}
+
+  submitted: { projectId: string; kind: CommandKind; args: Record<string, unknown>; commandId: string }[] = [];
+
+  async command(projectId: string, kind: CommandKind, args: Record<string, unknown>, commandId = newCommandId()) {
+    this.submitted.push({ projectId, kind, args, commandId });
+    return { command_id: commandId, state: "accepted" as const, duplicate: false, supervisor_running: true,
+             note: "accepted into the inbox; the supervisor executes it" };
+  }
+  controls: { action: string; projectId?: string }[] = [];
+  async control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string) {
+    this.controls.push({ action, projectId });
+    return `${action} ok`;
+  }
+  async commandStatus(_p: string, cid: string) { return (this.data.commands ?? []).find((c) => c.command_id === cid) ?? null; }
+  async commands() { return this.data.commands ?? []; }
+  async conversation(projectId: string, after: number) {
+    const c = this.data.conversation?.[projectId] ?? { items: [], next_after: 0, messages: [] };
+    const items = c.items.filter((i) => i.seq > after);
+    return { items, next_after: items.length ? items[items.length - 1].seq : after, messages: c.messages };
+  }
 
   private listeners: { projectId: string; after: number; onEvent: (e: DccEvent) => void }[] = [];
 
