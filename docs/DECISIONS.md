@@ -539,3 +539,22 @@ it measured, provenance `supervisor_measured`. That mirrors the worker path. The
 remains its own statement and never closes a run. Existing rows are not rewritten; they stay "no end recorded".
 Learning: a contract rejection inside `record()` is intentionally silent for scheduling (D22). Every new event type
 needs a store-level assertion in a test, as `test_owner_message_reaches_principal_prompt_and_is_answered` now has.
+
+## D45 — Post–Mission 04 architecture order and principles (research-based)
+
+Order: foundations first (F1 adapter capability manifests, F2 execution-profile resolver, F3 applied configuration
+per run, F4 command provenance, F5 supervisor hardening). Then the daily workflow (diff inspector with line notes,
+composer controls, native-first visual feedback, previews, Team Builder). Then NEXUS Mobile (loopback gateway + PWA
+now; network, push and passkeys after owner/IT approval). Then universal harnesses (ACP, local models) and visual v2.
+Full plan: docs/plan/NEXUS_ROADMAP.md.
+
+Principles:
+1. Reasoning effort is a field of the adapter contract, not a UI feature.
+2. Values keep their exact provider tokens; unsupported values are refused, never translated.
+3. Requested / applied / harness-reported / confirmed are separate states.
+4. The current effective configuration (principal: Claude Code model default, no `--effort`, no override env or
+   setting found; workers: Kilo/DeepSeek default, no `--variant`) is preserved until the owner chooses otherwise
+   (mandate A7).
+5. The mobile client is a presentation of the authoritative supervisor behind a separate loopback gateway. It never
+   gets the local API token. Network membership never authorizes a command.
+6. No admin, hosted relay, billed service or public exposure without explicit owner (and IT) approval.
