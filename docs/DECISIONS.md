@@ -191,3 +191,27 @@ the main checkout, so the headless principal's `git -C <worktree>` and `find <st
 still worked). Decision: the architect argv adds `--add-dir <state>` and `--add-dir <worktree_parent>` whenever
 they are not inside `main_checkout`. The raw worker transcripts in `<state>/logs/` stay a protected location
 by prompt rule and privacy guard, not by this sandbox.
+
+## D20 — Event contract v1 and the Phase A authority model (DCC-01)
+
+Design record: `docs/architecture/DCC-01_STATE_AND_EVENTS.md`; contract: `src/command_center/contracts.py`
+(frozen 2026-12-04). One SQLite database per project; append-only event log with store-assigned `seq`,
+idempotency keys and content separated from metadata; pure provider normalizers behind an ingester that owns
+cursors and partial lines. Phase A keeps `tasks.json` authoritative for scheduler state and makes SQLite
+authoritative for history, with every registry mutation emitting transition events and drift reported, never
+repaired silently; Phase B moves scheduling into SQLite. Alternatives rejected: a global database (weakens
+project isolation), switching the scheduler to SQLite at once (risks the verified orchestration), Markdown or
+JSON files as live history (no ordering/replay guarantees), an external broker (unnecessary infrastructure).
+Provider fixtures in `tests/fixtures/providers/` were derived from this session's synthetic probe logs and
+sanitized (paths, account fields, connector lists removed).
+
+## D21 — Owner instructions, principal role marker, stable launcher
+
+`orch mission <file> [--id]` stores the instruction under `<state>/missions/` (never overwritten) and emits an
+`owner_instruction` trigger event, so a mission reaches an interactive principal (`wait-event`) or wakes a headless
+one without relaying. The headless architect runner sets `ADCC_ROLE=principal`; `dcc.py` refuses project
+registration, snapshots, promotion and supervisor start/stop for that role (the owner controls the runtime).
+`runtime promote` installs `<data root>/bin/dcc.py`, a launcher that runs the promoted runtime's `dcc.py`;
+generated architect prompts use it, so a principal never executes development-tree code. Root cause of the
+`${PATH}` incident: the IDE setting `claudeCode.environmentVariables` sets `PATH` to `...;${PATH}` and the
+extension does not expand `${PATH}`; DCC repairs/validates its own launch environment instead of editing it.

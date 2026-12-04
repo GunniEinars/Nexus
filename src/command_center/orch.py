@@ -86,7 +86,7 @@ DISPATCHABLE = {"READY", "CONTINUE"}
 DEP_SATISFIED = {"MERGED"}  # only merged work unblocks dependants (new worktrees branch from the base branch)
 # Events that wake the architect (others are informational only).
 TRIGGER_KINDS = {"worker_done", "worker_stopped", "worker_failed", "dispatch_failed", "supervisor_error",
-                 "worker_overrun"}  # orphan_detected is informational: the janitor already avoids the dir
+                 "worker_overrun", "owner_instruction"}  # orphan_detected is informational: the janitor already avoids the dir
 
 
 def now() -> str:
@@ -743,7 +743,9 @@ def stream_session_id(path: str | Path) -> str | None:
 def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
     args = json.loads(args_json)
     with open(out, "w", encoding="utf-8") as f, open(prompt_file, "rb") as prompt:
-        code = subprocess.run(args, cwd=str(S.main_checkout), stdin=prompt, stdout=f, env=child_env(),
+        env = child_env()
+        env["ADCC_ROLE"] = "principal"  # dcc.py refuses supervisor/runtime changes from a principal (D17, D21)
+        code = subprocess.run(args, cwd=str(S.main_checkout), stdin=prompt, stdout=f, env=env,
                               stderr=subprocess.STDOUT, creationflags=0x08000000).returncode
     ls = lease_read()  # the runner holds the lease while the architect runs (launcher pid may differ from ours)
     if ls and str(ls.get("holder", "")).startswith("headless-runner"):
@@ -831,6 +833,23 @@ def status() -> None:
         print(f"  {tid:<16} {t.get('state'):<15} att={t.get('attempts', 0)} {t.get('branch', ''):<14}{extra}")
 
 
+def deliver_owner_instruction(src: Path, mid: str | None = None) -> str:
+    """Durable owner instruction: a copy under <state>/missions/ plus an `owner_instruction` trigger event that
+    wakes the principal (interactive wait-event or headless activation). Acknowledged when handled (D21)."""
+    _need()
+    text = src.read_text(encoding="utf-8")
+    mid = mid or f"M-{datetime.now().strftime('%Y%m%dT%H%M%S')}"
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", mid):
+        raise SystemExit("mission id: letters, digits, '_', '.', '-' only")
+    dest = STATE / "missions" / f"{mid}.md"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        raise SystemExit(f"mission {mid} already delivered")
+    dest.write_text(text, encoding="utf-8")
+    emit("owner_instruction", "OWNER", message_id=mid, path=str(dest), chars=len(text))
+    return f"delivered owner instruction {mid}: {dest}"
+
+
 def add_task(new: dict) -> None:
     with StateLock():
         tasks = load_tasks()
@@ -849,6 +868,8 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="orch")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
+    mi = sub.add_parser("mission", help="deliver an owner instruction (mission) to the principal")
+    mi.add_argument("file"); mi.add_argument("--id", default=None)
     a = sub.add_parser("add"); a.add_argument("file")
     nw = sub.add_parser("new", help="render a worker prompt from the preamble and register a task")
     import make_task
@@ -873,6 +894,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if ns.cmd == "status":
         status()
+    elif ns.cmd == "mission":
+        print(deliver_owner_instruction(Path(ns.file), ns.id))
     elif ns.cmd == "add":
         add_task(json.loads(Path(ns.file).read_text(encoding="utf-8")))
     elif ns.cmd == "new":

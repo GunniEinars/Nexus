@@ -173,3 +173,21 @@ def test_supervisor_lifecycle_from_snapshot(droot, tmp_path, capsys):
     import orch
     while time.time() < deadline and orch.alive(t.get("runner_pid", 0), t.get("runner_start")):
         time.sleep(0.2)
+
+
+def test_principal_role_refused_and_launcher_runs_promoted_runtime(droot, tmp_path, monkeypatch):
+    import subprocess
+    src = make_source(tmp_path)
+    dcc.main(["runtime", "snapshot", "--source", str(src)])
+    rid = git("rev-parse", "HEAD", cwd=src).strip()[:12]
+    dcc.main(["runtime", "promote", rid, "--skip-tests", "unit test"])
+    launcher = droot / "bin" / "dcc.py"
+    assert launcher.is_file()
+    r = subprocess.run([sys.executable, str(launcher), "runtime", "list"], capture_output=True, text=True,
+                       env={**__import__("os").environ, "DCC_DATA_ROOT": str(droot)})
+    assert r.returncode == 0 and f"{rid} *current" in r.stdout
+    monkeypatch.setenv("ADCC_ROLE", "principal")
+    for argv in (["runtime", "promote", rid, "--skip-tests", "x"], ["supervisor", "stop", "any"],
+                 ["supervisor", "start", "any"]):
+        with pytest.raises(SystemExit, match="managed principal session"):
+            dcc.main(argv)

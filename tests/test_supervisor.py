@@ -243,3 +243,16 @@ def _write_task(env, tid):
     p = env.tmp / f"task-{tid}.json"
     p.write_text(json.dumps(env.task(tid, "done")), encoding="utf-8")
     return p
+
+
+def test_owner_instruction_is_durable_trigger_and_unique(env, tmp_path):
+    src = tmp_path / "mission.md"
+    src.write_text("Synthetic mission: do nothing.\n", encoding="utf-8")
+    r = env.cli("mission", str(src), "--id", "M-1")
+    assert r.returncode == 0, r.stderr
+    ev = env.events("owner_instruction")
+    assert len(ev) == 1 and ev[0]["message_id"] == "M-1" and ev[0]["kind"] in orch.TRIGGER_KINDS
+    assert (env.state / "missions" / "M-1.md").read_text(encoding="utf-8") == "Synthetic mission: do nothing.\n"
+    assert env.cli("mission", str(src), "--id", "M-1").returncode != 0  # never delivered twice
+    w = env.cli("wait-event", "--timeout", "2")
+    assert '"owner_instruction"' in w.stdout
