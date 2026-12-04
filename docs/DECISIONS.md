@@ -336,3 +336,25 @@ Commit `e1290f2` was made while the full suite reported `1 failed, 319 passed`: 
 exit status instead of pytest's. The failing test was not captured; it did not recur in 11 further loaded full
 runs (3 + 8 in parallel, 320–328 tests each). Recorded as open and unidentified rather than dismissed; commands
 now gate on pytest's own exit code.
+
+## D29 — Attribution and time are what the provider reported
+
+Found in desktop smoke test 3 (R4 views over real R3/R4 history): principal events tailed after the first ingest
+pass carried the configured alias `opus` instead of the observed `claude-opus-5-5`, and principal runs ingested
+after the fact showed the ingestion time as their start. Fixes: the ingester starts Claude runs with an unknown
+model and restores the model the provider reported in the run's `session.started` event (`Store.observed_model`);
+the Claude normalizer uses each line's `written_at` (provider write time) for `observed_at_utc`. Worker events
+keep the model DCC passed to `kilo run -m` (the exact launch argument; Kilo's run events do not report it — the
+session export does). The event log is append-only: events already stored keep their values; a versioned
+re-derivation of history from raw logs is an open item (also for the 40 historical `tool_progress` lines stored as
+`provider.unknown` before P5).
+
+## D30 — Runtime snapshot rename retries transient Windows access denials (the open D28 failure, named)
+
+With the gated commit procedure from D28 the next full run caught and named the intermittent failure:
+`test_principal_role_refused_and_launcher_runs_promoted_runtime` → `dcc runtime snapshot` → `os.replace(<tmp
+dir>, <runtime/id>)` raised `PermissionError [WinError 5] Access is denied` on a directory written milliseconds
+earlier. Classification: environmental contention (a scanner briefly holding handles on new files) exposing a
+runtime robustness gap — a real snapshot could fail the same way. Fix: `rename_dir_retry()` (backoff, 30 s bound).
+Regression test injects two access denials. The D28 failure was most likely this one (it also occurred in a
+snapshot-creating test); that link is an inference, not proven.

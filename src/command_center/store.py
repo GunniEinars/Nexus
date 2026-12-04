@@ -242,6 +242,12 @@ class Store:
         r = self.db.execute("SELECT * FROM ingest_cursors WHERE log=?", (log,)).fetchone()
         return dict(r) if r else None
 
+    def observed_model(self, run_id: str) -> str | None:
+        """The model the provider itself reported when the run's session started (never a configured alias)."""
+        r = self.db.execute("SELECT model FROM events WHERE run_id=? AND kind='session.started' AND model IS NOT NULL "
+                            "ORDER BY seq LIMIT 1", (run_id,)).fetchone()
+        return r[0] if r else None
+
     def last_session(self, run_id: str) -> str | None:
         r = self.db.execute("SELECT session_id FROM events WHERE run_id=? AND session_id IS NOT NULL "
                             "ORDER BY seq DESC LIMIT 1", (run_id,)).fetchone()

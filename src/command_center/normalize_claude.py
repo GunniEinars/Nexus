@@ -179,12 +179,10 @@ def normalize(obj: dict, line_no: int, ctx: contracts.RunContext) -> list[dict]:
         ctx.session_id = session_id
 
     kind = obj.get("type")
-    if kind == "tool_progress":
-        # A tool heartbeat carries its own ``written_at``; prefer it over ``timestamp`` (design record §5).
-        observed_at_utc = _observed_at(obj.get("written_at"))
-        if observed_at_utc is None:
-            observed_at_utc = _observed_at(obj.get("timestamp"))
-    else:
+    # Claude 2.1.336 stamps its stream lines with ``written_at`` (init, result, tool_progress, ...); use it so
+    # observed_at_utc is when the provider wrote the line, not when DCC ingested it (D29). Fallback: timestamp.
+    observed_at_utc = _observed_at(obj.get("written_at"))
+    if observed_at_utc is None:
         observed_at_utc = _observed_at(obj.get("timestamp"))
 
     def emit(kind: str, payload: dict | None = None, content: str | None = None) -> None:

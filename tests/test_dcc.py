@@ -226,3 +226,19 @@ def test_launch_env_repairs_literal_path_placeholder(droot, tmp_path, monkeypatc
     cfg.write_text(json.dumps({"worker_command": ["missing-worker.exe"]}), encoding="utf-8")
     with pytest.raises(SystemExit, match="cannot resolve"):
         dcc.validated_launch_env(broken, cfg)
+
+
+def test_snapshot_rename_retries_transient_access_denied(tmp_path, monkeypatch):
+    """Regression (D30): os.replace of the extracted snapshot dir failed with WinError 5 under load."""
+    import os
+    real, calls = os.replace, {"n": 0}
+
+    def flaky(a, b):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise PermissionError(5, "Access is denied")
+        return real(a, b)
+    monkeypatch.setattr(os, "replace", flaky)
+    (tmp_path / "src").mkdir()
+    dcc.rename_dir_retry(tmp_path / "src", tmp_path / "dest")
+    assert (tmp_path / "dest").is_dir() and calls["n"] == 3

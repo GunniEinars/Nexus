@@ -83,3 +83,13 @@ def test_enum_like_fields_must_be_tokens():
     assert [e["payload"]["reason"] for e in evs if e["kind"] == "step.completed"] == ["<non-token len=15>"]
     evs = normalize.NORMALIZERS["kilo"]({"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}}, 2, ctx)
     assert [e["payload"]["reason"] for e in evs if e["kind"] == "step.completed"] == ["tool-calls"]
+
+
+def test_claude_events_use_provider_written_at():
+    """D29: observed time is the provider's written_at, not ingestion time."""
+    import contracts
+    import normalize
+    ctx = contracts.RunContext("p", None, None, "arch-1", "claude", None, "principal", "log")
+    evs = normalize.NORMALIZERS["claude"]({"type": "system", "subtype": "init", "session_id": "s", "model": "claude-opus-5-5",
+                                           "written_at": "2026-12-04T11:16:34.520Z"}, 1, ctx)
+    assert evs and all(e["observed_at_utc"].startswith("2026-12-04T11:16:34") for e in evs)

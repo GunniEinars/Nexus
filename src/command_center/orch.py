@@ -900,8 +900,9 @@ def ingest_pass(tasks: dict, cfg: dict) -> None:
                 c = st.cursor(log.name)
                 if c and c["byte_offset"] >= log.stat().st_size:
                     continue
+                # model unknown until the provider reports it (init); never the configured alias (D29)
                 ctx = contracts.RunContext(pid, None, None, "arch-" + log.stem.split("-", 1)[1], "claude",
-                                           cfg.get("architect_model"), "principal", log.name)
+                                           None, "principal", log.name)
                 ingest.ingest_log(st, log, ctx, normalize.NORMALIZERS["claude"])
     except Exception as exc:  # noqa: BLE001 - ingestion never stops scheduling
         _store_failure(exc)

@@ -231,6 +231,21 @@ def _file_hashes(d: Path) -> dict:
             if p.is_file() and p.name != "MANIFEST.json" and "__pycache__" not in p.parts}
 
 
+def rename_dir_retry(src: Path, dest: Path, seconds: float = 30.0) -> None:
+    """Rename a freshly written directory. On Windows a scanner (antivirus, indexer) briefly holding handles on new
+    files makes the rename fail with WinError 5/32; retry with backoff instead of failing (DECISIONS D30)."""
+    end, delay = time.time() + seconds, 0.1
+    while True:
+        try:
+            os.replace(src, dest)
+            return
+        except PermissionError:
+            if time.time() >= end:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 2.0)
+
+
 def runtime_snapshot(source: Path, ref: str) -> Path:
     refuse_inside_worker("create a runtime snapshot")
     commit = git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=source)
@@ -248,7 +263,7 @@ def runtime_snapshot(source: Path, ref: str) -> Path:
     manifest = {"schema": 1, "commit": commit, "ref": ref, "source": str(source), "created": now(),
                 "files": _file_hashes(tmp), "promotions": []}
     write_json(tmp / "MANIFEST.json", manifest)
-    os.replace(tmp, dest)
+    rename_dir_retry(tmp, dest)
     print(f"runtime snapshot {commit[:12]} created ({len(manifest['files'])} files)")
     return dest
 

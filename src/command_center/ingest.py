@@ -28,6 +28,8 @@ def ingest_log(store, log_path: Path, ctx: contracts.RunContext, normalize: Norm
     offset, line_no = int(cur["byte_offset"]), int(cur["line_no"])
     if ctx.session_id is None:  # restore the session id learned in an earlier pass
         ctx.session_id = store.last_session(ctx.run_id)
+    if ctx.model is None:  # and the model the provider reported (D29); stays unknown until observed
+        ctx.model = store.observed_model(ctx.run_id)
     try:
         size = log_path.stat().st_size
     except FileNotFoundError:

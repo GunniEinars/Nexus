@@ -79,3 +79,20 @@ def test_truncated_log_is_reported_not_reread(env):
 def test_missing_log_is_quiet(env):
     s, log, ctx = env
     assert ingest.ingest_log(s, log, ctx(), fake_normalize)["lines"] == 0
+
+
+def test_observed_model_survives_later_passes_and_never_uses_alias(tmp_path):
+    """D29: events tailed after the first pass carry the model the provider reported, not a configured alias."""
+    import normalize
+    s = st.Store(tmp_path / "dcc.sqlite3", "p1")
+    log = tmp_path / "architect-1.jsonl"
+
+    def ctx():
+        return c.RunContext("p1", None, None, "arch-1", "claude", None, "principal", log.name)
+    write(log, {"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-opus-5-5", "apiKeySource": "none"})
+    ingest.ingest_log(s, log, ctx(), normalize.NORMALIZERS["claude"])
+    write(log, {"type": "assistant", "session_id": "s1", "message": {"content": [{"type": "text", "text": "hi"}]}})
+    ingest.ingest_log(s, log, ctx(), normalize.NORMALIZERS["claude"])
+    models = {e["kind"]: e["model"] for e in s.read_since(0)}
+    assert models["session.started"] == "claude-opus-5-5" and models["message.final"] == "claude-opus-5-5"
+    s.close()
