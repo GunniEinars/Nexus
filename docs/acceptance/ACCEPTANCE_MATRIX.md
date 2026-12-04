@@ -23,10 +23,10 @@ Evidence index: `docs/operations/EVIDENCE.md`. Provider facts: `docs/operations/
 | A0-10 | Auth route and no paid fallback | REAL (principal) / PART (worker) | Claude: subscription OAuth, no API key present. Kilo: direct DeepSeek API route is configured; other routes exist and are not used |
 | A0-11 | Supported cancellation, process ownership | OPEN | documented mechanisms only (`claude stop`, `kilo serve`); D1 forbids termination |
 | A0-12 | Recoverable provider/network failure | SYNTH | fast-fail retry with stubs only |
-| A0-13 | Reusable activation on a disposable repo | see EVIDENCE run R1 | `dcc project init` + `supervisor start` + real workers + real headless principal |
-| A0-14 | Safe repeated activation, duplicate supervisor rejected | SYNTH + REAL | tests `test_dcc.py`; run R1 |
-| A0-15 | Runtime snapshot isolation, promotion, rollback | SYNTH | `test_dcc.py`; promotion of `5ad3ded109a5` ran its 53 tests |
-| A0-16 | Self-hosted development of DCC through DCC | see EVIDENCE run R2 | |
+| A0-13 | Reusable activation on a disposable repo | REAL | EVIDENCE R1: `dcc project init` + `supervisor start`, real worker + real headless principal |
+| A0-14 | Safe repeated activation, duplicate supervisor rejected | SYNTH + REAL | `test_dcc.py` (duplicate refusal, restart); R1/R2 repeated init left config unchanged, stop/start handovers |
+| A0-15 | Runtime snapshot isolation, promotion, rollback | REAL (rollback SYNTH) | R1/R2 handovers; gate refused `8412662c5b24`; R2 showed the running supervisor unaffected until promotion. Rollback = promote an older snapshot (not yet exercised for real) |
+| A0-16 | Self-hosted development of DCC through DCC | REAL | EVIDENCE R2: 2 concurrent DeepSeek workers, principal review, 1 correction, 2 merges, promotion + handover |
 
 ## Plan §15 gates
 
@@ -36,7 +36,7 @@ Evidence index: `docs/operations/EVIDENCE.md`. Provider facts: `docs/operations/
 | A02 | Provider route (AUTH-1) | PART | see A0-6/A0-10; mismatch detection not implemented |
 | A03 | Standalone mission from UI | OPEN | no UI; CLI-driven runs only |
 | A04 | Live visibility | PART | structured events captured to files; no live view (DCC-06) |
-| A05 | Review loop with seeded defect | see EVIDENCE run R1 | |
+| A05 | Review loop with seeded defect | REAL (CLI) | R1: headless principal rejected seeded defect, worker corrected in resumed session, merged, dependant then dispatched. Not yet from a UI |
 | A06 | Parallel safety (4 workers, overlap blocking) | PART | worktree isolation and dependency gating shown; overlap detection absent; 2 concurrent real workers max so far |
 | A07 | UI closed | OPEN | no UI; supervisor is independent of any terminal (detached) |
 | A08 | Recovery at transition points | SYNTH | stale locks, dead runners; no crash-injection suite |

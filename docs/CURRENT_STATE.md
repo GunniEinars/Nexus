@@ -10,8 +10,9 @@
   immutable runtime snapshots with test-gated promotion and supervisor handover (D16–D19).
 - Run R1: real worker + real headless principal on a disposable repository, seeded defect rejected, corrected
   in the resumed worker session, merged; dependent task dispatched only after the merge.
-- Run R2: DCC developing DCC — see `docs/operations/EVIDENCE.md`.
-- Tests: `python -m pytest` — 53 passed at `f9b48f4` (stub workers only).
+- Run R2: DCC developing DCC with two real DeepSeek workers; one correction; merged `3122349`, `3ec3bc0`;
+  promoted runtime `3ec3bc0c0f3e` (EVIDENCE).
+- Tests: `python -m pytest` — 71 passed at `3ec3bc0` (stub workers only).
 - Capability classification: `docs/product/IMPLEMENTATION_BASELINE.md`; gates: `docs/acceptance/ACCEPTANCE_MATRIX.md`.
 
 ## Known limitations added by DCC-A0

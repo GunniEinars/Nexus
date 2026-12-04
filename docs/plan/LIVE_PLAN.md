@@ -13,8 +13,8 @@ own) before the desktop application exists. Status 2026-12-04:
 | Baseline reproduced and tagged | done (`baseline/extraction-cf7f226`, 49 passed) |
 | Provider qualification (Kilo/DeepSeek, Claude headless, resume, concurrency, advisor availability) | done to the levels in PROVIDER_CAPABILITIES; cancellation and real network-failure recovery open |
 | `dcc.py` activation: projects, snapshots, promotion, supervisor lifecycle | done (D16–D19) |
-| Real activation on a disposable repository with review/correction loop | run R1 (EVIDENCE) |
-| Self-hosted run on the DCC repository | run R2 (EVIDENCE) |
+| Real activation on a disposable repository with review/correction loop | done (EVIDENCE R1) |
+| Self-hosted run on the DCC repository | done (EVIDENCE R2; promoted runtime `3ec3bc0c0f3e`) |
 
 ## Critical path (reconciled against the extracted harness)
 

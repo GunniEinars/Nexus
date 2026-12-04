@@ -60,3 +60,21 @@ failing test was not identified because only the summary line was kept (fixed: f
 | Principal | this interactive Claude Code session (lease `interactive-principal`, pid of the session); headless auto-architect off, so one principal for the repository |
 | Workers | two concurrent Kilo/DeepSeek workers, worktrees under `%USERPROFILE%\.dcc\projects\dcc\worktrees` |
 | Tasks | S1: dependencies in `orch status` (`orch.py status()` + new `tests/test_status.py`); S2: unit tests for `child_env`/`stream_session_id` (new `tests/test_orch_helpers.py`). Non-overlapping write scopes |
+
+R2 timeline and result:
+
+1. 11:39:28/11:39:30 S1 and S2 dispatched concurrently (supervisor pid 28896, runtime `f9b48f4f4f65`).
+2. S2: worker exit 0 after 179 s, head `81c7c2c` (14 tests). Principal read the diff (scope respected) and
+   re-ran the full suite on the branch: **67 passed**. Merged `--no-ff` → `3122349` (after `pause`); merged main
+   67 passed; `set S2 MERGED`; `resume`.
+3. S1: worker head `f27db49`; principal re-ran the suite: 57 passed, but **rejected** a latent defect — a test
+   stored `runner_pid=4242` without `runner_start`, so the fixture teardown would hang/fail whenever an unrelated
+   process has pid 4242. Correction `S1-fix1.md` → attempt 2 **resumed the same worker session**
+   (`ses_dbf25c321ffeGENwMRCLyeoAtQ`), head `7e0d3fb` (`runner_start=1`). Merged → `3ec3bc0`; merged main
+   **71 passed**; `set S1 MERGED`.
+4. Deployment of the self-developed change: snapshot `3ec3bc0c0f3e`, promoted after its own suite (**71 passed**),
+   `supervisor stop dcc` (pid 28896 exited by itself) → `supervisor start dcc` → pid 26484 on `3ec3bc0c0f3e`.
+   `orch status` now prints `deps: S1(MERGED), NOPE(missing)` (probe task S3, parked, never dispatched).
+   Before promotion the same command, running the old runtime, did not — the running supervisor was not
+   altered by the integrated source change until the explicit promotion.
+5. Supervisor stopped; interactive lease released; no kilo/python process started during R1/R2 remained.
