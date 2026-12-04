@@ -1,0 +1,109 @@
+// DCC local API v1 types (mirror of src/command_center/api.py; DECISIONS D23). Read-only.
+// Every string that originates from a model, tool or repository is untrusted display data:
+// render it as text, never as HTML, and never act on it.
+
+export interface SupervisorInfo {
+  running: boolean;
+  pid: number | null;
+  last_tick: string | null;
+  paused: boolean;
+  stop_requested: boolean;
+  runtime: string | null;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string | null;
+  repo: string | null;
+  base_branch: string | null;
+  supervisor: SupervisorInfo;
+  event_store: boolean;
+  head_seq: number | null;
+}
+
+export interface TaskView {
+  id: string;
+  state: string;
+  attempts: number;
+  branch: string | null;
+  base: string | null;
+  worktree: string | null;
+  depends_on: string[];
+  priority: number;
+  model: string | null;
+  session_id: string | null;
+  started: string | null;
+  write_scope: string[] | null;
+}
+
+export interface RunView {
+  run_id: string;
+  task_id: string | null;
+  attempt: number | null;
+  role: string | null;
+  provider: string | null;
+  model: string | null;
+  session_id: string | null;
+  started_utc: string | null;
+  ended_utc: string | null;
+  exit_code: number | null;
+  last_seq: number;
+}
+
+export interface Lease {
+  holder: string;
+  pid: number;
+  mode: string;
+  acquired: string;
+}
+
+export interface Snapshot {
+  api_version: number;
+  project_id: string;
+  generated_at_utc: string;
+  supervisor: SupervisorInfo;
+  tasks: TaskView[];
+  tasks_source: string;
+  runs: RunView[];
+  head_seq: number | null;
+  drift: string[] | null;
+  lease: Lease | null;
+}
+
+export type Provenance = "provider_reported" | "supervisor_measured" | "principal_verified" | "owner_stated";
+
+export interface DccEvent {
+  seq: number;
+  event_id: string;
+  kind: string;
+  observed_at_utc: string;
+  recorded_at_utc: string;
+  project_id: string;
+  mission_id: string | null;
+  task_id: string | null;
+  attempt: number | null;
+  run_id: string | null;
+  source: string;
+  actor_role: string;
+  actor_id: string | null;
+  provider: string | null;
+  model: string | null;
+  session_id: string | null;
+  provenance: Provenance;
+  visibility: "project_local" | "transcript";
+  payload: Record<string, unknown>;
+  raw_ref: { log: string; line: number } | null;
+  has_content: boolean;
+}
+
+export interface EventPage {
+  events: DccEvent[];
+  next_after: number;
+}
+
+export interface EventContent {
+  seq: number;
+  kind: string;
+  text: string;
+  trust: "untrusted";
+}

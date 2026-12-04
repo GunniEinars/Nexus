@@ -23,6 +23,7 @@ GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
 def droot(tmp_path, monkeypatch):
     monkeypatch.setenv("DCC_DATA_ROOT", str(tmp_path / "data"))
     monkeypatch.delenv("ADCC_TASK_ID", raising=False)
+    monkeypatch.delenv("ADCC_ROLE", raising=False)  # hermetic when run by a managed principal
     return tmp_path / "data"
 
 

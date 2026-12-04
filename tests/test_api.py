@@ -18,6 +18,7 @@ def served(tmp_path, monkeypatch):
     root = tmp_path / "data"
     monkeypatch.setenv("DCC_DATA_ROOT", str(root))
     monkeypatch.delenv("ADCC_TASK_ID", raising=False)
+    monkeypatch.delenv("ADCC_ROLE", raising=False)  # hermetic when run by a managed principal
     repo = make_repo(tmp_path / "repo")
     dcc.main(["project", "init", "--id", "proj", "--repo", str(repo), "--worker-model", "m/x",
               "--architect-model", "a", "--worker-command", "w.exe", "--architect-command", "a.exe"])
