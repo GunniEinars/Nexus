@@ -1,0 +1,133 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Snapshot } from "../api/types";
+import type { Shortcut } from "../shell/preferences";
+import { SettingsView } from "./SettingsView";
+
+const snapshot: Snapshot = {
+  api_version: 1,
+  project_id: "p1",
+  generated_at_utc: "2026-12-04T00:00:00Z",
+  supervisor: { running: true, pid: 42, last_tick: null, paused: false, stop_requested: false, runtime: "abc" },
+  tasks: [],
+  tasks_source: "sqlite (authoritative)",
+  runs: [],
+  head_seq: null,
+  drift: null,
+  lease: null,
+  auth_hold: null,
+  configured: {
+    worker_model: "deepseek/deepseek-flash",
+    architect_model: "claude-opus-5-5",
+    max_workers: 3,
+    auto_architect: false,
+    source: "configuration, not an observation",
+  },
+};
+
+const shortcuts: Shortcut[] = [
+  { keys: ["Ctrl", "K"], action: "Command palette" },
+  { keys: ["Alt", "1"], action: "Mission Control" },
+];
+
+function view(over: Partial<Parameters<typeof SettingsView>[0]> = {}) {
+  return (
+    <SettingsView
+      theme="dark"
+      onTheme={() => undefined}
+      motion="system"
+      onMotion={() => undefined}
+      snapshot={snapshot}
+      shortcuts={shortcuts}
+      {...over}
+    />
+  );
+}
+
+afterEach(cleanup);
+
+describe("SettingsView appearance", () => {
+  it("reflects the passed theme and calls onTheme for the other option", () => {
+    const onTheme = vi.fn();
+    render(view({ theme: "dark", onTheme }));
+    const dark = screen.getByLabelText("Dark") as HTMLInputElement;
+    const light = screen.getByLabelText("Light") as HTMLInputElement;
+    expect(dark.checked).toBe(true);
+    expect(light.checked).toBe(false);
+
+    fireEvent.click(light);
+    expect(onTheme).toHaveBeenCalledTimes(1);
+    expect(onTheme).toHaveBeenCalledWith("light");
+  });
+
+  it("reflects the passed motion preference and calls onMotion for the other option", () => {
+    const onMotion = vi.fn();
+    render(view({ motion: "reduce", onMotion }));
+    const system = screen.getByLabelText("Follow system") as HTMLInputElement;
+    const reduce = screen.getByLabelText("Reduce motion") as HTMLInputElement;
+    expect(reduce.checked).toBe(true);
+    expect(system.checked).toBe(false);
+
+    fireEvent.click(system);
+    expect(onMotion).toHaveBeenCalledTimes(1);
+    expect(onMotion).toHaveBeenCalledWith("system");
+  });
+});
+
+describe("SettingsView shortcuts", () => {
+  it("renders the shortcut list from props with one kbd per key", () => {
+    const { container } = render(view());
+    const kbds = [...container.querySelectorAll("kbd")].map((k) => k.textContent);
+    expect(kbds).toEqual(["Ctrl", "K", "Alt", "1"]);
+    expect(screen.getByText("Command palette").tagName).toBe("TD");
+    expect(screen.getByText("Mission Control").tagName).toBe("TD");
+  });
+
+  it("shows an empty state instead of inventing shortcuts", () => {
+    const { container } = render(view({ shortcuts: [] }));
+    expect(screen.getByText("No shortcuts registered")).toBeTruthy();
+    expect(container.querySelectorAll("kbd")).toHaveLength(0);
+  });
+});
+
+describe("SettingsView models", () => {
+  it("labels both configured models as configured", () => {
+    render(view());
+    const models = screen.getByText("Models").closest("section") as HTMLElement;
+    const scoped = within(models);
+    expect(scoped.getByText("deepseek/deepseek-flash").textContent).toBe("deepseek/deepseek-flash");
+    expect(scoped.getByText("claude-opus-5-5").textContent).toBe("claude-opus-5-5");
+    expect(scoped.getByText("Worker model")).toBeTruthy();
+    expect(scoped.getByText("Principal model")).toBeTruthy();
+    expect(scoped.getAllByText("configured")).toHaveLength(2);
+    expect(scoped.getByText(/not observed model evidence/)).toBeTruthy();
+  });
+
+  it("shows unknown models with a note when the snapshot is null", () => {
+    render(view({ snapshot: null }));
+    const models = screen.getByText("Models").closest("section") as HTMLElement;
+    const scoped = within(models);
+    expect(scoped.getAllByText("unknown")).toHaveLength(2);
+    expect(scoped.getByText(/No snapshot received/)).toBeTruthy();
+  });
+
+  it("shows an unknown model when a configured field is null", () => {
+    render(view({
+      snapshot: {
+        ...snapshot,
+        configured: { ...snapshot.configured, worker_model: null, architect_model: null },
+      },
+    }));
+    const models = screen.getByText("Models").closest("section") as HTMLElement;
+    expect(within(models).getAllByText("unknown")).toHaveLength(2);
+  });
+});
+
+describe("SettingsView advisor", () => {
+  it("shows the advisor as off and never as available", () => {
+    render(view());
+    expect(screen.getByText("off — consultation not authorized by the owner (D14)")).toBeTruthy();
+    expect(screen.getByText(/off — consultation not authorized by the owner \(D14\)/)).toBeTruthy();
+    expect(screen.queryByText(/\bavailable\b/i)).toBeNull();
+  });
+});

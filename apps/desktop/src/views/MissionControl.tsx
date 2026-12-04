@@ -4,6 +4,7 @@ import type { DccEvent, Snapshot, TaskView } from "../api/types";
 import { AgentMark, Empty, Mono, Panel, StatusBadge, Timestamp } from "../design/primitives";
 import { STATE_ORDER, stateVisual, type UiState } from "../design/states";
 import { criticalPath } from "./PlanView";
+import { humanizeKind } from "../shell/humanize";
 
 export function stateCounts(tasks: TaskView[]): [UiState, number][] {
   const c = new Map<UiState, number>();
@@ -109,7 +110,7 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen }: {
               {recent.map((e) => (
                 <li key={e.seq} className={liveSeqs.has(e.seq) ? "signal tone-blue" : ""}>
                   <AgentMark role={e.actor_role} id={e.task_id} size={18} />
-                  <span className="live-kind">{e.kind}</span>
+                  <span className="live-kind" title={e.kind}>{humanizeKind(e.kind)}</span>
                   <span className="muted">{e.task_id ?? ""}</span>
                   <Timestamp iso={e.observed_at_utc} />
                 </li>

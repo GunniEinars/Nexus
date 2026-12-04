@@ -1,0 +1,357 @@
+import { describe, expect, it } from "vitest";
+import type { DccEvent } from "../api/types";
+import { corrections, failures, mergesPerDay, runOutcomes } from "./quality";
+
+function event(seq: number, kind: string, over: Partial<DccEvent> = {}): DccEvent {
+  return {
+    seq,
+    event_id: `e${seq}`,
+    kind,
+    observed_at_utc: "2026-12-04T10:00:00Z",
+    recorded_at_utc: "2026-12-04T10:00:00Z",
+    project_id: "p1",
+    mission_id: null,
+    task_id: "T1",
+    attempt: 1,
+    run_id: null,
+    source: "supervisor",
+    actor_role: "supervisor",
+    actor_id: null,
+    provider: null,
+    model: null,
+    session_id: null,
+    provenance: "supervisor_measured",
+    visibility: "project_local",
+    payload: {},
+    raw_ref: null,
+    has_content: false,
+    ...over,
+  };
+}
+
+function transition(
+  seq: number,
+  fromState: unknown,
+  toState: unknown,
+  over: Partial<DccEvent> = {},
+): DccEvent {
+  return event(seq, "task.transition", {
+    payload: { from_state: fromState, to_state: toState, by: "supervisor" },
+    ...over,
+  });
+}
+
+describe("mergesPerDay", () => {
+  it("groups MERGED transitions by UTC day and does not invent gap days", () => {
+    const events = [
+      transition(1, "REVIEWING", "MERGED", { observed_at_utc: "2026-12-04T23:30:00Z" }),
+      transition(2, "REVIEWING", "MERGED", { observed_at_utc: "2026-12-04T01:00:00Z" }),
+      // 2026-12-05T01:30+02:00 is 2026-12-04T23:30Z, so the UTC day is 12-04.
+      transition(3, "REVIEWING", "MERGED", { observed_at_utc: "2026-12-05T01:30:00+02:00" }),
+      transition(4, "REVIEWING", "MERGED", { observed_at_utc: "2026-12-07T08:00:00Z" }),
+      transition(5, "REVIEWING", "ACCEPTED"),
+      event(6, "run.ended", { payload: { exit_code: 0 } }),
+    ];
+    const figure = mergesPerDay(events);
+    expect(figure.rows).toEqual([
+      { day: "2026-12-04", count: 3 },
+      { day: "2026-12-07", count: 1 },
+    ]);
+    expect(figure.sourceKinds).toEqual(["task.transition"]);
+    expect(figure.eventCount).toBe(4);
+    expect(figure.seqs).toEqual([1, 2, 3, 4]);
+    expect(figure.from).toBe("2026-12-04T01:00:00Z");
+    expect(figure.to).toBe("2026-12-07T08:00:00Z");
+  });
+
+  it("treats a wrong-typed to_state as absent", () => {
+    const events = [
+      transition(1, "REVIEWING", "MERGED"),
+      event(2, "task.transition", { payload: { from_state: "REVIEWING", to_state: 7 } }),
+      event(3, "task.transition", { payload: { to_state: null } }),
+    ];
+    expect(mergesPerDay(events).rows).toEqual([{ day: "2026-12-04", count: 1 }]);
+    expect(mergesPerDay(events).seqs).toEqual([1]);
+  });
+
+  it("skips an unparseable observed timestamp instead of inventing a day", () => {
+    const figure = mergesPerDay([
+      transition(1, "REVIEWING", "MERGED", { observed_at_utc: "not a time" }),
+      transition(2, "REVIEWING", "MERGED", { observed_at_utc: "2026-12-04T00:00:00Z" }),
+    ]);
+    expect(figure.rows).toEqual([{ day: "2026-12-04", count: 1 }]);
+    expect(figure.seqs).toEqual([2]);
+    expect(figure.from).toBe("2026-12-04T00:00:00Z");
+  });
+});
+
+describe("corrections", () => {
+  it("counts CONTINUE after review but not retries from a worker failure", () => {
+    const events = [
+      transition(1, "WORKER_DONE", "CONTINUE", { task_id: "T1" }),
+      transition(2, "AWAITING_REVIEW", "CONTINUE", { task_id: "T1" }),
+      transition(3, "REVIEWING", "CONTINUE", { task_id: "T2" }),
+      transition(4, "ACCEPTED", "CONTINUE", { task_id: "T2" }),
+      // Retries, not corrections.
+      transition(5, "WORKER_FAILED", "CONTINUE", { task_id: "T2" }),
+      transition(6, "WORKER_STOPPED", "CONTINUE", { task_id: "T2" }),
+      transition(7, "READY", "CONTINUE", { task_id: "T2" }),
+      transition(8, "CONTINUE", "RUNNING", { task_id: "T2" }),
+    ];
+    const figure = corrections(events);
+    expect(figure.rows).toEqual([
+      { taskId: "T1", count: 2 },
+      { taskId: "T2", count: 2 },
+    ]);
+    expect(figure.sourceKinds).toEqual(["task.transition"]);
+    expect(figure.eventCount).toBe(4);
+    expect(figure.seqs).toEqual([1, 2, 3, 4]);
+  });
+
+  it("groups transition without a task id under unknown and ignores a wrong-typed from_state", () => {
+    const figure = corrections([
+      transition(1, "WORKER_DONE", "CONTINUE", { task_id: null }),
+      transition(2, 12, "CONTINUE", { task_id: "T9" }),
+      transition(3, "WORKER_DONE", "CONTINUE", { task_id: "" }),
+    ]);
+    expect(figure.rows).toEqual([{ taskId: "unknown", count: 2 }]);
+    expect(figure.seqs).toEqual([1, 3]);
+  });
+
+  it("returns an empty figure for empty input", () => {
+    expect(corrections([])).toEqual({
+      rows: [],
+      sourceKinds: [],
+      eventCount: 0,
+      seqs: [],
+      from: null,
+      to: null,
+    });
+  });
+});
+
+describe("runOutcomes", () => {
+  it("uses ended_by evidence matched by task and attempt", () => {
+    const events = [
+      event(10, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 0 } }),
+      event(11, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: 1,
+        payload: { ended_by: "timeout", exit_code: 0 },
+      }),
+    ];
+    const figure = runOutcomes(events);
+    expect(figure.rows).toEqual([{ exitCode: "0", endedBy: "timeout", count: 1 }]);
+    expect(figure.sourceKinds).toEqual(["legacy.worker_failed", "run.ended"]);
+    expect(figure.eventCount).toBe(2);
+    expect(figure.seqs).toEqual([10, 11]);
+  });
+
+  it("does not match evidence with a different attempt", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 1 } }),
+      event(2, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: 2,
+        payload: { ended_by: "stalled" },
+      }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "1", endedBy: "not stated", count: 1 }]);
+  });
+
+  it("does not match evidence with a different task", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 1 } }),
+      event(2, "legacy.worker_failed", {
+        task_id: "T2",
+        attempt: 1,
+        payload: { ended_by: "stalled" },
+      }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "1", endedBy: "not stated", count: 1 }]);
+  });
+
+  it("attributes a real null-attempt worker_failed to the preceding run", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 2, payload: { exit_code: 1 } }),
+      event(2, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: null,
+        payload: { ended_by: "stalled" },
+      }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "1", endedBy: "stalled", count: 1 }]);
+    expect(figure.sourceKinds).toEqual(["legacy.worker_failed", "run.ended"]);
+    expect(figure.seqs).toEqual([1, 2]);
+  });
+
+  it("attributes a real null-attempt cancellation to the preceding run and keeps its how", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "F1", attempt: 1, payload: { exit_code: null } }),
+      event(2, "legacy.task_cancelled", {
+        task_id: "F1",
+        attempt: null,
+        payload: { how: "terminated by DCC" },
+      }),
+    ]);
+    expect(figure.rows).toEqual([
+      { exitCode: "unknown", endedBy: "cancelled (terminated by DCC)", count: 1 },
+    ]);
+  });
+
+  it("never attributes a null-attempt legacy event to a later run", () => {
+    const figure = runOutcomes([
+      event(1, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: null,
+        payload: { ended_by: "stalled" },
+      }),
+      event(2, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 1 } }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "1", endedBy: "not stated", count: 1 }]);
+    expect(figure.sourceKinds).toEqual(["run.ended"]);
+  });
+
+  it("attributes a null-attempt failure to only the nearest preceding run of the task", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 0 } }),
+      event(2, "run.ended", { task_id: "T1", attempt: 2, payload: { exit_code: 0 } }),
+      event(3, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: null,
+        payload: { ended_by: "stalled" },
+      }),
+    ]);
+    expect(figure.rows).toEqual([
+      { exitCode: "0", endedBy: "not stated", count: 1 },
+      { exitCode: "0", endedBy: "stalled", count: 1 },
+    ]);
+  });
+
+  it("uses a cancellation and its recorded how when no worker_failed ended_by exists", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: null } }),
+      event(2, "legacy.task_cancelled", {
+        task_id: "T1",
+        attempt: 1,
+        payload: { how: "terminated by DCC" },
+      }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "unknown", endedBy: "cancelled (terminated by DCC)", count: 1 }]);
+    expect(figure.sourceKinds).toEqual(["legacy.task_cancelled", "run.ended"]);
+  });
+
+  it("labels a cancellation without a usable how as cancelled", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 0 } }),
+      event(2, "legacy.task_cancelled", { task_id: "T1", attempt: 1, payload: { how: "" } }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "0", endedBy: "cancelled", count: 1 }]);
+  });
+
+  it("prefers worker_failed ended_by over cancellation and uses the latest matching worker_failed", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 1 } }),
+      event(2, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: 1,
+        payload: { ended_by: "timeout" },
+      }),
+      event(3, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: 1,
+        payload: { ended_by: "stalled" },
+      }),
+      event(4, "legacy.task_cancelled", { task_id: "T1", attempt: 1, payload: { how: "ended" } }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "1", endedBy: "stalled", count: 1 }]);
+    expect(figure.seqs).toEqual([1, 3]);
+  });
+
+  it("reports not stated when nothing says how the run ended, including unmatched cancellation", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 0 } }),
+      event(2, "legacy.task_cancelled", { task_id: "T1", attempt: 2, payload: { how: "ended" } }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "0", endedBy: "not stated", count: 1 }]);
+  });
+
+  it("reports unknown for a missing, null or wrong-typed exit code", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: {} }),
+      event(2, "run.ended", { task_id: "T2", attempt: 1, payload: { exit_code: null } }),
+      event(3, "run.ended", { task_id: "T3", attempt: 1, payload: { exit_code: "0" } }),
+      event(4, "run.ended", { task_id: "T4", attempt: 1, payload: { exit_code: Number.NaN } }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "unknown", endedBy: "not stated", count: 4 }]);
+  });
+
+  it("groups equal outcomes and treats a wrong-typed ended_by as absent", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 2 } }),
+      event(2, "run.ended", { task_id: "T2", attempt: 1, payload: { exit_code: 2 } }),
+      event(3, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: 1,
+        payload: { ended_by: 9 },
+      }),
+      event(4, "legacy.task_cancelled", { task_id: "T1", attempt: 1, payload: { how: "x" } }),
+    ]);
+    expect(figure.rows).toEqual([
+      { exitCode: "2", endedBy: "cancelled (x)", count: 1 },
+      { exitCode: "2", endedBy: "not stated", count: 1 },
+    ]);
+  });
+
+  it("never attributes a run without a task id", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: null, attempt: 1, payload: { exit_code: 0 } }),
+      event(2, "legacy.worker_failed", { task_id: null, attempt: 1, payload: { ended_by: "timeout" } }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "0", endedBy: "not stated", count: 1 }]);
+  });
+});
+
+describe("failures", () => {
+  it("counts only the five failure kinds, in canonical order, with provenance", () => {
+    const events = [
+      event(1, "legacy.worker_failed"),
+      event(2, "legacy.worker_stopped"),
+      event(3, "legacy.dispatch_failed"),
+      event(4, "error.provider"),
+      event(5, "error.supervisor"),
+      event(6, "legacy.worker_failed"),
+      event(7, "run.ended"),
+      event(8, "task.transition"),
+    ];
+    const figure = failures(events);
+    expect(figure.rows).toEqual([
+      { kind: "legacy.worker_failed", count: 2 },
+      { kind: "legacy.worker_stopped", count: 1 },
+      { kind: "legacy.dispatch_failed", count: 1 },
+      { kind: "error.provider", count: 1 },
+      { kind: "error.supervisor", count: 1 },
+    ]);
+    expect(figure.sourceKinds).toEqual([
+      "error.provider",
+      "error.supervisor",
+      "legacy.dispatch_failed",
+      "legacy.worker_failed",
+      "legacy.worker_stopped",
+    ]);
+    expect(figure.eventCount).toBe(6);
+    expect(figure.seqs).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("omits kinds with no events and returns an empty figure for empty input", () => {
+    expect(failures([event(1, "run.ended")]).rows).toEqual([]);
+    expect(failures([])).toEqual({
+      rows: [],
+      sourceKinds: [],
+      eventCount: 0,
+      seqs: [],
+      from: null,
+      to: null,
+    });
+  });
+});
