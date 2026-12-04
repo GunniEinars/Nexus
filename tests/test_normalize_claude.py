@@ -12,6 +12,7 @@ import normalize_claude
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "providers"
 RUN = "claude_2.1.336_run.jsonl"
 MAX_TURNS = "claude_2.1.336_max_turns.jsonl"
+TOOL_PROGRESS = "claude_2.1.336_tool_progress.jsonl"
 
 
 def make_ctx(model: str | None = None) -> contracts.RunContext:
@@ -462,3 +463,124 @@ def test_envelope_failure_degrades_to_provider_unknown_with_contiguous_subs():
     assert [e["idempotency_key"] for e in events] == ["T1-1:1:0", "T1-1:1:1"]
     for event in events:
         assert contracts.validate(event) == []
+
+
+# ------------------------------------------------------------------------------------------------------------
+# P5: Claude ``tool_progress`` (long-running-tool heartbeat) -> ``tool.progress``.
+# ------------------------------------------------------------------------------------------------------------
+
+
+def test_tool_progress_fixture_sequence_and_contract():
+    events, ctx = run_file(TOOL_PROGRESS)
+    assert kinds(events) == [
+        "session.started", "tool.started", "tool.progress", "tool.progress",
+        "tool.completed", "session.ended", "usage.observed",
+    ]
+    for event in events:
+        assert contracts.validate(event) == [], event
+    keys = [e["idempotency_key"] for e in events]
+    assert len(set(keys)) == len(keys)
+    first = lines(TOOL_PROGRESS)[0]
+    assert ctx.session_id == first["session_id"]
+
+
+def test_tool_progress_payloads():
+    events, _ = run_file(TOOL_PROGRESS)
+    progress = [e for e in events if e["kind"] == "tool.progress"]
+    assert len(progress) == 2
+    call_id = "toolu_TEST0000000000000000001"
+    # numeric elapsed_time_seconds -> elapsed_s copied; tool name and call id present
+    assert progress[0]["payload"] == {"tool": "Bash", "call_id": call_id, "elapsed_s": 5}
+    # non-numeric elapsed_time_seconds -> elapsed_s omitted
+    assert progress[1]["payload"] == {"tool": "Bash", "call_id": call_id}
+
+
+def test_tool_progress_observed_at_prefers_written_at():
+    first = normalize_claude.normalize(
+        {"type": "tool_progress", "tool_use_id": "c1",
+         "written_at": "2026-12-04T11:16:31.950Z", "timestamp": "2026-12-04T10:00:00.000Z"},
+        1, make_ctx(),
+    )
+    assert first[0]["observed_at_utc"] == "2026-12-04T11:16:31.950Z"
+    # unparseable written_at falls back to timestamp
+    second = normalize_claude.normalize(
+        {"type": "tool_progress", "tool_use_id": "c1",
+         "written_at": "not-a-time", "timestamp": "2026-12-04T10:00:00.000Z"},
+        2, make_ctx(),
+    )
+    assert second[0]["observed_at_utc"] == "2026-12-04T10:00:00.000Z"
+    # neither present -> envelope fills a fresh UTC timestamp
+    third = normalize_claude.normalize({"type": "tool_progress"}, 3, make_ctx())
+    assert third[0]["observed_at_utc"].endswith("Z")
+
+
+def test_tool_progress_tool_name_fallback_and_shapes():
+    ctx = make_ctx()
+    remembered = normalize_claude.normalize(
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "c1", "name": "Bash"}]}},
+        1, ctx,
+    )
+    assert kinds(remembered) == ["tool.started"]
+
+    # no tool_name -> remembered name for the call id
+    fallback = normalize_claude.normalize({"type": "tool_progress", "tool_use_id": "c1"}, 2, ctx)
+    assert kinds(fallback) == ["tool.progress"]
+    assert fallback[0]["payload"] == {"tool": "Bash", "call_id": "c1"}
+
+    # nothing known -> "unknown"
+    nothing = normalize_claude.normalize({"type": "tool_progress", "tool_use_id": "c9"}, 3, ctx)
+    assert nothing[0]["payload"] == {"tool": "unknown", "call_id": "c9"}
+
+    # empty-string tool_name falls back to the remembered name
+    empty = normalize_claude.normalize(
+        {"type": "tool_progress", "tool_name": "", "tool_use_id": "c1"}, 4, ctx,
+    )
+    assert empty[0]["payload"] == {"tool": "Bash", "call_id": "c1"}
+
+    # non-string tool_name falls back; non-string tool_use_id -> ""
+    wrong_types = normalize_claude.normalize(
+        {"type": "tool_progress", "tool_name": 123, "tool_use_id": 99}, 5, ctx,
+    )
+    assert wrong_types[0]["payload"] == {"tool": "unknown", "call_id": ""}
+
+    # bool is not a numeric elapsed value
+    bool_elapsed = normalize_claude.normalize(
+        {"type": "tool_progress", "tool_use_id": "c1", "elapsed_time_seconds": True}, 6, ctx,
+    )
+    assert "elapsed_s" not in bool_elapsed[0]["payload"]
+
+    # non-dict-safe shapes never raise
+    for obj in (None, 42, "text", [1], True):
+        events = normalize_claude.normalize(obj, 7, make_ctx())
+        assert events and contracts.validate(events[0]) == []
+
+    for event in (fallback, nothing, empty, wrong_types, bool_elapsed):
+        assert contracts.validate(event[0]) == []
+
+
+def test_tool_progress_description_marker_never_leaks():
+    events, _ = run_file(TOOL_PROGRESS)
+    dump = json.dumps(events)
+    assert "DESC-MARKER-do-not-copy" not in dump
+    for progress in (e for e in events if e["kind"] == "tool.progress"):
+        payload = progress["payload"]
+        assert "description" not in payload
+        assert "heartbeat" not in payload
+        assert "parent_tool_use_id" not in payload
+        assert "written_at" not in payload
+        assert progress["content"] is None
+
+
+def test_tool_progress_oversized_strings_clipped():
+    big = "B" * 10_000
+    events = normalize_claude.normalize(
+        {"type": "tool_progress", "tool_name": big, "tool_use_id": big, "elapsed_time_seconds": 1},
+        1, make_ctx(),
+    )
+    assert kinds(events) == ["tool.progress"]
+    assert contracts.validate(events[0]) == []
+    payload = events[0]["payload"]
+    assert len(payload["tool"]) == normalize_claude.MAX_STRING_CHARS
+    assert len(payload["call_id"]) == normalize_claude.MAX_STRING_CHARS
+    assert payload["elapsed_s"] == 1
