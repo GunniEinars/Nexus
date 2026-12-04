@@ -148,3 +148,29 @@ The temporary directories were removed afterwards.
 - A worker that asks a question ends its run (`worker_stopped`); the architect answers via a continue prompt.
 - The interactive wake-up depends on the architect's Claude Code session staying open; the headless fallback needs
   `auto_architect: true`.
+
+## 2026-12-04 — Signal 2 transformation and NEXUS identity
+
+- **Product identity:** the product is now **NEXUS — AI Development Command Center** (D43, docs/design/BRAND.md).
+  Internal DCC identifiers are unchanged. The approved wordmark and symbol are integrated: sidebar, splash, About,
+  window title, and a 7-size Windows ICO. The NEXUS green is the Signal 2 brand layer; semantic colours are kept.
+- **Signal 2 shell and views (D42):**
+  - shell: grouped labelled sidebar with project switcher, page headers, status pill + Operations drawer
+    (owner controls and diagnostics), Ctrl+K command palette with two-step confirmation for consequential commands
+  - Mission Control: active/idle adaptive hero, KPIs, live team, activity, attention, work donut, priorities
+  - Team: live topology of agent instances, edges from events, animation only for live events
+  - Principal: reading-measure documents, code copy, syntax highlighting, context panel, new session with confirmation
+  - Quality: engineering intelligence; Activity: human timeline
+  - Settings: categorised; Plan graph and Run inspector redesigned
+- **Project onboarding (D42):**
+  - `dcc project validate` (writes nothing) and the `dcc_project` Tauri command with validated arguments
+  - desktop wizard: validate, identity, models & limits, register; archive/restore are registry operations only
+- **Verified here:**
+  - 196 frontend tests across 18 files; 349 Python tests before D43, plus 2 brand-asset tests; Rust unit tests 3/3
+  - native screenshots in docs/design/screenshots/2026-12-04/nexus-*.png (dark and light at 1440×900)
+- **Open:**
+  - The promoted runtime does not yet include `project validate`, so onboarding in the app needs a runtime promotion.
+  - The owner's visual acceptance is pending.
+  - Native 1280×800 and 1920×1080 passes for every view are still to do.
+  - Quality counts merges in the retained event window while Mission Control counts registry state; both are
+    labelled, but they can differ.
