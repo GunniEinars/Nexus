@@ -98,6 +98,8 @@ class Backend:
                 proj = json.loads((self.root / "projects" / pid / "project.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
+            if proj.get("archived"):
+                continue  # archived projects are out of the active registry (files untouched)
             db = self._db(pid)
             head = db.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0] if db else None
             if db:
@@ -252,6 +254,53 @@ class Backend:
         finally:
             db.close()
 
+    def task_record(self, pid: str, tid: str) -> dict | None:
+        snap_tasks = {t["id"]: t for t in self.snapshot(pid)["tasks"]}
+        return snap_tasks.get(tid)
+
+    def task_diff(self, pid: str, tid: str) -> dict | None:
+        """Read-only diff of a task branch against its base (D41). Refs come from the registry, never from the
+        request; output is bounded and returned as untrusted text."""
+        import subprocess
+        t = self.task_record(pid, tid)
+        if t is None or not t.get("branch"):
+            return None
+        proj = json.loads((self._pdir(pid) / "project.json").read_text(encoding="utf-8"))
+        repo, base, branch = proj["repo"], t.get("base") or proj.get("base_branch") or "main", t["branch"]
+        for ref in (base, branch):
+            if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", ref) or ref.startswith("-") or ".." in ref:
+                return {"error": "unsafe ref"}
+
+        def git(*args: str) -> str:
+            r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=30, creationflags=0x08000000)
+            return r.stdout if r.returncode == 0 else ""
+        rng = f"{base}...{branch}"
+        files = []
+        for line in git("diff", "--numstat", "--no-color", rng, "--").splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3:
+                files.append({"path": parts[2], "additions": None if parts[0] == "-" else int(parts[0]),
+                              "deletions": None if parts[1] == "-" else int(parts[1])})
+        patch = git("diff", "--no-color", "--no-ext-diff", rng, "--")
+        limit = 400_000
+        commits = [dict(zip(("sha", "subject"), l.split(" ", 1))) for l in
+                   git("log", "--no-color", "--format=%h %s", f"{base}..{branch}", "--").splitlines() if " " in l]
+        return {"task": tid, "base": base, "branch": branch, "files": files, "commits": commits[:200],
+                "patch": patch[:limit], "truncated": len(patch) > limit, "trust": "untrusted"}
+
+    def task_spec(self, pid: str, tid: str) -> dict | None:
+        t = self.task_record(pid, tid)
+        if t is None:
+            return None
+        state = self._pdir(pid) / "state"
+        spec = state / "prompts" / f"{tid}.md"
+        try:
+            text = spec.read_text(encoding="utf-8")[:200_000] if spec.resolve().parent == (state / "prompts").resolve() else None
+        except OSError:
+            text = None
+        return {"task": tid, "text": text, "trust": "untrusted"} if text is not None else None
+
     def content(self, pid: str, seq: int) -> dict | None:
         db = self._db(pid)
         if db is None:
@@ -376,6 +425,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"projects": self.backend.projects()})
             if len(parts) >= 4 and parts[:2] == ["v1", "projects"]:
                 pid, rest = parts[2], parts[3:]
+                if len(rest) == 3 and rest[0] == "tasks" and rest[2] in ("diff", "spec"):
+                    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", rest[1]):
+                        return self._send(400, {"error": "bad task id"})
+                    out = (self.backend.task_diff if rest[2] == "diff" else self.backend.task_spec)(pid, rest[1])
+                    return self._send(200, out) if out else self._send(404, {"error": "no such task or no data"})
                 if rest == ["snapshot"]:
                     return self._send(200, self.backend.snapshot(pid))
                 if rest == ["events"]:

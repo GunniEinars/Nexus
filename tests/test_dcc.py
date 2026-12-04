@@ -242,3 +242,18 @@ def test_snapshot_rename_retries_transient_access_denied(tmp_path, monkeypatch):
     (tmp_path / "src").mkdir()
     dcc.rename_dir_retry(tmp_path / "src", tmp_path / "dest")
     assert (tmp_path / "dest").is_dir() and calls["n"] == 3
+
+
+def test_archive_keeps_files_and_authorized_roots_are_enforced(droot, tmp_path):
+    a = make_repo(tmp_path / "inside" / "a")
+    assert init("alpha", a) == 0
+    pdir = droot / "projects" / "alpha"
+    assert dcc.main(["project", "archive", "alpha"]) == 0
+    assert dcc.all_projects() == [] and dcc.all_projects(include_archived=True)[0]["archived"] is True
+    assert pdir.is_dir() and (pdir / "command_center.json").is_file() and (a / "README.md").is_file()  # nothing deleted
+    assert dcc.main(["project", "restore", "alpha"]) == 0 and dcc.all_projects()[0]["id"] == "alpha"
+    (droot / "config.json").write_text(json.dumps({"authorized_roots": [str(tmp_path / "inside")]}), encoding="utf-8")
+    outside = make_repo(tmp_path / "outside" / "b")
+    with pytest.raises(SystemExit, match="outside the authorized roots"):
+        init("beta", outside)
+    assert init("gamma", make_repo(tmp_path / "inside" / "c")) == 0

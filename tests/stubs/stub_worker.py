@@ -63,5 +63,6 @@ subprocess.run(git + ["commit", "-m", f"{task}: stub work"], check=True, capture
 head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
 done = os.environ["ADCC_DONE_FILE"]
 with open(done, "w", encoding="utf-8") as f:
-    json.dump({"status": "AWAITING_REVIEW", "head": head, "report": "none", "summary": "stub worker finished"}, f)
+    json.dump({"status": "AWAITING_REVIEW", "head": head, "report": "none", "summary": "stub worker finished",
+               "tests": [{"command": "stub tests", "passed": 3, "failed": 0, "exit_code": 0}]}, f)
 sys.exit(0)

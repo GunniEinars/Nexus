@@ -139,9 +139,42 @@ def load_project(pid: str) -> dict:
     return read_json(p)
 
 
-def all_projects() -> list[dict]:
+def all_projects(include_archived: bool = False) -> list[dict]:
     root = data_root() / "projects"
-    return [read_json(p) for p in sorted(root.glob("*/project.json"))] if root.is_dir() else []
+    out = [read_json(p) for p in sorted(root.glob("*/project.json"))] if root.is_dir() else []
+    return out if include_archived else [p for p in out if not p.get("archived")]
+
+
+def global_config() -> dict:
+    p = data_root() / "config.json"
+    return read_json(p) if p.is_file() else {}
+
+
+def check_authorized(repo: Path) -> None:
+    """D40: when `authorized_roots` is configured in <data root>/config.json, a repository outside them is refused.
+    The data root itself is never a valid repository location."""
+    if os.path.normcase(str(repo)).startswith(os.path.normcase(str(data_root()))):
+        raise SystemExit("repository may not live inside the DCC data root")
+    roots = [Path(r).resolve() for r in global_config().get("authorized_roots") or []]
+    if roots and not any(os.path.normcase(str(repo)).startswith(os.path.normcase(str(r)) + os.sep) or
+                         os.path.normcase(str(repo)) == os.path.normcase(str(r)) for r in roots):
+        raise SystemExit(f"repository is outside the authorized roots {[str(r) for r in roots]}")
+
+
+def project_archive(pid_: str, archived: bool) -> dict:
+    """Remove a project from (or restore it to) the active registry. Never deletes repositories, branches,
+    worktrees, state or evidence (Mission 04 §5)."""
+    refuse_inside_worker("archive a project")
+    pfile = project_dir(pid_) / "project.json"
+    if not pfile.is_file():
+        raise SystemExit(f"unknown project {pid_!r}")
+    if archived and supervisor_info(pid_)["running"]:
+        raise SystemExit("stop the project's supervisor before archiving it")
+    proj = read_json(pfile)
+    proj["archived"] = archived
+    proj["archived_at" if archived else "restored_at"] = now()
+    write_json(pfile, proj)
+    return proj
 
 
 def canonical_repo(path: str) -> Path:
@@ -166,10 +199,11 @@ def project_init(ns: argparse.Namespace) -> dict:
     if not ID_RE.match(ns.id):
         raise SystemExit("project id: 2-40 chars, lower-case letters, digits and '-', starting alphanumeric")
     repo = canonical_repo(ns.repo)
+    check_authorized(repo)
     root_commit = git("rev-list", "--max-parents=0", "HEAD", cwd=repo, check=False).splitlines()
     if not root_commit:
         raise SystemExit(f"repository has no commits: {repo}")
-    for other in all_projects():
+    for other in all_projects(include_archived=True):
         same_repo = os.path.normcase(other["repo"]) == os.path.normcase(str(repo))
         if other["id"] == ns.id and not same_repo:
             raise SystemExit(f"project id {ns.id!r} is already registered for {other['repo']}")
@@ -432,6 +466,7 @@ def supervisor_start(pid_: str, runtime: str | None, wait: float) -> dict:
     env["ADCC_CONFIG"] = str(pdir / "command_center.json")
     env["DCC_PROJECT_ID"] = pid_
     env["DCC_RUNTIME"] = rid
+    env["DCC_DATA_ROOT"] = str(data_root())  # cross-project slots (D40)
     orch_py = rdir / "src" / "command_center" / "orch.py"
     console = open(pdir / "supervisor-console.log", "a", encoding="utf-8")
     console.write(f"\n--- {now()} start runtime {rid}\n")
@@ -544,7 +579,9 @@ def main(argv: list[str] | None = None) -> int:
     pi.add_argument("--architect-model", required=True, help="e.g. opus or a full model id")
     pi.add_argument("--max-workers", type=int, default=2)
     pi.add_argument("--cargo", action="store_true", help="rotate CARGO_TARGET_DIR for Rust projects")
-    pr.add_parser("list")
+    pl = pr.add_parser("list"); pl.add_argument("--json", action="store_true"); pl.add_argument("--all", action="store_true")
+    pa = pr.add_parser("archive"); pa.add_argument("id")
+    pu = pr.add_parser("restore"); pu.add_argument("id")
     ps = pr.add_parser("show"); ps.add_argument("id")
     rt = sub.add_parser("runtime").add_subparsers(dest="op", required=True)
     rs = rt.add_parser("snapshot"); rs.add_argument("--source", default=str(SOURCE_ROOT)); rs.add_argument("--ref", default="HEAD")
@@ -572,8 +609,14 @@ def main(argv: list[str] | None = None) -> int:
         if ns.op == "init":
             project_init(ns)
         elif ns.op == "list":
-            for p in all_projects():
-                print(f"{p['id']:<20} {p['repo']}  base={p['base_branch']}  running={supervisor_info(p['id'])['running']}")
+            ps = all_projects(include_archived=ns.all)
+            if ns.json:
+                print(json.dumps(ps, indent=2))
+            for p in ([] if ns.json else ps):
+                print(f"{p['id']:<20} {p['repo']}  base={p['base_branch']}  running={supervisor_info(p['id'])['running']}"
+                      + ("  (archived)" if p.get("archived") else ""))
+        elif ns.op in ("archive", "restore"):
+            print(json.dumps(project_archive(ns.id, ns.op == "archive"), indent=2))
         else:
             print(json.dumps({"project": load_project(ns.id), "supervisor": supervisor_info(ns.id)}, indent=2))
     elif ns.cmd == "runtime":

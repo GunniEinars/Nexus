@@ -685,6 +685,78 @@ def link_worktree_dirs(wt: Path) -> None:
                             str(target), str(src)], capture_output=True)
 
 
+class GlobalCapReached(Exception):
+    """All cross-project worker slots are taken (D40); the task stays dispatchable."""
+
+
+def record_test_receipts(tid: str, t: dict, done: dict, cfg: dict) -> None:
+    """D41: test runs a worker reports in its done file become `test.result` events, provenance
+    `provider_reported` (the worker's claim; the principal re-runs tests before accepting, D8)."""
+    tests = done.get("tests") if isinstance(done, dict) else None
+    if not S.event_store or not isinstance(tests, list):
+        return
+    att = t.get("attempts") or 1
+
+    def build():
+        out = []
+        for i, r in enumerate(tests[:20]):
+            if not isinstance(r, dict) or not isinstance(r.get("command"), str):
+                continue
+            payload = {"command": r["command"][:300], "exit_code": r.get("exit_code") if isinstance(r.get("exit_code"), int) else None,
+                       "head": done.get("head") if isinstance(done.get("head"), str) else None}
+            for k in ("passed", "failed", "skipped", "errors"):
+                if isinstance(r.get(k), int) and not isinstance(r.get(k), bool) and r[k] >= 0:
+                    payload[k] = r[k]
+            out.append(_ev("test.result", payload, task_id=tid, attempt=att, run_id=f"{tid}-{att}", source="supervisor",
+                           actor_role="worker", provenance="provider_reported", provider=worker_provider(),
+                           idempotency_key=f"test:{tid}-{att}:{i}"))
+        return out
+    record(build)
+
+
+def _data_root() -> Path | None:
+    v = os.environ.get("DCC_DATA_ROOT")
+    return Path(v) if v else None
+
+
+def acquire_global_slot(tag: str) -> Path | None:
+    """D40: cross-project worker cap. `<data root>/config.json` `global_max_workers` (0/absent = unlimited). Slots
+    are numbered files created exclusively, so two supervisors cannot both take the last one; a slot whose runner
+    is gone (pid + creation time) or that was never filled within 60 s is reclaimed. Returns the slot path, a
+    sentinel path for "unlimited", or None when all slots are taken."""
+    root = _data_root()
+    if root is None:
+        return Path("unlimited")
+    try:
+        cap = int(json.loads((root / "config.json").read_text(encoding="utf-8")).get("global_max_workers") or 0)
+    except (OSError, ValueError):
+        cap = 0
+    if cap <= 0:
+        return Path("unlimited")
+    d = root / "slots"
+    d.mkdir(parents=True, exist_ok=True)
+    for i in range(cap):
+        p = d / f"slot-{i}.json"
+        for _ in range(2):
+            try:
+                fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                try:
+                    cur = json.loads(p.read_text(encoding="utf-8"))
+                    stale = (cur.get("pid") and not alive(cur["pid"], cur.get("pid_start"))) or \
+                        (not cur.get("pid") and time.time() - p.stat().st_mtime > 60)
+                except (OSError, ValueError):
+                    stale = time.time() - p.stat().st_mtime > 60 if p.exists() else True
+                if stale:
+                    unlink_retry(p)
+                    continue
+                break
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"tag": tag, "pid": None, "since": now()}, f)
+            return p
+    return None
+
+
 def launch(task: dict, cfg: dict) -> None:
     tid = task["id"]
     attempt = task.get("attempts", 0) + 1
@@ -696,13 +768,32 @@ def launch(task: dict, cfg: dict) -> None:
         v = authroute.check({"kilo": route}, {"kilo_model": task.get("model", cfg["model"])})
         if v["status"] != authroute.OK:
             raise RuntimeError(f"auth route {v['status']}: {'; '.join(v['reasons'])[:300]}")
-    ensure_worktree(task)
+    slot = acquire_global_slot(f"{project_id()}:{tid}-{attempt}")
+    if slot is None:
+        raise GlobalCapReached()
+    try:
+        ensure_worktree(task)
+    except BaseException:
+        if slot.name != "unlimited":
+            unlink_retry(slot)
+        raise
     (DONE / f"{tid}.json").unlink(missing_ok=True)
     prompt_file = Path(task["prompt_file"]) if not task.get("continue_prompt_file") else Path(task["continue_prompt_file"])
     run_rec = RUNS / f"{tid}-{attempt}.json"
     log = LOGS / f"{tid}-{attempt}.jsonl"
-    p = spawn_detached([PY, str(Path(__file__)), "_runworker", tid, str(attempt), str(prompt_file),
-                        str(run_rec), str(log)], Path(task["worktree"]))
+    env = dict(os.environ)
+    if slot.name != "unlimited":
+        env["ADCC_SLOT"] = str(slot)
+    try:
+        p = spawn_detached([PY, str(Path(__file__)), "_runworker", tid, str(attempt), str(prompt_file),
+                            str(run_rec), str(log)], Path(task["worktree"]), env)
+    except BaseException:
+        if slot.name != "unlimited":
+            unlink_retry(slot)
+        raise
+    if slot.name != "unlimited":
+        slot.write_text(json.dumps({"tag": f"{project_id()}:{tid}-{attempt}", "pid": p.pid,
+                                    "pid_start": proc_start(p.pid), "since": now()}), encoding="utf-8")
     task.update(state="RUNNING", attempts=attempt, runner_pid=p.pid, runner_start=proc_start(p.pid),
                 run_record=str(run_rec), started=now(), started_epoch=time.time())
     task.pop("continue_prompt_file", None)
@@ -808,6 +899,8 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                     break
     except OSError:
         pass
+    if os.environ.get("ADCC_SLOT"):
+        unlink_retry(Path(os.environ["ADCC_SLOT"]))  # D40: free the cross-project slot
     rec.update(end=now(), end_epoch=time.time(), exit_code=code, session_id=session,
                guard_loaded_advanced=(marker.stat().st_mtime if marker and marker.exists() else 0) > guard_before)
     Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
@@ -909,6 +1002,7 @@ def tick(cfg: dict) -> None:
                 t["state"] = "WORKER_DONE"
                 history(t, f"worker done: {done.get('status')} head {info['head']}")
                 emit("worker_done", tid, done=done, **info)
+                record_test_receipts(tid, t, done, cfg)
             elif rec.get("exit_code") not in (0, None) and dur < cfg["fast_fail_seconds"] \
                     and t.get("auto_retries", 0) < cfg["max_auto_retries"]:
                 n = t.get("auto_retries", 0)
@@ -964,6 +1058,11 @@ def tick(cfg: dict) -> None:
                 try:
                     launch(t, cfg)
                     running += 1
+                except GlobalCapReached:
+                    if not t.get("global_wait"):
+                        t["global_wait"] = True
+                        emit("global_cap_wait", tid)
+                    break
                 except Exception as exc:  # noqa: BLE001 - recorded, never silently retried
                     t["state"] = "DISPATCH_FAILED"
                     history(t, f"dispatch failed: {exc}")

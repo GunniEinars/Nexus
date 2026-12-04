@@ -179,3 +179,45 @@ def test_owner_message_reaches_principal_prompt_and_is_answered(make_env, monkey
     acts = json.loads((e.state / "architect-activations.json").read_text(encoding="utf-8"))
     assert len(acts) == 1, acts
     assert not [x for x in orch.pending_events() if x["kind"] == "owner_instruction"]
+
+
+def test_worker_test_receipts_are_recorded_as_worker_claims(make_env):
+    e = make_env(extra=SQLITE)
+    e.add(e.task("TR", "done"))
+    e.drive(lambda: e.state_of("TR") == "WORKER_DONE")
+    s = store_of(e)
+    try:
+        tr = [x for x in s.read_since(0, limit=500) if x["kind"] == "test.result"]
+        assert len(tr) == 1 and tr[0]["provenance"] == "provider_reported" and tr[0]["actor_role"] == "worker"
+        assert tr[0]["payload"]["passed"] == 3 and tr[0]["payload"]["failed"] == 0 and tr[0]["run_id"] == "TR-1"
+    finally:
+        s.close()
+
+
+def test_global_worker_cap_across_projects(make_env, monkeypatch, tmp_path):
+    root = tmp_path / "dataroot"
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"global_max_workers": 1}), encoding="utf-8")
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    e = make_env(extra=SQLITE)
+    e.add(e.task("G1", "done 2"), e.task("G2", "done 2"))
+    e.drive(lambda: "RUNNING" in (e.state_of("G1"), e.state_of("G2")))
+    orch.tick(orch.config())
+    states = sorted([e.state_of("G1"), e.state_of("G2")])
+    assert states == ["READY", "RUNNING"], states                       # one slot only
+    assert e.events("global_cap_wait")
+    e.drive(lambda: e.state_of("G1") == "WORKER_DONE" and e.state_of("G2") == "WORKER_DONE", timeout=60)
+    assert not list((root / "slots").glob("*.json"))                    # slots released by the runners
+
+
+def test_new_principal_session_command(make_env):
+    e = make_env(extra=SQLITE)
+    (e.state / "config.json").write_text(json.dumps({"architect_session": "old-session"}), encoding="utf-8")
+    cmd(e, "new_principal_session", {"reason": "start fresh"}, cid="c-new-sess")
+    orch.tick(orch.config())
+    s = store_of(e)
+    try:
+        assert s.get_command("c-new-sess")["result"]["previous_session"] == "old-session"
+    finally:
+        s.close()
+    assert "architect_session" not in json.loads((e.state / "config.json").read_text(encoding="utf-8"))

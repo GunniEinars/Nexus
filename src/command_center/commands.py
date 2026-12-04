@@ -23,6 +23,7 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "cancel_principal": {"reason": (str, False)},
     "owner_message": {"text": (str, True), "mode": (str, False)},
     "approve": {"scope": (str, True), "detail": (str, False)},
+    "new_principal_session": {"reason": (str, False)},
 }
 
 
@@ -121,6 +122,12 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
     if kind == "owner_message":
         mid = orch.deliver_owner_text(a["text"], a.get("mode", "message"), cmd["command_id"])
         return "succeeded", {"message_id": mid, "delivery": "queued for the principal"}
+    if kind == "new_principal_session":
+        cfg_file = orch.CONFIG
+        data = orch.json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else {}
+        previous = data.pop("architect_session", None)
+        cfg_file.write_text(orch.json.dumps(data, indent=2), encoding="utf-8")
+        return "succeeded", {"previous_session": previous, "next": "the next activation starts a new principal session"}
     if kind == "approve":
         return "succeeded", {"approval_id": cmd["command_id"], "scope": a["scope"]}
     return "rejected", {"error": f"no executor for {kind}"}

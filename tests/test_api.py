@@ -3,6 +3,7 @@ import http.client
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -174,3 +175,24 @@ def test_conversation_includes_owner_and_principal_text_marked_untrusted(served)
     texts = [(i["actor_role"], i["content"], i["trust"]) for i in conv["items"] if i["content"]]
     assert code == 200 and ("owner", "hello principal", "untrusted") in texts and ("principal", "hello", "untrusted") in texts
     assert conv["messages"][0]["message_id"] == "MSG-1" and conv["messages"][0]["state"] == "queued"
+
+
+def test_task_diff_and_spec_are_read_only_and_bounded(served, tmp_path):
+    srv, s, state = served
+    import subprocess as sp
+    proj = json.loads((state.parent / "project.json").read_text(encoding="utf-8"))
+    repo = proj["repo"]
+    g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", repo]
+    sp.run(g + ["checkout", "-q", "-b", "t1"], check=True)
+    (Path(repo) / "feature.txt").write_text("hello\n", encoding="utf-8")
+    sp.run(g + ["add", "feature.txt"], check=True)
+    sp.run(g + ["commit", "-q", "-m", "T1: feature"], check=True)
+    sp.run(g + ["checkout", "-q", "main"], check=True)
+    (state / "prompts" / "T1.md").write_text("Implement the feature.", encoding="utf-8")
+    code, d, _ = get(srv, "/v1/projects/proj/tasks/T1/diff")
+    assert code == 200 and d["files"] == [{"path": "feature.txt", "additions": 1, "deletions": 0}]
+    assert "+hello" in d["patch"] and d["commits"][0]["subject"] == "T1: feature" and d["trust"] == "untrusted"
+    code, spec, _ = get(srv, "/v1/projects/proj/tasks/T1/spec")
+    assert code == 200 and spec["text"] == "Implement the feature."
+    assert get(srv, "/v1/projects/proj/tasks/..%2F..%2Fx/diff")[0] in (400, 404)
+    assert get(srv, "/v1/projects/proj/tasks/NOPE/diff")[0] == 404

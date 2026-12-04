@@ -478,3 +478,24 @@ modified or deleted; readers (store, API, desktop) hide superseded events by def
 the full history. Lines with identical output are untouched, a repeated reprocess at the same version adds nothing,
 an incomplete last line is not reprocessed, and normalizer faults leave the original in place. `dcc store check`
 runs the integrity check.
+
+## D40 — Multi-project operation: isolation, archive, authorized roots, cross-project worker cap
+
+Each project keeps its own supervisor, database, principal session (`architect_session` in its own state),
+worktrees and prompts; only the promoted runtime code is shared. Several supervisors may run concurrently. A global
+cap on concurrent workers across projects (`<data root>/config.json` `global_max_workers`, 0 = unlimited) is
+enforced with numbered slot files created exclusively by the dispatching supervisor and released by the run's
+runner; a slot whose runner died (pid + creation time) or was never filled within 60 s is reclaimed; a task that
+finds no slot stays dispatchable (`global_cap_wait`). `dcc project archive|restore` changes only the registry entry
+(archived projects disappear from the active list and the API); repositories, branches, worktrees, state and
+evidence are never deleted by DCC. Optional `authorized_roots` (same file) refuses registration of repositories
+outside them; a repository inside the DCC data root is always refused.
+
+## D41 — Inspection contracts: task diff/spec endpoints, worker test receipts, new principal session
+
+`GET /v1/projects/{id}/tasks/{task}/diff` returns files (numstat), commits and a unified patch (≤ 400 kB, untrusted)
+of `base...branch` computed in the integration checkout with refs taken from the registry only (validated; never
+from the request). `.../spec` returns the task prompt. A worker's done file may carry `tests: [{command, passed,
+failed, skipped, errors, exit_code}]`; the supervisor records them as `test.result` events with provenance
+`provider_reported` (a worker claim, re-verified by the principal per D8). Command `new_principal_session` clears the
+project's stored session so the next activation starts a new one; the previous id is returned.
