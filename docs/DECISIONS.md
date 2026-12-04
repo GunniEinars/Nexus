@@ -264,3 +264,26 @@ defect — `dcc supervisor_info` read `supervisor.json` while the supervisor rew
 write) and raised `JSONDecodeError` on the empty file. Fix: the supervisor writes it atomically
 (`write_json_atomic`: temp file + `os.replace` with sharing-violation retry); `dcc` treats an unreadable
 status file as unknown. Regression test: `test_supervisor_info_tolerates_files_being_rewritten`.
+
+## D25 — Pre-dispatch safety: write scopes, auth route, launch environment (integration of R3 modules)
+
+- **Write scopes** (`scope.py`, runtime `enforce_write_scopes`, default false; `dcc project init` enables it):
+  a task may carry `write_scope` (`orch new --scope GLOB`, normalized; `..`/absolute rejected). A task that was
+  never dispatched waits while an overlapping task holds its scope (dispatched, not merged/parked); a task that
+  already holds its scope waits only for overlapping RUNNING tasks; READY peers never block each other. A
+  missing scope means "everything", so unscoped tasks run one at a time. `scope_wait` events say who blocks.
+  The first draft blocked on READY peers (from the R3 mission text written by the principal) and would have
+  deadlocked; caught at integration and covered by a test.
+- **Auth route** (`authroute.py`, runtime `auth_route`, default none; init writes subscription + the worker
+  model's provider): a worker model outside the allowed providers (e.g. a `kilo/...` Gateway id when only
+  `deepseek` is allowed) fails dispatch **before** launch (`DISPATCH_FAILED`, zero attempts). Before a headless
+  principal launch, credential variable *names* in the child environment (e.g. `ANTHROPIC_API_KEY`) are a
+  mismatch; after each run the actual `apiKeySource` of the init event is checked. A mismatch writes
+  `<state>/AUTH_HOLD` and an `auth_route_mismatch` trigger; no further activation until the owner removes it.
+  Values are never read into events.
+- **Launch environment** (`launchenv.py`): `dcc supervisor start` validates the PATH the supervisor and all its
+  children inherit, repairs a broken one (literal `${PATH}`, unresolved `%VAR%`, missing System32) from the
+  user/machine registry values (read-only), resolves python, git and the configured worker/architect
+  executables to real files, refuses to start otherwise, and records the result in `supervisor-launch.json`.
+- Principal audit of R3: provider-supplied enum-like payload fields (`provider_type`, `reason`, `category`)
+  must be tokens; others become `<non-token len=N>` (`normalize.py`).

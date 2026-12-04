@@ -6,6 +6,7 @@ contract-valid v1 events and never raises on odd input. The ingester (future) ow
 """
 from __future__ import annotations
 
+import re
 from typing import Callable
 
 import contracts
@@ -14,9 +15,31 @@ import normalize_kilo
 
 Normalizer = Callable[[dict, int, contracts.RunContext], list]
 
+_TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+#: provider-supplied enum-like payload fields that must be tokens (type names, reasons, error categories)
+_ENUM_FIELDS = {"provider.unknown": "provider_type", "step.completed": "reason", "session.ended": "reason",
+                "error.provider": "category"}
+
+
+def _tokens_only(fn: Normalizer) -> Normalizer:
+    """Principal audit (R3): ``provider.unknown.provider_type`` must be a token, not arbitrary provider text, so
+    untrusted strings cannot ride into content-free payloads under the guise of a type name."""
+    def wrapped(obj: dict, line_no: int, ctx: contracts.RunContext) -> list:
+        out = fn(obj, line_no, ctx)
+        for e in out:
+            field = _ENUM_FIELDS.get(e.get("kind"))
+            if field and field in e["payload"]:
+                v = e["payload"][field]
+                if not (isinstance(v, str) and _TOKEN.match(v)):
+                    e["payload"][field] = f"<non-token len={len(v) if isinstance(v, str) else 0}>"
+        return out
+    wrapped.__wrapped__ = fn
+    return wrapped
+
+
 NORMALIZERS: dict[str, Normalizer] = {
-    "kilo": normalize_kilo.normalize,
-    "claude": normalize_claude.normalize,
+    "kilo": _tokens_only(normalize_kilo.normalize),
+    "claude": _tokens_only(normalize_claude.normalize),
 }
 
 

@@ -188,3 +188,33 @@ def test_state_lock_release_survives_a_concurrent_reader(env):
         t.join()
         fh.close()
     assert not lock.path.exists()
+
+
+def test_principal_on_unexpected_billing_route_holds_further_activations(make_env, monkeypatch):
+    """D25: the run's actual apiKeySource is checked; a paid route stops further headless activations."""
+    monkeypatch.setenv("ADCC_STUB_ARCH_KEYSOURCE", "ANTHROPIC_API_KEY")
+    e = make_env(runtime={"auto_architect": True, "auth_route": {"claude": {"auth": "subscription"}}})
+    (e.state / "architect_prompt.md").write_text("synthetic\n", encoding="utf-8")
+    e.add(e.task("P1", "done"))
+    e.drive(lambda: e.state_of("P1") == "WORKER_DONE")
+    e.drive(lambda: (e.state / "architect-activations.json").exists())
+    end = time.time() + 30
+    while time.time() < end and not e.events("auth_route_mismatch"):
+        time.sleep(0.2)
+    mm = e.events("auth_route_mismatch")
+    assert mm and mm[0]["phase"] == "after_run" and (e.state / "AUTH_HOLD").exists()
+    for _ in range(3):
+        orch.tick(orch.config())
+    assert len(json.loads((e.state / "architect-activations.json").read_text(encoding="utf-8"))) == 1
+
+
+def test_api_key_in_environment_refuses_principal_launch(make_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-a-real-key")
+    e = make_env(runtime={"auto_architect": True, "auth_route": {"claude": {"auth": "subscription"}}})
+    (e.state / "architect_prompt.md").write_text("synthetic\n", encoding="utf-8")
+    e.add(e.task("P2", "done"))
+    e.drive(lambda: e.state_of("P2") == "WORKER_DONE")
+    e.drive(lambda: bool(e.events("auth_route_mismatch")))
+    ev = e.events("auth_route_mismatch")[0]
+    assert ev["phase"] == "before_launch" and "sk-test" not in json.dumps(ev)      # names only, never values
+    assert not (e.state / "architect-activations.json").exists()

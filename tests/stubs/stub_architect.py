@@ -10,7 +10,8 @@ import sys
 import time
 
 prompt = sys.stdin.read()
-print(json.dumps({"type": "system", "subtype": "init", "session_id": "stub-architect-session"}), flush=True)
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "stub-architect-session",
+                  "apiKeySource": os.environ.get("ADCC_STUB_ARCH_KEYSOURCE", "none")}), flush=True)
 time.sleep(float(os.environ.get("ADCC_STUB_ARCH_SLEEP", "0")))
 print(json.dumps({"type": "result", "session_id": "stub-architect-session", "argv": sys.argv[1:],
                   "stdin_chars": len(prompt), "claudecode_env": "CLAUDECODE" in os.environ}))

@@ -28,6 +28,8 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--cdp-port", type=int, default=None)
     ap.add_argument("--model", default=None, help="per-task worker model override")
     ap.add_argument("--state", default="READY", help="initial state (READY, HOLD, ...)")
+    ap.add_argument("--scope", action="append", default=[],
+                    help="repo-relative glob the task may write (repeatable); enforced when enforce_write_scopes")
 
 
 def render(text: str, values: dict[str, str]) -> str:
@@ -67,4 +69,7 @@ def build(ns: argparse.Namespace) -> dict:
         task["cdp_port"] = ns.cdp_port
     if ns.model:
         task["model"] = ns.model
+    if ns.scope:
+        import scope
+        task["write_scope"] = [scope.normalize_pattern(s) for s in ns.scope]  # rejects '..' and absolute paths
     return task

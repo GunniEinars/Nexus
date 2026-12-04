@@ -296,3 +296,37 @@ def test_store_failure_never_stops_scheduling(make_env, monkeypatch):
     e.add(e.task("F1", "done"))
     e.drive(lambda: e.state_of("F1") == "WORKER_DONE")
     assert "disk full (simulated)" in (e.state / "store-errors.log").read_text(encoding="utf-8")
+
+
+def test_write_scopes_serialize_overlap_without_deadlock(make_env):
+    e = make_env(runtime={"enforce_write_scopes": True})
+    e.add(e.task("WA", "done 1.0", write_scope=["src/a/*.py"], priority=1),
+          e.task("WB", "done", write_scope=["src/A/x.py"], priority=2),      # overlaps WA (case-insensitive)
+          e.task("WC", "done", write_scope=["docs/*.md"], priority=3),       # disjoint: runs in parallel
+          e.task("WD", "done", priority=4),                                  # unscoped: waits for every holder
+          e.task("WE", "done", priority=5))                                  # unscoped READY peer: no deadlock
+    e.drive(lambda: e.state_of("WA") == "RUNNING")
+    orch.tick(orch.config())
+    assert e.state_of("WC") in ("RUNNING", "WORKER_DONE") and e.state_of("WB") == "READY"
+    assert e.state_of("WD") == "READY" and e.state_of("WE") == "READY"
+    assert e.events("scope_wait", "WB")[0]["blocked_by"] == "WA"
+    e.drive(lambda: e.state_of("WA") == "WORKER_DONE")
+    for _ in range(3):
+        orch.tick(orch.config())
+    assert e.state_of("WB") == "READY"            # WA's branch is unmerged: its scope is still held
+    assert e.cli("set", "WA", "MERGED").returncode == 0 and e.cli("set", "WC", "MERGED").returncode == 0
+    e.drive(lambda: e.state_of("WB") == "WORKER_DONE")
+    for tid in ("WB",):
+        assert e.cli("set", tid, "MERGED").returncode == 0
+    e.drive(lambda: e.state_of("WD") == "WORKER_DONE")       # unscoped tasks run one at a time, in priority order
+    assert e.cli("set", "WD", "MERGED").returncode == 0
+    e.drive(lambda: e.state_of("WE") == "WORKER_DONE")
+
+
+def test_auth_route_mismatch_refuses_dispatch_before_launch(make_env):
+    e = make_env(runtime={"auth_route": {"kilo": {"providers": ["deepseek"]}}},
+                 extra={"worker_command": ["kilo-stub-name-only.exe"]})  # makes worker_provider() == "kilo"
+    e.add(e.task("AR", "done", model="kilo/deepseek/deepseek-v4.1-flash-1017"))   # Kilo Gateway route: not allowed
+    e.drive(lambda: e.state_of("AR") == "DISPATCH_FAILED")
+    ev = e.events("dispatch_failed", "AR")[0]
+    assert "auth route mismatch" in ev["error"] and e.tasks()["AR"].get("attempts", 0) == 0

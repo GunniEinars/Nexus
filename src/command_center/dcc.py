@@ -195,7 +195,10 @@ def project_init(ns: argparse.Namespace) -> dict:
         "python": sys.executable, "worker_command": worker, "architect_command": architect,
         "set_cargo_target_dir": bool(ns.cargo), "event_store": True, "project_id": ns.id,
         "runtime": {"model": ns.worker_model, "architect_model": ns.architect_model, "max_workers": ns.max_workers,
-                    "auto_architect": False, "architect_extra_args": ["--strict-mcp-config"]},
+                    "auto_architect": False, "architect_extra_args": ["--strict-mcp-config"],
+                    "enforce_write_scopes": True,
+                    "auth_route": {"claude": {"auth": "subscription"},
+                                   "kilo": {"providers": [ns.worker_model.split("/", 1)[0]]}}},
     }
     values = {"PROJECT_NAME": proj["name"], "PROJECT_ID": ns.id, "REPO": repo.as_posix(), "BASE_BRANCH": base,
               "ORCH_CMD": f'python "{(data_root() / "bin" / "dcc.py").as_posix()}" orch {ns.id}',
@@ -375,6 +378,28 @@ def supervisor_info(pid_: str) -> dict:
     return info
 
 
+def validated_launch_env(env: dict, cfg_file: Path) -> tuple[dict, dict]:
+    """D25: validate the PATH the supervisor (and so every worker/principal) inherits; repair it from the
+    registry's user/machine values when broken (e.g. a literal ${PATH} from an IDE setting); refuse to start
+    when a configured executable cannot be resolved to a real file."""
+    import launchenv
+    cfg = read_json(cfg_file)
+    exes = {"python": sys.executable, "git": "git"}
+    for key in ("worker_command", "architect_command"):
+        if cfg.get(key):
+            exes[key] = str(cfg[key][0])
+    rep = launchenv.check(env, exes)
+    summary = {"path_ok": rep["path_ok"], "problems": rep["problems"], "repaired": False,
+               "executables": {k: v["resolved"] for k, v in rep["executables"].items()}}
+    if not rep["path_ok"] and rep["repaired_path"] and not rep["repaired_problems"]:
+        env = dict(env, PATH=rep["repaired_path"])
+        summary["repaired"] = True
+    missing = [k for k, v in rep["executables"].items() if not v["resolved"]]
+    if missing:
+        raise SystemExit(f"launch environment invalid: cannot resolve {missing}; PATH problems {rep['problems']}")
+    return env, summary
+
+
 def supervisor_start(pid_: str, runtime: str | None, wait: float) -> dict:
     refuse_inside_worker("start a supervisor")
     proj = load_project(pid_)
@@ -386,6 +411,7 @@ def supervisor_start(pid_: str, runtime: str | None, wait: float) -> dict:
     rid, rdir = resolve_runtime(runtime, proj)
     (state / "STOP").unlink(missing_ok=True)  # a STOP left by a completed stop would end the new one at once
     env = _clean_env()
+    env, launch_report = validated_launch_env(env, pdir / "command_center.json")
     env["ADCC_CONFIG"] = str(pdir / "command_center.json")
     env["DCC_PROJECT_ID"] = pid_
     env["DCC_RUNTIME"] = rid
@@ -412,7 +438,8 @@ def supervisor_start(pid_: str, runtime: str | None, wait: float) -> dict:
             except (OSError, ValueError):
                 sup = {}
             if sup.get("pid") == p.pid:
-                launch = {"pid": p.pid, "runtime": rid, "runtime_dir": str(rdir), "started": now()}
+                launch = {"pid": p.pid, "runtime": rid, "runtime_dir": str(rdir), "started": now(),
+                          "launch_env": launch_report}
                 write_json(state / "supervisor-launch.json", launch)
                 print(f"supervisor of {pid_} running: pid {p.pid}, runtime {rid}")
                 return launch

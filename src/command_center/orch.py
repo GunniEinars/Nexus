@@ -87,10 +87,13 @@ def lane_file(lane: str) -> Path:
 # Task states. Supervisor owns READY->RUNNING->WORKER_DONE|WORKER_STOPPED|WORKER_FAILED.
 # Architect owns REVIEWING, NEEDS_FIX (re-dispatchable via CONTINUE), ACCEPTED, MERGED, PARKED.
 DISPATCHABLE = {"READY", "CONTINUE"}
-DEP_SATISFIED = {"MERGED"}  # only merged work unblocks dependants (new worktrees branch from the base branch)
+DEP_SATISFIED = {"MERGED"}
+# Dispatched tasks whose branch is not yet merged or parked: their write scope is held (D25).
+SCOPE_HOLDING = {"RUNNING", "CONTINUE", "RETRY_WAIT", "WORKER_DONE", "WORKER_STOPPED", "WORKER_FAILED",
+                 "REVIEWING", "NEEDS_FIX", "ACCEPTED", "DISPATCH_FAILED"}  # only merged work unblocks dependants (new worktrees branch from the base branch)
 # Events that wake the architect (others are informational only).
 TRIGGER_KINDS = {"worker_done", "worker_stopped", "worker_failed", "dispatch_failed", "supervisor_error",
-                 "worker_overrun", "owner_instruction"}  # orphan_detected is informational: the janitor already avoids the dir
+                 "worker_overrun", "owner_instruction", "auth_route_mismatch"}  # orphan_detected is informational: the janitor already avoids the dir
 
 
 def now() -> str:
@@ -650,6 +653,12 @@ def launch(task: dict, cfg: dict) -> None:
     attempt = task.get("attempts", 0) + 1
     if str(task.get("model", cfg["model"])).startswith("<"):
         raise RuntimeError("worker model is a placeholder; set runtime.model in the configuration")
+    route = (cfg.get("auth_route") or {}).get("kilo")
+    if route and worker_provider() == "kilo":  # D25: refuse before a billed call can happen
+        import authroute
+        v = authroute.check({"kilo": route}, {"kilo_model": task.get("model", cfg["model"])})
+        if v["status"] != authroute.OK:
+            raise RuntimeError(f"auth route {v['status']}: {'; '.join(v['reasons'])[:300]}")
     ensure_worktree(task)
     (DONE / f"{tid}.json").unlink(missing_ok=True)
     prompt_file = Path(task["prompt_file"]) if not task.get("continue_prompt_file") else Path(task["continue_prompt_file"])
@@ -782,6 +791,29 @@ def tick(cfg: dict) -> None:
                     continue
                 if any(tasks.get(d, {}).get("state") not in DEP_SATISFIED for d in t.get("depends_on", [])):
                     continue
+                if cfg.get("enforce_write_scopes"):  # D25: overlapping writers are serialized, never parallel
+                    import scope
+                    try:
+                        # Only tasks holding live, unmerged changes block; READY peers do not (else two unscoped
+                        # READY tasks would wait for each other forever). Priority order decides who goes first.
+                        # A task that already holds its scope (dispatched before) waits only for RUNNING writers,
+                        # so two holders can never wait for each other.
+                        blocking = SCOPE_HOLDING if not t.get("attempts") else {"RUNNING"}
+                        holders = [{**o, "id": oid, "state": "RUNNING"} for oid, o in tasks.items()
+                                   if o.get("attempts") and o.get("state") in blocking]
+                        blockers = scope.conflicts({**t, "id": tid}, holders)
+                    except ValueError as exc:
+                        t["state"] = "DISPATCH_FAILED"
+                        history(t, f"invalid write_scope: {exc}")
+                        emit("dispatch_failed", tid, error=f"invalid write_scope: {exc}"[:400])
+                        continue
+                    if blockers:
+                        key = ",".join(sorted(blockers))
+                        if t.get("scope_wait") != key:
+                            t["scope_wait"] = key
+                            emit("scope_wait", tid, blocked_by=key)
+                        continue
+                    t.pop("scope_wait", None)
                 if (STATE / "PAUSE").exists():  # a pause issued during this tick wins (pause race incident)
                     paused = True
                     break
@@ -898,6 +930,8 @@ def housekeeping(cfg: dict) -> None:
 def maybe_activate_architect(cfg: dict) -> None:
     if not cfg["auto_architect"] or not lease_free(cfg):
         return
+    if (STATE / "AUTH_HOLD").exists():
+        return  # D25: a route mismatch stops further activations until the owner removes AUTH_HOLD
     real = [e for e in pending_events() if e["kind"] in TRIGGER_KINDS]
     if not real:
         return
@@ -908,6 +942,14 @@ def maybe_activate_architect(cfg: dict) -> None:
         return
     if str(cfg["architect_model"]).startswith("<"):
         raise RuntimeError("architect model is a placeholder; set runtime.architect_model in the configuration")
+    route = (cfg.get("auth_route") or {}).get("claude")
+    if route:
+        import authroute
+        v = authroute.check({"claude": route}, {"credential_env": authroute.credential_names(child_env())})
+        if v["status"] == authroute.MISMATCH:
+            (STATE / "AUTH_HOLD").write_text(now() + " " + "; ".join(v["reasons"]), encoding="utf-8")
+            emit("auth_route_mismatch", "ARCHITECT", phase="before_launch", reasons="; ".join(v["reasons"])[:400])
+            return
     prompt_file = Path(cfg.get("architect_prompt_file") or S.architect_prompt_file)
     if not prompt_file.is_file():
         raise RuntimeError(f"architect prompt file missing: {prompt_file}")
@@ -968,6 +1010,27 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
     if ls and str(ls.get("holder", "")).startswith("headless-runner"):
         unlink_retry(LEASE)
     sid = stream_session_id(out)
+    route = (config().get("auth_route") or {}).get("claude")
+    if route:  # D25: verify the route the run actually used; hold further activations on mismatch
+        import authroute
+        obs = {}
+        try:
+            with open(out, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(ev, dict) and ev.get("type") == "system" and ev.get("subtype") == "init":
+                        obs = authroute.observe_claude_init(ev)
+                        break
+        except OSError:
+            pass
+        v = authroute.check({"claude": route}, obs)
+        if v["status"] != authroute.OK:
+            (STATE / "AUTH_HOLD").write_text(now() + " " + "; ".join(v["reasons"]), encoding="utf-8")
+            emit("auth_route_mismatch", "ARCHITECT", phase="after_run", status=v["status"],
+                 reasons="; ".join(v["reasons"])[:400])
     if sid:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
         cfg["architect_session"] = sid

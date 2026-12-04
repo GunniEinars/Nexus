@@ -130,6 +130,7 @@ def test_supervisor_lifecycle_from_snapshot(droot, tmp_path, capsys):
     pdir = droot / "projects" / "proj"
     cfg = json.loads((pdir / "command_center.json").read_text(encoding="utf-8"))
     cfg["worker_command"] = [sys.executable, str(STUBS / "stub_worker.py")]
+    cfg["architect_command"] = [sys.executable, str(STUBS / "stub_architect.py")]
     cfg["session_process_names"] = ["no-such-session-process.exe"]
     cfg["guard_loaded_marker"] = str(tmp_path / "guard.loaded")
     cfg["runtime"].update(tick_seconds=0.3, housekeeping_every_ticks=1000000)
@@ -203,3 +204,25 @@ def test_supervisor_info_tolerates_files_being_rewritten(droot, tmp_path):
     (state / "supervisor-launch.json").write_text("{trunc", encoding="utf-8")
     info = dcc.supervisor_info("proj")
     assert info["running"] is False and "last_tick" not in info and "launch" not in info
+
+
+def test_launch_env_repairs_literal_path_placeholder(droot, tmp_path, monkeypatch):
+    """D25: the IDE handed processes PATH='...Git\bin;${PATH}'. The supervisor gets a repaired PATH."""
+    import os
+    import launchenv
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for exe in ("w.exe", "a.exe", "git.exe"):
+        (bindir / exe).write_text("", encoding="utf-8")
+    sysroot = os.environ.get("SystemRoot", r"C:\Windows")
+    monkeypatch.setattr(launchenv, "read_registry_paths",
+                        lambda reader=None: (str(bindir), sysroot + r"\System32;" + sysroot))
+    cfg = tmp_path / "cc.json"
+    cfg.write_text(json.dumps({"worker_command": ["w.exe"], "architect_command": ["a.exe"]}), encoding="utf-8")
+    broken = {"PATH": r"C:\nowhere\Git\bin;${PATH}", "SystemRoot": sysroot}
+    env, rep = dcc.validated_launch_env(broken, cfg)
+    assert rep["path_ok"] is False and rep["repaired"] is True and "${PATH}" not in env["PATH"]
+    assert rep["executables"]["worker_command"].lower().endswith("w.exe")
+    cfg.write_text(json.dumps({"worker_command": ["missing-worker.exe"]}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="cannot resolve"):
+        dcc.validated_launch_env(broken, cfg)
