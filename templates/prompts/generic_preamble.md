@@ -18,7 +18,10 @@ You are an implementation worker on {PROJECT_NAME}, started automatically by the
 ## Finish
 1. Write your report `reports/{ID}.md` in the worktree (what changed and why, decisions you made alone, commands and tests run with results, limitations, open questions) and commit it.
 2. Write the completion file `{DONE_FILE}` (JSON):
-   `{"status": "AWAITING_REVIEW" | "BLOCKED", "head": "<git rev-parse --short HEAD>", "report": "reports/{ID}.md", "summary": "<two sentences>", "blocker": "<only if BLOCKED>"}`
+   `{"status": "AWAITING_REVIEW" | "BLOCKED", "head": "<git rev-parse --short HEAD>", "report": "reports/{ID}.md", "summary": "<two sentences>", "tests": [{"command": "<exact test command>", "passed": <n>, "failed": <n>, "skipped": <n>, "errors": <n>, "exit_code": <n>}], "blocker": "<only if BLOCKED>"}`
+   `tests` lists every test command you ran on your final head, with the counts the tool printed (omit a count the
+   tool did not print; never estimate). NEXUS records them as worker-reported test receipts; the principal re-runs
+   the tests before accepting.
 3. Stop.
 
 ## Task

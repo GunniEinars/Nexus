@@ -117,6 +117,7 @@ describe("App shell", () => {
     b.projects = async () => { throw new Error("API unreachable"); };
     render(<App bridge={b} />);
     const btn = await screen.findByRole("button", { name: "Start local API" });
+    expect(screen.queryByText("Needs attention")).toBeNull();               // no stale project view under the offline card
     await act(async () => { fireEvent.click(btn); });
     expect(b.controls).toEqual([{ action: "api_start", projectId: undefined }]);
   });

@@ -212,8 +212,9 @@ export function App({ bridge }: { bridge: Bridge }) {
             <div className="page-body"><Empty title="No registered projects" detail={<>Register one with <Mono>dcc project init</Mono>.</>} /></div>
           )}
           {selected && !snap && !project.error && apiReachable !== false && <div className="loading"><span className="spinner" aria-hidden /> Loading {selected}…</div>}
-          {project.error && <p role="alert" className="error page-body">{project.error}</p>}
-          {selected && snap && (
+          {project.error && apiReachable !== false && <p role="alert" className="error page-body">{project.error}</p>}
+          {/* With the API down, last-known project views are hidden: the offline card is the truth (found in R6). */}
+          {selected && snap && apiReachable !== false && (
             <>
               {section === "mission" && <MissionControl snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
                                                         bridge={bridge} projectId={selected} status={status}

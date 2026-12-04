@@ -9,8 +9,8 @@ describe("command toasts", () => {
     vi.useFakeTimers();
     const now = Date.now();
     const tracked: Tracked[] = [
-      { commandId: "a", kind: "owner_message", state: "succeeded", detail: "done", changedAt: now },
-      { commandId: "b", kind: "pause", state: "accepted", detail: "waiting", changedAt: now },
+      { commandId: "a", projectId: "p1", kind: "owner_message", state: "succeeded", detail: "done", changedAt: now },
+      { commandId: "b", projectId: "p1", kind: "pause", state: "accepted", detail: "waiting", changedAt: now },
     ];
     render(<CommandToasts tracked={tracked} holdMs={6000} />);
     expect(screen.getByText("succeeded")).toBeTruthy();

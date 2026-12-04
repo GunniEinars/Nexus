@@ -53,6 +53,7 @@ def test_project_init_idempotent_and_conflicts(droot, tmp_path, capsys):
     assert cfg["worktree_parent"] == "worktrees" and cfg["runtime"]["auto_architect"] is False
     assert "{PROJECT_NAME}" not in (pdir / "state" / "prompts" / "_preamble.md").read_text(encoding="utf-8")
     assert "{ID}" in (pdir / "state" / "prompts" / "_preamble.md").read_text(encoding="utf-8")  # per-task field
+    assert '"tests": [{"command"' in (pdir / "state" / "prompts" / "_preamble.md").read_text(encoding="utf-8")  # D41 receipts
     # owner edits survive a repeated activation
     cfg["runtime"]["max_workers"] = 9
     (pdir / "command_center.json").write_text(json.dumps(cfg), encoding="utf-8")

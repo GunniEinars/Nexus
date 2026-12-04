@@ -8,6 +8,8 @@ import type { CommandKind, CommandRecord, CommandState, Snapshot } from "../api/
 export interface Tracked {
   commandId: string;
   kind: CommandKind;
+  /** The project the command was submitted to: status is polled there and it is only shown with that project. */
+  projectId: string;
   state: CommandState | "submitting" | "error";
   /** ms epoch of the last state change (drives toast expiry; the drawer keeps the full list). */
   changedAt: number;
@@ -22,11 +24,10 @@ export function useCommands(bridge: Bridge, projectId: string | null, supervisor
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    if (!projectId) return;
     timer.current = setInterval(async () => {
       const open = tracked.filter((t) => !TERMINAL.has(t.state));
       if (!open.length) return;
-      const updates = await Promise.all(open.map((t) => bridge.commandStatus(projectId, t.commandId)));
+      const updates = await Promise.all(open.map((t) => bridge.commandStatus(t.projectId, t.commandId)));
       setTracked((prev) => prev.map((t) => {
         const u = updates.find((x): x is CommandRecord => !!x && x.command_id === t.commandId);
         if (!u) return t;
@@ -41,7 +42,7 @@ export function useCommands(bridge: Bridge, projectId: string | null, supervisor
   async function submit(kind: CommandKind, args: Record<string, unknown> = {}) {
     if (!projectId) return;
     const commandId = newCommandId();
-    setTracked((p) => [{ commandId, kind, state: "submitting" as const, detail: "submitting…", changedAt: Date.now() }, ...p].slice(0, 20));
+    setTracked((p) => [{ commandId, projectId, kind, state: "submitting" as const, detail: "submitting…", changedAt: Date.now() }, ...p].slice(0, 20));
     try {
       const r = await bridge.command(projectId, kind, args, commandId);
       setTracked((p) => p.map((t) => t.commandId === commandId ? { ...t, state: r.state, detail: r.note, changedAt: Date.now() } : t));
@@ -49,7 +50,8 @@ export function useCommands(bridge: Bridge, projectId: string | null, supervisor
       setTracked((p) => p.map((t) => t.commandId === commandId ? { ...t, state: "error", detail: String(e), changedAt: Date.now() } : t));
     }
   }
-  return { tracked, submit };
+  // Only the selected project's commands are shown; others keep being followed in the background.
+  return { tracked: tracked.filter((t) => t.projectId === projectId), submit };
 }
 
 function summarize(r: Record<string, unknown>): string {
