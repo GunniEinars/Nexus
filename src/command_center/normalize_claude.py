@@ -11,11 +11,20 @@ run state the ingester lets the normalizer keep on the supplied :class:`contract
 * ``ctx.api_key_source`` — ``apiKeySource`` from ``system``/``init`` (chooses the usage ``cost_basis``), clipped
   to the same cap;
 * ``ctx.claude_tools`` — call id -> tool name remembered from ``tool_use`` blocks so a later ``tool_result`` can
-  name the tool without copying any tool input or result text.
+  name the tool without copying any tool input or result text. A ``tool_progress`` line may also use this map when it
+  carries no ``tool_name`` of its own.
+
+``tool_progress`` (top-level ``type: "tool_progress"``, a long-running-tool heartbeat) maps to exactly one
+``tool.progress`` event with ``tool`` (``tool_name`` when a non-empty string, else the name remembered for
+``tool_use_id``, else ``"unknown"``), ``call_id`` (``tool_use_id`` when a string, else ``""``) and ``elapsed_s``
+(``elapsed_time_seconds`` only when it is a real number, never a bool; otherwise omitted). ``description`` is free
+text and is never copied; ``heartbeat``, ``parent_tool_use_id``, ``uuid`` and ``written_at`` are not copied either.
+For these lines ``observed_at_utc`` comes from ``written_at`` when it is a parseable UTC timestamp, else from
+``timestamp``.
 
 Privacy: payloads are content-free metadata. Visible assistant text goes to ``content`` (transcript visibility);
-tool inputs, tool result text, ``wire_tool_inputs``, ``tool_use_result``, ``tool_result_meta`` and ``cwd`` are never
-copied. ``reasoning.observed`` carries only a character count because Claude does not expose visible thinking text
+tool inputs, tool result text, ``wire_tool_inputs``, ``tool_use_result``, ``tool_result_meta``, ``cwd`` and the
+``tool_progress`` ``description`` are never copied. ``reasoning.observed`` carries only a character count because Claude does not expose visible thinking text
 in these fixtures (``thinking`` is empty); reasoning is never invented.
 
 Decisions taken locally (documented in ``reports/N2.md``):
@@ -168,12 +177,18 @@ def normalize(obj: dict, line_no: int, ctx: contracts.RunContext) -> list[dict]:
     session_id = obj.get("session_id")
     if isinstance(session_id, str) and session_id and ctx.session_id is None:
         ctx.session_id = session_id
-    observed_at_utc = _observed_at(obj.get("timestamp"))
+
+    kind = obj.get("type")
+    if kind == "tool_progress":
+        # A tool heartbeat carries its own ``written_at``; prefer it over ``timestamp`` (design record §5).
+        observed_at_utc = _observed_at(obj.get("written_at"))
+        if observed_at_utc is None:
+            observed_at_utc = _observed_at(obj.get("timestamp"))
+    else:
+        observed_at_utc = _observed_at(obj.get("timestamp"))
 
     def emit(kind: str, payload: dict | None = None, content: str | None = None) -> None:
         _emit(events, ctx, kind, line_no, payload, content, observed_at_utc)
-
-    kind = obj.get("type")
 
     if kind == "system":
         _normalize_system(obj, ctx, emit)
@@ -185,6 +200,8 @@ def normalize(obj: dict, line_no: int, ctx: contracts.RunContext) -> list[dict]:
         _normalize_result(obj, ctx, emit)
     elif kind == "rate_limit_event":
         _normalize_rate_limit(obj, emit)
+    elif kind == "tool_progress":
+        _normalize_tool_progress(obj, ctx, emit)
     else:
         provider_type = _clip(kind) if isinstance(kind, str) and kind else "missing"
         emit("provider.unknown", _unknown_payload(provider_type, _bounded_keys(obj)))
@@ -308,6 +325,21 @@ def _normalize_result(obj: dict, ctx: contracts.RunContext, emit) -> None:
 
     if is_error:
         emit("error.provider", {"category": reason})
+
+
+def _normalize_tool_progress(obj: dict, ctx: contracts.RunContext, emit) -> None:
+    """Map a long-running-tool heartbeat to one content-free ``tool.progress`` event."""
+    call_id = _call_id(obj.get("tool_use_id"))
+    tool_name = obj.get("tool_name")
+    if isinstance(tool_name, str) and tool_name:
+        tool = _clip(tool_name)
+    else:
+        tool = _known_tool(ctx, call_id)
+    payload: dict = {"tool": tool, "call_id": call_id}
+    elapsed = _number(obj.get("elapsed_time_seconds"))
+    if elapsed is not None:
+        payload["elapsed_s"] = elapsed
+    emit("tool.progress", payload)
 
 
 def _normalize_rate_limit(obj: dict, emit) -> None:
