@@ -181,3 +181,66 @@ All three instances closed `closed`; lane released.
 - **Schema v3 migration on real data** (`dcc-auto`, 18:48): backup `dcc-v2-…`, integrity OK. **Reprocessing**
   (`dcc store reprocess dcc-auto`, D39): 9 of 30 real logs changed; current view 0 `provider.unknown` (the 40
   originals kept in history), 59 `tool.progress`; 205 supersession links at normalizer v3; a second run changed 0.
+
+## R6 — independent project developed end to end through the native NEXUS app (2026-12-04, verified here)
+
+**Setup (owner actions performed by the principal through the native app, pid-tracked build `cargo-target-nexus2`):**
+- **Project:** a synthetic repository `C:\Users\goe\Build\nexus-r6-units` (no real material; root commit `647c75d`).
+- **Registered with the onboarding wizard** (Projects → Register; D42):
+  - The validate step showed all 5 checks green.
+  - Registered as `nexus-r6-units` / "Units (R6 sample)".
+  - Models were prefilled from configuration: `deepseek/deepseek-flash` workers, `opus` principal, 3 workers.
+  - Registration used promoted runtime `437ba30176da` (349 passed, 2 skipped repository-only checks).
+  - The first promotion attempt `83df69a604e7` was correctly rejected by the test gate. Those two tests now skip only inside runtime snapshots.
+- **Autonomy settings:** copied from the R5 project, as configuration only — allowed tools, `--max-turns 150`, `acceptEdits`, 40 activations/day, `auto_architect: true`. New registrations deliberately start with automatic activation off.
+- **Supervisor:** started from the project card. Pid 4756, child of the desktop app. The D25 launch-env repair was applied (`${PATH}` was unexpanded).
+- **Mission:** sent from the Principal workspace in Mission mode (pasted text; 4 tasks with a dependency).
+
+**Run (observed models from provider events):**
+
+| Task | Worker run | Duration | Merge commit | Corrections |
+|---|---|---|---|---|
+| R6-MASS | R6-MASS-1 `deepseek/deepseek-flash` | 23:35:41–23:39:44 | `a6ae0f4` 23:41:07 | 0 |
+| R6-TEMP | R6-TEMP-1 | 23:35:43–23:41:08 | `155cd8b` 23:41:46 | 0 |
+| R6-LEN | R6-LEN-1 | 23:35:40–23:41:54 | `e074a2b` 23:42:14 | 0 |
+| R6-CLI (depends on all three) | R6-CLI-1 | 23:42:41–23:45:43 | `81ad855` 23:46:17 | 0 |
+
+- **Principal:**
+  - 3 activations (`claude-opus-5-5`), all in one new project-specific session `3b0de2a0…` (dcc-auto's is `92eae73a…`).
+  - It planned the tasks, dispatched them, reviewed each handback and merged them.
+  - The three independent modules ran in parallel; R6-CLI was dispatched only after all three merged.
+- **Mission duration:** 13 minutes from delivery (23:33) to the last merge (23:46).
+- **Independent verification by the principal session (this conversation)** on the R6 repository's `main`:
+  - clean tree; `python -m pytest -q` → **526 passed**
+  - CLI: `python -m units 5 km mi` → `3.10686`; `100 C F` → `212`; `3 kg lb` → `6.61387`
+  - mixed quantities and below-absolute-zero inputs → exit 2 with a message
+  - standard library only; README has a Usage section
+
+**Isolation negative controls (with positive controls, D26):**
+- **Event stores:**
+  - R6 store: 526 events, all `project_id = nexus-r6-units`.
+  - dcc-auto store: 3,475 events, all `dcc-auto`.
+  - No task-id overlap.
+  - API `dcc-auto/events?task=R6-CLI` → empty.
+- **API task endpoints:**
+  - Own task diff/spec → 200. The diff is empty because the branch is merged; the spec is 7,547 characters.
+  - Cross-project `nexus-r6-units/tasks/A1/diff`, `dcc-auto/tasks/R6-CLI/{diff,spec}` → 404.
+  - `../` traversal → 404; unknown project → 404.
+- **Worktrees:** per project (`projects/nexus-r6-units/worktrees/wt-r6`). Principal sessions are distinct.
+- **Desktop:** switching back to dcc-auto shows R5's own mission, counts and team.
+
+**Defects found by R6 and fixed** (commits `08d986d`, `4610510`, `c42d3b2`; the desktop now has 199 tests):
+1. Avatar initials took punctuation ("U(").
+2. Finished-command toasts never expired.
+3. **Owner-command tracking was not project-scoped.** After a project switch, another project's command was shown and its status was polled against the wrong project. Display only; no command was misrouted.
+4. Stale project views rendered under the API-offline card.
+5. **No test receipts:** 0 `test.result` events for 4 tested worker runs. The worker done-file template never asked for the structured `tests` field (D41).
+6. **API process running an old runtime:**
+   - The local API (started 19:24 from runtime `3d5eb05`, snapshotted before the D41 commit) served no diff/spec endpoints.
+   - It was restarted through `dcc api stop` (a STOP file; the process exited itself in 2 s) and the app's "Start local API" button.
+   - Follow-up: the desktop should show which runtime the API runs and when a newer one is promoted.
+
+**Open from R6:**
+- **Principal run records are incomplete:** the `runs` rows for principal activations have no `ended_utc`/`exit_code` (worker runs do). To investigate.
+- **Registration doesn't set autonomy:** the wizard does not yet offer the principal's autonomy settings (allowed tools, turns, auto-activation); they were set in configuration.
+- **Supervisor stopped afterwards:** the R6 supervisor was stopped gracefully after the mission (`dcc supervisor stop`).
