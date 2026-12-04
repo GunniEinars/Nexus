@@ -414,3 +414,19 @@ executes in its tick under `state.lock` before dispatch: `accepted → executing
 unknown), never re-executed. Owner messages: stored text, `owner_instruction` trigger, `owner_messages` row
 `queued` linked to the command. In Phase A mode a store failure still never stops scheduling; with the SQLite
 authority a store failure is a real failure of the state and surfaces as `supervisor_error`.
+
+## D36 — Command API v1 and the principal conversation pipeline
+
+- `POST /v1/projects/{id}/commands` (`{command_id, kind, args}`): bearer token, Host/Origin checks, JSON content
+  type, ≤ 64 KiB body, contract validation (`commands.validate`), then an idempotent inbox insert through a
+  non-migrating store connection (`Store(migrate=False)`; the API never changes the schema). Returns **202
+  accepted** with whether a supervisor is running — never "executed". Reads: `/commands`, `/commands/{id}`,
+  `/conversation?after=` (owner and principal events with text inline marked untrusted, plus owner-message states).
+  The body is always consumed before any response: an intermittent `ConnectionAbortedError` showed early
+  rejections (401/403/415) could reach the client as a reset connection instead of the status.
+- Conversation: an activation woken by `owner_instruction` events composes its prompt with the messages' text
+  (`arch-logs/<activation>.prompt.md`) and records them `delivered`; the principal runner ingests its own stream
+  every 0.5 s (shared cursor with the supervisor's pass: no duplicates); at run end the messages become `answered`
+  (a result was produced) or `failed`, with the session id; each step is a `message.delivery` event. Streaming is
+  at the granularity of provider events (each assistant message and tool call as written); token-level deltas
+  (`--include-partial-messages`) are not used yet.

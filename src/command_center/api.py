@@ -17,6 +17,12 @@ Endpoints (JSON unless noted):
   GET /v1/projects/{id}/events?after=SEQ&limit=N&task=ID&run=RUN_ID
   GET /v1/projects/{id}/events/{seq}/content
   GET /v1/projects/{id}/stream?after=SEQ        text/event-stream: replay after SEQ, then live
+  GET /v1/projects/{id}/commands[?limit=N] | /commands/{command_id}
+  GET /v1/projects/{id}/conversation?after=SEQ  owner messages and principal activity (text inline, untrusted)
+  POST /v1/projects/{id}/commands               {"command_id", "kind", "args"} -> 202 accepted (D36)
+
+Commands are only *accepted* here (durable inbox, idempotent by command_id); the supervisor executes them and
+records the outcome. A 202 never means "executed".
 """
 from __future__ import annotations
 
@@ -166,6 +172,80 @@ class Backend:
         finally:
             db.close()
 
+    def _store(self, pid: str):
+        import store as st
+        p = self._pdir(pid) / "state" / "dcc.sqlite3"
+        if not p.is_file():
+            raise LookupError("project has no event store")
+        return st.Store(p, pid, migrate=False)
+
+    def submit(self, pid: str, body: dict) -> tuple[int, dict]:
+        import commands
+        cid, kind, args = body.get("command_id"), body.get("kind"), body.get("args", {})
+        if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{8,80}", cid):
+            return 400, {"error": "command_id: 8-80 chars [A-Za-z0-9_.:-]"}
+        errs = commands.validate(kind, args) if isinstance(kind, str) else ["kind must be a string"]
+        if errs:
+            return 400, {"error": "; ".join(errs)}
+        s = self._store(pid)
+        try:
+            r = s.submit_command(cid, kind, args, "desktop")
+        except Exception as exc:  # noqa: BLE001
+            return 409, {"error": str(exc)[:300]}
+        finally:
+            s.close()
+        sup = self.supervisor(pid)
+        return 202, {"command_id": cid, "state": r["state"], "duplicate": r["duplicate"],
+                     "supervisor_running": sup["running"],
+                     "note": "accepted into the inbox; the supervisor executes it" if sup["running"]
+                     else "accepted into the inbox; no supervisor is running, so it will wait"}
+
+    def commands(self, pid: str, cid: str | None, limit: int) -> dict | list | None:
+        db = self._db(pid)
+        if db is None:
+            return [] if cid is None else None
+        try:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='commands'").fetchone():
+                return [] if cid is None else None
+            rows = db.execute("SELECT * FROM commands WHERE command_id=?" if cid else
+                              "SELECT * FROM commands ORDER BY issued_at_utc DESC, rowid DESC LIMIT ?",
+                              (cid,) if cid else (limit,)).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["args"] = json.loads(d.pop("args_json"))
+                d["result"] = json.loads(d.pop("result_json")) if d.get("result_json") else None
+                out.append(d)
+            return (out[0] if out else None) if cid else out
+        finally:
+            db.close()
+
+    def conversation(self, pid: str, after: int, limit: int) -> dict:
+        """Owner messages and principal activity in order. Text is included inline (owner UI only) and marked
+        untrusted; tool inputs are never included (the store does not hold them)."""
+        db = self._db(pid)
+        if db is None:
+            return {"items": [], "next_after": after, "messages": []}
+        try:
+            rows = db.execute(
+                "SELECT e.*, c.text AS content FROM events e LEFT JOIN event_content c ON c.event_id = e.event_id "
+                "WHERE e.seq > ? AND (e.actor_role IN ('principal', 'owner') OR e.kind IN ('legacy.architect_run_ended', "
+                "'message.delivery', 'command.state', 'legacy.cancel_state')) ORDER BY e.seq LIMIT ?",
+                (after, limit)).fetchall()
+            items = []
+            for r in rows:
+                d = dict(r)
+                d["payload"] = json.loads(d.pop("payload_json"))
+                d.pop("raw_ref_json", None)
+                d["trust"] = "untrusted" if d.get("content") is not None else None
+                items.append(d)
+            msgs = []
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='owner_messages'").fetchone():
+                msgs = [dict(r) for r in db.execute("SELECT * FROM owner_messages ORDER BY created_utc")]
+            return {"items": items, "next_after": items[-1]["seq"] if items else after, "messages": msgs}
+        finally:
+            db.close()
+
     def content(self, pid: str, seq: int) -> dict | None:
         db = self._db(pid)
         if db is None:
@@ -223,15 +303,52 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", origin)
-        self.send_header("Access-Control-Allow-Headers", "Authorization")
-        self.send_header("Access-Control-Allow-Methods", "GET")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST")
         self.send_header("Vary", "Origin")
         self.end_headers()
 
     def do_POST(self):
-        self._send(405, {"error": "read-only API"})
+        # Always consume a bounded body before any response, so an early rejection (401/403/415) reaches the client
+        # as that status instead of a reset connection (found by an intermittent test failure, D36).
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        raw = self.rfile.read(n) if 0 < n <= 65536 else b""
+        if n > 65536:
+            self.close_connection = True
+        if not self._guard():
+            return
+        parts = [p for p in urlparse(self.path).path.split("/") if p]
+        if not (len(parts) == 4 and parts[:2] == ["v1", "projects"] and parts[3] == "commands"):
+            return self._send(405, {"error": "only POST /v1/projects/{id}/commands is writable"})
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+            return self._send(415, {"error": "Content-Type must be application/json"})
+        if not 0 < n <= 65536:
+            return self._send(413, {"error": "body must be 1..65536 bytes"})
+        try:
+            body = json.loads(raw.decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, UnicodeDecodeError):
+            return self._send(400, {"error": "invalid JSON"})
+        with self.server.lock:
+            self.server.served["v1/projects/{id}/commands POST"] = self.server.served.get("v1/projects/{id}/commands POST", 0) + 1
+        try:
+            code, out = self.backend.submit(parts[2], body)
+        except KeyError:
+            return self._send(404, {"error": "unknown project"})
+        except LookupError as exc:
+            return self._send(409, {"error": str(exc)})
+        except Exception as exc:  # noqa: BLE001 - e.g. schema too old
+            return self._send(409, {"error": str(exc)[:300]})
+        return self._send(code, out)
 
-    do_PUT = do_DELETE = do_PATCH = do_POST
+    def do_PUT(self):
+        self._send(405, {"error": "method not allowed"})
+
+    do_DELETE = do_PATCH = do_PUT
 
     def do_GET(self):
         if not self._guard():
@@ -264,6 +381,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, c) if c else self._send(404, {"error": "no content"})
                 if rest == ["stream"]:
                     return self._stream(pid, int(q.get("after", 0)))
+                if rest == ["commands"]:
+                    return self._send(200, {"commands": self.backend.commands(pid, None, max(1, min(int(q.get("limit", 100)), 500)))})
+                if len(rest) == 2 and rest[0] == "commands":
+                    c = self.backend.commands(pid, rest[1], 1)
+                    return self._send(200, c) if c else self._send(404, {"error": "unknown command"})
+                if rest == ["conversation"]:
+                    return self._send(200, self.backend.conversation(pid, int(q.get("after", 0)),
+                                                                     max(1, min(int(q.get("limit", 500)), 2000))))
             return self._send(404, {"error": "not found"})
         except KeyError:
             return self._send(404, {"error": "unknown project"})

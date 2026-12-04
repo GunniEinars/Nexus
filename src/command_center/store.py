@@ -92,7 +92,7 @@ def _utc() -> str:
 
 
 class Store:
-    def __init__(self, path: Path, project_id: str, backup_dir: Path | None = None):
+    def __init__(self, path: Path, project_id: str, backup_dir: Path | None = None, migrate: bool = True):
         self.path = Path(path)
         self.project_id = project_id
         self.backup_dir = backup_dir or self.path.parent / "backups"
@@ -103,7 +103,15 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA busy_timeout=10000")
         self.db.execute("PRAGMA synchronous=NORMAL")
-        self.migrate()
+        if migrate:
+            self.migrate()
+        else:  # API / UI writers never migrate: the supervisor's runtime owns the schema
+            v = self.version()
+            if v != SCHEMA_VERSION:
+                self.db.close()
+                raise StoreError(f"database schema {v}, this code needs {SCHEMA_VERSION}; start the supervisor "
+                                 "on the current runtime to migrate")
+            self._check_project()
 
     # ---------------------------------------------------------------------------------------- schema
     def version(self) -> int:
@@ -411,6 +419,27 @@ class Store:
 
     def tasks(self) -> dict[str, dict]:
         return {r["task_id"]: dict(r) for r in self.db.execute("SELECT * FROM tasks")}
+
+    def mark_messages(self, message_ids: list[str], state: str, activation: str | None = None,
+                      session_id: str | None = None, events: list[dict] | None = None) -> None:
+        """Owner message delivery state (queued -> delivered -> answered), with its events (D36)."""
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            for mid in message_ids:
+                self.db.execute("UPDATE owner_messages SET state=?, activation=COALESCE(?, activation), "
+                                "session_id=COALESCE(?, session_id) WHERE message_id=?",
+                                (state, activation, session_id, mid))
+            for ev in events or []:
+                s = self._insert(ev)
+                if s is not None:
+                    self._project(ev, s)
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def owner_messages(self, limit: int = 500) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM owner_messages ORDER BY created_utc LIMIT ?", (limit,))]
 
     def runs(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM runs ORDER BY started_utc")]

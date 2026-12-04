@@ -149,3 +149,26 @@ def test_concurrent_submissions_are_each_executed_once(make_env):
         assert len(ex) == 24
     finally:
         s.close()
+
+
+def test_owner_message_reaches_principal_prompt_and_is_answered(make_env, monkeypatch):
+    """D36 end to end with the stub principal: command -> durable message -> activation prompt carries the text ->
+    delivered -> live-ingested principal events -> answered with the session id."""
+    import time
+    e = make_env(extra=SQLITE, runtime={"auto_architect": True, "architect_stream_input": True})
+    (e.state / "architect_prompt.md").write_text("synthetic architect prompt\n", encoding="utf-8")
+    cmd(e, "owner_message", {"text": "What is the status of T1?"}, cid="c-chat-1")
+    e.drive(lambda: (e.state / "architect-activations.json").exists())
+    end = time.time() + 30
+    while time.time() < end and not e.events("architect_run_ended"):
+        time.sleep(0.2)
+    composed = list((e.state / "arch-logs").glob("*.prompt.md"))
+    assert composed and "What is the status of T1?" in composed[0].read_text(encoding="utf-8")
+    s = store_of(e)
+    try:
+        m = s.owner_messages()[0]
+        assert m["state"] == "answered" and m["session_id"] == "stub-architect-session" and m["activation"]
+        kinds = [x["kind"] for x in s.read_since(0, limit=1000)]
+        assert kinds.count("message.delivery") == 2 and "session.started" in kinds and "tool.started" in kinds
+    finally:
+        s.close()

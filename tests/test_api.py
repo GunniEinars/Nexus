@@ -124,3 +124,53 @@ def test_stream_replays_then_delivers_live_events(served):
     assert f[0] == "id: 3" and time.time() - t0 < 5     # live delivery
     assert json.loads(f[2][len("data: "):])["kind"] == "resource.observed"
     conn.close()
+
+
+def post(srv, path, body, token="tok-123", ctype="application/json", origin=None):
+    conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+    data = json.dumps(body).encode() if not isinstance(body, bytes) else body
+    h = {"Host": f"127.0.0.1:{srv.server_address[1]}", "Content-Type": ctype, "Content-Length": str(len(data))}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    if origin:
+        h["Origin"] = origin
+    conn.request("POST", path, body=data, headers=h)
+    r = conn.getresponse()
+    out = r.read()
+    conn.close()
+    return r.status, (json.loads(out) if out else None)
+
+
+def test_commands_are_accepted_not_executed_and_idempotent(served):
+    srv, s, state = served
+    body = {"command_id": "ui-cmd-0001", "kind": "pause", "args": {}}
+    code, out = post(srv, "/v1/projects/proj/commands", body)
+    assert code == 202 and out["state"] == "accepted" and out["duplicate"] is False
+    assert out["supervisor_running"] is False and "wait" in out["note"]
+    assert not (state / "PAUSE").exists()                                    # the API never executes
+    assert post(srv, "/v1/projects/proj/commands", body)[1]["duplicate"] is True
+    assert post(srv, "/v1/projects/proj/commands", {**body, "kind": "resume"})[0] == 409
+    assert post(srv, "/v1/projects/proj/commands", {"command_id": "ui-cmd-0002", "kind": "rm_rf", "args": {}})[0] == 400
+    assert post(srv, "/v1/projects/proj/commands",
+                {"command_id": "ui-cmd-0003", "kind": "set_priority", "args": {"task": "T1", "priority": "x"}})[0] == 400
+    assert post(srv, "/v1/projects/proj/commands", body, ctype="text/plain")[0] == 415
+    assert post(srv, "/v1/projects/proj/commands", body, token=None)[0] == 401
+    assert post(srv, "/v1/projects/proj/commands", body, origin="https://evil.example")[0] == 403
+    assert post(srv, "/v1/projects/proj/events", body)[0] == 405
+    assert post(srv, "/v1/projects/nope/commands", body)[0] == 404
+    code, lst, _ = get(srv, "/v1/projects/proj/commands")
+    assert code == 200 and [c["command_id"] for c in lst["commands"]] == ["ui-cmd-0001"]
+    assert get(srv, "/v1/projects/proj/commands/ui-cmd-0001")[1]["state"] == "accepted"
+
+
+def test_conversation_includes_owner_and_principal_text_marked_untrusted(served):
+    srv, s, state = served
+    import contracts as c
+    ctx = c.RunContext("proj", None, None, "arch-1", "claude", "claude-opus-5-5", "principal", "a.jsonl")
+    s.append([c.make_event("owner.instruction", project_id="proj", source="owner", actor_role="owner",
+                           provenance="owner_stated", payload={"message_id": "MSG-1"}, content="hello principal"),
+              ctx.event("message.final", 1, {"role": "assistant", "chars": 5}, content="hello")])
+    code, conv, _ = get(srv, "/v1/projects/proj/conversation?after=0")
+    texts = [(i["actor_role"], i["content"], i["trust"]) for i in conv["items"] if i["content"]]
+    assert code == 200 and ("owner", "hello principal", "untrusted") in texts and ("principal", "hello", "untrusted") in texts
+    assert conv["messages"][0]["message_id"] == "MSG-1" and conv["messages"][0]["state"] == "queued"

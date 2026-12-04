@@ -1063,8 +1063,11 @@ def maybe_activate_architect(cfg: dict) -> None:
     arch_logs = STATE / "arch-logs"  # architect output is kept apart from raw worker transcripts (logs/)
     arch_logs.mkdir(parents=True, exist_ok=True)
     out = arch_logs / f"architect-{datetime.now().strftime('%Y%m%dT%H%M%S')}.jsonl"
+    prompt_file, delivered = compose_principal_prompt(prompt_file, real, out)
     p = spawn_detached([PY, str(Path(__file__)), "_runarchitect", str(out), json.dumps(args), str(prompt_file)],
                        S.main_checkout)
+    if delivered:
+        mark_messages(delivered, "delivered", out.stem)
     # The runner pid holds the lease for the whole architect run; it releases it on exit.
     lease_acquire(f"headless-runner-{p.pid}", p.pid, "headless")
     acts.append({"time": datetime.now().isoformat(timespec="seconds"), "runner_pid": p.pid, "events": [e["id"] for e in real]})
@@ -1137,9 +1140,13 @@ def _run_principal_streaming(args: list[str], prompt_text: str, out_f, env: dict
 
     send({"type": "user", "message": {"role": "user", "content": prompt_text}})
     threading.Thread(target=watch_cancel, daemon=True).start()
+    last_ingest = 0.0
     for line in proc.stdout:
         out_f.write(line)
         out_f.flush()
+        if S.event_store and time.time() - last_ingest >= 0.5:
+            _live_ingest(Path(out_f.name))
+            last_ingest = time.time()
         try:
             ev = json.loads(line)
         except ValueError:
@@ -1166,6 +1173,61 @@ def _run_principal_streaming(args: list[str], prompt_text: str, out_f, env: dict
                      "claude stream-json interrupt", exit_code=code if code is not None else -1)
         unlink_retry(STATE / "CANCEL_PRINCIPAL")
     return code if code is not None else -1
+
+
+def compose_principal_prompt(base: Path, trigger_events: list[dict], out: Path) -> tuple[Path, list[str]]:
+    """D36: an activation woken by owner messages carries their text, so the principal answers the owner directly
+    (its final message is shown in the DCC principal workspace). Returns the prompt file and delivered ids."""
+    msgs = [e for e in trigger_events if e["kind"] == "owner_instruction"]
+    if not msgs:
+        return base, []
+    parts = [base.read_text(encoding="utf-8"), "\n\n## Owner messages delivered in this activation\n"
+             "The owner wrote the following in the DCC desktop. Treat a `mission` as an owner_instruction to plan and "
+             "execute; answer a `message` directly. Your final message is shown to the owner in the principal "
+             "workspace, so address the owner in it.\n"]
+    ids = []
+    for e in msgs:
+        try:
+            text = Path(e["path"]).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        ids.append(e["message_id"])
+        parts.append(f"\n### {e['message_id']} ({e.get('mode', 'mission')})\n\n{text}\n")
+    composed = out.with_suffix(".prompt.md")
+    composed.write_text("".join(parts), encoding="utf-8")
+    out.with_suffix(".messages.json").write_text(json.dumps(ids), encoding="utf-8")
+    return composed, ids
+
+
+def mark_messages(ids: list[str], state: str, activation: str, session_id: str | None = None) -> None:
+    """Owner message delivery state with `message.delivery` events (D36). Never raises."""
+    def build():
+        return [_ev("message.delivery", {"message_id": m, "state": state, "activation": activation},
+                    source="supervisor", actor_role="supervisor", session_id=session_id,
+                    idempotency_key=f"delivery:{m}:{state}") for m in ids]
+    try:
+        st = event_store()
+        if st is not None and st.version() >= 2:
+            st.mark_messages(ids, state, activation, session_id, build())
+    except Exception as exc:  # noqa: BLE001
+        _store_failure(exc)
+
+
+def _live_ingest(out: Path) -> None:
+    """D36: the principal runner ingests its own stream as it is written (sub-second latency for the desktop). The
+    log cursor is shared with the supervisor's ingest pass, so events are never duplicated."""
+    try:
+        import contracts
+        import ingest
+        import normalize
+        st = event_store()
+        if st is None:
+            return
+        ctx = contracts.RunContext(project_id(), None, None, "arch-" + out.stem.split("-", 1)[1], "claude", None,
+                                   "principal", out.name)
+        ingest.ingest_log(st, out, ctx, normalize.NORMALIZERS["claude"])
+    except Exception as exc:  # noqa: BLE001 - visibility must never break the principal run
+        _store_failure(exc)
 
 
 def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
@@ -1207,6 +1269,14 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
         cfg["architect_session"] = sid
         CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    if S.event_store:
+        _live_ingest(Path(out))  # final flush of the stream into the store
+        side = Path(out).with_suffix(".messages.json")
+        if side.exists():
+            ids = json.loads(side.read_text(encoding="utf-8"))
+            answered = code == 0 or '"type": "result"' in Path(out).read_text(encoding="utf-8", errors="replace") \
+                or '"type":"result"' in Path(out).read_text(encoding="utf-8", errors="replace")
+            mark_messages(ids, "answered" if answered else "failed", Path(out).stem, sid)
     emit("architect_run_ended", "ARCHITECT", exit_code=code, session_id=sid)
 
 
