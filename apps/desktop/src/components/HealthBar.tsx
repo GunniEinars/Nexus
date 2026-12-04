@@ -11,6 +11,7 @@ export interface HealthBarProps {
   stream: StreamStatus | null; // null = no project selected / no stream
   snapshot: Snapshot | null;
   lastEventObservedAt: string | null; // observed_at_utc of the newest event seen, or null
+  newestSeq?: number | null; // newest event seq actually retained; null/undefined = not known
   now?: number; // ms epoch, for tests; default Date.now()
 }
 
@@ -47,6 +48,7 @@ export function HealthBar({
   stream,
   snapshot,
   lastEventObservedAt,
+  newestSeq = null,
   now = Date.now(),
 }: HealthBarProps): JSX.Element {
   const drift = snapshot?.drift ?? null;
@@ -70,7 +72,7 @@ export function HealthBar({
             <span className={stream.state === "reconnecting" || stream.state === "closed" ? "warn" : "ok"}>
               {stream.state}
             </span>{" "}
-            <span className="muted">last seq {stream.lastSeq}</span>
+            <span className="muted">last seq {newestSeq ?? UNKNOWN}</span>
             {stream.detail ? <span className="muted"> — {stream.detail}</span> : null}
           </>
         ) : (
