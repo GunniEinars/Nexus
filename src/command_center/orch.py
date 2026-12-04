@@ -51,6 +51,10 @@ def configure(path: str | os.PathLike | None = None) -> _settings.Settings:
     global S, ROOT, STATE, TASKS, EVENTS, DONE, RUNS, LOGS, PROMPTS, LEASE, HEAVY, NATIVE_LOCK, CONFIG, PY
     global GUARD_LOADED
     S = _settings.load(path)
+    old = globals().get("_STORE")
+    if old and old.get("obj") is not None:  # never keep a database of a previous configuration
+        old["obj"].close()
+        old["obj"] = None
     ROOT = S.root
     STATE = S.state
     TASKS = STATE / "tasks.json"
@@ -211,6 +215,16 @@ def load_tasks() -> dict:
 
 
 def save_tasks(tasks: dict) -> None:
+    try:  # pre-image for transition events; callers hold state.lock (D22)
+        old = json.loads(TASKS.read_text(encoding="utf-8")) if TASKS.exists() else {}
+    except (OSError, ValueError):
+        old = {}
+    _write_tasks(tasks)
+    if S.event_store:
+        record(lambda: registry_events(old, tasks))
+
+
+def _write_tasks(tasks: dict) -> None:
     tmp = TASKS.with_suffix(".tmp")
     tmp.write_text(json.dumps(tasks, indent=2, ensure_ascii=False), encoding="utf-8")
     # Windows refuses to replace a file another process has open (a detached runner reading tasks.json
@@ -229,6 +243,88 @@ def history(task: dict, text: str) -> None:
     task.setdefault("history", []).append(f"{now()} {text}")
 
 
+# ---------------------------------------------------------------- event store (Phase A, DECISIONS D20, D22)
+ACTOR = {"by": "supervisor"}  # who is mutating the registry in this process (set by main())
+_STORE = {"obj": None, "busy": False, "failures": 0}
+PSEUDO_TASKS = {"SUPERVISOR", "ARCHITECT", "OWNER", "NATIVE", "JANITOR"}
+
+
+def project_id() -> str:
+    _need()
+    return S.project_id or os.environ.get("DCC_PROJECT_ID") or STATE.parent.name
+
+
+def event_store():
+    """The project's SQLite store, or None when disabled (`event_store` setting)."""
+    _need()
+    if not S.event_store:
+        return None
+    if _STORE["obj"] is None:
+        import store
+        _STORE["obj"] = store.Store(STATE / "dcc.sqlite3", project_id())
+    return _STORE["obj"]
+
+
+def _store_failure(exc: BaseException) -> None:
+    _STORE["failures"] += 1
+    try:
+        with open(STATE / "store-errors.log", "a", encoding="utf-8") as f:
+            f.write(f"{now()} {type(exc).__name__}: {str(exc)[:300]}\n")
+    except OSError:
+        pass
+
+
+def record(build) -> None:
+    """Build events (a callable returning a list) and append them. Never raises: Phase A scheduling continues
+    from tasks.json if the store fails; failures go to <state>/store-errors.log (D22)."""
+    if _STORE["busy"]:
+        return
+    _STORE["busy"] = True
+    try:
+        st = event_store()
+        if st is not None:
+            evs = [e for e in build() if e]
+            if evs:
+                st.append(evs)
+    except Exception as exc:  # noqa: BLE001
+        _store_failure(exc)
+    finally:
+        _STORE["busy"] = False
+
+
+def _ev(kind: str, payload: dict, **kw) -> dict:
+    import contracts
+    kw.setdefault("source", "supervisor")
+    kw.setdefault("actor_role", "supervisor")
+    return contracts.make_event(kind, project_id=project_id(), payload=payload, **kw)
+
+
+def worker_provider() -> str:
+    _need()
+    exe = " ".join(S.worker_command).lower()
+    return "kilo" if "kilo" in exe else "stub"
+
+
+def registry_events(old: dict, new: dict) -> list[dict]:
+    """task.created / task.transition events for every difference between two registry versions."""
+    out = []
+    for tid, t in new.items():
+        o = old.get(tid)
+        if o is None:
+            out.append(_ev("task.created", {"state": t.get("state"), "branch": t.get("branch"),
+                                            "worktree": t.get("worktree"), "depends_on": t.get("depends_on", []),
+                                            "attempts": t.get("attempts", 0), "by": ACTOR["by"]},
+                           task_id=tid, idempotency_key=f"created:{tid}"))
+        elif o.get("state") != t.get("state"):
+            hist = t.get("history") or []
+            out.append(_ev("task.transition", {"from_state": o.get("state"), "to_state": t.get("state"),
+                                               "by": ACTOR["by"], "attempts": t.get("attempts", 0)},
+                           task_id=tid, attempt=t.get("attempts") or None,
+                           idempotency_key=f"tr:{tid}:{o.get('state')}>{t.get('state')}:{len(hist)}",
+                           content=hist[-1][:2000] if hist else None))
+    return out
+
+
 # ---------------------------------------------------------------- events (exactly once per id)
 def emit(kind: str, task_id: str, **data) -> str:
     _need()
@@ -242,7 +338,20 @@ def emit(kind: str, task_id: str, **data) -> str:
         return eid
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, f, indent=2)
+    if S.event_store:
+        record(lambda: [_legacy_event(eid, kind, task_id, data)])
     return eid
+
+
+def _legacy_event(eid: str, kind: str, task_id: str, data: dict) -> dict:
+    """Mirror of a legacy event file (delivery queue) into the store; worker-written text goes to content."""
+    payload = {k: v for k, v in data.items() if k != "done" and (
+        v is None or isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 500))}
+    att = data.get("attempt")
+    done = data.get("done")
+    return _ev(f"legacy.{kind}", payload, task_id=None if task_id in PSEUDO_TASKS else task_id,
+               attempt=att if isinstance(att, int) and att > 0 else None, idempotency_key=f"legacy:{eid}",
+               content=json.dumps(done, ensure_ascii=False)[:60000] if isinstance(done, dict) else None)
 
 
 def pending_events() -> list[dict]:
@@ -524,6 +633,12 @@ def launch(task: dict, cfg: dict) -> None:
     task.pop("continue_prompt_file", None)
     history(task, f"dispatched attempt {attempt} runner pid {p.pid}")
     emit("dispatched", tid, attempt=attempt, worktree=task["worktree"])
+    if S.event_store:
+        model = task.get("model", cfg["model"])
+        record(lambda: [_ev("task.dispatched", {"attempt": attempt, "branch": task.get("branch"),
+                                                "worktree": task["worktree"], "base": task.get("base")},
+                            task_id=tid, attempt=attempt, run_id=f"{tid}-{attempt}", provider=worker_provider(),
+                            model=model, actor_role="worker", idempotency_key=f"dispatched:{tid}-{attempt}")])
 
 
 def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) -> None:
@@ -600,6 +715,14 @@ def tick(cfg: dict) -> None:
                         dirty_files=dirty(t), session_id=t.get("session_id"),
                         guard_loaded_advanced=rec.get("guard_loaded_advanced"))
             close_native(tid)
+            if S.event_store:
+                att = t.get("attempts") or 1
+                record(lambda: [_ev("run.ended", {"exit_code": rec.get("exit_code"),
+                                                  "duration_s": info["duration_s"], "head": info["head"],
+                                                  "dirty_files": info["dirty_files"], "done_file": bool(done)},
+                                    task_id=tid, attempt=att, run_id=f"{tid}-{att}", provider=worker_provider(),
+                                    model=t.get("model", cfg["model"]), session_id=t.get("session_id"),
+                                    actor_role="worker", idempotency_key=f"run.ended:{tid}-{att}")])
             if done:
                 t["state"] = "WORKER_DONE"
                 history(t, f"worker done: {done.get('status')} head {info['head']}")
@@ -641,11 +764,77 @@ def tick(cfg: dict) -> None:
                     history(t, f"dispatch failed: {exc}")
                     emit("dispatch_failed", tid, error=str(exc)[:400])
         save_tasks(tasks)
+        if S.event_store:
+            check_drift(tasks)
+    if S.event_store:
+        ingest_pass(tasks, cfg)
     maybe_activate_architect(cfg)
     housekeeping(cfg)
     (STATE / "supervisor.json").write_text(json.dumps({"pid": os.getpid(), "pid_start": proc_start(os.getpid()),
                                                        "last_tick": now(), "running": running,
                                                        "paused": paused}, indent=2), encoding="utf-8")
+
+
+_DRIFT = {"last": None}
+
+
+def check_drift(tasks: dict) -> None:
+    """Projection vs registry (Phase A authority). Tasks unknown to the store are adopted once; any remaining
+    difference is reported as integrity.drift when it changes, never repaired silently."""
+    def build():
+        proj = event_store().tasks()
+        return [_ev("task.created", {"state": t.get("state"), "branch": t.get("branch"),
+                                     "worktree": t.get("worktree"), "depends_on": t.get("depends_on", []),
+                                     "attempts": t.get("attempts", 0), "by": "adopted"},
+                    task_id=tid, idempotency_key=f"created:{tid}") for tid, t in tasks.items() if tid not in proj]
+    record(build)
+    try:
+        st = event_store()
+        d = st.drift(tasks) if st else []
+    except Exception as exc:  # noqa: BLE001
+        _store_failure(exc)
+        return
+    key = "|".join(d)
+    if d and key != _DRIFT["last"]:
+        import hashlib
+        record(lambda: [_ev("integrity.drift", {"what": "task_projection", "count": len(d), "items": d[:20]},
+                            idempotency_key="drift:" + hashlib.sha256(key.encode()).hexdigest()[:16])])
+    _DRIFT["last"] = key
+
+
+def ingest_pass(tasks: dict, cfg: dict) -> None:
+    """Normalize new provider output of worker runs and principal activations into the store (D20)."""
+    try:
+        import contracts
+        import ingest
+        try:
+            import normalize
+        except ImportError:
+            return  # no normalizer registry in this runtime yet
+        st = event_store()
+        pid = project_id()
+        prov = worker_provider()
+        for tid, t in tasks.items():
+            for att in range(1, int(t.get("attempts") or 0) + 1):
+                log = LOGS / f"{tid}-{att}.jsonl"
+                if not log.exists() or prov not in normalize.NORMALIZERS:
+                    continue
+                c = st.cursor(log.name)
+                if c and c["byte_offset"] >= log.stat().st_size:
+                    continue
+                ctx = contracts.RunContext(pid, tid, att, f"{tid}-{att}", prov, t.get("model", cfg["model"]),
+                                           "worker", log.name)
+                ingest.ingest_log(st, log, ctx, normalize.NORMALIZERS[prov])
+        if "claude" in normalize.NORMALIZERS:
+            for log in sorted((STATE / "arch-logs").glob("architect-*.jsonl")):
+                c = st.cursor(log.name)
+                if c and c["byte_offset"] >= log.stat().st_size:
+                    continue
+                ctx = contracts.RunContext(pid, None, None, "arch-" + log.stem.split("-", 1)[1], "claude",
+                                           cfg.get("architect_model"), "principal", log.name)
+                ingest.ingest_log(st, log, ctx, normalize.NORMALIZERS["claude"])
+    except Exception as exc:  # noqa: BLE001 - ingestion never stops scheduling
+        _store_failure(exc)
 
 
 _TICKS = {"n": 0}
@@ -847,6 +1036,10 @@ def deliver_owner_instruction(src: Path, mid: str | None = None) -> str:
         raise SystemExit(f"mission {mid} already delivered")
     dest.write_text(text, encoding="utf-8")
     emit("owner_instruction", "OWNER", message_id=mid, path=str(dest), chars=len(text))
+    if S.event_store:
+        record(lambda: [_ev("owner.instruction", {"message_id": mid, "path": str(dest), "chars": len(text)},
+                            source="owner", actor_role="owner", provenance="owner_stated",
+                            idempotency_key=f"owner:{mid}")])
     return f"delivered owner instruction {mid}: {dest}"
 
 
@@ -891,6 +1084,8 @@ def main(argv: list[str] | None = None) -> None:
     ra = sub.add_parser("_runarchitect"); ra.add_argument("out"); ra.add_argument("args_json")
     ra.add_argument("prompt_file")
     ns = ap.parse_args(argv)
+    if ns.cmd in ("set", "add", "new", "mission"):
+        ACTOR["by"] = f"cli:{ns.cmd}"
 
     if ns.cmd == "status":
         status()

@@ -79,6 +79,8 @@ DEFAULT_INSTALL = {
     "preamble_file": None,                   # worker contract template; default: <state_dir>/prompts/_preamble.md
     "privacy_guard_script": None,            # default: <this project>/privacy/content_free.py
     "export_task_env": True,                 # addition: ADCC_TASK_ID/ADCC_STATE_DIR/ADCC_DONE_FILE in worker env
+    "event_store": False,                    # SQLite event store <state>/dcc.sqlite3 (D20, D22); dcc init enables it
+    "project_id": None,                      # default: DCC_PROJECT_ID, else the state directory's parent name
     "native": {
         "instances_root": None,              # default: <root>/native-instances
         "isolation_env": {"APPDATA": "roaming", "LOCALAPPDATA": "local", "WEBVIEW2_USER_DATA_FOLDER": "wv2"},
@@ -150,6 +152,8 @@ class Settings:
         project = Path(__file__).resolve().parents[2]
         self.privacy_guard_script = p(data.get("privacy_guard_script"), project / "privacy" / "content_free.py")
         self.export_task_env = bool(data.get("export_task_env", True))
+        self.event_store = bool(data.get("event_store", False))
+        self.project_id = data.get("project_id")
         nat = data["native"]
         self.native = dict(nat)
         self.native_instances_root = p(nat.get("instances_root"), self.root / "native-instances")

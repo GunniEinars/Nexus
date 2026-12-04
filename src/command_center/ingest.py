@@ -1,0 +1,86 @@
+"""Provider log ingestion into the event store (DCC-01; design §2.4, DECISIONS D20, D22).
+
+The ingester owns all I/O around the pure normalizers: a byte-offset cursor per log (stored in the same
+transaction as the events it produced), complete lines only (a trailing partial line waits for the next pass),
+``provider.malformed`` for undecodable lines, and containment of normalizer faults. Re-running a pass never
+duplicates events (idempotency keys ``<run_id>:<line>:<sub>``).
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Callable
+
+import contracts
+
+MAX_PASS_BYTES = 4 * 1024 * 1024
+MAX_LINE_BYTES = 8 * 1024 * 1024  # a "line" longer than this without a newline is skipped as malformed
+
+Normalizer = Callable[[dict, int, contracts.RunContext], list]
+
+
+def ingest_log(store, log_path: Path, ctx: contracts.RunContext, normalize: Normalizer,
+               max_bytes: int = MAX_PASS_BYTES) -> dict:
+    """One ingestion pass over ``log_path`` from its stored cursor. Returns counts."""
+    log_path = Path(log_path)
+    name = ctx.log_name
+    cur = store.cursor(name) or {"byte_offset": 0, "line_no": 0}
+    offset, line_no = int(cur["byte_offset"]), int(cur["line_no"])
+    if ctx.session_id is None:  # restore the session id learned in an earlier pass
+        ctx.session_id = store.last_session(ctx.run_id)
+    try:
+        size = log_path.stat().st_size
+    except FileNotFoundError:
+        return {"lines": 0, "events": 0, "malformed": 0, "faults": 0, "pending_bytes": 0}
+    if size < offset:  # truncated/replaced log: never re-read from an unknown position silently
+        ev = ctx.event("error.supervisor", line_no + 1, {"category": "log_truncated", "size": size,
+                                                         "cursor": offset}, provenance="supervisor_measured")
+        store.append([ev])
+        return {"lines": 0, "events": 1, "malformed": 0, "faults": 1, "pending_bytes": 0}
+    with open(log_path, "rb") as f:
+        f.seek(offset)
+        chunk = f.read(max_bytes)
+    events, stats = [], {"lines": 0, "events": 0, "malformed": 0, "faults": 0}
+    pos = 0
+    while True:
+        nl = chunk.find(b"\n", pos)
+        if nl < 0:
+            if len(chunk) - pos > MAX_LINE_BYTES:  # runaway line: skip it, record it
+                line_no += 1
+                events.append(ctx.event("provider.malformed", line_no, {"offset": offset + pos,
+                                        "length": len(chunk) - pos, "reason": "line_too_long"},
+                                        provenance="supervisor_measured"))
+                stats["malformed"] += 1
+                pos = len(chunk)
+            break
+        raw = chunk[pos:nl].rstrip(b"\r")
+        line_offset = offset + pos
+        pos = nl + 1
+        line_no += 1
+        stats["lines"] += 1
+        if not raw.strip():
+            continue
+        try:
+            obj = json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError:
+            obj = None
+        if not isinstance(obj, dict):
+            events.append(ctx.event("provider.malformed", line_no, {"offset": line_offset, "length": len(raw)},
+                                    provenance="supervisor_measured"))
+            stats["malformed"] += 1
+            continue
+        try:
+            produced = normalize(obj, line_no, ctx) or []
+            bad = [e for e in produced if contracts.validate(e)]
+            if bad:
+                raise ValueError(f"normalizer produced {len(bad)} invalid event(s)")
+            events.extend(produced)
+        except Exception as exc:  # noqa: BLE001 - a normalizer fault must not stop ingestion
+            events.append(ctx.event("error.supervisor", line_no, {"category": "normalizer_fault",
+                                    "exception": type(exc).__name__}, sub=99, provenance="supervisor_measured"))
+            stats["faults"] += 1
+    r = store.append(events, cursor={"log": name, "run_id": ctx.run_id, "byte_offset": offset + pos,
+                                     "line_no": line_no})
+    stats["events"] = r["inserted"]
+    stats["pending_bytes"] = size - (offset + pos)
+    return stats

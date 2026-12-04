@@ -256,3 +256,43 @@ def test_owner_instruction_is_durable_trigger_and_unique(env, tmp_path):
     assert env.cli("mission", str(src), "--id", "M-1").returncode != 0  # never delivered twice
     w = env.cli("wait-event", "--timeout", "2")
     assert '"owner_instruction"' in w.stdout
+
+
+def test_event_store_records_every_transition_and_run(make_env):
+    import store as st
+    e = make_env(extra={"event_store": True, "project_id": "p-test"})
+    e.add(e.task("E1", "done"), e.task("E2", "done", depends=["E1"], state="HOLD"))
+    e.drive(lambda: e.state_of("E1") == "WORKER_DONE")
+    assert e.cli("set", "E1", "ACCEPTED", "--note", "review passed").returncode == 0
+    orch.tick(orch.config())
+    s = st.Store(e.state / "dcc.sqlite3", "p-test")
+    try:
+        evs = s.read_since(0, limit=1000, include_content=True)
+        tr = [(x["payload"]["from_state"], x["payload"]["to_state"], x["payload"]["by"])
+              for x in evs if x["kind"] == "task.transition" and x["task_id"] == "E1"]
+        assert tr == [("READY", "RUNNING", "supervisor"), ("RUNNING", "WORKER_DONE", "supervisor"),
+                      ("WORKER_DONE", "ACCEPTED", "cli:set")]
+        kinds = [x["kind"] for x in evs]
+        assert kinds.count("task.created") == 2 and "task.dispatched" in kinds and "run.ended" in kinds
+        done = [x for x in evs if x["kind"] == "legacy.worker_done"][0]
+        assert "summary" not in done["payload"] and "stub worker finished" in done["content"]
+        run = [r for r in s.runs() if r["run_id"] == "E1-1"][0]
+        assert run["exit_code"] == 0 and run["provider"] == "stub"
+        assert s.drift(e.tasks()) == [] and s.check()["ok"]
+        assert not [x for x in evs if x["kind"] == "integrity.drift"]
+        assert [x["seq"] for x in evs] == sorted(x["seq"] for x in evs)
+    finally:
+        s.close()
+        orch._STORE["obj"].close()
+        orch._STORE["obj"] = None
+
+
+def test_store_failure_never_stops_scheduling(make_env, monkeypatch):
+    e = make_env(extra={"event_store": True, "project_id": "p-test"})
+
+    def broken():
+        raise RuntimeError("disk full (simulated)")
+    monkeypatch.setattr(orch, "event_store", broken)
+    e.add(e.task("F1", "done"))
+    e.drive(lambda: e.state_of("F1") == "WORKER_DONE")
+    assert "disk full (simulated)" in (e.state / "store-errors.log").read_text(encoding="utf-8")

@@ -215,3 +215,16 @@ registration, snapshots, promotion and supervisor start/stop for that role (the 
 generated architect prompts use it, so a principal never executes development-tree code. Root cause of the
 `${PATH}` incident: the IDE setting `claudeCode.environmentVariables` sets `PATH` to `...;${PATH}` and the
 extension does not expand `${PATH}`; DCC repairs/validates its own launch environment instead of editing it.
+
+## D22 — Event store integration, Phase A (supervisor)
+
+`store.py` (SQLite, schema v1) and `ingest.py` implement D20; `orch.py` writes to the store when the
+installation setting `event_store` is true (default false = previous behaviour; `dcc project init` enables it).
+`save_tasks()` reads the registry pre-image under `state.lock` and appends `task.created`/`task.transition`
+for every difference (actor `supervisor`, `cli:set`, `cli:add`, `cli:new`, `adopted`), so no mutation path can
+bypass the history. Legacy event files are mirrored once as `legacy.<kind>` (worker-written done-file text goes
+to content, not payload). Dispatch and run end produce `task.dispatched` and `run.ended`; tasks unknown to the
+store are adopted once; remaining projection/registry differences are reported as `integrity.drift` when they
+change. Provider logs are ingested every tick when a `normalize` registry module exists in the runtime. Store
+failures never stop scheduling: they are written to `<state>/store-errors.log` (tested with a simulated
+failure). `configure()` closes a store opened for a previous configuration.
