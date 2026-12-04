@@ -53,6 +53,7 @@ export function HealthBar({
   const authHold = snapshot ? snapshot.auth_hold : null;
 
   return (
+    <div className="health-bar">
     <section role="status" aria-label="Health" className="health">
       <span className="health-item">
         <span className="health-label">API:</span>{" "}
@@ -120,12 +121,13 @@ export function HealthBar({
         <span> · </span>
         <span>principal {snapshot?.configured.architect_model ?? UNKNOWN} (configured)</span>
       </span>
-
-      {authHold !== null ? (
-        <div role="alert" className="error health-auth-hold">
-          <strong>Auth hold — principal activations halted:</strong> <span>{authHold}</span>
-        </div>
-      ) : null}
     </section>
+    {/* Sibling of the status region (not nested): two live regions inside each other are announced unreliably. */}
+    {authHold !== null ? (
+      <div role="alert" className="error health-auth-hold">
+        <strong>Auth hold — principal activations halted:</strong> <span>{authHold}</span>
+      </div>
+    ) : null}
+    </div>
   );
 }
