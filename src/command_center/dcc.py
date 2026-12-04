@@ -473,6 +473,11 @@ def main(argv: list[str] | None = None) -> int:
     s2 = sp.add_parser("stop"); s2.add_argument("id"); s2.add_argument("--wait", type=float, default=120)
     s3 = sp.add_parser("status"); s3.add_argument("id")
     oc = sub.add_parser("orch"); oc.add_argument("id"); oc.add_argument("args", nargs=argparse.REMAINDER)
+    apx = sub.add_parser("api").add_subparsers(dest="op", required=True)
+    a1 = apx.add_parser("serve"); a1.add_argument("--port", type=int, default=0)
+    a1.add_argument("--origin", action="append", default=[], help="extra allowed Origin (e.g. a dev server)")
+    a1.add_argument("--max-seconds", type=float, default=None)
+    apx.add_parser("stop")
     ns = ap.parse_args(argv)
 
     if ns.cmd == "probe":
@@ -505,6 +510,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if supervisor_stop(ns.id, ns.wait) else 4
         else:
             print(json.dumps(supervisor_info(ns.id), indent=2))
+    elif ns.cmd == "api":
+        import api
+        if ns.op == "serve":
+            api.serve(data_root(), ns.port, origins=api.DEFAULT_ORIGINS + tuple(ns.origin),
+                      max_seconds=ns.max_seconds)
+        else:
+            (data_root() / "api").mkdir(parents=True, exist_ok=True)
+            (data_root() / "api" / "STOP").write_text(now(), encoding="utf-8")
+            print("API stop requested")
     elif ns.cmd == "orch":
         args = ns.args[1:] if ns.args[:1] == ["--"] else ns.args
         return run_orch(ns.id, args)

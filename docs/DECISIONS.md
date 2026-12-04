@@ -228,3 +228,20 @@ store are adopted once; remaining projection/registry differences are reported a
 change. Provider logs are ingested every tick when a `normalize` registry module exists in the runtime. Store
 failures never stop scheduling: they are written to `<state>/store-errors.log` (tested with a simulated
 failure). `configure()` closes a store opened for a previous configuration.
+
+## D23 — Desktop architecture: read-only local API + Tauri 2 / React / TypeScript shell (DCC-06)
+
+Evidence (2026-12-04): Rust 1.97.1 with the GNU host toolchain and MinGW gcc, `tauri-cli` 2.9.6, Node 24 and
+npm 11 are installed in user space; no MSVC Build Tools (installing them needs elevation). The harness's own
+history (D2, D6) records Tauri applications built and run on this workstation; WebView2 ships with Windows 11.
+Decision: the UI is a Tauri 2 application (GNU target) with a React + TypeScript frontend (Vite), consuming
+only the local API; the Rust side stays minimal (window, reading the API endpoint file, no shell or broad
+filesystem permissions). The local API (`src/command_center/api.py`, `dcc api serve|stop`) is a separate,
+read-only, standard-library HTTP server: loopback only, random per-instance bearer token in
+`<data root>/api/endpoint.json`, Host header must be loopback (DNS rebinding), Origin allow-list (Tauri
+origins by default, no wildcard), GET only, SQLite opened `mode=ro` + `query_only`, provider text only via the
+explicit content endpoint and marked untrusted, SSE stream with replay after `seq` and heartbeats. Owner
+controls (DCC-07) will add authenticated command endpoints that go through the supervisor's single-writer
+path, not direct database writes. Alternatives: a browser-only dashboard (plan: discovery prototype only),
+Electron (larger runtime, no advantage here), a Python GUI toolkit (weaker UI quality/accessibility), a
+named pipe (harder for the webview; loopback + token + host/origin checks is sufficient for one user).

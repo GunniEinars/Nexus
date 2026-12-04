@@ -1,0 +1,333 @@
+"""DCC local API v1 — read-only, loopback-only, token-authenticated (DCC-06; DECISIONS D23).
+
+Serves the authoritative runtime state of every registered project to the desktop UI: the registry
+(`tasks.json`, authoritative in Phase A), the event store (history, replay, live subscription) and supervisor
+liveness. It never writes project state (SQLite connections are `query_only`), never executes anything it
+reads, and returns provider text only from the explicit content endpoint.
+
+Security: binds 127.0.0.1 only; every request needs `Authorization: Bearer <token>` (random per server
+instance, written with the URL to `<data root>/api/endpoint.json` in the user's profile); the Host header must
+name the loopback address; an Origin header, when present, must be in the configured allow-list; no CORS
+wildcard; GET only.
+
+Endpoints (JSON unless noted):
+  GET /v1/health
+  GET /v1/projects
+  GET /v1/projects/{id}/snapshot
+  GET /v1/projects/{id}/events?after=SEQ&limit=N&task=ID
+  GET /v1/projects/{id}/events/{seq}/content
+  GET /v1/projects/{id}/stream?after=SEQ        text/event-stream: replay after SEQ, then live
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+API_VERSION = 1
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
+DEFAULT_ORIGINS = ("tauri://localhost", "http://tauri.localhost", "https://tauri.localhost")
+HEARTBEAT_S = 15.0
+POLL_S = 0.5
+
+
+def _utc() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+class Backend:
+    """Read model over the DCC data root. All methods are read-only."""
+
+    def __init__(self, data_root: Path):
+        self.root = Path(data_root)
+
+    def project_ids(self) -> list[str]:
+        d = self.root / "projects"
+        return sorted(p.parent.name for p in d.glob("*/project.json")) if d.is_dir() else []
+
+    def _pdir(self, pid: str) -> Path:
+        if not ID_RE.match(pid) or pid not in self.project_ids():
+            raise KeyError(pid)
+        return self.root / "projects" / pid
+
+    def _db(self, pid: str) -> sqlite3.Connection | None:
+        p = self._pdir(pid) / "state" / "dcc.sqlite3"
+        if not p.is_file():
+            return None
+        db = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=5)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        return db
+
+    def supervisor(self, pid: str) -> dict:
+        import orch  # liveness check (pid + creation time); importing does not configure anything
+        state = self._pdir(pid) / "state"
+        info: dict = {"running": False, "pid": None, "last_tick": None, "paused": (state / "PAUSE").exists(),
+                      "stop_requested": (state / "STOP").exists(), "runtime": None}
+        try:
+            spid, start = (state / "supervisor.pid").read_text().split()
+            info["pid"] = int(spid)
+            info["running"] = orch.alive(int(spid), None if start == "None" else int(start))
+        except (OSError, ValueError):
+            pass
+        for name, key in (("supervisor.json", "last_tick"), ("supervisor-launch.json", "runtime")):
+            try:
+                info[key] = json.loads((state / name).read_text(encoding="utf-8")).get(key)
+            except (OSError, ValueError):
+                pass
+        return info
+
+    def projects(self) -> list[dict]:
+        out = []
+        for pid in self.project_ids():
+            try:
+                proj = json.loads((self.root / "projects" / pid / "project.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            db = self._db(pid)
+            head = db.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0] if db else None
+            if db:
+                db.close()
+            out.append({"id": pid, "name": proj.get("name"), "repo": proj.get("repo"),
+                        "base_branch": proj.get("base_branch"), "supervisor": self.supervisor(pid),
+                        "event_store": db is not None, "head_seq": head})
+        return out
+
+    def snapshot(self, pid: str) -> dict:
+        state = self._pdir(pid) / "state"
+        try:
+            registry = json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            registry = {}
+        tasks = []
+        for tid, t in sorted(registry.items(), key=lambda kv: (kv[1].get("priority", 50), kv[0])):
+            tasks.append({"id": tid, "state": t.get("state"), "attempts": t.get("attempts", 0),
+                          "branch": t.get("branch"), "base": t.get("base"), "worktree": t.get("worktree"),
+                          "depends_on": t.get("depends_on", []), "priority": t.get("priority", 50),
+                          "model": t.get("model"), "session_id": t.get("session_id"),
+                          "started": t.get("started"), "write_scope": t.get("write_scope")})
+        snap = {"api_version": API_VERSION, "project_id": pid, "generated_at_utc": _utc(),
+                "supervisor": self.supervisor(pid), "tasks": tasks, "tasks_source": "tasks.json (authoritative)",
+                "runs": [], "head_seq": None, "drift": None, "lease": None}
+        try:
+            snap["lease"] = json.loads((state / "architect.lease").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        db = self._db(pid)
+        if db:
+            try:
+                snap["head_seq"] = db.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
+                snap["runs"] = [dict(r) for r in db.execute("SELECT * FROM runs ORDER BY started_utc")]
+                proj = {r["task_id"]: r["state"] for r in db.execute("SELECT task_id, state FROM tasks")}
+                snap["drift"] = [tid for tid, t in registry.items() if proj.get(tid) != t.get("state")]
+            finally:
+                db.close()
+        return snap
+
+    def events(self, pid: str, after: int, limit: int, task: str | None = None) -> list[dict]:
+        db = self._db(pid)
+        if db is None:
+            return []
+        try:
+            q = "SELECT * FROM events WHERE seq > ?" + (" AND task_id = ?" if task else "") + " ORDER BY seq LIMIT ?"
+            rows = db.execute(q, (after, task, limit) if task else (after, limit)).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["payload"] = json.loads(d.pop("payload_json"))
+                raw = d.pop("raw_ref_json")
+                d["raw_ref"] = json.loads(raw) if raw else None
+                d["has_content"] = d["visibility"] == "transcript"
+                out.append(d)
+            return out
+        finally:
+            db.close()
+
+    def content(self, pid: str, seq: int) -> dict | None:
+        db = self._db(pid)
+        if db is None:
+            return None
+        try:
+            r = db.execute("SELECT e.seq, e.kind, c.text FROM events e JOIN event_content c "
+                           "ON c.event_id = e.event_id WHERE e.seq = ?", (seq,)).fetchone()
+            return {"seq": r["seq"], "kind": r["kind"], "text": r["text"], "trust": "untrusted"} if r else None
+        finally:
+            db.close()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "dcc-api/1"
+    backend: Backend
+    token: str
+    origins: tuple[str, ...]
+
+    def log_message(self, fmt, *args):  # no request logging to stderr (URLs may carry ids)
+        pass
+
+    def _send(self, code: int, body: dict | list) -> None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        origin = self.headers.get("Origin")
+        if origin and origin in self.origins:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _guard(self) -> bool:
+        host = (self.headers.get("Host") or "").split(":")[0].lower()
+        if host not in ("127.0.0.1", "localhost"):
+            self._send(421, {"error": "host not allowed"})
+            return False
+        origin = self.headers.get("Origin")
+        if origin and origin not in self.origins:
+            self._send(403, {"error": "origin not allowed"})
+            return False
+        auth = self.headers.get("Authorization") or ""
+        if not secrets.compare_digest(auth, f"Bearer {self.token}"):
+            self._send(401, {"error": "unauthorized"})
+            return False
+        return True
+
+    def do_OPTIONS(self):  # CORS preflight for the allowed origins only
+        origin = self.headers.get("Origin")
+        if origin not in self.origins:
+            self._send(403, {"error": "origin not allowed"})
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Access-Control-Allow-Headers", "Authorization")
+        self.send_header("Access-Control-Allow-Methods", "GET")
+        self.send_header("Vary", "Origin")
+        self.end_headers()
+
+    def do_POST(self):
+        self._send(405, {"error": "read-only API"})
+
+    do_PUT = do_DELETE = do_PATCH = do_POST
+
+    def do_GET(self):
+        if not self._guard():
+            return
+        url = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        parts = [p for p in url.path.split("/") if p]
+        try:
+            if parts == ["v1", "health"]:
+                return self._send(200, {"ok": True, "api_version": API_VERSION, "time_utc": _utc()})
+            if parts == ["v1", "projects"]:
+                return self._send(200, {"projects": self.backend.projects()})
+            if len(parts) >= 4 and parts[:2] == ["v1", "projects"]:
+                pid, rest = parts[2], parts[3:]
+                if rest == ["snapshot"]:
+                    return self._send(200, self.backend.snapshot(pid))
+                if rest == ["events"]:
+                    after, limit = int(q.get("after", 0)), max(1, min(int(q.get("limit", 500)), 2000))
+                    evs = self.backend.events(pid, after, limit, q.get("task"))
+                    return self._send(200, {"events": evs, "next_after": evs[-1]["seq"] if evs else after})
+                if len(rest) == 3 and rest[0] == "events" and rest[2] == "content":
+                    c = self.backend.content(pid, int(rest[1]))
+                    return self._send(200, c) if c else self._send(404, {"error": "no content"})
+                if rest == ["stream"]:
+                    return self._stream(pid, int(q.get("after", 0)))
+            return self._send(404, {"error": "not found"})
+        except KeyError:
+            return self._send(404, {"error": "unknown project"})
+        except ValueError:
+            return self._send(400, {"error": "bad parameter"})
+
+    def _stream(self, pid: str, after: int) -> None:
+        self.backend._pdir(pid)  # 404 for unknown projects before switching to a stream
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        origin = self.headers.get("Origin")
+        if origin and origin in self.origins:
+            self.send_header("Access-Control-Allow-Origin", origin)
+        self.end_headers()
+        last_beat = time.time()
+        try:
+            while not self.server.stopping.is_set():
+                evs = self.backend.events(pid, after, 200)
+                for e in evs:
+                    self.wfile.write(f"id: {e['seq']}\nevent: dcc\ndata: {json.dumps(e, ensure_ascii=False)}\n\n"
+                                     .encode("utf-8"))
+                    after = e["seq"]
+                if evs:
+                    self.wfile.flush()
+                    continue
+                if time.time() - last_beat >= HEARTBEAT_S:
+                    self.wfile.write(f": heartbeat {after}\n\n".encode())
+                    self.wfile.flush()
+                    last_beat = time.time()
+                time.sleep(POLL_S)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+
+
+class ApiServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, data_root: Path, port: int = 0, token: str | None = None,
+                 origins: tuple[str, ...] = DEFAULT_ORIGINS):
+        handler = type("BoundHandler", (Handler,), {"backend": Backend(data_root),
+                                                    "token": token or secrets.token_urlsafe(32),
+                                                    "origins": tuple(origins)})
+        super().__init__(("127.0.0.1", port), handler)
+        self.stopping = threading.Event()
+        self.token = handler.token
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+
+def serve(data_root: Path, port: int = 0, origins: tuple[str, ...] = DEFAULT_ORIGINS,
+          max_seconds: float | None = None) -> None:
+    """Run the API until `<data root>/api/STOP` exists (or max_seconds). One instance per data root."""
+    api_dir = Path(data_root) / "api"
+    api_dir.mkdir(parents=True, exist_ok=True)
+    pidf = api_dir / "api.pid"
+    import orch
+    try:
+        fd = os.open(pidf, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            p, s = pidf.read_text().split()
+            if orch.alive(int(p), None if s == "None" else int(s)):
+                raise SystemExit(f"API already running (pid {p})")
+        except ValueError:
+            pass
+        pidf.unlink(missing_ok=True)
+        fd = os.open(pidf, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    with os.fdopen(fd, "w") as f:
+        f.write(f"{os.getpid()} {orch.proc_start(os.getpid())}")
+    (api_dir / "STOP").unlink(missing_ok=True)
+    srv = ApiServer(data_root, port, origins=origins)
+    ep = api_dir / "endpoint.json"
+    ep.write_text(json.dumps({"url": srv.url, "token": srv.token, "pid": os.getpid(), "api_version": API_VERSION,
+                              "started_utc": _utc()}), encoding="utf-8")
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
+    t.start()
+    end = time.time() + max_seconds if max_seconds else None
+    try:
+        while not (api_dir / "STOP").exists() and (end is None or time.time() < end):
+            time.sleep(0.3)
+    finally:
+        srv.stopping.set()
+        srv.shutdown()
+        srv.server_close()
+        ep.unlink(missing_ok=True)
+        pidf.unlink(missing_ok=True)
