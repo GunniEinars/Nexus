@@ -7,6 +7,7 @@ import type { Bridge } from "../api/bridge";
 import type { ProjectSummary } from "../api/types";
 import { Mono } from "../design/primitives";
 import "./ProjectsView.css";
+import { projectInitials } from "../shell/initials";
 
 interface Validation {
   ok: boolean; repo: string | null; base_branch: string | null; suggested_id: string | null;
@@ -58,7 +59,7 @@ export function ProjectsView({ projects, selected, bridge, onOpen, defaults }: {
       <div className="proj-grid">
         {projects.map((p) => {
           const name = p.name ?? p.id;
-          const initials = name.split(/[\s-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("");
+          const initials = projectInitials(name);
           return (
             <article key={p.id} className={`proj-card ${p.id === selected ? "is-current" : ""}`}>
               <header className="proj-head">

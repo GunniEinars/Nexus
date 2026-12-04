@@ -4,6 +4,7 @@ import { Check, ChevronsUpDown, Command, Info, Moon, PanelLeftClose, PanelLeftOp
 import type { ProjectSummary } from "../api/types";
 import { PRODUCT } from "../brand/brand";
 import { BrandMark, Wordmark } from "./BrandMark";
+import { projectInitials } from "./initials";
 
 export interface NavSection {
   id: string;
@@ -98,7 +99,7 @@ function ProjectSwitcher({ projects, selected, onProject, onManage, collapsed }:
   }, [open]);
   const p = projects?.find((x) => x.id === selected) ?? null;
   const name = p ? p.name ?? p.id : projects?.length === 0 ? "No project" : projects ? "Select a project" : "Not connected";
-  const initials = name.split(/[\s-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "·";
+  const initials = projectInitials(name);
   return (
     <div className="sb-project" ref={ref}>
       <button className="sb-project-btn" aria-haspopup="listbox" aria-expanded={open} aria-label={`Project: ${name}`}
