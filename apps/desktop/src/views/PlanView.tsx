@@ -19,12 +19,13 @@ const STATE_ORDER = [
 
 const NOT_STARTED = new Set(["READY", "CONTINUE", "RETRY_WAIT"]);
 
+/** Outstanding work: MERGED is done, CANCELLED and PARKED are not outstanding. */
 function activeTasks(tasks: TaskView[]): TaskView[] {
-  return tasks.filter((t) => t.state !== "MERGED");
+  return tasks.filter((t) => t.state !== "MERGED" && t.state !== "CANCELLED" && t.state !== "PARKED");
 }
 
 /**
- * Ids of tasks that lie on a dependency cycle among not-MERGED tasks. A self-dependency counts.
+ * Ids of tasks that lie on a dependency cycle among outstanding tasks. A self-dependency counts.
  * Iterative Kosaraju so a long chain cannot overflow the stack.
  */
 export function cycleMembers(tasks: TaskView[]): Set<string> {
@@ -118,9 +119,10 @@ function betterSequence(a: string[], b: string[]): string[] {
 }
 
 /**
- * Longest dependency chain over not-MERGED tasks, ordered from the prerequisite to its last dependant.
- * Merged dependencies are satisfied; missing dependencies are ignored. Cycle members are removed first,
- * which leaves a DAG; longest paths are computed with a topological pass (no exponential search).
+ * Longest dependency chain over outstanding tasks (not MERGED, CANCELLED or PARKED), ordered from the
+ * prerequisite to its last dependant. Dependencies on merged, cancelled, parked or missing tasks are ignored.
+ * Cycle members are removed first, which leaves a DAG; longest paths are computed with a topological pass
+ * (no exponential search).
  */
 export function criticalPath(tasks: TaskView[]): string[] {
   const active = activeTasks(tasks);

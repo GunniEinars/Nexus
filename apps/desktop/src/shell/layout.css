@@ -1,0 +1,22 @@
+/* Layout fixes that cannot live in the frozen design/shell.css (F1/F1B).
+   Tokens only: colours, sizes, spacing, radii, shadows and durations come from design/tokens.css.
+   Imported once from App.tsx; selectors are scoped so they win regardless of stylesheet order. */
+
+/* 1. A long project name is ellipsised in the switcher; the full name is in the select's title. */
+select.project-select {
+  max-width: min(40ch, 32vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 2. The principal panel's state value wraps with its short badge instead of clipping at 1280x800. */
+.principal-side .kv dd.pside-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}

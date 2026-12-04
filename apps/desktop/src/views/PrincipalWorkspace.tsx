@@ -148,9 +148,13 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
         </div>
         <dl className="kv">
           <dt>State</dt>
-          <dd>{working ? <span className="badge tone-blue">Working</span>
-            : snapshot?.supervisor.running ? <span className="badge tone-slate">Idle · woken by messages and handbacks</span>
-            : <span className="badge tone-amber">Supervisor not running</span>}</dd>
+          <dd className="pside-state">{working ? <span className="badge tone-blue">Working</span>
+            : snapshot?.supervisor.running ? (
+              <>
+                <span className="badge tone-slate">Idle</span>
+                <span className="muted">woken by messages and handbacks</span>
+              </>
+            ) : <span className="badge tone-amber">Supervisor not running</span>}</dd>
           <dt>Session</dt><dd>{lastSession?.session_id ? <Mono title={lastSession.session_id}>{lastSession.session_id.slice(0, 13)}…</Mono> : <Unknown />}</dd>
           <dt>Last activation</dt><dd><Timestamp iso={lastSession?.observed_at_utc} /></dd>
           <dt>Advisor</dt><dd className="muted">off (not authorized)</dd>

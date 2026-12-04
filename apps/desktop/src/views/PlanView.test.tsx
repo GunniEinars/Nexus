@@ -139,6 +139,22 @@ describe("criticalPath", () => {
   it("returns [] for empty input", () => {
     expect(criticalPath([])).toEqual([]);
   });
+
+  it("drops a cancelled task from the path while keeping its outstanding neighbours", () => {
+    const tasks = [task("A"), task("B", "CANCELLED", ["A"]), task("C", "READY", ["B"])];
+    expect(criticalPath(tasks)).toEqual(["A"]);
+    expect(criticalPath(tasks)).not.toContain("B");
+  });
+
+  it("drops a parked task from the path while keeping its outstanding neighbours", () => {
+    const tasks = [task("A"), task("B", "PARKED", ["A"]), task("C", "READY", ["B"])];
+    expect(criticalPath(tasks)).toEqual(["A"]);
+    expect(criticalPath(tasks)).not.toContain("B");
+  });
+
+  it("returns [] when the only non-merged tasks are cancelled or parked", () => {
+    expect(criticalPath([task("A", "CANCELLED"), task("B", "PARKED")])).toEqual([]);
+  });
 });
 
 describe("cycleMembers", () => {
@@ -274,5 +290,17 @@ describe("PlanView", () => {
     const { container } = render(<PlanView snapshot={snapshot([ready])} events={[]} />);
     expect(screen.getByText("<b>bold</b>")).toBeTruthy();
     expect(container.querySelector("b")).toBeNull();
+  });
+
+  it("still lists cancelled and parked tasks in their state groups", () => {
+    const cancelled = task("C1", "CANCELLED");
+    const parked = task("P1", "PARKED");
+    render(<PlanView snapshot={snapshot([cancelled, parked])} events={[]} />);
+
+    const cancelledSection = screen.getByLabelText("CANCELLED");
+    const parkedSection = screen.getByLabelText("PARKED");
+    expect(within(cancelledSection).getByText("C1")).toBeTruthy();
+    expect(within(parkedSection).getByText("P1")).toBeTruthy();
+    expect(screen.getByText("none")).toBeTruthy(); // empty critical path
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, Bot, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, Sun } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
@@ -11,6 +11,7 @@ import { MissionControl } from "./views/MissionControl";
 import { PlanView } from "./views/PlanView";
 import { PrincipalWorkspace } from "./views/PrincipalWorkspace";
 import { RunInspector } from "./views/RunInspector";
+import "./shell/layout.css";
 
 /** Shown for anything DCC does not know. Never replace with a guess. */
 export const UNKNOWN = "unknown";
@@ -76,6 +77,11 @@ export function App({ bridge }: { bridge: Bridge }) {
   const apiReachable = apiError ? false : projects === null ? null : true;
   const snap = project.snap;
   const lastEvent = project.events.length ? project.events[project.events.length - 1].observed_at_utc : null;
+  const newestSeq = useMemo(
+    () => project.events.reduce<number | null>((max, e) => (max === null || e.seq > max ? e.seq : max), null),
+    [project.events],
+  );
+  const selectedProject = projects?.find((p) => p.id === selected) ?? null;
   const current = SECTIONS.find((s) => s.id === section)!;
 
   async function startApi() {
@@ -110,6 +116,7 @@ export function App({ bridge }: { bridge: Bridge }) {
             <h1 className="section-title">{current.label}</h1>
             {projects && projects.length > 0 && (
               <select className="project-select" aria-label="Project" value={selected ?? ""}
+                      title={selectedProject ? selectedProject.name ?? selectedProject.id : undefined}
                       onChange={(e) => { setSelected(e.target.value); setRunId(null); }}>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name ?? p.id}{p.supervisor.running ? " ●" : ""}</option>)}
               </select>
@@ -118,7 +125,7 @@ export function App({ bridge }: { bridge: Bridge }) {
           {selected && <OwnerControls bridge={bridge} projectId={selected} snapshot={snap} submit={submit} />}
         </header>
         <HealthBar apiReachable={apiReachable} apiError={apiError} stream={selected ? project.status : null}
-                   snapshot={snap} lastEventObservedAt={lastEvent} />
+                   snapshot={snap} lastEventObservedAt={lastEvent} newestSeq={newestSeq} />
         <CommandLog tracked={tracked} />
 
         <main className="content" id="content">

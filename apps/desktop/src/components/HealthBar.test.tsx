@@ -1,10 +1,12 @@
 /// <reference types="vite/client" />
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import type { StreamStatus } from "../api/bridge";
 import type { Snapshot, SupervisorInfo } from "../api/types";
 import { formatAge, HealthBar } from "./HealthBar";
 import healthBarSource from "./HealthBar.tsx?raw";
+
+afterEach(cleanup);
 
 const NOW = Date.parse("2026-01-01T12:00:00Z");
 
@@ -86,6 +88,7 @@ describe("HealthBar", () => {
         stream={liveStream}
         snapshot={snapshot()}
         lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        newestSeq={42}
         now={NOW}
       />,
     );
@@ -101,6 +104,49 @@ describe("HealthBar", () => {
     expect(screen.queryByText("dispatch paused")).toBeNull();
     expect(screen.queryByText("stop requested")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the newest retained seq, not the stale stream status seq", () => {
+    render(
+      <HealthBar
+        apiReachable={true}
+        stream={liveStream}
+        snapshot={snapshot()}
+        lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        newestSeq={57}
+        now={NOW}
+      />,
+    );
+
+    expect(screen.getByText("last seq 57")).toBeTruthy();
+    expect(screen.queryByText("last seq 42")).toBeNull();
+  });
+
+  it("shows 'last seq unknown' when the newest seq is null or undefined", () => {
+    const { rerender } = render(
+      <HealthBar
+        apiReachable={true}
+        stream={liveStream}
+        snapshot={snapshot()}
+        lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        newestSeq={null}
+        now={NOW}
+      />,
+    );
+    expect(screen.getByText("last seq unknown")).toBeTruthy();
+    expect(screen.queryByText("last seq 42")).toBeNull();
+
+    rerender(
+      <HealthBar
+        apiReachable={true}
+        stream={liveStream}
+        snapshot={snapshot()}
+        lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        now={NOW}
+      />,
+    );
+    expect(screen.getByText("last seq unknown")).toBeTruthy();
+    expect(screen.queryByText("last seq 42")).toBeNull();
   });
 
   it("surfaces a degraded state and treats auth-hold text as literal text", () => {
