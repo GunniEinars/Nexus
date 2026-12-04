@@ -1,10 +1,16 @@
-// Mission Control (UX mandate §5). Every figure is computed from the snapshot or retained events; no estimates.
-import { useMemo } from "react";
+// Mission Control — Signal 2 flagship (SIGNAL_2.md §6). Every figure is computed from the snapshot or retained
+// events; no estimates, no invented activity. Adapts between an *active* layout (live team, flow of work) and an
+// *idle* layout (achievements, next priorities, actions).
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ArrowRight, CheckCircle2, CircleAlert, FlaskConical, GitMerge, MessagesSquare, Network, Sparkles, Users } from "lucide-react";
+import type { Bridge } from "../api/bridge";
 import type { DccEvent, Snapshot, TaskView } from "../api/types";
-import { AgentMark, Empty, Mono, Panel, StatusBadge, Timestamp } from "../design/primitives";
+import { describeEvent, groupActivity, type ActivityEntry } from "../activity/describe";
+import { AgentMark, Mono, StatusBadge, Timestamp, relativeTime } from "../design/primitives";
 import { STATE_ORDER, stateVisual, type UiState } from "../design/states";
+import type { OpStatus } from "../shell/status";
+import { principalWorking } from "../shell/status";
 import { criticalPath } from "./PlanView";
-import { humanizeKind } from "../shell/humanize";
 
 export function stateCounts(tasks: TaskView[]): [UiState, number][] {
   const c = new Map<UiState, number>();
@@ -12,113 +18,390 @@ export function stateCounts(tasks: TaskView[]): [UiState, number][] {
   return STATE_ORDER.filter((s) => c.has(s)).map((s) => [s, c.get(s)!]);
 }
 
-const SAMPLE_STATE: Record<UiState, string> = {
-  active: "RUNNING", waiting: "READY", blocked: "HOLD", reviewing: "REVIEWING", submitted: "WORKER_DONE",
-  correction: "CONTINUE", accepted: "ACCEPTED", integrated: "MERGED", failed: "WORKER_FAILED", cancelled: "CANCELLED",
-  unknown: "?",
+const TONE_OF: Record<UiState, string> = {
+  active: "blue", waiting: "slate", blocked: "amber", reviewing: "violet", submitted: "cyan", correction: "amber",
+  accepted: "emerald", integrated: "emerald", failed: "rose", cancelled: "faint", unknown: "faint",
 };
+const LABEL_OF = (s: UiState) => stateVisual(({ active: "RUNNING", waiting: "READY", blocked: "HOLD", reviewing: "REVIEWING",
+  submitted: "WORKER_DONE", correction: "CONTINUE", accepted: "ACCEPTED", integrated: "MERGED", failed: "WORKER_FAILED",
+  cancelled: "CANCELLED", unknown: "?" } as Record<UiState, string>)[s]).label;
 
-export function MissionControl({ snapshot, events, liveSeqs, onOpen }: {
+const pl = (e: DccEvent) => (e.payload ?? {}) as Record<string, unknown>;
+const isMerge = (e: DccEvent) => e.kind === "task.transition" && pl(e).to_state === "MERGED";
+
+/** Events per bucket over the last `buckets * bucketMs`, newest bucket last. Pure; used for sparklines. */
+export function histogram(events: DccEvent[], now: number, buckets: number, bucketMs: number, pred: (e: DccEvent) => boolean = () => true): number[] {
+  const out = new Array(buckets).fill(0);
+  const start = now - buckets * bucketMs;
+  for (const e of events) {
+    const t = Date.parse(e.observed_at_utc);
+    if (Number.isNaN(t) || t < start || t > now || !pred(e)) continue;
+    out[Math.min(buckets - 1, Math.floor((t - start) / bucketMs))] += 1;
+  }
+  return out;
+}
+
+export function Sparkline({ values, tone = "blue", height = 34, label }: { values: number[]; tone?: string; height?: number; label?: string }) {
+  const w = 120, max = Math.max(1, ...values);
+  const pts = values.map((v, i) => [values.length === 1 ? w : (i / (values.length - 1)) * w, height - 3 - (v / max) * (height - 8)]);
+  const d = pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+  return (
+    <svg className={`spark tone-${tone}`} viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" role="img" aria-label={label}>
+      <path d={`${d} L${w} ${height} L0 ${height} Z`} className="spark-fill" />
+      <path d={d} className="spark-line" />
+    </svg>
+  );
+}
+
+export function Donut({ parts, size = 132, center, sub }: { parts: { tone: string; n: number; label: string }[]; size?: number; center: string; sub: string }) {
+  const r = 52, c = 2 * Math.PI * r, total = parts.reduce((a, p) => a + p.n, 0);
+  let off = 0;
+  return (
+    <svg width={size} height={size} viewBox="0 0 132 132" className="donut" role="img"
+         aria-label={parts.map((p) => `${p.label} ${p.n}`).join(", ") || "no tasks"}>
+      <circle cx="66" cy="66" r={r} className="donut-track" />
+      {total > 0 && parts.map((p) => {
+        const len = (p.n / total) * c;
+        const el = <circle key={p.label} cx="66" cy="66" r={r} className={`donut-seg tone-${p.tone}`}
+                           strokeDasharray={`${Math.max(0, len - 2)} ${c}`} strokeDashoffset={-off} />;
+        off += len;
+        return el;
+      })}
+      <text x="66" y="64" textAnchor="middle" className="donut-center">{center}</text>
+      <text x="66" y="83" textAnchor="middle" className="donut-sub">{sub}</text>
+    </svg>
+  );
+}
+
+function elapsed(iso: string | null | undefined, now: number): string | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+function useNow(ms: number) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
+  return now;
+}
+
+/** Headline of the latest owner mission: its first non-empty line (content fetched from the store, untrusted text). */
+function useMissionHeadline(bridge: Bridge, projectId: string, mission: DccEvent | undefined) {
+  const [headline, setHeadline] = useState<string | null>(null);
+  useEffect(() => {
+    setHeadline(null);
+    if (!mission) return;
+    let alive = true;
+    const take = (text: string | null | undefined) => {
+      if (!alive || !text) return;
+      const line = text.split(/\r?\n/).map((l) => l.replace(/^[#>*\-\s]+/, "").trim()).find((l) => l.length > 0) ?? null;
+      setHeadline(line && line.length > 140 ? `${line.slice(0, 137)}…` : line);
+    };
+    // The owner's text lives with the conversation (owner message file); event content is the fallback.
+    bridge.conversation(projectId, mission.seq - 1)
+      .then((p) => {
+        const item = p.items.find((i) => i.seq === mission.seq);
+        if (item?.content) take(item.content);
+        else if (mission.has_content) return bridge.content(projectId, mission.seq).then((c) => take(c?.text));
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [bridge, projectId, mission?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  return headline;
+}
+
+export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, projectId, status, onOpenOps }: {
   snapshot: Snapshot; events: DccEvent[]; liveSeqs: Set<number>;
-  onOpen: (view: "principal" | "plan" | "runs" | "activity") => void;
+  onOpen: (view: "principal" | "plan" | "runs" | "activity" | "team" | "quality") => void;
+  bridge?: Bridge; projectId?: string; status?: OpStatus; onOpenOps?: () => void;
 }) {
+  const now = useNow(5000);
   const tasks = snapshot.tasks;
   const counts = useMemo(() => stateCounts(tasks), [tasks]);
   const path = useMemo(() => criticalPath(tasks), [tasks]);
   const running = tasks.filter((t) => t.state === "RUNNING");
-  const lease = snapshot.lease;
-  const principalWorking = !!lease && lease.holder.startsWith("headless-runner");
+  const pWorking = principalWorking(snapshot);
+  const active = status ? status.active : running.length > 0 || pWorking;
   const lastPrincipal = useMemo(() => [...events].reverse().find((e) => e.actor_role === "principal"), [events]);
-  const mission = useMemo(() => [...events].reverse().find((e) => e.kind === "owner.instruction"), [events]);
-  const merges = useMemo(() => events.filter((e) => e.kind === "task.transition" &&
-    (e.payload as Record<string, unknown>).to_state === "MERGED").slice(-6).reverse(), [events]);
+  const missions = useMemo(() => events.filter((e) => e.kind === "owner.instruction"), [events]);
+  const mission = useMemo(() => [...missions].reverse().find((e) => pl(e).mode !== "message") ?? missions[missions.length - 1], [missions]);
+  const headline = useMissionHeadline(bridge ?? NULL_BRIDGE, projectId ?? snapshot.project_id, bridge ? mission : undefined);
+  const merges = useMemo(() => events.filter(isMerge), [events]);
+  const mergedTotal = tasks.filter((t) => t.state === "MERGED").length;
+  const tests = useMemo(() => events.filter((e) => e.kind === "test.result"), [events]);
+  const testsFailed = tests.filter((e) => Number(pl(e).failed ?? 0) > 0 || (pl(e).exit_code != null && pl(e).exit_code !== 0)).length;
+  const activations = useMemo(() => events.filter((e) => e.kind === "session.started" && e.actor_role === "principal").length, [events]);
+  const sparkMerges = useMemo(() => histogram(events, now, 12, 2 * 3600_000, isMerge), [events, now]);
+  const sparkActivity = useMemo(() => histogram(events, now, 24, 5 * 60_000), [events, now]);
   const attention = [
-    ...tasks.filter((t) => stateVisual(t.state).ui === "failed").map((t) => ({ key: t.id, state: t.state, text: `${t.id} failed — needs principal review` })),
-    ...tasks.filter((t) => stateVisual(t.state).ui === "blocked").map((t) => ({ key: t.id, state: t.state, text: `${t.id} is ${t.state.toLowerCase()}` })),
-    ...(snapshot.auth_hold ? [{ key: "auth", state: "HOLD", text: `Principal activations halted: ${snapshot.auth_hold}` }] : []),
-    ...(snapshot.drift && snapshot.drift.length ? [{ key: "drift", state: "HOLD", text: `State drift: ${snapshot.drift.join(", ")}` }] : []),
+    ...tasks.filter((t) => stateVisual(t.state).ui === "failed").map((t) => ({ key: t.id, state: t.state, text: `${t.id} failed — needs principal review`, tone: "rose" })),
+    ...tasks.filter((t) => stateVisual(t.state).ui === "blocked").map((t) => ({ key: t.id, state: t.state, text: `${t.id} is ${t.state.toLowerCase()}`, tone: "amber" })),
+    ...(snapshot.auth_hold ? [{ key: "auth", state: "HOLD", text: `Principal activations halted: ${snapshot.auth_hold}`, tone: "rose" }] : []),
+    ...(snapshot.drift && snapshot.drift.length ? [{ key: "drift", state: "HOLD", text: `State drift: ${snapshot.drift.join(", ")}`, tone: "amber" }] : []),
   ];
-  const recent = events.slice(-14).reverse();
+  const feed = useMemo(() => groupActivity(events.slice(-600), { includeLow: true, limit: 40 }).filter((x) => x.importance !== "low").slice(0, 12), [events]);
+  const latestByTask = useMemo(() => {
+    const m = new Map<string, DccEvent>();
+    for (const e of events) if (e.task_id && e.actor_role === "worker") m.set(e.task_id, e);
+    return m;
+  }, [events]);
+  const runByTask = useMemo(() => {
+    const m = new Map<string, (typeof snapshot.runs)[number]>();
+    for (const r of snapshot.runs) if (r.task_id && r.role !== "principal") m.set(r.task_id, r);
+    return m;
+  }, [snapshot.runs]);
+  const maxWorkers = snapshot.configured.max_workers;
+  const donutParts = counts.map(([s, n]) => ({ tone: TONE_OF[s], n, label: LABEL_OF(s) }));
+  const progress = tasks.length ? Math.round((mergedTotal / tasks.length) * 100) : null;
+  const outstanding = tasks.filter((t) => !["integrated", "cancelled"].includes(stateVisual(t.state).ui)).length;
+  const complete = tasks.length > 0 && outstanding === 0;
+  const recentWorkers = useMemo(() => snapshot.runs.filter((r) => r.role !== "principal" && r.ended_utc).slice(-6).reverse(), [snapshot.runs]);
 
   return (
-    <div className="mc">
-      <div className="mc-hero">
-        <div>
-          <div className="eyebrow">Mission</div>
-          <h1 className="mc-title">{mission ? <>Owner {String((mission.payload as Record<string, unknown>).mode ?? "mission")} <Mono>{String((mission.payload as Record<string, unknown>).message_id)}</Mono></>
-            : "No mission delivered yet"}</h1>
-          <div className="muted">{mission ? <>delivered <Timestamp iso={mission.observed_at_utc} /></> : "Send a mission from the Principal workspace."}</div>
-        </div>
-        <div className="mc-counts" aria-label="Tasks by state">
-          {counts.length ? counts.map(([s, n]) => (
-            <span key={s} className="mc-count"><StatusBadge state={SAMPLE_STATE[s]} /><b>{n}</b></span>
-          )) : <span className="muted">no tasks</span>}
-        </div>
-      </div>
-
-      <div className="mc-grid">
-        <Panel title="Team" className="mc-team" actions={<button className="btn ghost" onClick={() => onOpen("principal")}>Open principal</button>}>
-          <div className="member">
-            <AgentMark role="principal" size={30} />
-            <div className="member-main">
-              <div className="member-name">Principal engineer</div>
-              <div className="muted">{principalWorking ? "working on an activation" : snapshot.supervisor.running ? "idle — woken by handbacks and owner messages" : "supervisor not running"}</div>
+    <div className={`mc2 ${active ? "is-active" : "is-idle"}`}>
+      {/* Hero */}
+      <section className="mc-hero2" aria-label="Mission">
+        <div className="hero-main">
+          <div className="eyebrow-row">
+            <span className={`eyebrow ${complete ? "eyebrow-done" : ""}`}>{!mission ? "Mission" : complete ? "Mission complete" : pl(mission).mode === "message" ? "Latest instruction" : "Current mission"}</span>
+            {mission && <span className="muted small">delivered <Timestamp iso={mission.observed_at_utc} /></span>}
+          </div>
+          <h2 className="hero-title">{headline ?? (!mission ? "No mission delivered yet" : complete ? "Owner mission delivered and integrated" : "Owner mission in progress")}</h2>
+          <p className="hero-sub">{mission
+            ? <>{tasks.length} task{tasks.length === 1 ? "" : "s"} planned · {mergedTotal} integrated{outstanding ? ` · ${outstanding} outstanding` : " · nothing outstanding"}</>
+            : "Send a mission from the Principal workspace — the principal plans it and the team builds it."}</p>
+          {tasks.length > 0 && (
+            <div className="hero-progress" role="img" aria-label={`Tasks by state: ${donutParts.map((p) => `${p.label} ${p.n}`).join(", ")}`}>
+              {counts.map(([s, n]) => <span key={s} className={`seg tone-${TONE_OF[s]}`} style={{ flexGrow: n }} title={`${LABEL_OF(s)}: ${n}`} />)}
             </div>
-            <div className="member-side">{lastPrincipal ? <Timestamp iso={lastPrincipal.observed_at_utc} /> : <span className="muted">no activity</span>}</div>
+          )}
+          <div className="hero-actions">
+            <button className="btn primary" onClick={() => onOpen("principal")}><MessagesSquare size={14} aria-hidden /> {mission ? "Talk to the principal" : "Start a mission"}</button>
+            <button className="btn" onClick={() => onOpen("plan")}><Network size={14} aria-hidden /> Open plan</button>
+            <button className="btn ghost" onClick={() => onOpen("team")}><Users size={14} aria-hidden /> Team</button>
           </div>
-          <div className="member">
-            <AgentMark role="advisor" size={30} />
-            <div className="member-main"><div className="member-name">Advisor</div><div className="muted">off — consultation not authorized</div></div>
-          </div>
-          {running.map((t) => (
-            <div className="member" key={t.id}>
-              <AgentMark role="worker" id={t.id} size={30} />
-              <div className="member-main">
-                <div className="member-name">{t.id} <span className="muted">· {t.branch}</span></div>
-                <div className="muted"><Mono>{t.model ?? snapshot.configured?.worker_model ?? "model unknown"}</Mono> · attempt {t.attempts}</div>
+        </div>
+        <div className="hero-orb-wrap">
+          <button className={`hero-orb tone-${status?.tone ?? (active ? "blue" : "emerald")} ${active ? "pulsing" : ""}`} onClick={onOpenOps}
+                  aria-label={`Operational status: ${status?.label ?? (active ? "active" : "idle")}`}>
+            <span className="orb-ring r1" aria-hidden /><span className="orb-ring r2" aria-hidden />
+            <span className="orb-core">
+              <span className="orb-num">{running.length}</span>
+              <span className="orb-cap">{running.length === 1 ? "worker" : "workers"}</span>
+            </span>
+          </button>
+          <div className="orb-label">{status?.label ?? (active ? "Active" : "Idle")}</div>
+          <div className="orb-detail muted">{status?.detail ?? ""}</div>
+        </div>
+      </section>
+
+      {/* KPI row */}
+      <section className="kpis" aria-label="Key metrics">
+        <Kpi icon={<Users size={15} aria-hidden />} tone="blue" label="Active workers" value={String(running.length)}
+             suffix={maxWorkers != null ? `/ ${maxWorkers}` : undefined}
+             sub={pWorking ? "principal also working" : running.length ? "principal idle until handback" : "no worker running"}>
+          {maxWorkers != null && maxWorkers > 0 && (
+            <div className="slots" aria-hidden>{Array.from({ length: maxWorkers }, (_, i) => <span key={i} className={i < running.length ? "on" : ""} />)}</div>
+          )}
+        </Kpi>
+        <Kpi icon={<GitMerge size={15} aria-hidden />} tone="emerald" label="Integrated" value={String(mergedTotal)}
+             suffix={tasks.length ? `/ ${tasks.length}` : undefined}
+             sub={merges.length ? <>last <Timestamp iso={merges[merges.length - 1].observed_at_utc} /></> : "no integration recorded"}>
+          <Sparkline values={sparkMerges} tone="emerald" label="Integrations per 2 hours, last 24 hours" />
+        </Kpi>
+        <Kpi icon={<CircleAlert size={15} aria-hidden />} tone={attention.length ? "rose" : "slate"} label="Attention items" value={String(attention.length)}
+             sub={attention.length ? attention[0].text : "no failures, holds or drift"} />
+        <Kpi icon={<FlaskConical size={15} aria-hidden />} tone={testsFailed ? "amber" : "cyan"} label="Test receipts" value={String(tests.length)}
+             sub={tests.length ? `${tests.length - testsFailed} passing · ${testsFailed} failing` : "no test receipts yet"} />
+        <Kpi icon={<Sparkles size={15} aria-hidden />} tone="violet" label="Principal activations" value={String(activations)}
+             sub={lastPrincipal ? <>last active <Timestamp iso={lastPrincipal.observed_at_utc} /></> : "no principal activity"}>
+          <Sparkline values={sparkActivity} tone="violet" label="All events per 5 minutes, last 2 hours" />
+        </Kpi>
+      </section>
+
+      <div className="mc-body">
+        <div className="mc-left">
+          {/* Live team */}
+          <section className="card team-card" aria-label="Team">
+            <header className="card-head">
+              <div><h3 className="card-title">{active ? "Live team" : "Team"}</h3>
+                <div className="card-sub">{active ? "Agents working right now, from live events" : "Everyone is idle — ready for the next mission"}</div></div>
+              <button className="btn ghost" onClick={() => onOpen("team")}>Open team <ArrowRight size={13} aria-hidden /></button>
+            </header>
+            <div className={`agents ${running.length ? "" : "agents-compact"}`}>
+              <div className={`agent-card role-principal ${pWorking ? "is-working" : ""}`}>
+                <div className="agent-top">
+                  <AgentMark role="principal" size={36} />
+                  <div className="agent-id"><div className="agent-name">Principal engineer</div>
+                    <div className="agent-model">{lastPrincipal?.model ? <Mono>{lastPrincipal.model}</Mono> : <span className="muted">model observed on next activation</span>}</div></div>
+                  <span className={`state-chip ${pWorking ? "tone-violet live" : snapshot.supervisor.running ? "tone-slate" : "tone-amber"}`}>
+                    {pWorking ? "Working" : snapshot.supervisor.running ? "Idle" : "Offline"}</span>
+                </div>
+                <div className="agent-doing">{pWorking ? "Planning, reviewing or integrating"
+                  : snapshot.supervisor.running ? "idle — woken by handbacks and owner messages" : "supervisor not running"}</div>
+                <div className="agent-foot muted">{lastPrincipal ? <>last activity <Timestamp iso={lastPrincipal.observed_at_utc} /></> : "no activity"}</div>
               </div>
-              <div className="member-side"><StatusBadge state={t.state} /></div>
+              {running.map((t) => {
+                const last = latestByTask.get(t.id);
+                const run = runByTask.get(t.id);
+                const d = last ? describeEvent(last) : null;
+                const el = elapsed(run?.started_utc ?? t.started, now);
+                return (
+                  <div className="agent-card role-worker is-working" key={t.id}>
+                    <div className="agent-top">
+                      <AgentMark role="worker" id={t.id} size={36} />
+                      <div className="agent-id"><div className="agent-name">Worker {t.id}</div>
+                        <div className="agent-model"><Mono>{run?.model ?? t.model ?? snapshot.configured?.worker_model ?? "model unknown"}</Mono></div></div>
+                      <span className="state-chip tone-blue live">Building</span>
+                    </div>
+                    <div className="agent-task"><span className="muted">on</span> <Mono>{t.branch ?? t.id}</Mono>{t.attempts > 1 ? <span className="muted"> · attempt {t.attempts}</span> : null}</div>
+                    <div className="agent-doing" title={last?.kind}>{d ? d.title : "starting…"}</div>
+                    <div className="agent-foot"><span className="muted">{el ? `${el} elapsed` : "start time unknown"}</span>
+                      {last && <span className="muted"><Timestamp iso={last.observed_at_utc} /></span>}</div>
+                    <div className="agent-bar" aria-hidden><span /></div>
+                  </div>
+                );
+              })}
+              {!running.length && (
+                <div className="roster">
+                  <div className="roster-head"><span>Recent workers</span><span className="muted">{snapshot.runs.filter((r) => r.role !== "principal").length} runs recorded</span></div>
+                  {recentWorkers.length ? recentWorkers.map((r) => {
+                    const ok = r.exit_code === 0 || r.exit_code == null;
+                    return (
+                      <div className="roster-row" key={r.run_id}>
+                        <AgentMark role="worker" id={r.task_id} size={24} />
+                        <span className="roster-main"><span className="roster-name">Worker {r.task_id ?? "?"}</span>
+                          <Mono>{r.model ?? "model unknown"}</Mono></span>
+                        <span className={`state-chip tone-${ok ? "emerald" : "rose"}`}>{ok ? "handed back" : `exit ${r.exit_code}`}</span>
+                        <Timestamp iso={r.ended_utc} />
+                      </div>
+                    );
+                  }) : <div className="muted small">No worker has run yet.{snapshot.supervisor.running ? " Dispatch starts when the plan has ready tasks." : ""}</div>}
+                </div>
+              )}
             </div>
-          ))}
-          {!running.length && <div className="muted member-empty">No worker is running.</div>}
-        </Panel>
+          </section>
 
-        <Panel title="Critical path" className="mc-path" actions={<button className="btn ghost" onClick={() => onOpen("plan")}>Plan</button>}>
-          {path.length ? (
-            <ol className="path">
-              {path.map((id) => { const t = tasks.find((x) => x.id === id); return (
-                <li key={id}><StatusBadge state={t?.state} compact /> <Mono>{id}</Mono> <span className="muted">{t?.branch}</span></li>); })}
-            </ol>
-          ) : <Empty title="Nothing outstanding" detail="Every task is merged or there are no tasks." />}
-        </Panel>
+          {/* Activity / achievements */}
+          <section className="card feed-card" aria-label="Live activity">
+            <header className="card-head">
+              <div><h3 className="card-title">{active ? "What's happening" : "Recent achievements"}</h3>
+                <div className="card-sub">{active ? "Meaningful events in plain language; low-level steps grouped" : "Integrations, reviews and test evidence"}</div></div>
+              <button className="btn ghost" onClick={() => onOpen("activity")}>All activity <ArrowRight size={13} aria-hidden /></button>
+            </header>
+            {active || !merges.length
+              ? <Feed entries={feed} liveSeqs={liveSeqs} />
+              : <Achievements merges={merges.slice(-8).reverse()} tasks={tasks} />}
+          </section>
+        </div>
 
-        <Panel title="Needs attention" className="mc-attn">
-          {attention.length ? (
-            <ul className="attn">{attention.map((a) => <li key={a.key}><StatusBadge state={a.state} compact /> {a.text}</li>)}</ul>
-          ) : <Empty title="Nothing needs you" detail="No failures, holds or drift." />}
-        </Panel>
+        <aside className="mc-right">
+          <section className="card attn-card" aria-label="Needs attention">
+            <header className="card-head"><h3 className="card-title">Needs attention</h3>
+              {attention.length > 0 && <span className="count-chip tone-rose">{attention.length}</span>}</header>
+            {attention.length ? (
+              <ul className="attn2">{attention.map((a) => (
+                <li key={a.key} className={`tone-${a.tone}`}><StatusBadge state={a.state} compact /> <span>{a.text}</span></li>))}</ul>
+            ) : (
+              <div className="all-clear"><CheckCircle2 size={18} aria-hidden /><div><div className="all-clear-title">Nothing needs you</div>
+                <div className="muted small">No failures, holds or drift.</div></div></div>
+            )}
+          </section>
 
-        <Panel title="Integrated" className="mc-merged">
-          {merges.length ? (
-            <ul className="merged">{merges.map((e) => <li key={e.seq}><StatusBadge state="MERGED" compact /> <Mono>{e.task_id}</Mono> <Timestamp iso={e.observed_at_utc} /></li>)}</ul>
-          ) : <Empty title="No integrations recorded yet" />}
-        </Panel>
+          <section className="card" aria-label="Work by state">
+            <header className="card-head"><h3 className="card-title">Work by state</h3>
+              <button className="btn ghost" onClick={() => onOpen("plan")}>Plan <ArrowRight size={13} aria-hidden /></button></header>
+            <div className="donut-row">
+              <Donut parts={donutParts} center={progress !== null ? `${progress}%` : "—"} sub="integrated" />
+              <ul className="legend">{donutParts.map((p) => (
+                <li key={p.label}><span className={`legend-dot tone-${p.tone}`} aria-hidden />{p.label}<b>{p.n}</b></li>))}
+                {!donutParts.length && <li className="muted">no tasks</li>}</ul>
+            </div>
+          </section>
 
-        <Panel title="Live activity" className="mc-live" actions={<button className="btn ghost" onClick={() => onOpen("activity")}>All activity</button>}>
-          {recent.length ? (
-            <ul className="live">
-              {recent.map((e) => (
-                <li key={e.seq} className={liveSeqs.has(e.seq) ? "signal tone-blue" : ""}>
-                  <AgentMark role={e.actor_role} id={e.task_id} size={18} />
-                  <span className="live-kind" title={e.kind}>{humanizeKind(e.kind)}</span>
-                  <span className="muted">{e.task_id ?? ""}</span>
-                  <Timestamp iso={e.observed_at_utc} />
-                </li>
-              ))}
-            </ul>
-          ) : <Empty title="No events yet" />}
-        </Panel>
+          <section className="card" aria-label="Critical path">
+            <header className="card-head"><div><h3 className="card-title">Next priorities</h3><div className="card-sub">Critical path of outstanding work</div></div></header>
+            {path.length ? (
+              <ol className="stepper">
+                {path.slice(0, 7).map((id) => { const t = tasks.find((x) => x.id === id); const v = stateVisual(t?.state); return (
+                  <li key={id} className={`tone-${v.tone}`}><span className="step-dot" aria-hidden />
+                    <span className="step-main"><Mono>{id}</Mono> <span className="muted">{t?.branch}</span></span>
+                    <StatusBadge state={t?.state} /></li>); })}
+                {path.length > 7 && <li className="muted step-more">+{path.length - 7} more</li>}
+              </ol>
+            ) : <div className="all-clear"><CheckCircle2 size={18} aria-hidden /><div><div className="all-clear-title">Nothing outstanding</div>
+                  <div className="muted small">Every task is integrated or there are no tasks.</div></div></div>}
+          </section>
+
+          {active && merges.length > 0 && (
+            <section className="card" aria-label="Integrated">
+              <header className="card-head"><h3 className="card-title">Recently integrated</h3></header>
+              <ul className="merged2">{merges.slice(-5).reverse().map((e) => (
+                <li key={e.seq}><GitMerge size={14} aria-hidden className="ok" /> <Mono>{e.task_id}</Mono> <Timestamp iso={e.observed_at_utc} /></li>))}</ul>
+            </section>
+          )}
+        </aside>
       </div>
     </div>
+  );
+}
+
+const NULL_BRIDGE = { content: async () => null, conversation: async () => ({ items: [], next_after: 0, messages: [] }) } as unknown as Bridge;
+
+function Kpi({ icon, tone, label, value, suffix, sub, children }: {
+  icon: ReactNode; tone: string; label: string; value: string; suffix?: string; sub: ReactNode; children?: ReactNode;
+}) {
+  return (
+    <div className={`kpi tone-${tone}`}>
+      <div className="kpi-head"><span className="kpi-icon">{icon}</span><span className="kpi-label">{label}</span></div>
+      <div className="kpi-value">{value}{suffix && <span className="kpi-suffix">{suffix}</span>}</div>
+      <div className="kpi-sub">{sub}</div>
+      {children && <div className="kpi-viz">{children}</div>}
+    </div>
+  );
+}
+
+function Feed({ entries, liveSeqs }: { entries: ActivityEntry[]; liveSeqs: Set<number> }) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (!entries.length) return <div className="feed-empty muted">No meaningful events yet.</div>;
+  return (
+    <ol className="feed">
+      {entries.map((x) => (
+        <li key={x.key} className={`feed-item tone-${x.tone} ${x.raw.some((e) => liveSeqs.has(e.seq)) ? "signal" : ""}`}>
+          <span className="feed-rail" aria-hidden><span className="feed-node" /></span>
+          <AgentMark role={x.actorRole} id={x.raw[0]?.task_id} size={22} />
+          <div className="feed-main">
+            <button className="feed-title" onClick={() => setOpen(open === x.key ? null : x.key)} aria-expanded={open === x.key}>{x.title}</button>
+            {x.detail && <div className="feed-detail">{x.detail}</div>}
+            {open === x.key && (
+              <div className="feed-raw">{x.raw.map((e) => <div key={e.seq}><Mono>#{e.seq} {e.kind}</Mono> <span className="muted">{e.provenance.replace("_", " ")}</span></div>)}</div>
+            )}
+          </div>
+          <span className="feed-time" title={x.at}>{relativeTime(x.at) ?? ""}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Achievements({ merges, tasks }: { merges: DccEvent[]; tasks: TaskView[] }) {
+  return (
+    <ol className="achievements">
+      {merges.map((e) => {
+        const t = tasks.find((x) => x.id === e.task_id);
+        return (
+          <li key={e.seq}>
+            <span className="ach-icon" aria-hidden><GitMerge size={14} /></span>
+            <div className="ach-main"><div className="ach-title">{e.task_id} integrated</div>
+              <div className="muted small">{t?.branch ? <Mono>{t.branch}</Mono> : null}{t && t.attempts > 1 ? ` · ${t.attempts} attempts` : ""}</div></div>
+            <Timestamp iso={e.observed_at_utc} />
+          </li>
+        );
+      })}
+    </ol>
   );
 }

@@ -499,3 +499,20 @@ from the request). `.../spec` returns the task prompt. A worker's done file may 
 failed, skipped, errors, exit_code}]`; the supervisor records them as `test.result` events with provenance
 `provider_reported` (a worker claim, re-verified by the principal per D8). Command `new_principal_session` clears the
 project's stored session so the next activation starts a new one; the previous id is returned.
+
+## D42 — Signal 2 shell, project onboarding from the desktop
+
+The independent visual review (SIGNAL_2.md §1) and the owner's reference images drive a substantial visual
+transformation with unchanged behaviour. Shell: labelled, grouped, collapsible sidebar (state is a per-viewer
+convenience in localStorage) with brand mark and project switcher; per-page header (one h1); an operational status
+pill derived only from API reachability and the snapshot (`shell/status.ts`) that opens the **Operations drawer**
+holding the unchanged owner controls (pause/resume/drain/stop/emergency stop, confirmation preserved), recent commands
+(accepted ≠ executed) and diagnostics (the former health bar); command toasts; a Ctrl+K command palette in which every
+consequential command (stop, emergency stop, cancel task, stop principal, new session) needs a second activation.
+Mission Control adapts between active and idle layouts; every figure stays computed from the snapshot or retained
+events. Project onboarding: `dcc project validate --repo PATH [--id ID]` runs every registration precondition as
+named checks, prints JSON, exits 3 when a check fails and writes nothing; the desktop reaches validate, init,
+archive, restore and list only through the Tauri command `dcc_project`, which validates every value (absolute
+drive-letter path, project-id pattern, model pattern, name length, 1..8 workers) and passes each as a single
+`--option=value` argument so no value can become an option. The wizard re-validates with the chosen id immediately
+before registering; archive is offered only for stopped supervisors and needs confirmation (registry only, D40).

@@ -187,6 +187,60 @@ def canonical_repo(path: str) -> Path:
     return Path(top).resolve()
 
 
+def project_validate(repo_path: str, pid_: str | None = None) -> dict:
+    """Non-mutating onboarding check (D42): every registration precondition of `project init`, reported as a list of
+    named checks instead of the first failure, plus the values a registration would use. Never writes anything."""
+    checks: list[dict] = []
+
+    def check(name: str, fn):
+        try:
+            detail = fn()
+            checks.append({"name": name, "ok": True, "detail": detail})
+            return True
+        except SystemExit as e:
+            checks.append({"name": name, "ok": False, "detail": str(e)})
+            return False
+
+    out: dict = {"repo": None, "base_branch": None, "suggested_id": None, "checks": checks}
+    repo_box: list[Path] = []
+    if check("repository", lambda: (repo_box.append(canonical_repo(repo_path)), f"git repository at {repo_box[0]}")[1]):
+        repo = repo_box[0]
+        out["repo"] = str(repo)
+        roots = global_config().get("authorized_roots") or []
+        check("authorized root", lambda: (check_authorized(repo),
+              "inside an authorized root" if roots else "no authorized roots configured; any local repository is allowed")[1])
+
+        def commits():
+            rc = git("rev-list", "--max-parents=0", "HEAD", cwd=repo, check=False).splitlines()
+            if not rc:
+                raise SystemExit("repository has no commits")
+            return "has commits"
+        check("history", commits)
+        out["base_branch"] = git("rev-parse", "--abbrev-ref", "HEAD", cwd=repo, check=False) or None
+        dirty = git("status", "--porcelain", cwd=repo, check=False)
+        checks.append({"name": "working tree", "ok": True,
+                       "detail": "clean" if not dirty else f"{len(dirty.splitlines())} uncommitted change(s); workers branch from committed history only"})
+        suggestion = re.sub(r"[^a-z0-9-]+", "-", repo.name.lower()).strip("-")[:40] or "project"
+        if not suggestion[0].isalnum():
+            suggestion = "p" + suggestion
+        out["suggested_id"] = suggestion[:40]
+
+        def unique():
+            for other in all_projects(include_archived=True):
+                same = os.path.normcase(other["repo"]) == os.path.normcase(str(repo))
+                if same and other["id"] != pid_:
+                    raise SystemExit(f"repository already registered as project {other['id']!r}")
+                if pid_ and other["id"] == pid_ and not same:
+                    raise SystemExit(f"project id {pid_!r} is already registered for another repository")
+            return "not registered yet" if not pid_ or not (project_dir(pid_) / "project.json").is_file() else "already registered (re-activation is idempotent)"
+        check("registry", unique)
+    if pid_ is not None:
+        check("project id", lambda: "valid" if ID_RE.match(pid_) else (_ for _ in ()).throw(
+            SystemExit("2-40 chars, lower-case letters, digits and '-', starting alphanumeric")))
+    out["ok"] = all(c["ok"] for c in checks)
+    return out
+
+
 def render_template(name: str, values: dict) -> str:
     text = (HERE.parents[1] / "templates" / "prompts" / name).read_text(encoding="utf-8")
     for k, v in values.items():
@@ -580,6 +634,7 @@ def main(argv: list[str] | None = None) -> int:
     pi.add_argument("--max-workers", type=int, default=2)
     pi.add_argument("--cargo", action="store_true", help="rotate CARGO_TARGET_DIR for Rust projects")
     pl = pr.add_parser("list"); pl.add_argument("--json", action="store_true"); pl.add_argument("--all", action="store_true")
+    pv = pr.add_parser("validate"); pv.add_argument("--repo", required=True); pv.add_argument("--id")
     pa = pr.add_parser("archive"); pa.add_argument("id")
     pu = pr.add_parser("restore"); pu.add_argument("id")
     ps = pr.add_parser("show"); ps.add_argument("id")
@@ -615,6 +670,10 @@ def main(argv: list[str] | None = None) -> int:
             for p in ([] if ns.json else ps):
                 print(f"{p['id']:<20} {p['repo']}  base={p['base_branch']}  running={supervisor_info(p['id'])['running']}"
                       + ("  (archived)" if p.get("archived") else ""))
+        elif ns.op == "validate":
+            res = project_validate(ns.repo, ns.id)
+            print(json.dumps(res, indent=2))
+            return 0 if res["ok"] else 3
         elif ns.op in ("archive", "restore"):
             print(json.dumps(project_archive(ns.id, ns.op == "archive"), indent=2))
         else:

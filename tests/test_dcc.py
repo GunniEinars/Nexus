@@ -257,3 +257,35 @@ def test_archive_keeps_files_and_authorized_roots_are_enforced(droot, tmp_path):
     with pytest.raises(SystemExit, match="outside the authorized roots"):
         init("beta", outside)
     assert init("gamma", make_repo(tmp_path / "inside" / "c")) == 0
+
+
+def test_project_validate_reports_every_check_and_writes_nothing(droot, tmp_path, capsys):
+    """D42: the onboarding wizard's validation is a pure report — positive path, each failure named, no writes."""
+    a = make_repo(tmp_path / "inside" / "My Repo")
+    res = dcc.project_validate(str(a))
+    assert res["ok"] is True and res["repo"] == str(a.resolve()) and res["base_branch"] == "main"
+    assert res["suggested_id"] == "my-repo"
+    assert [c["name"] for c in res["checks"]] == ["repository", "authorized root", "history", "working tree", "registry"]
+    assert not (droot / "projects").exists()                                   # nothing registered
+    (a / "new.txt").write_text("x", encoding="utf-8")
+    wt = next(c for c in dcc.project_validate(str(a))["checks"] if c["name"] == "working tree")
+    assert wt["ok"] and "1 uncommitted" in wt["detail"]
+    assert git("status", "--porcelain", cwd=a).strip() == "?? new.txt"         # the repository is untouched
+    # failures are reported by name, not raised
+    assert dcc.project_validate(str(tmp_path / "missing"))["checks"][0]["ok"] is False
+    assert dcc.project_validate(str(a), "Bad_Id")["checks"][-1] == {
+        "name": "project id", "ok": False, "detail": "2-40 chars, lower-case letters, digits and '-', starting alphanumeric"}
+    assert init("alpha", a) == 0
+    reg = lambda r, i=None: next(c for c in dcc.project_validate(str(r), i)["checks"] if c["name"] == "registry")
+    assert reg(a)["ok"] is False and "already registered as project 'alpha'" in reg(a)["detail"]
+    assert reg(a, "alpha")["ok"] is True and "idempotent" in reg(a, "alpha")["detail"]
+    b = make_repo(tmp_path / "inside" / "b")
+    assert reg(b, "alpha")["ok"] is False                                       # id taken by another repository
+    (droot / "config.json").write_text(json.dumps({"authorized_roots": [str(tmp_path / "inside")]}), encoding="utf-8")
+    outside = make_repo(tmp_path / "outside" / "c")
+    res = dcc.project_validate(str(outside))
+    assert res["ok"] is False and next(c for c in res["checks"] if c["name"] == "authorized root")["ok"] is False
+    capsys.readouterr()
+    assert dcc.main(["project", "validate", "--repo", str(outside)]) == 3      # CLI exit code reflects the result
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+    assert dcc.main(["project", "validate", "--repo", str(b), "--id", "beta"]) == 0

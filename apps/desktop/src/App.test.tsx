@@ -57,7 +57,7 @@ describe("App shell", () => {
   it("shows mission control with real counts, team, attention and unknowns", async () => {
     render(<App bridge={bridgeWith()} />);
     expect(await screen.findByText("Needs attention")).toBeTruthy();
-    expect(screen.getByText(/T3 failed/)).toBeTruthy();
+    expect(screen.getAllByText(/T3 failed/).length).toBeGreaterThan(0);
     expect(screen.getByText("Principal engineer")).toBeTruthy();
     expect(stateCounts(snap.tasks).map(([s]) => s)).toEqual(["failed", "active", "waiting"]);
     expect(fmt(null)).toBe("unknown");
@@ -71,6 +71,7 @@ describe("App shell", () => {
     fireEvent.keyDown(window, { key: "2", altKey: true });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Principal");
     expect(screen.getByLabelText("Message to the principal")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Operations:/ }));
     expect(document.querySelector(".health")).toBeTruthy();
   });
 
@@ -86,9 +87,10 @@ describe("App shell", () => {
     const b = bridgeWith();
     render(<App bridge={b} />);
     await screen.findByText("Needs attention");
+    fireEvent.click(screen.getByRole("button", { name: /^Operations:/ }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Pause/ })); });
     expect(b.submitted.map((s) => s.kind)).toEqual(["pause"]);
-    expect(await screen.findByText("accepted (not yet executed)")).toBeTruthy();
+    expect((await screen.findAllByText("accepted (not yet executed)")).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: /Emergency stop/ }));
     expect(b.submitted.length).toBe(1);                                   // needs confirmation first
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm" })); });
@@ -165,14 +167,14 @@ describe("R5 sections: Team, Quality, Settings", () => {
   const run = { run_id: "T1-1", task_id: "T1", attempt: 1, role: "worker", provider: "kilo", model: "deepseek/deepseek-flash",
                 session_id: null, started_utc: "2026-12-04T10:00:00Z", ended_utc: null, exit_code: null, last_seq: 1 };
 
-  it("adds the three sections to the rail with Alt+7..9", async () => {
+  it("groups the sections in the sidebar and opens them with Alt+number", async () => {
     render(<App bridge={bridgeWith()} />);
     await screen.findByText("Needs attention");
     const rail = screen.getByRole("navigation", { name: "Sections" });
     for (const name of ["Team", "Quality", "Settings"]) expect(within(rail).getByRole("button", { name })).toBeTruthy();
-    fireEvent.keyDown(window, { key: "7", altKey: true });
+    fireEvent.keyDown(window, { key: "3", altKey: true });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Team");
-    fireEvent.keyDown(window, { key: "8", altKey: true });
+    fireEvent.keyDown(window, { key: "7", altKey: true });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Quality");
     fireEvent.keyDown(window, { key: "9", altKey: true });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Settings");
@@ -180,13 +182,13 @@ describe("R5 sections: Team, Quality, Settings", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Settings");
   });
 
-  it("Team: opening a task's latest run switches to Agents & runs with that run selected", async () => {
+  it("Team: opening a task's latest run switches to Runs & review with that run selected", async () => {
     render(<App bridge={bridgeWith({ runs: [run] })} />);
     await screen.findByText("Needs attention");
-    fireEvent.keyDown(window, { key: "7", altKey: true });
+    fireEvent.keyDown(window, { key: "3", altKey: true });
     const members = screen.getByRole("region", { name: "Team members" });
     fireEvent.click(within(members).getByRole("button", { name: /^T1, .*latest run T1-1/ }));
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Agents & runs");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Runs & review");
     const runs = screen.getByRole("list", { name: "Runs" });
     expect(within(runs).getByRole("button", { current: true }).textContent).toContain("T1-1");
   });
@@ -196,7 +198,7 @@ describe("R5 sections: Team, Quality, Settings", () => {
     const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created"), merged] } });
     render(<App bridge={b} />);
     await screen.findByText("Needs attention");
-    fireEvent.keyDown(window, { key: "8", altKey: true });
+    fireEvent.keyDown(window, { key: "7", altKey: true });
     expect(await screen.findByText(/Source: 1 task\.transition event \(to MERGED\), seq 2/)).toBeTruthy();
     expect(screen.getByText("No corrections after review in the retained events")).toBeTruthy();
     expect(screen.getByRole("main").textContent).not.toContain("%");

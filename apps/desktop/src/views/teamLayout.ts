@@ -1,109 +1,169 @@
-// Pure team-graph layout (R5 T2). Dagre owns positions; this module owns only the semantic graph:
-// one principal, one advisor (shown off/not authorized, no edges) and one node per snapshot task.
-// Missing dependency targets are simply absent: the caller renders "depends on X (missing)" on the node.
-import dagre from "@dagrejs/dagre";
+// Pure layout of the live team topology (SIGNAL_2.md §6 Team). The task dependency graph lives in Plan; this module
+// only places agent instances: principal at the top centre, the advisor (off) to its left, the supervisor/dispatcher
+// to its right, and worker instances on a grid below. Edges run principal → worker as rounded orthogonal "circuit"
+// paths: down a shared trunk, along a bus, and (for later rows) down a column gap so no edge crosses a card.
 import type { RunView, Snapshot } from "../api/types";
 
-export interface TeamNode {
+export interface PlacedNode {
   id: string;
-  kind: "principal" | "advisor" | "task";
+  kind: "principal" | "advisor" | "supervisor" | "worker";
+  /** Worker nodes only: the task the instance works on. */
   taskId?: string;
-  state?: string;
-  label: string;
+  /** Avatar centre. */
   x: number;
   y: number;
-  width: number;
-  height: number;
+  /** Avatar radius. */
+  r: number;
+  /** Worker nodes only: the detail card under the avatar (top-left + size). */
+  card?: { x: number; y: number; width: number; height: number };
+  row?: number;
 }
 
-export interface TeamEdge {
+export interface PlacedEdge {
   id: string;
   source: string;
   target: string;
-  kind: "delegation" | "dependency";
+  /** SVG path in canvas pixels, from the principal's port to the worker's avatar. */
+  path: string;
 }
 
-/** Fixed node boxes so dagre can guarantee non-overlap and the view can size its cards identically. */
-const SIZE = {
-  principal: { width: 184, height: 64 },
-  advisor: { width: 200, height: 64 },
-  task: { width: 248, height: 118 },
+export interface Topology {
+  width: number;
+  height: number;
+  cols: number;
+  rows: number;
+  nodes: PlacedNode[];
+  edges: PlacedEdge[];
+}
+
+export const GEOMETRY = {
+  pad: 24,
+  top: 22,
+  principalR: 36,
+  sideR: 26,
+  /** Space under the principal avatar for its name/state label. */
+  labelH: 50,
+  workerR: 28,
+  cardW: 196,
+  cardH: 148,
+  cardGap: 10,
+  colGap: 28,
+  rowGutter: 40,
 } as const;
 
-const PRINCIPAL_ID = "principal";
-const ADVISOR_ID = "advisor";
+const G = GEOMETRY;
 
-/** A task node id cannot collide with the principal/advisor ids. */
-function taskNodeId(taskId: string): string {
-  return `task:${taskId}`;
+export function workerNodeId(taskId: string): string {
+  return `worker:${taskId}`;
+}
+
+function round(v: number): number {
+  return Math.round(Number.isFinite(v) ? v * 10 : 0) / 10;
+}
+
+type Pt = [number, number];
+
+/** Rounded orthogonal path through the points; repeated and collinear points are dropped. */
+export function roundedPath(points: Pt[], radius = 12): string {
+  const pts: Pt[] = [];
+  for (const p of points) {
+    const last = pts[pts.length - 1];
+    if (last && Math.abs(last[0] - p[0]) < 0.5 && Math.abs(last[1] - p[1]) < 0.5) continue;
+    pts.push(p);
+  }
+  const simple: Pt[] = [];
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = simple[simple.length - 1], b = pts[i], c = pts[i + 1];
+    if (a && c) {
+      const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      if (Math.abs(cross) < 0.01) continue;
+    }
+    simple.push(b);
+  }
+  if (simple.length === 0) return "";
+  let d = `M${round(simple[0][0])} ${round(simple[0][1])}`;
+  for (let i = 1; i < simple.length; i += 1) {
+    const b = simple[i], c = simple[i + 1];
+    if (!c) { d += ` L${round(b[0])} ${round(b[1])}`; break; }
+    const a = simple[i - 1];
+    const lenIn = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const lenOut = Math.hypot(c[0] - b[0], c[1] - b[1]);
+    const r = Math.min(radius, lenIn / 2, lenOut / 2);
+    const p1: Pt = [b[0] - ((b[0] - a[0]) / (lenIn || 1)) * r, b[1] - ((b[1] - a[1]) / (lenIn || 1)) * r];
+    const p2: Pt = [b[0] + ((c[0] - b[0]) / (lenOut || 1)) * r, b[1] + ((c[1] - b[1]) / (lenOut || 1)) * r];
+    d += ` L${round(p1[0])} ${round(p1[1])} Q${round(b[0])} ${round(b[1])} ${round(p2[0])} ${round(p2[1])}`;
+  }
+  return d;
+}
+
+/**
+ * Place the team for a canvas of `width` pixels. Deterministic; `workerTaskIds` keeps its order (the caller sorts:
+ * running first). Height adapts to the number of worker rows; with no workers the canvas is a compact header.
+ */
+export function teamTopology(width: number, workerTaskIds: string[]): Topology {
+  const w = Math.max(360, Number.isFinite(width) ? width : 720);
+  const cx = w / 2;
+  const principalY = G.top + G.principalR;
+  const portY = G.top + 2 * G.principalR + G.labelH;
+  const side = Math.min(320, Math.max(150, w * 0.3));
+
+  const nodes: PlacedNode[] = [
+    { id: "principal", kind: "principal", x: round(cx), y: principalY, r: G.principalR },
+    { id: "advisor", kind: "advisor", x: round(cx - side), y: principalY, r: G.sideR },
+    { id: "supervisor", kind: "supervisor", x: round(cx + side), y: principalY, r: G.sideR },
+  ];
+  const edges: PlacedEdge[] = [];
+  const n = workerTaskIds.length;
+  if (n === 0) return { width: w, height: portY + 8, cols: 0, rows: 0, nodes, edges };
+
+  const slot = G.cardW + G.colGap;
+  const cols = Math.max(1, Math.min(n, Math.floor((w - 2 * G.pad + G.colGap) / slot)));
+  const rows = Math.ceil(n / cols);
+  const rowH = 2 * G.workerR + G.cardGap + G.cardH + G.rowGutter;
+  const row0Top = portY + G.rowGutter + 8;
+  const gridW = cols * slot - G.colGap;
+  const gridLeft = (w - gridW) / 2;
+  // Column gaps of the full grid (rows before the last are always full), plus the two outer gutters.
+  const gaps: number[] = [gridLeft - G.colGap / 2];
+  for (let c = 1; c < cols; c += 1) gaps.push(gridLeft + c * slot - G.colGap / 2);
+  gaps.push(gridLeft + gridW + G.colGap / 2);
+  const bus0 = portY + (row0Top - portY) / 2;
+
+  workerTaskIds.forEach((taskId, i) => {
+    const row = Math.floor(i / cols);
+    const col = i % cols;
+    const inRow = Math.min(cols, n - row * cols);
+    const rowLeft = (w - (inRow * slot - G.colGap)) / 2;
+    const x = rowLeft + col * slot + G.cardW / 2;
+    const top = row0Top + row * rowH;
+    const id = workerNodeId(taskId);
+    nodes.push({
+      id, kind: "worker", taskId, row, x: round(x), y: round(top + G.workerR), r: G.workerR,
+      card: { x: round(x - G.cardW / 2), y: round(top + 2 * G.workerR + G.cardGap), width: G.cardW, height: G.cardH },
+    });
+    let points: Pt[];
+    if (row === 0) {
+      points = [[cx, portY], [cx, bus0], [x, bus0], [x, top - 3]];
+    } else {
+      // Nearest full-grid gap to the node, preferring the side towards the centre on a tie.
+      let gap = gaps[0];
+      for (const g of gaps) {
+        const better = Math.abs(g - x) < Math.abs(gap - x) - 0.5
+          || (Math.abs(Math.abs(g - x) - Math.abs(gap - x)) <= 0.5 && Math.abs(g - cx) < Math.abs(gap - cx));
+        if (better) gap = g;
+      }
+      const bus = top - G.rowGutter / 2;
+      points = [[cx, portY], [cx, bus0], [gap, bus0], [gap, bus], [x, bus], [x, top - 3]];
+    }
+    edges.push({ id: `edge:${taskId}`, source: "principal", target: id, path: roundedPath(points) });
+  });
+
+  const height = row0Top + rows * rowH - G.rowGutter + G.pad;
+  return { width: w, height: round(height), cols, rows, nodes, edges };
 }
 
 function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function round(value: number): number {
-  return Math.round(Number.isFinite(value) ? value : 0);
-}
-
-/**
- * Layout the real team from the snapshot. Deterministic for the same input: tasks are sorted by id and
- * dagre is fed nodes/edges in a fixed order. Dagre makes cycles acyclic internally, so cycles terminate.
- * Returns positions as top-left coordinates (React Flow's default node origin).
- */
-export function teamGraph(snapshot: Snapshot): { nodes: TeamNode[]; edges: TeamEdge[] } {
-  const tasks = [...snapshot.tasks].sort((a, b) => compareIds(a.id, b.id));
-  const taskIds = new Set(tasks.map((task) => task.id));
-
-  const nodes: TeamNode[] = [
-    { id: PRINCIPAL_ID, kind: "principal", label: "Principal", x: 0, y: 0, ...SIZE.principal },
-    { id: ADVISOR_ID, kind: "advisor", label: "Advisor", x: 0, y: 0, ...SIZE.advisor },
-    ...tasks.map((task) => ({
-      id: taskNodeId(task.id),
-      kind: "task" as const,
-      taskId: task.id,
-      state: task.state,
-      label: task.id,
-      x: 0,
-      y: 0,
-      ...SIZE.task,
-    })),
-  ];
-
-  const edges: TeamEdge[] = [];
-  for (const task of tasks) {
-    edges.push({ id: `delegation:${task.id}`, source: PRINCIPAL_ID, target: taskNodeId(task.id), kind: "delegation" });
-  }
-  for (const task of tasks) {
-    const seen = new Set<string>();
-    for (const dep of task.depends_on) {
-      // Missing dependencies have no node, so they cannot have an edge. Duplicate entries are one relation.
-      if (!taskIds.has(dep) || seen.has(dep)) continue;
-      seen.add(dep);
-      edges.push({
-        id: `dependency:${dep}:${task.id}`,
-        source: taskNodeId(dep),
-        target: taskNodeId(task.id),
-        kind: "dependency",
-      });
-    }
-  }
-
-  const graph = new dagre.graphlib.Graph();
-  graph.setGraph({ rankdir: "TB", nodesep: 36, ranksep: 64, marginx: 0, marginy: 0 });
-  graph.setDefaultEdgeLabel(() => ({}));
-  for (const node of nodes) graph.setNode(node.id, { width: node.width, height: node.height });
-  for (const edge of edges) graph.setEdge(edge.source, edge.target);
-  dagre.layout(graph);
-
-  const placed = nodes.map((node) => {
-    const point = graph.node(node.id) as { x?: number; y?: number } | undefined;
-    const cx = typeof point?.x === "number" ? point.x : 0;
-    const cy = typeof point?.y === "number" ? point.y : 0;
-    return { ...node, x: round(cx - node.width / 2), y: round(cy - node.height / 2) };
-  });
-
-  return { nodes: placed, edges };
 }
 
 function attemptOf(run: RunView): number {

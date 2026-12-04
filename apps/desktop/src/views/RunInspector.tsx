@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { JSX } from "react";
+import type { JSX, KeyboardEvent } from "react";
+import { Clock, Hash, TriangleAlert, Wrench } from "lucide-react";
 import type { Bridge } from "../api/bridge";
 import type { DccEvent, EventContent, RunView } from "../api/types";
+import { type ActivityEntry, groupActivity } from "../activity/describe";
+import { agentIdentity } from "../design/agents";
+import { AgentMark, Empty, Mono, Timestamp, Unknown } from "../design/primitives";
+import "./RunInspector.css";
 
 const UNKNOWN = "unknown";
 const PAGE_SIZE = 500;
@@ -87,6 +92,75 @@ function hasOwn(record: Record<number, unknown>, key: number): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
+/** Human duration from milliseconds; null when either end is missing or the order is impossible. */
+export function runDuration(startIso: string | null, endIso: string | null): number | null {
+  if (!startIso || !endIso) return null;
+  const a = Date.parse(startIso), b = Date.parse(endIso);
+  if (Number.isNaN(a) || Number.isNaN(b) || b < a) return null;
+  return b - a;
+}
+
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+function clock(iso: string | null | undefined): string {
+  if (!iso) return UNKNOWN;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return UNKNOWN;
+  return new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function shortSession(v: string | null): string | null {
+  if (!v) return null;
+  return v.length > 12 ? `${v.slice(0, 8)}…` : v;
+}
+
+/** The run's end state as recorded: never "succeeded" without an exit code of 0, never "running" as a fact. */
+function runStatus(run: RunView): { label: string; tone: string } {
+  if (!run.ended_utc) return { label: "No end recorded", tone: "blue" };
+  if (run.exit_code === 0) return { label: "Ended · exit 0", tone: "emerald" };
+  if (run.exit_code === null) return { label: "Ended · exit unknown", tone: "slate" };
+  return { label: `Ended · exit ${run.exit_code}`, tone: "rose" };
+}
+
+type TabId = "timeline" | "tools" | "usage" | "raw";
+
+function TimelineEntry({ entry }: { entry: ActivityEntry }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className={`feed-item ri-entry tone-${entry.tone} imp-${entry.importance}`}>
+      <span className="feed-rail" aria-hidden><span className="feed-node" /></span>
+      <div className="feed-main">
+        <div className="ri-entry-title">
+          <span>{entry.title}</span>
+          {entry.count > 1 && <span className="ri-entry-count num">{entry.count} events</span>}
+        </div>
+        {entry.detail && <div className="feed-detail">{entry.detail}</div>}
+        <details className="ri-evidence" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+          <summary>Evidence · {entry.raw.length === 1 ? `seq ${entry.raw[0].seq}` : `${entry.raw.length} events`}</summary>
+          {open && (
+            <div className="feed-raw ri-raw">
+              {entry.raw.slice(0, 200).map((e) => (
+                <div key={e.seq} className="ri-raw-row">
+                  <span className="mono">#{e.seq}</span> <span className="mono">{e.kind}</span>{" "}
+                  <span className="muted">{e.provenance}</span>
+                </div>
+              ))}
+              {entry.raw.length > 200 && <div className="muted">first 200 of {entry.raw.length}; all are listed under Raw events</div>}
+            </div>
+          )}
+        </details>
+      </div>
+      <time className="feed-time" dateTime={entry.at} title={entry.at}>{clock(entry.at)}</time>
+    </li>
+  );
+}
 export function RunInspector(props: { bridge: Bridge; projectId: string; run: RunView }): JSX.Element {
   const { bridge, projectId, run } = props;
   const [events, setEvents] = useState<DccEvent[] | null>(null);
@@ -171,153 +245,279 @@ export function RunInspector(props: { bridge: Bridge; projectId: string; run: Ru
     }
   };
 
+  const [tab, setTab] = useState<TabId>("timeline");
+  const timeline = useMemo(
+    () => (events ? groupActivity(events, { limit: Math.max(1, events.length) }).reverse() : []),
+    [events],
+  );
+  const maxDuration = useMemo(() => Math.max(0, ...toolRows.map((r) => r.durationMs ?? 0)), [toolRows]);
+
+  const identity = agentIdentity(run.role, run.task_id);
+  const status = runStatus(run);
+  const duration = runDuration(run.started_utc, run.ended_utc);
+  const session = shortSession(run.session_id);
+  const tabs: { id: TabId; label: string; count?: number }[] = [
+    { id: "timeline", label: "Timeline" },
+    { id: "tools", label: "Tool calls", count: toolRows.length },
+    { id: "usage", label: "Usage", count: usageRows.length },
+    { id: "raw", label: "Raw events", count: events?.length },
+  ];
+  const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const i = tabs.findIndex((t) => t.id === tab);
+    const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    setTab(next.id);
+    const el = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${next.id}"]`);
+    el?.focus();
+  };
+
   return (
-    <div className="run-inspector">
-      <section aria-label="Run" className="run-header">
-        <h2>Run details</h2>
-        <dl>
-          <dt>Run id</dt><dd>{fmt(run.run_id)}</dd>
+    <div className="run-inspector ri2">
+      <section aria-label="Run" className="ri-header">
+        <div className="ri-identity">
+          <AgentMark role={run.role} id={run.task_id} size={44} />
+          <div className="ri-id-text">
+            <div className="ri-kicker">
+              {fmt(run.role)} run{run.attempt != null && <> · attempt {run.attempt}</>}
+            </div>
+            <h2 className="ri-title">{identity.label}{run.task_id && run.role !== "worker" ? ` · ${run.task_id}` : ""}</h2>
+            <div className="ri-sub">
+              <span className="ri-model">
+                {run.model ? <Mono>{run.model}</Mono> : <Unknown what="model" />}
+                <span className="ri-prov">observed</span>
+              </span>
+              <span className="ri-sep" aria-hidden>·</span>
+              <span>{run.provider ?? <Unknown what="provider" />}</span>
+              <span className="ri-sep" aria-hidden>·</span>
+              <span>session {session ? <Mono title={run.session_id ?? undefined}>{session}</Mono> : <Unknown what="session" />}</span>
+            </div>
+          </div>
+          <span className={`state-chip tone-${status.tone} ri-status`}>{status.label}</span>
+        </div>
+        <dl className="ri-metrics">
+          <div className="ri-metric">
+            <dt><Clock size={13} aria-hidden /> Duration</dt>
+            <dd>{duration !== null ? formatDuration(duration) : run.started_utc && !run.ended_utc ? <span className="ri-metric-soft">started <Timestamp iso={run.started_utc} /></span> : <Unknown what="duration" />}</dd>
+          </div>
+          <div className="ri-metric">
+            <dt><Hash size={13} aria-hidden /> Exit code</dt>
+            <dd className={run.exit_code != null && run.exit_code !== 0 ? "ri-bad" : undefined}>{fmt(run.exit_code)}</dd>
+          </div>
+          <div className="ri-metric">
+            <dt><Wrench size={13} aria-hidden /> Tool calls</dt>
+            <dd>{events === null ? "…" : toolRows.length}</dd>
+          </div>
+          <div className="ri-metric">
+            <dt><TriangleAlert size={13} aria-hidden /> Errors</dt>
+            <dd className={errorRows.length ? "ri-bad" : undefined}>{events === null ? "…" : errorRows.length}</dd>
+          </div>
+        </dl>
+        <dl className="ri-facts">
+          <dt>Run id</dt><dd><Mono>{fmt(run.run_id)}</Mono></dd>
           <dt>Task</dt><dd>{fmt(run.task_id)}</dd>
-          <dt>Attempt</dt><dd>{fmt(run.attempt)}</dd>
-          <dt>Role</dt><dd>{fmt(run.role)}</dd>
+          <dt>Session id</dt><dd><Mono>{fmt(run.session_id)}</Mono></dd>
+          <dt>Started</dt><dd><Mono>{fmt(run.started_utc)}</Mono></dd>
+          <dt>Ended</dt><dd><Mono>{fmt(run.ended_utc)}</Mono></dd>
           <dt>Provider / model</dt><dd>{fmt(run.provider)} / {fmt(run.model)}</dd>
-          <dt>Session id</dt><dd>{fmt(run.session_id)}</dd>
-          <dt>Started</dt><dd>{fmt(run.started_utc)}</dd>
-          <dt>Ended</dt><dd>{fmt(run.ended_utc)}</dd>
-          <dt>Exit code</dt><dd>{fmt(run.exit_code)}</dd>
         </dl>
       </section>
 
       {error ? (
         <p role="alert" className="error">{error}</p>
       ) : events === null ? (
-        <p>Loading run events…</p>
+        <p className="ri-loading"><span className="spinner" aria-hidden /> Loading run events…</p>
       ) : (
         <>
-          <section aria-label="Tool timeline">
-            <h2>Tool timeline</h2>
-            {toolRows.length === 0 ? (
-              <p>No tool calls observed.</p>
-            ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Call</th><th>Tool</th><th>Started</th><th>Progress</th><th>Last elapsed (s)</th>
-                    <th>Status</th><th>Duration (ms)</th><th>Completed</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {toolRows.map((row) => (
-                    <tr key={row.callId}>
-                      <td>{fmt(row.callId)}</td>
-                      <td>{fmt(row.tool)}</td>
-                      <td>{row.startedSeq === null ? UNKNOWN : `#${row.startedSeq} ${fmt(row.startedAt)}`}</td>
-                      <td>{row.progressCount}</td>
-                      <td>{fmt(row.lastElapsedS)}</td>
-                      <td>{fmt(row.status)}</td>
-                      <td>{fmt(row.durationMs)}</td>
-                      <td>{row.completedSeq === null ? UNKNOWN : `#${row.completedSeq}`}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
+          {moreEvents && (
+            <p role="status" className="ri-truncated">showing first {events.length} events; more exist</p>
+          )}
+          <div className="ri-tabs" role="tablist" aria-label="Run evidence" onKeyDown={onTabKey}>
+            {tabs.map((t) => (
+              <button key={t.id} type="button" role="tab" id={`ri-tab-${t.id}`} data-tab={t.id} aria-selected={tab === t.id}
+                      aria-controls={`ri-panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1} className="ri-tab" onClick={() => setTab(t.id)}>
+                {t.label}
+                {t.count !== undefined && <span className="ri-tab-count num">{t.count}</span>}
+              </button>
+            ))}
+          </div>
 
-          <section aria-label="Usage">
-            <h2>Usage</h2>
-            {usageRows.length === 0 ? (
-              <p>No usage observed.</p>
-            ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Seq</th><th>Cost basis</th><th>Input</th><th>Output</th><th>Reasoning</th>
-                    <th>Cache read</th><th>Cache write</th><th>Cost</th><th>Currency</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {usageRows.map((e) => (
-                    <tr key={e.seq}>
-                      <td>#{e.seq}</td>
-                      <td>{fmt(e.payload.cost_basis)}</td>
-                      <td>{fmt(e.payload.input_tokens)}</td>
-                      <td>{fmt(e.payload.output_tokens)}</td>
-                      <td>{fmt(e.payload.reasoning_tokens)}</td>
-                      <td>{fmt(e.payload.cache_read_tokens)}</td>
-                      <td>{fmt(e.payload.cache_write_tokens)}</td>
-                      <td>{fmt(e.payload.cost)}</td>
-                      <td>{fmt(e.payload.currency)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
+          {tab === "timeline" && (
+            <div className="ri-panel ri-timeline-grid" role="tabpanel" id="ri-panel-timeline" aria-labelledby="ri-tab-timeline">
+              <div className="card ri-timeline">
+                <div className="card-head">
+                  <div>
+                    <div className="card-title">What happened</div>
+                    <div className="card-sub">Derived from {events.length} recorded events; routine steps are grouped and every entry keeps its evidence.</div>
+                  </div>
+                </div>
+                {timeline.length === 0 ? (
+                  <div className="feed-empty"><Empty title="No events recorded for this run" /></div>
+                ) : (
+                  <ol className="feed ri-feed">
+                    {timeline.map((entry) => <TimelineEntry key={entry.key} entry={entry} />)}
+                  </ol>
+                )}
+              </div>
 
-          <section aria-label="Errors">
-            <h2>Errors</h2>
-            {errorRows.length === 0 ? (
-              <p>none observed</p>
-            ) : (
-              <ul>
-                {errorRows.map((e) => (
-                  <li key={e.seq}>#{e.seq} {fmt(e.payload.category)}</li>
-                ))}
-              </ul>
-            )}
-          </section>
+              <div className="ri-side">
+                <section aria-label="Errors" className={`card ri-side-card${errorRows.length ? " has-errors" : ""}`}>
+                  <div className="card-head"><h3 className="card-title">Errors</h3>
+                    <span className={`count-chip ${errorRows.length ? "tone-rose" : "tone-slate"}`}>{errorRows.length}</span></div>
+                  {errorRows.length === 0 ? (
+                    <p className="ri-side-empty">none observed</p>
+                  ) : (
+                    <ul className="ri-errors">
+                      {errorRows.map((e) => (
+                        <li key={e.seq}>#{e.seq} {fmt(e.payload.category)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
 
-          <section aria-label="Messages">
-            <h2>Messages</h2>
-            {messages.length === 0 ? (
-              <p>No messages observed.</p>
-            ) : (
-              <ul>
-                {messages.map((e) => (
+                <section aria-label="Messages" className="card ri-side-card">
+                  <div className="card-head"><h3 className="card-title">Messages</h3>
+                    <span className="count-chip tone-slate">{messages.length}</span></div>
+                  {messages.length === 0 ? (
+                    <p className="ri-side-empty">No messages observed.</p>
+                  ) : (
+                    <ul className="ri-messages">
+                      {messages.map((e) => (
+                        <li key={e.seq}>
+                          <div className="ri-msg-head">
+                            <span>#{e.seq} · {fmt(e.payload.chars)} chars</span>
+                            {e.has_content && (
+                              <button
+                                type="button"
+                                className="btn ghost ri-msg-btn"
+                                aria-label={`Show provider text for event ${e.seq}`}
+                                disabled={pending[e.seq] === true}
+                                onClick={() => void loadContent(e.seq)}
+                              >
+                                Show provider text
+                              </button>
+                            )}
+                          </div>
+                          {hasOwn(contents, e.seq) && (
+                            contents[e.seq] === null ? (
+                              <p className="muted">content unavailable</p>
+                            ) : (
+                              <div className="ri-untrusted">
+                                <p className="ri-untrusted-label">untrusted provider output</p>
+                                <pre>{contents[e.seq]?.text}</pre>
+                              </div>
+                            )
+                          )}
+                          {contentErrors[e.seq] && <p role="alert" className="error">{contentErrors[e.seq]}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </div>
+            </div>
+          )}
+
+          {tab === "tools" && (
+            <section aria-label="Tool timeline" className="card ri-panel" role="tabpanel" id="ri-panel-tools">
+              <div className="card-head"><div>
+                <h3 className="card-title">Tool calls</h3>
+                <div className="card-sub">Grouped by call id from tool.started, tool.progress and tool.completed. A call without a completion is never shown as completed.</div>
+              </div></div>
+              {toolRows.length === 0 ? (
+                <p className="ri-side-empty">No tool calls observed.</p>
+              ) : (
+                <div className="ri-table-wrap">
+                  <table className="ri-table">
+                    <thead>
+                      <tr>
+                        <th>Call</th><th>Tool</th><th>Started</th><th>Progress</th><th>Last elapsed (s)</th>
+                        <th>Status</th><th>Duration (ms)</th><th>Completed</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {toolRows.map((row) => {
+                        const tone = row.status === "completed" ? "emerald" : row.status === NO_COMPLETION ? "amber" : row.status === "error" ? "rose" : "slate";
+                        return (
+                          <tr key={row.callId}>
+                            <td><Mono>{fmt(row.callId)}</Mono></td>
+                            <td className="ri-strong">{fmt(row.tool)}</td>
+                            <td>{row.startedSeq === null ? UNKNOWN : `#${row.startedSeq} ${clock(row.startedAt)}`}</td>
+                            <td className="num">{row.progressCount}</td>
+                            <td className="num">{fmt(row.lastElapsedS)}</td>
+                            <td><span className={`state-chip tone-${tone}`}>{fmt(row.status)}</span></td>
+                            <td>
+                              <span className="ri-dur">
+                                <span className="num">{fmt(row.durationMs)}</span>
+                                {row.durationMs !== null && maxDuration > 0 && (
+                                  <span className="ri-dur-bar" aria-hidden><span style={{ width: `${Math.max(2, (row.durationMs / maxDuration) * 100)}%` }} /></span>
+                                )}
+                              </span>
+                            </td>
+                            <td>{row.completedSeq === null ? UNKNOWN : `#${row.completedSeq}`}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === "usage" && (
+            <section aria-label="Usage" className="card ri-panel" role="tabpanel" id="ri-panel-usage">
+              <div className="card-head"><div>
+                <h3 className="card-title">Usage</h3>
+                <div className="card-sub">One row per usage observation, verbatim. Different cost bases are never added together.</div>
+              </div></div>
+              {usageRows.length === 0 ? (
+                <p className="ri-side-empty">No usage observed.</p>
+              ) : (
+                <div className="ri-table-wrap">
+                  <table className="ri-table">
+                    <thead>
+                      <tr>
+                        <th>Seq</th><th>Cost basis</th><th>Input</th><th>Output</th><th>Reasoning</th>
+                        <th>Cache read</th><th>Cache write</th><th>Cost</th><th>Currency</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {usageRows.map((e) => (
+                        <tr key={e.seq}>
+                          <td><Mono>#{e.seq}</Mono></td>
+                          <td><span className="ri-basis">{fmt(e.payload.cost_basis)}</span></td>
+                          <td className="num">{fmt(e.payload.input_tokens)}</td>
+                          <td className="num">{fmt(e.payload.output_tokens)}</td>
+                          <td className="num">{fmt(e.payload.reasoning_tokens)}</td>
+                          <td className="num">{fmt(e.payload.cache_read_tokens)}</td>
+                          <td className="num">{fmt(e.payload.cache_write_tokens)}</td>
+                          <td className="num">{fmt(e.payload.cost)}</td>
+                          <td>{fmt(e.payload.currency)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === "raw" && (
+            <section aria-label="Run events" className="card ri-panel" role="tabpanel" id="ri-panel-raw">
+              <div className="card-head"><div>
+                <h3 className="card-title">Raw events</h3>
+                <div className="card-sub">Every recorded event of this run in sequence order, with its provenance.</div>
+              </div></div>
+              <ol className="events ri-events">
+                {events.map((e) => (
                   <li key={e.seq}>
-                    <span>#{e.seq} · {fmt(e.payload.chars)} chars</span>
-                    {e.has_content && (
-                      <button
-                        type="button"
-                        aria-label={`Show provider text for event ${e.seq}`}
-                        disabled={pending[e.seq] === true}
-                        onClick={() => void loadContent(e.seq)}
-                      >
-                        Show provider text
-                      </button>
-                    )}
-                    {hasOwn(contents, e.seq) && (
-                      contents[e.seq] === null ? (
-                        <p>content unavailable</p>
-                      ) : (
-                        <div>
-                          <p>untrusted provider output</p>
-                          <pre>{contents[e.seq]?.text}</pre>
-                        </div>
-                      )
-                    )}
-                    {contentErrors[e.seq] && <p role="alert">{contentErrors[e.seq]}</p>}
+                    <code>#{e.seq}</code> <span className="ri-ev-time">{e.observed_at_utc}</span> <b>{e.kind}</b>{" "}
+                    <span className="muted">{e.provenance}</span>
                   </li>
                 ))}
-              </ul>
-            )}
-          </section>
-
-          <section aria-label="Run events">
-            <h2>Run events</h2>
-            {moreEvents && (
-              <p role="status">showing first {events.length} events; more exist</p>
-            )}
-            <ol className="events">
-              {events.map((e) => (
-                <li key={e.seq}>
-                  <code>#{e.seq}</code> {e.observed_at_utc} <b>{e.kind}</b>{" "}
-                  <span className="muted">{e.provenance}</span>
-                </li>
-              ))}
-            </ol>
-          </section>
+              </ol>
+            </section>
+          )}
         </>
       )}
     </div>

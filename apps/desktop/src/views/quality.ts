@@ -237,3 +237,164 @@ export function failures(events: DccEvent[]): Figure<{ kind: string; count: numb
   }));
   return makeFigure(contributing, rows);
 }
+
+// ---------- Signal 2 engineering intelligence (SIGNAL_2.md §6 Quality) ----------
+
+/** Candidate bucket widths for the throughput chart, smallest first. */
+const BUCKET_MS = [15 * 60_000, 3_600_000, 3 * 3_600_000, 6 * 3_600_000, 12 * 3_600_000, 86_400_000, 7 * 86_400_000];
+
+export interface ThroughputBucket {
+  start: number;
+  end: number;
+  count: number;
+}
+
+export interface Throughput {
+  /** Contiguous buckets covering the observed span of the retained events (a zero is an observed zero). */
+  buckets: ThroughputBucket[];
+  bucketMs: number;
+  figure: Figure<{ day: string; count: number }>;
+}
+
+/**
+ * Integrations (`task.transition` → MERGED) over time. The domain is the observed span of *all* retained events,
+ * because the retained buffer is contiguous: inside it, an empty bucket means no integration was recorded; outside
+ * it nothing is known and nothing is drawn. Bucket width is the smallest candidate giving at most `maxBuckets`.
+ */
+export function throughput(events: DccEvent[], maxBuckets = 48): Throughput {
+  const figure = mergesPerDay(events);
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (const e of events) {
+    const t = epochMs(e.observed_at_utc);
+    if (t === null) continue;
+    if (t < min) min = t;
+    if (t > max) max = t;
+  }
+  if (figure.eventCount === 0 || !Number.isFinite(min)) return { buckets: [], bucketMs: BUCKET_MS[1], figure };
+  const span = Math.max(1, max - min);
+  const bucketMs = BUCKET_MS.find((ms) => Math.ceil(span / ms) + 1 <= maxBuckets) ?? BUCKET_MS[BUCKET_MS.length - 1];
+  const first = Math.floor(min / bucketMs) * bucketMs;
+  const n = Math.floor((max - first) / bucketMs) + 1;
+  const buckets: ThroughputBucket[] = Array.from({ length: n }, (_, i) => ({
+    start: first + i * bucketMs,
+    end: first + (i + 1) * bucketMs,
+    count: 0,
+  }));
+  for (const e of events) {
+    if (e.kind !== "task.transition" || e.payload.to_state !== "MERGED") continue;
+    const t = epochMs(e.observed_at_utc);
+    if (t === null) continue;
+    buckets[Math.min(n - 1, Math.floor((t - first) / bucketMs))].count += 1;
+  }
+  return { buckets, bucketMs, figure };
+}
+
+export type ReceiptResult = "passed" | "failed" | "unknown";
+
+export interface TestReceipt {
+  seq: number;
+  at: string;
+  taskId: string;
+  command: string;
+  passed: number | null;
+  failed: number | null;
+  skipped: number | null;
+  errors: number | null;
+  exitCode: number | null;
+  result: ReceiptResult;
+  verified: boolean;
+}
+
+function count(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+}
+
+/**
+ * Test receipts from `test.result` events, newest first. `verified` is true only for provenance
+ * `principal_verified`; everything else is the worker's claim. A result is "failed" when a failure/error count is
+ * positive or the exit code is non-zero, "passed" only for exit code 0 without failures, otherwise "unknown".
+ */
+export function testReceipts(events: DccEvent[]): Figure<TestReceipt> {
+  const contributing = events.filter((e) => e.kind === "test.result");
+  const bySeq = new Map<number, DccEvent>();
+  for (const e of contributing) bySeq.set(e.seq, e);
+  const rows: TestReceipt[] = [...bySeq.values()]
+    .sort((a, b) => b.seq - a.seq)
+    .map((e) => {
+      const failed = count(e.payload.failed);
+      const errors = count(e.payload.errors);
+      const exitCode = finiteNumber(e.payload.exit_code);
+      const bad = (failed ?? 0) > 0 || (errors ?? 0) > 0 || (exitCode !== null && exitCode !== 0);
+      return {
+        seq: e.seq,
+        at: e.observed_at_utc,
+        taskId: stringValue(e.task_id) ?? "unknown",
+        command: stringValue(e.payload.command) ?? "command not recorded",
+        passed: count(e.payload.passed),
+        failed,
+        skipped: count(e.payload.skipped),
+        errors,
+        exitCode,
+        result: bad ? "failed" : exitCode === 0 ? "passed" : "unknown",
+        verified: e.provenance === "principal_verified",
+      };
+    });
+  return makeFigure(contributing, rows);
+}
+
+/** Distinct tasks integrated in the retained events, and those without a correction after review. */
+export function integration(events: DccEvent[]): { tasks: string[]; firstPass: string[]; corrected: string[] } {
+  const merged = new Set<string>();
+  const correctedSet = new Set<string>();
+  for (const e of events) {
+    if (e.kind !== "task.transition") continue;
+    const taskId = stringValue(e.task_id);
+    if (taskId === null) continue;
+    if (e.payload.to_state === "MERGED") merged.add(taskId);
+    const from = e.payload.from_state;
+    if (e.payload.to_state === "CONTINUE" && isString(from) && CORRECTION_FROM.has(from)) correctedSet.add(taskId);
+  }
+  const tasks = [...merged].sort();
+  return {
+    tasks,
+    firstPass: tasks.filter((t) => !correctedSet.has(t)),
+    corrected: [...correctedSet].sort(),
+  };
+}
+
+/** `task.transition` → CANCELLED events. */
+export function cancellations(events: DccEvent[]): number {
+  return events.filter((e) => e.kind === "task.transition" && e.payload.to_state === "CANCELLED").length;
+}
+
+export interface DurationRun {
+  runId: string;
+  seconds: number;
+}
+
+/** Duration bands for the run-duration distribution (upper bound in seconds, exclusive). */
+export const DURATION_BANDS: { label: string; upTo: number }[] = [
+  { label: "< 1 min", upTo: 60 },
+  { label: "1–5 min", upTo: 300 },
+  { label: "5–15 min", upTo: 900 },
+  { label: "15–30 min", upTo: 1800 },
+  { label: "30–60 min", upTo: 3600 },
+  { label: "1–2 h", upTo: 7200 },
+  { label: "> 2 h", upTo: Number.POSITIVE_INFINITY },
+];
+
+/** Runs from the snapshot with a valid recorded start and end (end ≥ start); running/unknown runs are excluded. */
+export function runDurations(runs: { run_id: string; started_utc: string | null; ended_utc: string | null }[]):
+  { runs: DurationRun[]; bands: { label: string; count: number }[]; excluded: number } {
+  const out: DurationRun[] = [];
+  for (const r of runs) {
+    const a = epochMs(r.started_utc);
+    const b = epochMs(r.ended_utc);
+    if (a === null || b === null || b < a) continue;
+    out.push({ runId: r.run_id, seconds: Math.round((b - a) / 1000) });
+  }
+  const bands = DURATION_BANDS.map((band) => ({ label: band.label, count: 0 }));
+  for (const r of out) bands[DURATION_BANDS.findIndex((band) => r.seconds < band.upTo)].count += 1;
+  return { runs: out, bands, excluded: runs.length - out.length };
+}

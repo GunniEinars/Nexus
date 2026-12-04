@@ -115,7 +115,7 @@ export interface EventContent {
 // ---- Owner commands (D35, D36). "accepted" means stored in the inbox, never "executed".
 export type CommandKind =
   | "pause" | "resume" | "drain" | "stop" | "emergency_stop" | "set_priority" | "set_task_state"
-  | "cancel_task" | "cancel_principal" | "owner_message" | "approve";
+  | "cancel_task" | "cancel_principal" | "owner_message" | "approve" | "new_principal_session";
 export type CommandState = "accepted" | "executing" | "succeeded" | "failed" | "rejected";
 
 export interface CommandRecord {

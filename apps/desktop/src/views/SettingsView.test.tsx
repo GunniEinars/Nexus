@@ -131,3 +131,37 @@ describe("SettingsView advisor", () => {
     expect(screen.queryByText(/\bavailable\b/i)).toBeNull();
   });
 });
+
+describe("SettingsView categories and provenance", () => {
+  it("lists every category and labels billed routes as needing owner authorization", () => {
+    render(view());
+    const nav = screen.getByRole("navigation", { name: "Settings categories" });
+    for (const name of ["Appearance", "Providers & models", "Principal", "Workers", "Runtime & resources",
+      "Security & permissions", "Project policies", "Shortcuts", "Diagnostics"]) {
+      expect(within(nav).getByRole("button", { name })).toBeTruthy();
+    }
+    const routes = screen.getByLabelText("Provider routes");
+    expect(within(routes).getByText("Gateway not used — direct DeepSeek route")).toBeTruthy();
+    expect(within(routes).getByText("Fable disabled pending authorization")).toBeTruthy();
+    expect(within(routes).getAllByText("needs owner authorization")).toHaveLength(3);
+    expect(within(routes).queryByText("editable")).toBeNull();
+  });
+
+  it("labels only appearance values as editable and shows configured limits from the snapshot", () => {
+    const { container } = render(view());
+    const pane = container.querySelector(".set-pane") as HTMLElement;
+    expect(within(pane).getAllByText("editable")).toHaveLength(2);
+    const capacity = screen.getByLabelText("Capacity");
+    expect(within(capacity).getByText("3")).toBeTruthy();
+    expect(within(capacity).getAllByText("configured")).toHaveLength(1);
+    expect(within(capacity).getByText("unavailable")).toBeTruthy();
+  });
+
+  it("marks snapshot-derived values unavailable when there is no snapshot", () => {
+    render(view({ snapshot: null }));
+    const capacity = screen.getByLabelText("Capacity");
+    expect(within(capacity).queryByText("configured")).toBeNull();
+    expect(within(capacity).queryByText("observed")).toBeNull();
+    expect(within(capacity).getAllByText("unavailable")).toHaveLength(3);
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunView, Snapshot, TaskView } from "../api/types";
-import { latestRun, teamGraph } from "./teamLayout";
+import { GEOMETRY, latestRun, roundedPath, teamTopology, type Topology } from "./teamLayout";
 
 function task(id: string, state = "READY", dependsOn: string[] = [], over: Partial<TaskView> = {}): TaskView {
   return {
@@ -78,84 +78,117 @@ function overlaps(a: { x: number; y: number; width: number; height: number },
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
-describe("teamGraph", () => {
-  it("contains exactly one principal, one advisor and one node per task", () => {
-    const { nodes } = teamGraph(snapshot([task("B", "RUNNING"), task("A")]));
-    expect(nodes.filter((n) => n.kind === "principal")).toHaveLength(1);
-    expect(nodes.filter((n) => n.kind === "advisor")).toHaveLength(1);
-    expect(nodes.filter((n) => n.kind === "task").map((n) => n.taskId)).toEqual(["A", "B"]);
+type Box = { x: number; y: number; width: number; height: number };
 
-    const principal = nodes.find((n) => n.kind === "principal");
-    const advisor = nodes.find((n) => n.kind === "advisor");
-    const first = nodes.find((n) => n.taskId === "A");
-    expect(principal?.label).toBe("Principal");
-    expect(advisor?.label).toBe("Advisor");
-    expect(first?.state).toBe("READY");
-    expect(first?.label).toBe("A");
-    expect(nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y))).toBe(true);
-    expect(nodes.every((n) => n.width > 0 && n.height > 0)).toBe(true);
+/** The boxes a node occupies on the canvas: avatar square (+ card for workers, + label for the top row). */
+function boxes(topo: Topology): { id: string; box: Box }[] {
+  const out: { id: string; box: Box }[] = [];
+  for (const n of topo.nodes) {
+    if (n.kind === "worker" && n.card) {
+      out.push({ id: n.id, box: { x: n.card.x, y: n.y - n.r, width: n.card.width, height: n.card.y + n.card.height - (n.y - n.r) } });
+    } else {
+      out.push({ id: n.id, box: { x: n.x - 88, y: n.y - n.r, width: 176, height: 2 * n.r + GEOMETRY.labelH } });
+    }
+  }
+  return out;
+}
+
+/** Endpoints of each drawn segment (control points of the rounded corners skipped). */
+function pathPoints(d: string): [number, number][] {
+  const pts: [number, number][] = [];
+  const re = /([MLQ])([^MLQ]*)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(d))) {
+    const nums = m[2].trim().split(/[\s,]+/).map(Number);
+    if (m[1] === "Q") pts.push([nums[2], nums[3]]);
+    else pts.push([nums[0], nums[1]]);
+  }
+  return pts;
+}
+
+const ids = (n: number) => Array.from({ length: n }, (_, i) => `T${i + 1}`);
+
+describe("teamTopology", () => {
+  it("places the principal, the advisor, the supervisor and one worker per instance, in order", () => {
+    const topo = teamTopology(900, ["B", "A"]);
+    expect(topo.nodes.filter((n) => n.kind === "principal")).toHaveLength(1);
+    expect(topo.nodes.filter((n) => n.kind === "advisor")).toHaveLength(1);
+    expect(topo.nodes.filter((n) => n.kind === "supervisor")).toHaveLength(1);
+    expect(topo.nodes.filter((n) => n.kind === "worker").map((n) => n.taskId)).toEqual(["B", "A"]);
+    expect(topo.nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y))).toBe(true);
   });
 
-  it("draws delegation from the principal and dependency from prerequisite to dependant", () => {
-    const { nodes, edges } = teamGraph(snapshot([task("A"), task("B", "READY", ["A"])]));
-    const principal = nodes.find((n) => n.kind === "principal")!;
-    const advisor = nodes.find((n) => n.kind === "advisor")!;
-    const a = nodes.find((n) => n.taskId === "A")!;
-    const b = nodes.find((n) => n.taskId === "B")!;
-
-    const delegation = edges.filter((e) => e.kind === "delegation");
-    expect(delegation).toHaveLength(2);
-    expect(delegation.map((e) => [e.source, e.target]).sort()).toEqual(
-      [[principal.id, a.id], [principal.id, b.id]].sort(),
-    );
-
-    const dependency = edges.filter((e) => e.kind === "dependency");
-    expect(dependency).toHaveLength(1);
-    expect(dependency[0].source).toBe(a.id);
-    expect(dependency[0].target).toBe(b.id);
-    expect(edges.some((e) => e.source === advisor.id || e.target === advisor.id)).toBe(false);
+  it("is a compact header without workers and grows with the number of worker rows", () => {
+    const none = teamTopology(900, []);
+    expect(none.rows).toBe(0);
+    expect(none.edges).toHaveLength(0);
+    const one = teamTopology(900, ids(1));
+    const many = teamTopology(900, ids(9));
+    expect(none.height).toBeLessThan(one.height);
+    expect(many.rows).toBeGreaterThan(1);
+    expect(many.height).toBeGreaterThan(one.height);
+    expect(teamTopology(1600, ids(9)).cols).toBeGreaterThan(teamTopology(700, ids(9)).cols);
   });
 
-  it("draws no edge for a missing dependency", () => {
-    const { nodes, edges } = teamGraph(snapshot([task("A", "READY", ["MISSING"])]));
-    const a = nodes.find((n) => n.taskId === "A")!;
-    const dependency = edges.filter((e) => e.kind === "dependency");
-    expect(dependency).toHaveLength(0);
-    expect(edges.some((e) => e.target === a.id && e.kind === "dependency")).toBe(false);
+  it("draws exactly one principal → worker edge per worker, from the principal's port to the worker's avatar", () => {
+    const topo = teamTopology(800, ids(7));
+    const principal = topo.nodes.find((n) => n.kind === "principal")!;
+    expect(topo.edges).toHaveLength(7);
+    for (const edge of topo.edges) {
+      const worker = topo.nodes.find((n) => n.id === edge.target)!;
+      expect(edge.source).toBe("principal");
+      const pts = pathPoints(edge.path);
+      expect(pts[0][0]).toBeCloseTo(principal.x, 0);
+      expect(pts[0][1]).toBeGreaterThan(principal.y + principal.r);
+      expect(pts[pts.length - 1][0]).toBeCloseTo(worker.x, 0);
+      expect(pts[pts.length - 1][1]).toBeLessThan(worker.y - worker.r + 0.01);
+    }
+    expect(topo.edges.some((e) => e.source === "advisor" || e.target === "advisor")).toBe(false);
   });
 
-  it("produces non-overlapping rectangles", () => {
-    const tasks = [
-      task("A"),
-      task("B", "READY", ["A"]),
-      task("C", "READY", ["A"]),
-      task("D", "READY", ["B", "C"]),
-    ];
-    const { nodes } = teamGraph(snapshot(tasks));
-    for (let i = 0; i < nodes.length; i += 1) {
-      for (let j = i + 1; j < nodes.length; j += 1) {
-        expect(overlaps(nodes[i], nodes[j]), `${nodes[i].id} overlaps ${nodes[j].id}`).toBe(false);
+  it("never overlaps nodes, at narrow and wide canvases and any worker count", () => {
+    for (const width of [600, 760, 1100, 1500]) {
+      for (const n of [0, 1, 3, 5, 8, 13]) {
+        const b = boxes(teamTopology(width, ids(n)));
+        for (let i = 0; i < b.length; i += 1) {
+          for (let j = i + 1; j < b.length; j += 1) {
+            expect(overlaps(b[i].box, b[j].box), `${width}/${n}: ${b[i].id} overlaps ${b[j].id}`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it("routes edges to later rows through column gaps, never across a worker card", () => {
+    for (const width of [640, 900, 1300]) {
+      const topo = teamTopology(width, ids(11));
+      const cards = topo.nodes.filter((n) => n.card).map((n) => ({ id: n.id, box: { ...n.card!, y: n.y - n.r, height: n.card!.y + n.card!.height - (n.y - n.r) } }));
+      for (const edge of topo.edges) {
+        const pts = pathPoints(edge.path);
+        for (let i = 1; i < pts.length; i += 1) {
+          const [a, b] = [pts[i - 1], pts[i]];
+          for (const c of cards) {
+            if (c.id === edge.target) continue;
+            // A thin box around the segment must not enter another worker's area.
+            const seg = { x: Math.min(a[0], b[0]) - 0.5, y: Math.min(a[1], b[1]) - 0.5,
+                          width: Math.abs(a[0] - b[0]) + 1, height: Math.abs(a[1] - b[1]) + 1 };
+            expect(overlaps(seg, c.box), `${width}: ${edge.id} crosses ${c.id}`).toBe(false);
+          }
+        }
       }
     }
   });
 
   it("is deterministic for the same input", () => {
-    const tasks = [task("C", "READY", ["B"]), task("A"), task("B", "READY", ["A"])];
-    expect(teamGraph(snapshot(tasks))).toEqual(teamGraph(snapshot(tasks)));
+    expect(teamTopology(1024, ids(6))).toEqual(teamTopology(1024, ids(6)));
   });
+});
 
-  it("terminates on a dependency cycle and still draws both dependency directions", () => {
-    const tasks = [task("A", "READY", ["B"]), task("B", "READY", ["A"])];
-    const started = Date.now();
-    const { nodes, edges } = teamGraph(snapshot(tasks));
-    expect(Date.now() - started).toBeLessThan(2000);
-    const dependency = edges.filter((e) => e.kind === "dependency");
-    expect(dependency).toHaveLength(2);
-    const a = nodes.find((n) => n.taskId === "A")!;
-    const b = nodes.find((n) => n.taskId === "B")!;
-    expect(dependency.map((e) => [e.source, e.target]).sort()).toEqual(
-      [[a.id, b.id], [b.id, a.id]].sort(),
-    );
+describe("roundedPath", () => {
+  it("drops repeated and collinear points and rounds corners", () => {
+    expect(roundedPath([[0, 0], [0, 10], [0, 10], [0, 20]])).toBe("M0 0 L0 20");
+    expect(roundedPath([[0, 0], [0, 40], [40, 40]], 10)).toBe("M0 0 L0 30 Q0 40 10 40 L40 40");
+    expect(roundedPath([])).toBe("");
   });
 });
 

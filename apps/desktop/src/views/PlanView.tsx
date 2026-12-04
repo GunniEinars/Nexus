@@ -1,5 +1,11 @@
-import type { JSX } from "react";
+import { useMemo, useState } from "react";
+import type { JSX, ReactNode } from "react";
+import dagre from "@dagrejs/dagre";
+import { GitBranch, Route, X } from "lucide-react";
 import type { DccEvent, Snapshot, TaskView } from "../api/types";
+import { Empty, Mono, StateGlyph, StatusBadge, Timestamp, Unknown } from "../design/primitives";
+import { STATE_ORDER as UI_STATE_ORDER, stateVisual, type StateVisual, type UiState } from "../design/states";
+import "./PlanView.css";
 
 /** Shown for anything DCC does not know. Never replace with a guess. */
 const UNKNOWN = "unknown";
@@ -254,63 +260,371 @@ function orderedStates(tasks: TaskView[]): string[] {
   return [...ordered, ...others, ...merged];
 }
 
-/** Read-only plan: tasks grouped by state, dependency reasons, scope waits and the critical path. */
+
+// ---------------------------------------------------------------------------------------------------------------
+// Dependency graph layout (pure). Dagre owns positions; edges run prerequisite → dependant, left to right.
+
+export const PLAN_NODE_W = 188;
+export const PLAN_NODE_H = 62;
+/** Above this many visible tasks the graph is not drawn; the board below still lists every task. */
+export const PLAN_GRAPH_MAX = 300;
+
+export type PlanScope = "outstanding" | "all";
+
+export interface PlanGraphNode { id: string; task: TaskView; x: number; y: number; critical: boolean; cycle: boolean }
+export interface PlanGraphEdge { from: string; to: string; critical: boolean }
+export interface PlanGraph { nodes: PlanGraphNode[]; edges: PlanGraphEdge[]; width: number; height: number }
+
+/** Tasks shown in the graph: "outstanding" hides MERGED and CANCELLED (PARKED stays visible: it needs a decision). */
+export function graphTasks(tasks: TaskView[], scope: PlanScope): TaskView[] {
+  return scope === "all" ? tasks : tasks.filter((t) => t.state !== "MERGED" && t.state !== "CANCELLED");
+}
+
+export function planGraph(tasks: TaskView[], path: string[], cycles: Set<string>): PlanGraph {
+  const ids = new Set(tasks.map((t) => t.id));
+  const onPath = new Set<string>();
+  for (let i = 0; i + 1 < path.length; i += 1) onPath.add(`${path[i]}>${path[i + 1]}`);
+  const pathNodes = new Set(path);
+  const edges: PlanGraphEdge[] = [];
+  const seenEdge = new Set<string>();
+  for (const t of tasks) {
+    for (const dep of t.depends_on) {
+      const key = `${dep}>${t.id}`;
+      if (!ids.has(dep) || seenEdge.has(key)) continue;
+      seenEdge.add(key);
+      edges.push({ from: dep, to: t.id, critical: onPath.has(key) });
+    }
+  }
+  const g = new dagre.graphlib.Graph();
+  g.setGraph({ rankdir: "LR", nodesep: 18, ranksep: 56, marginx: 16, marginy: 16 });
+  g.setDefaultEdgeLabel(() => ({}));
+  for (const t of tasks) g.setNode(t.id, { width: PLAN_NODE_W, height: PLAN_NODE_H });
+  for (const e of edges) if (e.from !== e.to) g.setEdge(e.from, e.to);
+  dagre.layout(g);
+  const nodes = tasks.map((t) => {
+    const p = g.node(t.id) as { x?: number; y?: number } | undefined;
+    return {
+      id: t.id, task: t,
+      x: (p?.x ?? PLAN_NODE_W / 2) - PLAN_NODE_W / 2,
+      y: (p?.y ?? PLAN_NODE_H / 2) - PLAN_NODE_H / 2,
+      critical: pathNodes.has(t.id),
+      cycle: cycles.has(t.id),
+    };
+  });
+  const width = Math.max(0, ...nodes.map((n) => n.x + PLAN_NODE_W)) + 16;
+  const height = Math.max(0, ...nodes.map((n) => n.y + PLAN_NODE_H)) + 16;
+  return { nodes, edges: edges.filter((e) => e.from !== e.to), width, height };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// View
+
+function shortId(v: string | null | undefined): string | null {
+  if (!v) return null;
+  return v.length > 12 ? `${v.slice(0, 8)}…` : v;
+}
+
+function edgePath(a: PlanGraphNode, b: PlanGraphNode): string {
+  const x1 = a.x + PLAN_NODE_W, y1 = a.y + PLAN_NODE_H / 2;
+  const x2 = b.x - 4, y2 = b.y + PLAN_NODE_H / 2;
+  const dx = Math.max(24, (x2 - x1) / 2);
+  return `M${x1} ${y1} C${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2} M${x2 - 6} ${y2 - 4} L${x2} ${y2} L${x2 - 6} ${y2 + 4}`;
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="plan-fact">
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function TaskDetail({ task, snapshot, events, byId, critical, onSelect, onClose }: {
+  task: TaskView; snapshot: Snapshot; events: DccEvent[]; byId: Map<string, TaskView>; critical: boolean;
+  onSelect: (id: string) => void; onClose: () => void;
+}) {
+  const reasons = whyNotRunning(task, snapshot, events);
+  const dependants = snapshot.tasks.filter((t) => t.depends_on.includes(task.id));
+  return (
+    <aside className="plan-detail" aria-label={`Task ${task.id} details`}>
+      <header className="plan-detail-head">
+        <div className="plan-detail-title">
+          <span className="plan-detail-id">{task.id}</span>
+          {critical && <span className="state-chip tone-violet">critical path</span>}
+        </div>
+        <button type="button" className="btn ghost plan-detail-close" onClick={onClose} aria-label="Close task details">
+          <X size={14} aria-hidden />
+        </button>
+      </header>
+      <div className="plan-detail-state">
+        <StatusBadge state={task.state} />
+        <Mono>{task.state}</Mono>
+      </div>
+      {reasons.length > 0 && (
+        <div className="plan-detail-why">
+          <div className="plan-detail-label">Why it is not running</div>
+          <ul>{reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
+        </div>
+      )}
+      <dl className="plan-facts">
+        <Fact label="Branch">{task.branch ? <Mono>{task.branch}</Mono> : <Unknown what="branch" />}</Fact>
+        <Fact label="Priority"><span className="num">{task.priority}</span></Fact>
+        <Fact label="Attempts"><span className="num">{task.attempts}</span></Fact>
+        <Fact label="Model">{task.model ? <Mono>{task.model}</Mono> : <Unknown what="model" />}</Fact>
+        <Fact label="Session">{task.session_id ? <Mono title={task.session_id}>{shortId(task.session_id)}</Mono> : <Unknown what="session" />}</Fact>
+        <Fact label="Started"><Timestamp iso={task.started} /></Fact>
+      </dl>
+      <div className="plan-detail-block">
+        <div className="plan-detail-label">Depends on</div>
+        {task.depends_on.length === 0 ? <span className="muted small">no dependencies</span> : (
+          <ul className="plan-dep-list">
+            {task.depends_on.map((dep) => (
+              <li key={dep}>
+                {byId.has(dep)
+                  ? <button type="button" className="plan-dep" onClick={() => onSelect(dep)}><Mono>{dep}</Mono><StatusBadge state={byId.get(dep)?.state} /></button>
+                  : <span className="plan-dep is-missing"><Mono>{dep}</Mono><span className="unknown">missing</span></span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="plan-detail-block">
+        <div className="plan-detail-label">Required by</div>
+        {dependants.length === 0 ? <span className="muted small">no dependants</span> : (
+          <ul className="plan-dep-list">
+            {dependants.map((d) => (
+              <li key={d.id}><button type="button" className="plan-dep" onClick={() => onSelect(d.id)}><Mono>{d.id}</Mono><StatusBadge state={d.state} /></button></li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="plan-detail-block">
+        <div className="plan-detail-label">Write scope</div>
+        {task.write_scope === null ? <Unknown what="write scope" /> : task.write_scope.length === 0
+          ? <span className="muted small">empty</span>
+          : <ul className="plan-scope">{task.write_scope.map((s, i) => <li key={`${s}-${i}`}><Mono>{s}</Mono></li>)}</ul>}
+      </div>
+    </aside>
+  );
+}
+
+/** Read-only plan: dependency graph, critical path, tasks grouped by state with reasons and scope waits. */
 export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX.Element {
   const { snapshot, events } = props;
-  const byId = new Map(snapshot.tasks.map((t) => [t.id, t]));
+  const [scope, setScope] = useState<PlanScope>("outstanding");
+  const [pathOnly, setPathOnly] = useState(false);
+  const [hidden, setHidden] = useState<Set<UiState>>(new Set());
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const byId = useMemo(() => new Map(snapshot.tasks.map((t) => [t.id, t])), [snapshot.tasks]);
   const groups = new Map<string, TaskView[]>();
   for (const task of snapshot.tasks) {
     const list = groups.get(task.state) ?? [];
     list.push(task);
     groups.set(task.state, list);
   }
-  const path = criticalPath(snapshot.tasks);
+  const path = useMemo(() => criticalPath(snapshot.tasks), [snapshot.tasks]);
+  const cycles = useMemo(() => cycleMembers(snapshot.tasks), [snapshot.tasks]);
+  const pathSet = useMemo(() => new Set(path), [path]);
+
+  const scoped = useMemo(() => graphTasks(snapshot.tasks, scope), [snapshot.tasks, scope]);
+  const legend = useMemo(() => {
+    const counts = new Map<UiState, { v: StateVisual; count: number }>();
+    for (const t of scoped) {
+      const v = stateVisual(t.state);
+      const c = counts.get(v.ui);
+      if (c) c.count += 1; else counts.set(v.ui, { v, count: 1 });
+    }
+    return UI_STATE_ORDER.filter((ui) => counts.has(ui))
+      .map((ui) => ({ ui, ...(counts.get(ui) as { v: StateVisual; count: number }) }));
+  }, [scoped]);
+  const visible = useMemo(() => scoped.filter((t) => !hidden.has(stateVisual(t.state).ui) && (!pathOnly || pathSet.has(t.id))),
+    [scoped, hidden, pathOnly, pathSet]);
+  const tooMany = visible.length > PLAN_GRAPH_MAX;
+  const graph = useMemo(() => (tooMany ? null : planGraph(visible, path, cycles)), [visible, path, cycles, tooMany]);
+  const nodeById = useMemo(() => new Map((graph?.nodes ?? []).map((n) => [n.id, n])), [graph]);
+
+  const selected = selectedId ? byId.get(selectedId) ?? null : null;
+  const related = useMemo(() => {
+    if (!selected) return null;
+    const s = new Set<string>([selected.id, ...selected.depends_on]);
+    for (const t of snapshot.tasks) if (t.depends_on.includes(selected.id)) s.add(t.id);
+    return s;
+  }, [selected, snapshot.tasks]);
+
+  const outstanding = snapshot.tasks.filter((t) => t.state !== "MERGED" && t.state !== "CANCELLED").length;
+  const active = snapshot.tasks.filter((t) => t.state === "RUNNING").length;
+  const integrated = snapshot.tasks.filter((t) => t.state === "MERGED").length;
+  const toggleState = (ui: UiState) => setHidden((prev) => {
+    const next = new Set(prev);
+    if (next.has(ui)) next.delete(ui); else next.add(ui);
+    return next;
+  });
+  const select = (id: string) => setSelectedId((cur) => (cur === id ? null : id));
 
   return (
-    <div className="plan">
+    <div className="plan plan2">
       {snapshot.auth_hold !== null && (
         <p role="alert" className="error auth-hold">
           <strong>Auth hold:</strong> {snapshot.auth_hold}
         </p>
       )}
-      <section aria-label="Critical path">
-        <h2>Critical path</h2>
-        <p>{path.length ? path.join(" → ") : "none"}</p>
+
+      <section aria-label="Critical path" className="plan-hero">
+        <div className="plan-hero-main">
+          <div className="plan-hero-kicker"><Route size={14} aria-hidden /> <h2>Critical path</h2>
+            {path.length > 0 && <span className="count-chip tone-violet">{path.length}</span>}
+          </div>
+          <p className={`plan-path-line${path.length ? "" : " is-empty"}`}>{path.length ? path.join(" → ") : "none"}</p>
+          <p className="plan-hero-sub">
+            {path.length
+              ? "Longest chain of outstanding dependencies, from the first prerequisite to its last dependant."
+              : "No outstanding dependency chain."}
+            {cycles.size > 0 && <span className="plan-cycle-note"> {cycles.size} tasks sit on a dependency cycle and are excluded.</span>}
+          </p>
+        </div>
+        <dl className="plan-stats">
+          <div className="plan-stat tone-slate"><dt>Outstanding</dt><dd>{outstanding}</dd></div>
+          <div className="plan-stat tone-blue"><dt>Running</dt><dd>{active}</dd></div>
+          <div className="plan-stat tone-emerald"><dt>Integrated</dt><dd>{integrated}</dd></div>
+        </dl>
       </section>
-      {orderedStates(snapshot.tasks).map((state) => (
-        <section key={state} aria-label={state}>
-          <h2>{state}</h2>
-          <ul>
-            {(groups.get(state) ?? []).map((task) => {
-              const reasons = whyNotRunning(task, snapshot, events);
+
+      <div className="card plan-graph-card">
+        <div className="card-head plan-graph-head">
+          <div>
+            <div className="card-title">Dependency graph</div>
+            <div className="card-sub">Arrows run from a prerequisite to the task that depends on it. Select a task for details.</div>
+          </div>
+          <div className="plan-filters">
+            <div className="plan-seg" role="group" aria-label="Graph scope">
+              <button type="button" aria-pressed={scope === "outstanding"} onClick={() => setScope("outstanding")}>Outstanding</button>
+              <button type="button" aria-pressed={scope === "all"} onClick={() => setScope("all")}>All tasks</button>
+            </div>
+            <button type="button" className={`plan-toggle${pathOnly ? " is-on" : ""}`} aria-pressed={pathOnly}
+                    onClick={() => setPathOnly((v) => !v)}>
+              <Route size={13} aria-hidden /> Critical path only
+            </button>
+          </div>
+        </div>
+        {legend.length > 0 && (
+          <div className="plan-legend" role="group" aria-label="Filter by state">
+            {legend.map(({ ui, v, count }) => {
+              const off = hidden.has(ui);
               return (
-                <li key={task.id}>
-                  <strong>{task.id}</strong>
-                  <span> · attempts {task.attempts}</span>
-                  <span>
-                    {" "}
-                    · branch <span>{task.branch ?? UNKNOWN}</span>
-                  </span>
-                  <span>
-                    {" "}
-                    · depends on{" "}
-                    {task.depends_on.length
-                      ? task.depends_on.map((dep) => `${dep} (${stateOf(byId, dep)})`).join(", ")
-                      : "none"}
-                  </span>
-                  {reasons.length > 0 && (
-                    <ul aria-label={`Reasons for ${task.id}`}>
-                      {reasons.map((reason, index) => (
-                        <li key={index}>{reason}</li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
+                <button key={ui} type="button" className={`plan-legend-item tone-${v.tone}${off ? " is-off" : ""}`} aria-pressed={!off}
+                        title={off ? `Show ${v.label.toLowerCase()} tasks` : `Hide ${v.label.toLowerCase()} tasks`}
+                        onClick={() => toggleState(ui)}>
+                  <StateGlyph v={v} /> {v.label} <span className="num plan-legend-count">{count}</span>
+                </button>
               );
             })}
-          </ul>
-        </section>
-      ))}
+            <span className="plan-legend-item plan-legend-path" aria-hidden><span className="plan-legend-line" /> critical path</span>
+          </div>
+        )}
+        <div className={`plan-graph-body${selected ? " has-detail" : ""}`}>
+          <div className="plan-canvas-wrap">
+            {visible.length === 0 ? (
+              <Empty title={scope === "outstanding" ? "No outstanding tasks to draw" : "No tasks to draw"}
+                     detail={hidden.size || pathOnly ? "Filters hide every task; clear them to see the graph." : "The board below lists every task."} />
+            ) : tooMany || !graph ? (
+              <Empty title={`${visible.length} tasks are too many to draw legibly`}
+                     detail="Narrow the graph with the filters; the board below lists every task." />
+            ) : (
+              <div className="plan-canvas" style={{ width: graph.width, height: graph.height }}>
+                <svg className="plan-edges" width={graph.width} height={graph.height} aria-hidden>
+                  {graph.edges.map((e) => {
+                    const a = nodeById.get(e.from), b = nodeById.get(e.to);
+                    if (!a || !b) return null;
+                    const dim = selected !== null && e.from !== selected.id && e.to !== selected.id;
+                    return <path key={`${e.from}>${e.to}`} d={edgePath(a, b)}
+                                 className={`plan-edge${e.critical ? " is-critical" : ""}${dim ? " is-dim" : ""}`} />;
+                  })}
+                </svg>
+                {graph.nodes.map((n) => {
+                  const v = stateVisual(n.task.state);
+                  const dim = related !== null && !related.has(n.id);
+                  return (
+                    <button key={n.id} type="button"
+                            className={`plan-node tone-${v.tone}${n.critical ? " is-critical" : ""}${n.cycle ? " is-cycle" : ""}${selectedId === n.id ? " is-selected" : ""}${dim ? " is-dim" : ""}`}
+                            style={{ left: n.x, top: n.y, width: PLAN_NODE_W, height: PLAN_NODE_H }}
+                            aria-pressed={selectedId === n.id}
+                            aria-label={`Task ${n.id}, ${v.label}${n.critical ? ", on the critical path" : ""}${n.cycle ? ", on a dependency cycle" : ""}`}
+                            onClick={() => select(n.id)}>
+                      <span className="plan-node-top">
+                        <span className="plan-node-id">{n.id}</span>
+                        {n.critical && <span className="plan-node-crit" title="On the critical path"><Route size={11} aria-hidden /></span>}
+                      </span>
+                      <span className="plan-node-state"><StateGlyph v={v} /> {v.label}
+                        {n.task.attempts > 1 && <span className="plan-node-att">· attempt {n.task.attempts}</span>}
+                        {n.cycle && <span className="plan-node-att warn">· cycle</span>}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          {selected && (
+            <TaskDetail task={selected} snapshot={snapshot} events={events} byId={byId} critical={pathSet.has(selected.id)}
+                        onSelect={(id) => setSelectedId(id)} onClose={() => setSelectedId(null)} />
+          )}
+        </div>
+      </div>
+
+      <div className="plan-board-head">
+        <h3 className="plan-board-title">Board</h3>
+        <span className="muted small">Every task by harness state, with the reasons it is not running.</span>
+      </div>
+      <div className="plan-board">
+        {orderedStates(snapshot.tasks).map((state) => {
+          const v = stateVisual(state);
+          const list = groups.get(state) ?? [];
+          return (
+            <section key={state} aria-label={state} className={`plan-col tone-${v.tone}`}>
+              <header className="plan-col-head">
+                <StatusBadge state={state} compact />
+                <h2>{state}</h2>
+                <span className="count-chip">{list.length}</span>
+              </header>
+              <ul className="plan-col-list">
+                {list.map((task) => {
+                  const reasons = whyNotRunning(task, snapshot, events);
+                  return (
+                    <li key={task.id} className={`plan-card${selectedId === task.id ? " is-selected" : ""}${pathSet.has(task.id) ? " is-critical" : ""}`}>
+                      <button type="button" className="plan-card-select" aria-pressed={selectedId === task.id}
+                              onClick={() => select(task.id)}>
+                        <strong>{task.id}</strong>
+                        {pathSet.has(task.id) && <span className="plan-card-crit" title="On the critical path"><Route size={12} aria-hidden /></span>}
+                        <span className="plan-card-pri num" title="Priority">P{task.priority}</span>
+                      </button>
+                      <div className="plan-card-meta">
+                        <span>attempts {task.attempts}</span>
+                        <span className="plan-card-branch">
+                          <GitBranch size={12} aria-hidden /> {task.branch ? <Mono>{task.branch}</Mono> : <span className="unknown">{UNKNOWN}</span>}
+                        </span>
+                      </div>
+                      <div className="plan-card-deps">
+                        {task.depends_on.length
+                          ? <>depends on {task.depends_on.map((dep) => `${dep} (${stateOf(byId, dep)})`).join(", ")}</>
+                          : <span className="muted">no dependencies</span>}
+                      </div>
+                      {reasons.length > 0 && (
+                        <ul aria-label={`Reasons for ${task.id}`} className="plan-reasons">
+                          {reasons.map((reason, index) => (
+                            <li key={index}>{reason}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }

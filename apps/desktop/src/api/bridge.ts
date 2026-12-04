@@ -4,6 +4,7 @@ import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccE
   ProjectSummary, Snapshot } from "./types";
 
 export type Unsubscribe = () => void;
+export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
 
 export interface StreamStatus {
   state: "connecting" | "live" | "reconnecting" | "closed";
@@ -23,6 +24,9 @@ export interface Bridge {
   conversation(projectId: string, after: number): Promise<ConversationPage>;
   /** Supervisor/API lifecycle through the DCC launcher (promoted runtime); resolves with the launcher's output. */
   control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string): Promise<string>;
+  /** Project onboarding through the DCC launcher (D42): validate writes nothing; init/archive/restore are registry
+   *  operations that never move or delete repository files. Resolves with the launcher's stdout (JSON for validate/list). */
+  project(action: ProjectAction, args: Record<string, string>): Promise<string>;
   /** Live events with seq > after, in order, without duplicates; resumes from the last delivered seq. */
   subscribe(projectId: string, after: number, onEvent: (e: DccEvent) => void,
             onStatus: (s: StreamStatus) => void): Unsubscribe;
@@ -82,6 +86,11 @@ export class TauriBridge implements Bridge {
   async control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string): Promise<string> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<string>("dcc_control", { action, projectId: projectId ?? null });
+  }
+
+  async project(action: ProjectAction, args: Record<string, string>): Promise<string> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<string>("dcc_project", { action, args });
   }
 
   conversation(projectId: string, after: number): Promise<ConversationPage> {
@@ -154,6 +163,12 @@ export class FakeBridge implements Bridge {
   async control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string) {
     this.controls.push({ action, projectId });
     return `${action} ok`;
+  }
+  projectCalls: { action: ProjectAction; args: Record<string, string> }[] = [];
+  projectResults: Partial<Record<ProjectAction, string>> = {};
+  async project(action: ProjectAction, args: Record<string, string>) {
+    this.projectCalls.push({ action, args });
+    return this.projectResults[action] ?? "{}";
   }
   async commandStatus(_p: string, cid: string) { return (this.data.commands ?? []).find((c) => c.command_id === cid) ?? null; }
   async commands() { return this.data.commands ?? []; }

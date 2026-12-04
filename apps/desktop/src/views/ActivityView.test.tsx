@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DccEvent } from "../api/types";
-import { ActivityView, filterEvents, visibleRange, type ActivityFilter } from "./ActivityView";
+import { ActivityView, PAGE, filterEvents, visibleRange, type ActivityFilter } from "./ActivityView";
 // Vite raw import so the test can assert the component source never uses HTML injection.
 // @ts-ignore -- no node type declarations in this workspace; Vite resolves the ?raw suffix.
 import activitySource from "./ActivityView.tsx?raw";
@@ -99,50 +99,92 @@ describe("filterEvents", () => {
 });
 
 describe("ActivityView", () => {
-  it("renders only the visible window for 10 000 events", () => {
+  // Timeline entries only (day separators are presentational; expanded raw events are a nested list).
+  const entries = () => ([...screen.getByRole("list", { name: "Events" }).children] as HTMLElement[])
+    .filter((li) => li.tagName === "LI" && li.getAttribute("role") !== "presentation");
+
+  it("renders a bounded page of entries for 10 000 events, newest first, and pages older entries on request", () => {
     const events = Array.from({ length: 10000 }, (_, i) =>
       event(i + 1, { kind: i % 2 === 0 ? "task.created" : "run.ended" }),
     );
     render(<ActivityView events={events} />);
 
-    const list = screen.getByRole("list", { name: "Events" });
-    const bound = Math.ceil(480 / 24) + 2 * 10 + 1;
-    expect(screen.getAllByRole("listitem").length).toBeLessThanOrEqual(bound);
-    // Newest first: seq 10000 is the first row at scrollTop 0.
-    expect(screen.getByText("#10000")).toBeTruthy();
+    // run.ended (clean exit) is a low-level step: hidden by default and said so.
+    expect(screen.getByText("5,000 of 10,000 events")).toBeTruthy();
+    expect(screen.getByText("5,000 low-level steps hidden")).toBeTruthy();
+    expect(entries().length).toBe(PAGE);
 
-    fireEvent.scroll(list, { target: { scrollTop: 24 * 5000 } });
+    // Newest first: the first entry's raw evidence is seq 9999 (the newest task.created).
+    fireEvent.click(within(entries()[0]).getByRole("button", { expanded: false }));
+    expect(screen.getByText("#9999")).toBeTruthy();
 
-    expect(screen.getByText("#5000")).toBeTruthy();
-    expect(screen.queryByText("#10000")).toBeNull();
-    expect(screen.getAllByRole("listitem").length).toBeLessThanOrEqual(bound);
+    fireEvent.click(screen.getByRole("button", { name: `Show ${PAGE} older entries` }));
+    expect(entries().length).toBe(2 * PAGE);
   });
 
   it("updates the count line and rows when a filter is selected", () => {
     const events = [
-      event(1, { kind: "<b>bold</b>", task_id: "<script>alert(1)</script>", actor_role: "worker", model: "m1" }),
+      event(1, { kind: "<b>bold</b>", task_id: "<script>alert(1)</script>", actor_role: "worker", model: "m1",
+                 payload: { note: "<img src=x onerror=alert(1)>" } }),
       event(2, { kind: "task.created", task_id: null, actor_role: "supervisor" }),
       event(3, { kind: "legacy.scope_wait", task_id: "T2", actor_role: "worker" }),
       event(4, { kind: "run.ended", task_id: "T1", actor_role: "supervisor" }),
     ];
     const { container } = render(<ActivityView events={events} />);
 
+    expect(screen.getByText("3 of 4 events")).toBeTruthy();
+    expect(screen.getByText("1 low-level step hidden")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show low-level steps" }));
     expect(screen.getByText("4 of 4 events")).toBeTruthy();
-    // Untrusted text is rendered literally, not parsed as markup.
+
+    // Untrusted text is rendered literally, not parsed as markup — in titles, chips and the raw inspection.
     const list = screen.getByRole("list", { name: "Events" });
     expect(within(list).getByText("<b>bold</b>").tagName).toBe("SPAN");
     expect(within(list).getByText("<script>alert(1)</script>").tagName).toBe("SPAN");
+    fireEvent.click(within(list).getByText("<b>bold</b>"));
+    const raw = within(list).getByRole("list", { name: "Raw events for <b>bold</b>" });
+    expect(within(raw).getByText("<b>bold</b>").tagName).toBe("SPAN");
+    expect(within(raw).getByText("#1")).toBeTruthy();
+    expect(within(raw).getByText("supervisor_measured")).toBeTruthy();
+    expect(within(raw).getByText(/<img src=x onerror=alert\(1\)>/).tagName).toBe("PRE");
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("b")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Actor role"), { target: { value: "worker" } });
 
     expect(screen.getByText("2 of 4 events")).toBeTruthy();
-    const rows = screen.getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
-    expect(screen.getByText("#3")).toBeTruthy();
-    expect(screen.getByText("#1")).toBeTruthy();
-    expect(screen.queryByText("#4")).toBeNull();
+    expect(entries()).toHaveLength(2);
+    expect(within(list).getAllByText("<b>bold</b>").length).toBeGreaterThan(0);
+    expect(within(list).getAllByText("T2").length).toBeGreaterThan(0);
+    expect(within(list).queryAllByText("T1")).toHaveLength(0);
+  });
+
+  it("filters by lens and search, and offers to clear filters when nothing matches", () => {
+    const events = [
+      event(1, { kind: "owner.instruction", actor_role: "owner", payload: { mode: "mission" } }),
+      event(2, { kind: "error.provider", actor_role: "worker", payload: { category: "rate_limited" } }),
+      event(3, { kind: "task.transition", task_id: "T5", payload: { from_state: "ACCEPTED", to_state: "MERGED" } }),
+    ];
+    render(<ActivityView events={events} />);
+    expect(entries()).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Errors/ }));
+    expect(entries()).toHaveLength(1);
+    expect(screen.getByText("Provider error: rate_limited")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Owner/ }));
+    expect(screen.getByText("Owner sent a mission")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("radio", { name: /^All/ }));
+    fireEvent.change(screen.getByLabelText("Search activity"), { target: { value: "integrated" } });
+    expect(entries()).toHaveLength(1);
+    expect(screen.getByText("T5 integrated")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Search activity"), { target: { value: "nothing like this" } });
+    expect(screen.getByText("Nothing matches these filters")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(entries()).toHaveLength(3);
   });
 
   it("derives filter options from the events and deduplicates seqs", () => {
@@ -154,11 +196,17 @@ describe("ActivityView", () => {
     render(<ActivityView events={events} />);
 
     expect(screen.getByText("2 of 2 events")).toBeTruthy();
-    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(entries()).toHaveLength(2);
     const task = screen.getByLabelText("Task") as HTMLSelectElement;
     expect([...task.options].map((o) => o.value)).toEqual(["all", "T9", "(no task)"]);
     const family = screen.getByLabelText("Kind family") as HTMLSelectElement;
     expect([...family.options].map((o) => o.value)).toEqual(["all", "legacy", "task"]);
+  });
+
+  it("shows a designed empty state without events", () => {
+    render(<ActivityView events={[]} />);
+    expect(screen.getByText("No activity yet")).toBeTruthy();
+    expect(screen.getByText("0 of 0 events")).toBeTruthy();
   });
 
   it("does not use HTML injection in the component source", () => {

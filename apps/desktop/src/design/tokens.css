@@ -1,45 +1,80 @@
-/* DCC design system "Signal" — tokens (docs/design/DESIGN_SYSTEM.md, DECISIONS D32).
-   The only place colours, type sizes, spacing, radii, shadows and durations are defined. */
+/* DCC design system "Signal 2" — tokens (docs/design/DESIGN_SYSTEM.md, SIGNAL_2.md, DECISIONS D32).
+   The only place colours, type sizes, spacing, radii, shadows, gradients and durations are defined. */
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/jetbrains-mono";
 
 :root {
   --font-ui: "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", Consolas, monospace;
-  --text-xs: 11px; --text-sm: 12px; --text-base: 13px; --text-md: 14px; --text-lg: 16px; --text-xl: 20px; --text-2xl: 26px;
-  --lh: 1.5; --lh-tight: 1.25;
-  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-7: 28px; --s-8: 32px;
-  --r-sm: 4px; --r-md: 6px; --r-lg: 10px;
-  --dur-fast: 120ms; --dur: 180ms; --dur-slow: 240ms; --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --rail-w: 56px; --sidebar-w: 248px; --topbar-h: 44px;
+  /* legacy scale (kept for existing views; body raised to 14) */
+  --text-xs: 11px; --text-sm: 12.5px; --text-base: 14px; --text-md: 15px; --text-lg: 17px; --text-xl: 20px; --text-2xl: 26px;
+  /* Signal 2 hierarchy */
+  --t-display: 28px; --t-title: 19px; --t-heading: 15px; --t-body: 14px; --t-small: 12.5px; --t-micro: 10.5px;
+  --t-metric: 34px; --t-hero: 30px; --t-reading: 15px;
+  --lh: 1.5; --lh-tight: 1.2; --lh-reading: 1.7;
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-7: 28px; --s-8: 32px; --s-10: 40px;
+  --r-sm: 5px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px; --r-pill: 999px;
+  --dur-fast: 120ms; --dur: 180ms; --dur-slow: 260ms; --dur-pulse: 2400ms; --dur-flow: 1600ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --rail-w: 64px; --sidebar-w: 236px; --topbar-h: 44px; --header-h: 72px; --reading-w: 780px;
 }
 
 :root, :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg-canvas: #0b0d12; --bg-panel: #10131a; --bg-raised: #161a23; --bg-overlay: #1b2130;
-  --bg-hover: rgba(148, 163, 184, 0.07); --bg-selected: rgba(96, 165, 250, 0.12);
-  --fg-strong: #f1f4f9; --fg: #d5dbe5; --fg-muted: #8b95a7; --fg-faint: #5b6577; --fg-on-accent: #0b0d12;
-  --line: #222836; --line-strong: #2f3748; --focus: #60a5fa;
-  --blue: #60a5fa; --violet: #a78bfa; --emerald: #34d399; --amber: #fbbf24; --rose: #fb7185; --cyan: #22d3ee; --slate: #94a3b8;
-  --blue-soft: rgba(96, 165, 250, 0.14); --violet-soft: rgba(167, 139, 250, 0.14); --emerald-soft: rgba(52, 211, 153, 0.13);
+  --bg-sunken: #05070c; --bg-canvas: #080b12; --bg-panel: #0d121c; --bg-raised: #131a27; --bg-overlay: #182134;
+  --bg-sidebar: #0a0e16;
+  --bg-hover: rgba(148, 163, 184, 0.07); --bg-selected: rgba(99, 140, 255, 0.13);
+  --fg-strong: #f3f6fb; --fg: #d3dae6; --fg-muted: #8c97ab; --fg-faint: #5c677b; --fg-on-accent: #060910;
+  --line: #1a2232; --line-strong: #283247; --line-glow: rgba(120, 150, 255, 0.28); --focus: #7aa2ff;
+  --blue: #6f9bff; --violet: #a78bfa; --emerald: #34d399; --amber: #fbbf24; --rose: #fb7185; --cyan: #22d3ee; --slate: #94a3b8;
+  --pink: #f472b6; --indigo: #818cf8;
+  --blue-soft: rgba(111, 155, 255, 0.14); --violet-soft: rgba(167, 139, 250, 0.15); --emerald-soft: rgba(52, 211, 153, 0.13);
   --amber-soft: rgba(251, 191, 36, 0.13); --rose-soft: rgba(251, 113, 133, 0.14); --cyan-soft: rgba(34, 211, 238, 0.13);
-  --slate-soft: rgba(148, 163, 184, 0.12);
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-2: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--line-strong);
+  --slate-soft: rgba(148, 163, 184, 0.12); --pink-soft: rgba(244, 114, 182, 0.14); --indigo-soft: rgba(129, 140, 248, 0.15);
+  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-2: 0 18px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--line-strong);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 10px 30px rgba(0, 0, 0, 0.28);
+  --glow-blue: 0 0 0 1px rgba(111, 155, 255, 0.35), 0 0 24px rgba(111, 155, 255, 0.28);
+  --glow-violet: 0 0 0 1px rgba(167, 139, 250, 0.35), 0 0 24px rgba(167, 139, 250, 0.3);
+  --glow-emerald: 0 0 0 1px rgba(52, 211, 153, 0.35), 0 0 22px rgba(52, 211, 153, 0.26);
+  --glow-rose: 0 0 0 1px rgba(251, 113, 133, 0.4), 0 0 22px rgba(251, 113, 133, 0.28);
+  --grad-brand: linear-gradient(135deg, #7aa2ff 0%, #a78bfa 55%, #22d3ee 100%);
+  --grad-hero: radial-gradient(120% 140% at 0% 0%, rgba(111, 155, 255, 0.16) 0%, rgba(167, 139, 250, 0.08) 38%, rgba(8, 11, 18, 0) 70%),
+               radial-gradient(90% 120% at 100% 0%, rgba(34, 211, 238, 0.1) 0%, rgba(8, 11, 18, 0) 60%);
+  --grad-idle: radial-gradient(120% 140% at 0% 0%, rgba(148, 163, 184, 0.1) 0%, rgba(8, 11, 18, 0) 65%);
+  --grad-card: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, rgba(255, 255, 255, 0) 100%);
+  --grad-canvas: radial-gradient(1200px 600px at 70% -10%, rgba(111, 155, 255, 0.07), rgba(8, 11, 18, 0) 70%);
+  --grad-fade: linear-gradient(180deg, rgba(8, 11, 18, 0), #080b12);
+  --scrim: rgba(3, 5, 10, 0.62);
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg-canvas: #f4f6f9; --bg-panel: #ffffff; --bg-raised: #f9fafc; --bg-overlay: #ffffff;
-  --bg-hover: rgba(15, 23, 42, 0.045); --bg-selected: rgba(37, 99, 235, 0.09);
-  --fg-strong: #0b1220; --fg: #1f2937; --fg-muted: #5b6474; --fg-faint: #8a93a3; --fg-on-accent: #ffffff;
-  --line: #e3e7ee; --line-strong: #cfd6e0; --focus: #2563eb;
-  --blue: #2563eb; --violet: #7c3aed; --emerald: #047857; --amber: #b45309; --rose: #be123c; --cyan: #0e7490; --slate: #64748b;
-  --blue-soft: rgba(37, 99, 235, 0.09); --violet-soft: rgba(124, 58, 237, 0.09); --emerald-soft: rgba(4, 120, 87, 0.09);
+  --bg-sunken: #eceff4; --bg-canvas: #f4f6fa; --bg-panel: #ffffff; --bg-raised: #f8f9fc; --bg-overlay: #ffffff;
+  --bg-sidebar: #fbfcfe;
+  --bg-hover: rgba(15, 23, 42, 0.045); --bg-selected: rgba(55, 95, 230, 0.09);
+  --fg-strong: #0a1120; --fg: #1f2937; --fg-muted: #586273; --fg-faint: #8a93a3; --fg-on-accent: #ffffff;
+  --line: #e3e7ef; --line-strong: #cfd6e1; --line-glow: rgba(55, 95, 230, 0.25); --focus: #2f5be6;
+  --blue: #2f5be6; --violet: #7c3aed; --emerald: #047857; --amber: #b45309; --rose: #be123c; --cyan: #0e7490; --slate: #64748b;
+  --pink: #be185d; --indigo: #4f46e5;
+  --blue-soft: rgba(47, 91, 230, 0.09); --violet-soft: rgba(124, 58, 237, 0.09); --emerald-soft: rgba(4, 120, 87, 0.09);
   --amber-soft: rgba(180, 83, 9, 0.1); --rose-soft: rgba(190, 18, 60, 0.08); --cyan-soft: rgba(14, 116, 144, 0.09);
-  --slate-soft: rgba(100, 116, 139, 0.1);
+  --slate-soft: rgba(100, 116, 139, 0.1); --pink-soft: rgba(190, 24, 93, 0.08); --indigo-soft: rgba(79, 70, 229, 0.09);
   --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.06);
-  --shadow-2: 0 12px 32px rgba(15, 23, 42, 0.14), 0 0 0 1px var(--line);
+  --shadow-2: 0 18px 48px rgba(15, 23, 42, 0.16), 0 0 0 1px var(--line);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.05);
+  --glow-blue: 0 0 0 1px rgba(47, 91, 230, 0.35), 0 4px 16px rgba(47, 91, 230, 0.18);
+  --glow-violet: 0 0 0 1px rgba(124, 58, 237, 0.35), 0 4px 16px rgba(124, 58, 237, 0.18);
+  --glow-emerald: 0 0 0 1px rgba(4, 120, 87, 0.35), 0 4px 16px rgba(4, 120, 87, 0.16);
+  --glow-rose: 0 0 0 1px rgba(190, 18, 60, 0.35), 0 4px 16px rgba(190, 18, 60, 0.16);
+  --grad-brand: linear-gradient(135deg, #2f5be6 0%, #7c3aed 55%, #0e7490 100%);
+  --grad-hero: radial-gradient(120% 140% at 0% 0%, rgba(47, 91, 230, 0.1) 0%, rgba(124, 58, 237, 0.05) 40%, rgba(255, 255, 255, 0) 70%),
+               radial-gradient(90% 120% at 100% 0%, rgba(14, 116, 144, 0.07) 0%, rgba(255, 255, 255, 0) 60%);
+  --grad-idle: radial-gradient(120% 140% at 0% 0%, rgba(100, 116, 139, 0.08) 0%, rgba(255, 255, 255, 0) 65%);
+  --grad-card: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 100%);
+  --grad-canvas: radial-gradient(1200px 600px at 70% -10%, rgba(47, 91, 230, 0.05), rgba(244, 246, 250, 0) 70%);
+  --grad-fade: linear-gradient(180deg, rgba(244, 246, 250, 0), #f4f6fa);
+  --scrim: rgba(15, 23, 42, 0.28);
 }
 
 @media (prefers-reduced-motion: reduce) {

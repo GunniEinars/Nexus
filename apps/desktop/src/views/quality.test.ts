@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { DccEvent } from "../api/types";
-import { corrections, failures, mergesPerDay, runOutcomes } from "./quality";
+import {
+  cancellations, corrections, failures, integration, mergesPerDay, runDurations, runOutcomes, testReceipts, throughput,
+} from "./quality";
 
 function event(seq: number, kind: string, over: Partial<DccEvent> = {}): DccEvent {
   return {
@@ -353,5 +355,84 @@ describe("failures", () => {
       from: null,
       to: null,
     });
+  });
+});
+
+describe("throughput", () => {
+  it("covers the observed span of all retained events with contiguous buckets; empty buckets are observed zeros", () => {
+    const t = throughput([
+      event(1, "task.created", { observed_at_utc: "2026-12-04T10:05:00Z" }),
+      transition(2, "ACCEPTED", "MERGED", { observed_at_utc: "2026-12-04T10:20:00Z" }),
+      transition(3, "ACCEPTED", "MERGED", { observed_at_utc: "2026-12-04T13:40:00Z" }),
+      event(4, "task.created", { observed_at_utc: "2026-12-04T15:10:00Z" }),
+    ]);
+    expect(t.bucketMs).toBe(15 * 60_000);
+    expect(t.buckets[0].start).toBe(Date.parse("2026-12-04T10:00:00Z"));
+    expect(t.buckets[t.buckets.length - 1].end).toBe(Date.parse("2026-12-04T15:15:00Z"));
+    expect(t.buckets.reduce((a, b) => a + b.count, 0)).toBe(2);
+    expect(t.figure.eventCount).toBe(2);
+  });
+
+  it("widens buckets to stay within the bucket budget", () => {
+    const t = throughput([
+      transition(1, "ACCEPTED", "MERGED", { observed_at_utc: "2026-11-01T00:00:00Z" }),
+      transition(2, "ACCEPTED", "MERGED", { observed_at_utc: "2026-12-04T00:00:00Z" }),
+    ]);
+    expect(t.bucketMs).toBe(86_400_000);
+    expect(t.buckets.length).toBeLessThanOrEqual(48);
+  });
+
+  it("returns no buckets when nothing was integrated", () => {
+    expect(throughput([event(1, "task.created")]).buckets).toEqual([]);
+    expect(throughput([]).buckets).toEqual([]);
+  });
+});
+
+describe("testReceipts", () => {
+  it("keeps worker claims and principal verification apart and classifies without coercion", () => {
+    const f = testReceipts([
+      event(1, "test.result", { provenance: "provider_reported", payload: { command: "pytest", exit_code: 0, passed: 4 } }),
+      event(2, "test.result", { provenance: "principal_verified", payload: { command: "pytest", exit_code: 1, failed: 1 } }),
+      event(3, "test.result", { payload: { command: 7, exit_code: "0", passed: "4" } }),
+      event(3, "test.result", { payload: {} }),
+      event(4, "task.created"),
+    ]);
+    expect(f.rows.map((r) => [r.seq, r.result, r.verified])).toEqual([[3, "unknown", false], [2, "failed", true], [1, "passed", false]]);
+    expect(f.rows[0].command).toBe("command not recorded");
+    expect(f.rows[0].passed).toBeNull();
+    expect(f.eventCount).toBe(3);
+  });
+});
+
+describe("integration and cancellations", () => {
+  it("counts distinct integrated tasks and those integrated without a correction after review", () => {
+    const evs = [
+      transition(1, "ACCEPTED", "MERGED", { task_id: "A" }),
+      transition(2, "WORKER_DONE", "CONTINUE", { task_id: "B" }),
+      transition(3, "ACCEPTED", "MERGED", { task_id: "B" }),
+      transition(4, "RETRY_WAIT", "CONTINUE", { task_id: "C" }),
+      transition(5, "ACCEPTED", "MERGED", { task_id: "C" }),
+      transition(6, "ACCEPTED", "MERGED", { task_id: "A" }),
+      transition(7, "READY", "CANCELLED", { task_id: "D" }),
+    ];
+    expect(integration(evs)).toEqual({ tasks: ["A", "B", "C"], firstPass: ["A", "C"], corrected: ["B"] });
+    expect(cancellations(evs)).toBe(1);
+  });
+});
+
+describe("runDurations", () => {
+  const run = (id: string, s: string | null, e: string | null) => ({ run_id: id, started_utc: s, ended_utc: e });
+  it("uses only runs with a valid start and end and bands them", () => {
+    const d = runDurations([
+      run("a", "2026-12-04T10:00:00Z", "2026-12-04T10:00:30Z"),
+      run("b", "2026-12-04T10:00:00Z", "2026-12-04T10:20:00Z"),
+      run("c", "2026-12-04T10:00:00Z", null),
+      run("d", "garbage", "2026-12-04T10:00:00Z"),
+      run("e", "2026-12-04T10:00:00Z", "2026-12-04T09:00:00Z"),
+    ]);
+    expect(d.runs).toEqual([{ runId: "a", seconds: 30 }, { runId: "b", seconds: 1200 }]);
+    expect(d.excluded).toBe(3);
+    expect(d.bands.find((b) => b.label === "< 1 min")?.count).toBe(1);
+    expect(d.bands.find((b) => b.label === "15–30 min")?.count).toBe(1);
   });
 });

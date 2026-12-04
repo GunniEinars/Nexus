@@ -125,6 +125,8 @@ describe("RunInspector", () => {
     expect(within(errors).getByText(/run-a-error/)).toBeTruthy();
     expect(within(errors).queryByText(/run-b-error/)).toBeNull();
 
+    // Raw events live in their own tab (Signal 2 run inspector).
+    fireEvent.click(screen.getByRole("tab", { name: /^Raw events/ }));
     const all = screen.getByLabelText("Run events");
     expect(within(all).getByText("#1")).toBeTruthy();
     expect(within(all).queryByText("#2")).toBeNull();
@@ -135,7 +137,8 @@ describe("RunInspector", () => {
     const bridge = bridgeWith(many);
     render(<RunInspector bridge={bridge} projectId={PROJECT} run={run} />);
 
-    const all = await screen.findByLabelText("Run events");
+    fireEvent.click(await screen.findByRole("tab", { name: /^Raw events/ }));
+    const all = screen.getByLabelText("Run events");
     expect(within(all).getAllByRole("listitem")).toHaveLength(750);
     expect(screen.queryByText(/more exist/)).toBeNull();
   });
@@ -165,7 +168,8 @@ describe("RunInspector", () => {
     ]);
     render(<RunInspector bridge={bridge} projectId={PROJECT} run={run} />);
 
-    const usage = await screen.findByLabelText("Usage");
+    fireEvent.click(await screen.findByRole("tab", { name: /^Usage/ }));
+    const usage = screen.getByLabelText("Usage");
     expect(within(usage).getByText("provider_reported")).toBeTruthy();
     expect(within(usage).getByText("estimated_subscription")).toBeTruthy();
     expect(within(usage).getByText("0.0123")).toBeTruthy();
@@ -205,5 +209,52 @@ describe("RunInspector", () => {
   it("contains no HTML injection APIs", () => {
     expect(runInspectorSource).not.toContain("dangerouslySetInnerHTML");
     expect(runInspectorSource).not.toContain("innerHTML");
+  });
+});
+
+describe("RunInspector Signal 2 header and timeline", () => {
+  it("shows identity, observed model, recorded status and duration from the run record", () => {
+    const ended: RunView = { ...run, ended_utc: "2026-12-04T00:02:05.000Z", exit_code: 2 };
+    render(<RunInspector bridge={bridgeWith([])} projectId={PROJECT} run={ended} />);
+    const header = screen.getByLabelText("Run");
+    expect(within(header).getByRole("heading", { name: "Worker T1" })).toBeTruthy();
+    expect(within(header).getByText("observed")).toBeTruthy();
+    expect(within(header).getByText("Ended · exit 2")).toBeTruthy();
+    expect(within(header).getByText("2m 05s")).toBeTruthy();
+    expect(within(header).getAllByText("session-1").length).toBeGreaterThan(0);
+  });
+
+  it("never claims a running or successful state without a recorded end", () => {
+    render(<RunInspector bridge={bridgeWith([])} projectId={PROJECT} run={{ ...run, ended_utc: null, exit_code: null }} />);
+    const header = screen.getByLabelText("Run");
+    expect(within(header).getByText("No end recorded")).toBeTruthy();
+    expect(within(header).queryByText(/succeeded|running/i)).toBeNull();
+  });
+
+  it("describes events in human language and keeps the raw evidence one click away", async () => {
+    const bridge = bridgeWith([
+      ev(1, "error.provider", { category: "rate_limited" }),
+      ev(2, "step.completed", {}, { actor_role: "worker" }),
+      ev(3, "step.completed", {}, { actor_role: "worker" }),
+    ]);
+    render(<RunInspector bridge={bridge} projectId={PROJECT} run={run} />);
+    const panel = await screen.findByRole("tabpanel");
+    expect(within(panel).getByText("Provider error: rate_limited")).toBeTruthy();
+    expect(within(panel).getByText("Worker T1 worked through 2 steps")).toBeTruthy();
+    expect(within(panel).queryByText("step.completed")).toBeNull();
+    const summary = within(panel).getByText("Evidence · 2 events");
+    const details = summary.closest("details") as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(within(details).getAllByText("step.completed")).toHaveLength(2);
+  });
+
+  it("switches tabs with the arrow keys", async () => {
+    render(<RunInspector bridge={bridgeWith([ev(1, "step.completed")])} projectId={PROJECT} run={run} />);
+    const first = await screen.findByRole("tab", { name: /^Timeline/ });
+    expect(first.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(first, { key: "ArrowLeft" });
+    expect(screen.getByRole("tab", { name: /^Raw events/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByLabelText("Run events")).toBeTruthy();
   });
 });

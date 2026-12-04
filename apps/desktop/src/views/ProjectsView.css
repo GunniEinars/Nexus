@@ -1,0 +1,48 @@
+/* Projects: onboarding wizard and archive (D42). Tokens only. Card grid styles live in shell/signal2.css. */
+button.proj-new { cursor: pointer; text-align: left; font: inherit; color: inherit; transition: border-color var(--dur-fast), background var(--dur-fast); }
+button.proj-new:hover:not(:disabled) { border-color: var(--line-glow); background: var(--blue-soft); }
+button.proj-new:disabled { opacity: 0.5; cursor: default; }
+.proj-archive { margin-left: auto; }
+.proj-actions .confirm { margin-left: auto; }
+.banner-inline { margin: 0 0 var(--s-4); background: var(--tone-soft); color: var(--fg-strong); border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent); }
+.banner-inline .icon-btn { margin-left: auto; width: 26px; height: 26px; }
+.proj-archived { margin-top: var(--s-6); display: flex; flex-direction: column; gap: var(--s-2); }
+.proj-archived-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; padding: var(--s-2) var(--s-3);
+                     border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-panel); font-size: var(--t-small); }
+.proj-archived-row .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wizard { margin-bottom: var(--s-5); max-width: 880px; box-shadow: var(--glow-blue), var(--shadow-card); }
+.wizard-head { display: flex; justify-content: space-between; align-items: flex-start; padding: var(--s-5) var(--s-6) var(--s-3); }
+.wizard-steps { list-style: none; display: flex; gap: var(--s-2); margin: 0; padding: 0 var(--s-6) var(--s-4); flex-wrap: wrap; }
+.wizard-steps li { display: flex; align-items: center; gap: var(--s-2); padding: 5px var(--s-3) 5px 5px; border-radius: var(--r-pill); color: var(--fg-muted);
+                   font-size: var(--t-small); border: 1px solid var(--line); }
+.wizard-steps li.on { color: var(--fg-strong); border-color: var(--line-glow); background: var(--blue-soft); }
+.wizard-steps li.done { color: var(--emerald); }
+.wz-num { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-raised); font-size: var(--t-micro); font-weight: 700; }
+.wizard-steps li.on .wz-num { background: var(--blue); color: var(--fg-on-accent); }
+.wizard-steps li.done .wz-num { background: var(--emerald-soft); }
+.wizard-body { padding: var(--s-2) var(--s-6) var(--s-4); display: flex; flex-direction: column; gap: var(--s-4); }
+.wizard-foot { display: flex; justify-content: space-between; padding: var(--s-3) var(--s-6) var(--s-5); border-top: 1px solid var(--line); }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field > span:first-child { font-size: var(--t-small); font-weight: 600; color: var(--fg-strong); }
+.field input:not([type="range"]) { height: 36px; padding: 0 var(--s-3); border-radius: var(--r-md); border: 1px solid var(--line-strong); background: var(--bg-sunken);
+                                   color: var(--fg-strong); outline: none; min-width: 0; }
+.field input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+.field-row { display: flex; gap: var(--s-2); }
+.field-row input { flex: 1; }
+.field-row .btn { height: 36px; }
+.field-hint { font-size: var(--t-small); color: var(--fg-muted); }
+.field-hint.error { color: var(--rose); }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--s-4) var(--s-5); }
+.checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.checks li { display: grid; grid-template-columns: 18px 130px minmax(0, 1fr); gap: var(--s-2); align-items: start; padding: 7px var(--s-3); border-radius: var(--r-md);
+             font-size: var(--t-small); background: var(--bg-raised); }
+.checks li.ok svg { color: var(--emerald); }
+.checks li.bad { background: var(--rose-soft); }
+.checks li.bad svg { color: var(--rose); }
+.check-name { font-weight: 600; color: var(--fg-strong); text-transform: capitalize; }
+.check-detail { color: var(--fg-muted); word-break: break-word; }
+.review { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: var(--s-2) var(--s-4); margin: 0; font-size: var(--t-small); }
+.review dt { color: var(--fg-faint); }
+.review dd { margin: 0; color: var(--fg-strong); word-break: break-all; }
+.spin { animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

@@ -6,6 +6,8 @@
 //   api_subscribe(stream, project_id, after)   relays the SSE stream as "dcc-stream" window events, with
 //                                          reconnect and resume after the last delivered seq
 //   api_unsubscribe(stream)
+//   api_post_command, dcc_control (supervisor/API lifecycle) and dcc_project (onboarding: validate, register,
+//   archive, restore, list — D42) through the DCC launcher with validated arguments
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
@@ -147,6 +149,99 @@ fn dcc_control(action: String, project_id: Option<String>) -> Result<String, Str
     if out.status.success() { Ok(text) } else { Err(text) }
 }
 
+/// Absolute local Windows path typed by the owner: drive-letter form, bounded, no control characters.
+fn valid_repo_path(p: &str) -> bool {
+    let b = p.as_bytes();
+    (3..=1024).contains(&b.len())
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && (b[2] == b'\\' || b[2] == b'/')
+        && !p.chars().any(|c| c.is_control())
+}
+
+fn valid_model(m: &str) -> bool {
+    (1..=100).contains(&m.len()) && m.chars().all(|c| c.is_ascii_alphanumeric() || "._/:-".contains(c))
+}
+
+/// Project onboarding through the DCC launcher (D42): validate (writes nothing), register, archive, restore, list.
+/// Every value is validated here and passed as one `--option=value` argument, so no value can become an option.
+#[tauri::command]
+fn dcc_project(action: String, args: HashMap<String, String>) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    let root = data_root();
+    let launcher = root.join("bin").join("dcc.py");
+    let info: Launcher = serde_json::from_str(
+        &std::fs::read_to_string(root.join("bin").join("launcher.json"))
+            .map_err(|_| "no promoted DCC runtime (bin/launcher.json missing)".to_string())?,
+    )
+    .map_err(|e| format!("invalid launcher.json: {e}"))?;
+    let get = |k: &str| args.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let id_arg = |required: bool| -> Result<Option<String>, String> {
+        match get("id") {
+            Some(id) if valid_project(&id) => Ok(Some(id)),
+            Some(_) => Err("invalid project id".into()),
+            None if required => Err("project id required".into()),
+            None => Ok(None),
+        }
+    };
+    let mut argv: Vec<String> = vec!["project".into()];
+    match action.as_str() {
+        "validate" | "init" => {
+            let repo = get("repo").ok_or("repository path required")?;
+            if !valid_repo_path(&repo) {
+                return Err("repository path must be an absolute local path such as C:\\path\\to\\repo".into());
+            }
+            argv.push(action.clone());
+            argv.push(format!("--repo={repo}"));
+            if action == "validate" {
+                if let Some(id) = id_arg(false)? {
+                    argv.push(format!("--id={id}"));
+                }
+            } else {
+                argv.push(format!("--id={}", id_arg(true)?.unwrap_or_default()));
+                if let Some(name) = get("name") {
+                    if name.chars().count() > 80 || name.chars().any(|c| c.is_control()) {
+                        return Err("invalid project name".into());
+                    }
+                    argv.push(format!("--name={name}"));
+                }
+                for (key, opt) in [("worker_model", "--worker-model"), ("architect_model", "--architect-model")] {
+                    let m = get(key).ok_or(format!("{key} required"))?;
+                    if !valid_model(&m) {
+                        return Err(format!("invalid {key}"));
+                    }
+                    argv.push(format!("{opt}={m}"));
+                }
+                let n: u32 = get("max_workers").unwrap_or_else(|| "2".into()).parse().map_err(|_| "invalid max_workers")?;
+                if !(1..=8).contains(&n) {
+                    return Err("max_workers must be 1..8".into());
+                }
+                argv.push(format!("--max-workers={n}"));
+            }
+        }
+        "archive" | "restore" => {
+            argv.push(action.clone());
+            argv.push(id_arg(true)?.unwrap_or_default());
+        }
+        "list" => argv.extend(["list".to_string(), "--json".to_string(), "--all".to_string()]),
+        _ => return Err("unknown project action".into()),
+    }
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new(&info.python)
+        .arg(&launcher)
+        .args(&argv)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("could not run the DCC launcher: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    // validate reports failed checks as JSON with exit code 3: a result, not an error
+    if out.status.success() || (action == "validate" && out.status.code() == Some(3)) {
+        Ok(stdout)
+    } else {
+        Err(stdout + &String::from_utf8_lossy(&out.stderr))
+    }
+}
+
 #[derive(Default)]
 struct Streams(Mutex<HashMap<String, Arc<AtomicBool>>>);
 
@@ -238,7 +333,7 @@ fn api_unsubscribe(streams: State<Streams>, stream: String) {
 fn main() {
     tauri::Builder::default()
         .manage(Streams::default())
-        .invoke_handler(tauri::generate_handler![api_get, api_post_command, dcc_control, api_subscribe, api_unsubscribe])
+        .invoke_handler(tauri::generate_handler![api_get, api_post_command, dcc_control, dcc_project, api_subscribe, api_unsubscribe])
         .run(tauri::generate_context!())
         .expect("error while running the Development Command Center");
 }
@@ -246,6 +341,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn onboarding_arguments_are_restricted() {
+        assert!(valid_repo_path("C:\\Users\\someone\\repo"));
+        assert!(valid_repo_path("d:/work/repo"));
+        assert!(!valid_repo_path("--repo=x"));
+        assert!(!valid_repo_path("relative\\repo"));
+        assert!(!valid_repo_path("\\\\server\\share\\repo"));
+        assert!(!valid_repo_path("C:\\repo\nnext"));
+        assert!(!valid_repo_path("C:"));
+        assert!(valid_model("deepseek/deepseek-flash"));
+        assert!(valid_model("opus"));
+        assert!(!valid_model("x y"));
+        assert!(!valid_model(""));
+        assert!(!valid_model("a;b"));
+    }
 
     #[test]
     fn paths_are_restricted() {

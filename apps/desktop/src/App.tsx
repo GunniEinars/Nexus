@@ -1,22 +1,30 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, Bot, ChartColumn, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, Settings, Sun,
-  Users } from "lucide-react";
+import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
+  Pause, PanelLeft, Play, Power, RotateCcw, Settings, Square, Users, Waves } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
 import { HealthBar } from "./components/HealthBar";
 import { CommandLog, OwnerControls, useCommands } from "./components/OwnerControls";
-import { Empty, Kbd, Mono, StatusBadge, Timestamp } from "./design/primitives";
+import { Empty, Mono, StatusBadge, Timestamp } from "./design/primitives";
+import { stateVisual } from "./design/states";
+import { BrandMark } from "./shell/BrandMark";
+import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
+import { Drawer, DrawerSection, StatusPill } from "./shell/Operations";
 import { usePreferences, type Shortcut } from "./shell/preferences";
+import { loadCollapsed, saveCollapsed, Sidebar } from "./shell/Sidebar";
+import { operationalStatus, principalWorking } from "./shell/status";
 import { useProject } from "./shell/useProject";
 import { ActivityView } from "./views/ActivityView";
 import { MissionControl } from "./views/MissionControl";
 import { PlanView } from "./views/PlanView";
 import { PrincipalWorkspace } from "./views/PrincipalWorkspace";
+import { ProjectsView } from "./views/ProjectsView";
 import { QualityView } from "./views/QualityView";
 import { RunInspector } from "./views/RunInspector";
 import { SettingsView } from "./views/SettingsView";
 import { TeamView } from "./views/TeamView";
 import "./shell/layout.css";
+import "./shell/signal2.css";
 
 /** Shown for anything DCC does not know. Never replace with a guess. */
 export const UNKNOWN = "unknown";
@@ -25,22 +33,25 @@ export function fmt(v: unknown): string {
 }
 
 export const SECTIONS = [
-  { id: "mission", label: "Mission Control", icon: LayoutDashboard },
-  { id: "principal", label: "Principal", icon: MessagesSquare },
-  { id: "plan", label: "Plan", icon: Network },
-  { id: "runs", label: "Agents & runs", icon: Bot },
-  { id: "activity", label: "Activity", icon: Activity },
-  { id: "projects", label: "Projects", icon: FolderKanban },
-  { id: "team", label: "Team", icon: Users },
-  { id: "quality", label: "Quality", icon: ChartColumn },
-  { id: "settings", label: "Settings", icon: Settings },
+  { id: "mission", label: "Mission Control", icon: LayoutDashboard, group: "Operate", subtitle: "The state of the operation at a glance" },
+  { id: "principal", label: "Principal", icon: MessagesSquare, group: "Operate", subtitle: "Direct the principal engineer" },
+  { id: "team", label: "Team", icon: Users, group: "Operate", subtitle: "Who is working on what, live" },
+  { id: "activity", label: "Activity", icon: Activity, group: "Operate", subtitle: "Everything that happened, in plain language" },
+  { id: "plan", label: "Plan", icon: Network, group: "Engineer", subtitle: "Tasks, dependencies and the critical path" },
+  { id: "runs", label: "Runs & review", icon: Bot, group: "Engineer", subtitle: "Every worker run and principal activation, with evidence" },
+  { id: "quality", label: "Quality", icon: ChartColumn, group: "Engineer", subtitle: "Tests, reviews and integration evidence" },
+  { id: "projects", label: "Projects", icon: FolderKanban, group: "Workspace", subtitle: "Registered projects and onboarding" },
+  { id: "settings", label: "Settings", icon: Settings, group: "Workspace", subtitle: "Appearance, models, policies and shortcuts" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
 /** The App owns the shortcut list; the Settings view only renders it. Keep in sync with onKey below. */
 export const SHORTCUTS: Shortcut[] = [
+  { keys: ["Ctrl", "K"], action: "Open the command palette" },
   ...SECTIONS.map((s, i) => ({ keys: ["Alt", String(i + 1)], action: `Open ${s.label}` })),
   { keys: ["Ctrl", "Shift", "L"], action: "Toggle light/dark theme" },
+  { keys: ["Ctrl", "B"], action: "Collapse or expand the sidebar" },
+  { keys: ["Ctrl", "."], action: "Open operations and diagnostics" },
   { keys: ["Ctrl", "Enter"], action: "Send the message to the principal" },
 ];
 
@@ -52,9 +63,14 @@ export function App({ bridge }: { bridge: Bridge }) {
   const { theme, setTheme, motion, setMotion } = usePreferences();
   const [runId, setRunId] = useState<string | null>(null);
   const [apiStarting, setApiStarting] = useState(false);
+  const [collapsed, setCollapsedState] = useState(loadCollapsed);
+  const [opsOpen, setOpsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const project = useProject(bridge, selected);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);
+  const setCollapsed = useCallback((v: boolean) => { setCollapsedState(v); saveCollapsed(v); }, []);
+  const toggleTheme = useCallback(() => setTheme(theme === "dark" ? "light" : "dark"), [theme, setTheme]);
 
   useEffect(() => {
     let alive = true;
@@ -77,12 +93,16 @@ export function App({ bridge }: { bridge: Bridge }) {
     if (e.altKey && /^[1-9]$/.test(e.key) && Number(e.key) <= SECTIONS.length) {
       setSection(SECTIONS[Number(e.key) - 1].id); e.preventDefault();
     }
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "l") { setTheme(theme === "dark" ? "light" : "dark"); e.preventDefault(); }
-  }, [theme, setTheme]);
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "l") { toggleTheme(); e.preventDefault(); }
+    if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "k") { setPaletteOpen((v) => !v); e.preventDefault(); }
+    if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "b") { setCollapsed(!collapsed); e.preventDefault(); }
+    if (e.ctrlKey && e.key === ".") { setOpsOpen((v) => !v); e.preventDefault(); }
+  }, [toggleTheme, collapsed, setCollapsed]);
   useEffect(() => { window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); }, [onKey]);
 
   const apiReachable = apiError ? false : projects === null ? null : true;
   const snap = project.snap;
+  const status = operationalStatus(apiReachable, selected ? snap : null);
   const lastEvent = project.events.length ? project.events[project.events.length - 1].observed_at_utc : null;
   const newestSeq = useMemo(
     () => project.events.reduce<number | null>((max, e) => (max === null || e.seq > max ? e.seq : max), null),
@@ -90,69 +110,112 @@ export function App({ bridge }: { bridge: Bridge }) {
   );
   const selectedProject = projects?.find((p) => p.id === selected) ?? null;
   const current = SECTIONS.find((s) => s.id === section)!;
+  const running = snap ? snap.tasks.filter((t) => t.state === "RUNNING").length : 0;
+  const attention = snap ? snap.tasks.filter((t) => ["failed", "blocked"].includes(stateVisual(t.state).ui)).length
+    + (snap.auth_hold ? 1 : 0) + (snap.drift?.length ? 1 : 0) : 0;
 
   async function startApi() {
     setApiStarting(true);
     try { await bridge.control("api_start"); } catch (e) { setApiError(String(e)); }
     setTimeout(() => setApiStarting(false), 4000);
   }
+  const openProject = (id: string) => { setSelected(id); setRunId(null); };
+
+  const paletteItems = useMemo<PaletteItem[]>(() => {
+    const items: PaletteItem[] = SECTIONS.map((s, i) => {
+      const Icon = s.icon;
+      return { id: `go-${s.id}`, group: "Go to", label: s.label, hint: `Alt+${i + 1}`, icon: <Icon size={15} aria-hidden />,
+               keywords: s.subtitle, run: () => setSection(s.id) };
+    });
+    for (const p of projects ?? []) {
+      if (p.id === selected) continue;
+      items.push({ id: `proj-${p.id}`, group: "Switch project", label: p.name ?? p.id, hint: p.supervisor.running ? "supervised" : "offline",
+                   icon: <FolderKanban size={15} aria-hidden />, keywords: p.id, run: () => openProject(p.id) });
+    }
+    if (selected && snap) {
+      const sup = snap.supervisor;
+      if (!sup.running) items.push({ id: "c-start", group: "Operate", label: "Start supervisor", icon: <Power size={15} aria-hidden />,
+        run: () => { void bridge.control("supervisor_start", selected).catch(() => undefined); } });
+      if (sup.paused) items.push({ id: "c-resume", group: "Operate", label: "Resume dispatch", icon: <Play size={15} aria-hidden />, run: () => void submit("resume") });
+      else items.push({ id: "c-pause", group: "Operate", label: "Pause dispatch", hint: "running work continues", icon: <Pause size={15} aria-hidden />, run: () => void submit("pause") });
+      items.push({ id: "c-drain", group: "Operate", label: "Drain", hint: "let running work finish", icon: <Waves size={15} aria-hidden />, run: () => void submit("drain") });
+      items.push({ id: "c-stop", group: "Operate", label: "Stop supervisor", confirm: "Stop the supervisor after this tick?", icon: <Square size={14} aria-hidden />, run: () => void submit("stop") });
+      items.push({ id: "c-emergency", group: "Operate", label: "Emergency stop", confirm: "Cancel all running work and stop?", icon: <OctagonX size={15} aria-hidden />, run: () => void submit("emergency_stop") });
+      if (principalWorking(snap)) items.push({ id: "c-cancel-principal", group: "Operate", label: "Stop the principal's activation", confirm: "Interrupt the principal now?",
+        icon: <OctagonX size={15} aria-hidden />, run: () => void submit("cancel_principal", { reason: "owner stop from command palette" }) });
+      items.push({ id: "c-new-session", group: "Principal", label: "Start a new principal session", confirm: "Next activation starts a fresh session — confirm?",
+        hint: "context resets", icon: <RotateCcw size={15} aria-hidden />, run: () => void submit("new_principal_session", { reason: "owner request" }) });
+      for (const t of snap.tasks) {
+        if (t.state === "RUNNING") items.push({ id: `cancel-${t.id}`, group: "Operate", label: `Cancel task ${t.id}`, confirm: `Cancel ${t.id}? Its worker is terminated by DCC.`,
+          icon: <OctagonX size={15} aria-hidden />, keywords: t.branch ?? "", run: () => void submit("cancel_task", { task: t.id, reason: "owner cancel from command palette" }) });
+        items.push({ id: `task-${t.id}`, group: "Tasks", label: `${t.id}`, hint: stateVisual(t.state).label, keywords: `${t.branch ?? ""} task`,
+          icon: <Network size={15} aria-hidden />, run: () => setSection("plan") });
+      }
+      for (const r of [...snap.runs].reverse().slice(0, 40)) {
+        items.push({ id: `run-${r.run_id}`, group: "Runs", label: r.run_id, hint: `${r.role ?? "run"}${r.model ? ` · ${r.model}` : ""}`, keywords: "run inspect",
+          icon: <CirclePlay size={15} aria-hidden />, run: () => { setRunId(r.run_id); setSection("runs"); } });
+      }
+    }
+    items.push({ id: "ops", group: "View", label: "Operations and diagnostics", hint: "Ctrl+.", icon: <Activity size={15} aria-hidden />, run: () => setOpsOpen(true) });
+    items.push({ id: "theme", group: "View", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Ctrl+Shift+L", icon: <Moon size={15} aria-hidden />, run: toggleTheme });
+    items.push({ id: "sidebar", group: "View", label: collapsed ? "Expand sidebar" : "Collapse sidebar", hint: "Ctrl+B", icon: <PanelLeft size={15} aria-hidden />, run: () => setCollapsed(!collapsed) });
+    if (apiReachable === false) items.push({ id: "api", group: "Operate", label: "Start local API", icon: <Power size={15} aria-hidden />, run: () => void startApi() });
+    return items;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projects, selected, snap, theme, collapsed, apiReachable, submit, bridge, toggleTheme, setCollapsed]);
 
   return (
-    <div className="shell">
-      <nav className="rail" aria-label="Sections">
-        <div className="brand" title="Development Command Center">DCC</div>
-        {SECTIONS.map((s, i) => {
-          const Icon = s.icon;
-          return (
-            <button key={s.id} className="rail-btn" aria-current={section === s.id ? "page" : undefined}
-                    title={`${s.label} (Alt+${i + 1})`} aria-label={s.label} onClick={() => setSection(s.id)}>
-              <Icon size={18} aria-hidden />
-            </button>
-          );
-        })}
-        <div className="rail-spacer" />
-        <button className="rail-btn" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-                aria-label="Toggle theme (Ctrl+Shift+L)" title="Toggle theme (Ctrl+Shift+L)">
-          {theme === "dark" ? <Sun size={17} aria-hidden /> : <Moon size={17} aria-hidden />}
-        </button>
-      </nav>
+    <div className={`shell2 ${collapsed ? "sb-collapsed" : ""}`}>
+      <Sidebar sections={SECTIONS} current={section} onSelect={(id) => setSection(id as SectionId)} projects={projects}
+               selected={selected} onProject={openProject} onManageProjects={() => setSection("projects")}
+               collapsed={collapsed} onCollapse={setCollapsed} theme={theme} onTheme={toggleTheme} onPalette={() => setPaletteOpen(true)}
+               badges={{ team: running ? { n: running, tone: "blue" } : undefined, mission: attention ? { n: attention, tone: "rose" } : undefined }} />
 
       <div className="main-col">
-        <header className="topbar">
-          <div className="topbar-left">
-            <h1 className="section-title">{current.label}</h1>
-            {projects && projects.length > 0 && (
-              <select className="project-select" aria-label="Project" value={selected ?? ""}
-                      title={selectedProject ? selectedProject.name ?? selectedProject.id : undefined}
-                      onChange={(e) => { setSelected(e.target.value); setRunId(null); }}>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.name ?? p.id}{p.supervisor.running ? " ●" : ""}</option>)}
-              </select>
-            )}
+        <header className={`page-header ${section === "mission" ? "is-flush" : ""}`}>
+          <div className="page-title-block">
+            <h1 className="page-title">{current.label}</h1>
+            <div className="page-subtitle">{section === "mission" && selectedProject
+              ? <>{selectedProject.name ?? selectedProject.id} · {status.detail}</> : current.subtitle}</div>
           </div>
-          {selected && <OwnerControls bridge={bridge} projectId={selected} snapshot={snap} submit={submit} />}
+          <div className="page-actions">
+            <button className="search-btn" onClick={() => setPaletteOpen(true)} aria-label="Search and commands">
+              <span>Search or run a command…</span><kbd className="kbd">Ctrl K</kbd>
+            </button>
+            <StatusPill status={status} onClick={() => setOpsOpen(true)} />
+          </div>
         </header>
-        <HealthBar apiReachable={apiReachable} apiError={apiError} stream={selected ? project.status : null}
-                   snapshot={snap} lastEventObservedAt={lastEvent} newestSeq={newestSeq} />
-        <CommandLog tracked={tracked} />
+        {snap?.auth_hold && (
+          <div role="alert" className="banner banner-rose"><strong>Auth hold — principal activations halted:</strong> <span>{snap.auth_hold}</span>
+            <button className="btn ghost" onClick={() => setOpsOpen(true)}>Diagnostics</button></div>
+        )}
 
         <main className="content" id="content">
           {apiReachable === false && (
-            <Empty title="The DCC local API is not reachable"
-                   detail={<>The desktop reads runtime state only through it. <button className="btn" onClick={startApi} disabled={apiStarting}>
-                     {apiStarting ? "Starting…" : "Start local API"}</button></>} />
+            <div className="page-body">
+              <section className="offline-card" role="status">
+                <BrandMark size={52} />
+                <h2>The DCC local API is not reachable</h2>
+                <p>The desktop reads runtime state only through the local API on this machine. Starting it uses the promoted DCC runtime;
+                  supervisors and workers are not affected.</p>
+                <button className="btn primary" onClick={startApi} disabled={apiStarting}>{apiStarting ? "Starting…" : "Start local API"}</button>
+                {apiError && <p className="muted small mono">{apiError}</p>}
+              </section>
+            </div>
           )}
-          {apiReachable !== false && !selected && projects?.length === 0 && (
-            <Empty title="No registered projects" detail={<>Register one with <Mono>dcc project init</Mono>.</>} />
+          {apiReachable !== false && !selected && projects?.length === 0 && section !== "projects" && section !== "settings" && (
+            <div className="page-body"><Empty title="No registered projects" detail={<>Register one with <Mono>dcc project init</Mono>.</>} /></div>
           )}
-          {selected && !snap && !project.error && apiReachable !== false && <div className="loading">Loading {selected}…</div>}
-          {project.error && <p role="alert" className="error">{project.error}</p>}
+          {selected && !snap && !project.error && apiReachable !== false && <div className="loading"><span className="spinner" aria-hidden /> Loading {selected}…</div>}
+          {project.error && <p role="alert" className="error page-body">{project.error}</p>}
           {selected && snap && (
             <>
               {section === "mission" && <MissionControl snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
-                                                        onOpen={(v) => setSection(v)} />}
+                                                        bridge={bridge} projectId={selected} status={status}
+                                                        onOpen={(v) => setSection(v)} onOpenOps={() => setOpsOpen(true)} />}
               {section === "principal" && <PrincipalWorkspace bridge={bridge} projectId={selected} snapshot={snap}
-                                                              liveTick={project.status.lastSeq} submit={submit} />}
-              {section === "plan" && <div className="pad"><PlanView snapshot={snap} events={project.events} /></div>}
+                                                              liveTick={project.status.lastSeq} submit={submit} events={project.events} />}
+              {section === "plan" && <div className="page-body"><PlanView snapshot={snap} events={project.events} /></div>}
               {section === "runs" && (
                 <div className="runs-split">
                   <ul className="run-list" aria-label="Runs">
@@ -160,6 +223,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                       <li key={r.run_id}>
                         <button aria-current={runId === r.run_id} onClick={() => setRunId(r.run_id)}>
                           <span className="run-id"><Mono>{r.run_id}</Mono></span>
+                          <StatusBadge state={r.ended_utc ? (r.exit_code === 0 || r.exit_code == null ? "ACCEPTED" : "WORKER_FAILED") : "RUNNING"} compact />
                           <span className="muted">{r.role ?? UNKNOWN} · {r.model ?? UNKNOWN}</span>
                           <Timestamp iso={r.started_utc} />
                         </button>
@@ -174,10 +238,10 @@ export function App({ bridge }: { bridge: Bridge }) {
                   </div>
                 </div>
               )}
-              {section === "activity" && <div className="pad"><ActivityView events={project.events} /></div>}
+              {section === "activity" && <div className="page-body"><ActivityView events={project.events} /></div>}
               {section === "team" && <TeamView snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
                                                onOpenRun={(id) => { setRunId(id); setSection("runs"); }} />}
-              {section === "quality" && <div className="pad"><QualityView events={project.events} snapshot={snap} /></div>}
+              {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
             </>
           )}
           {section === "settings" && (
@@ -185,29 +249,43 @@ export function App({ bridge }: { bridge: Bridge }) {
                           snapshot={selected ? snap : null} shortcuts={SHORTCUTS} />
           )}
           {section === "projects" && projects && (
-            <div className="pad">
-              <table>
-                <thead><tr><th>Project</th><th>Repository</th><th>Supervisor</th><th>Runtime</th><th>Events</th><th /></tr></thead>
-                <tbody>
-                  {projects.map((p) => (
-                    <tr key={p.id}>
-                      <td><b>{p.name ?? p.id}</b> <span className="muted"><Mono>{p.id}</Mono></span></td>
-                      <td className="muted">{p.repo ?? UNKNOWN}</td>
-                      <td><StatusBadge state={p.supervisor.running ? "RUNNING" : "HOLD"} /> {p.supervisor.running ? `pid ${p.supervisor.pid}` : "not running"}</td>
-                      <td><Mono>{p.supervisor.runtime ?? UNKNOWN}</Mono></td>
-                      <td>{p.head_seq ?? UNKNOWN}</td>
-                      <td>{p.supervisor.running
-                        ? <button className="btn" onClick={() => setSelected(p.id)}>Open</button>
-                        : <button className="btn" onClick={() => bridge.control("supervisor_start", p.id)}>Start supervisor</button>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="muted">Shortcuts: <Kbd>Alt</Kbd>+<Kbd>1</Kbd>…<Kbd>{SECTIONS.length}</Kbd> sections · <Kbd>Ctrl</Kbd>+<Kbd>Shift</Kbd>+<Kbd>L</Kbd> theme · <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> send</p>
-            </div>
+            <ProjectsView projects={projects} selected={selected} bridge={bridge} defaults={snap?.configured ?? null} onOpen={(id) => { openProject(id); setSection("mission"); }} />
           )}
         </main>
       </div>
+
+      <div className="toasts"><CommandLog tracked={tracked} /></div>
+
+      <Drawer open={opsOpen} onClose={() => setOpsOpen(false)} title="Operations"
+              subtitle={<><span className={`dot tone-${status.tone}`} aria-hidden /> {status.label} — {status.detail}</>}>
+        {selected ? (
+          <>
+            <DrawerSection title="Owner controls" hint="every action is a durable command">
+              <OwnerControls bridge={bridge} projectId={selected} snapshot={snap} submit={submit} />
+            </DrawerSection>
+            <DrawerSection title="Recent commands" hint="accepted is not executed">
+              {tracked.length ? <CommandLog tracked={tracked} /> : <p className="muted">No commands sent in this session.</p>}
+            </DrawerSection>
+          </>
+        ) : <p className="muted">Select a project to control it.</p>}
+        <DrawerSection title="Diagnostics">
+          <HealthBar apiReachable={apiReachable} apiError={apiError} stream={selected ? project.status : null}
+                     snapshot={snap} lastEventObservedAt={lastEvent} newestSeq={newestSeq} />
+          {snap && (
+            <dl className="kv diag">
+              <dt>Project</dt><dd><Mono>{snap.project_id}</Mono></dd>
+              <dt>Runtime</dt><dd>{snap.supervisor.runtime ? <Mono>{snap.supervisor.runtime}</Mono> : UNKNOWN}</dd>
+              <dt>Last tick</dt><dd><Timestamp iso={snap.supervisor.last_tick} /></dd>
+              <dt>Lease</dt><dd>{snap.lease ? <><Mono>{snap.lease.holder}</Mono> · {snap.lease.mode}</> : "none"}</dd>
+              <dt>Task authority</dt><dd>{snap.tasks_source}</dd>
+              <dt>Max workers</dt><dd>{fmt(snap.configured.max_workers)} <span className="muted">configured</span></dd>
+              <dt>Auto principal</dt><dd>{fmt(snap.configured.auto_architect)} <span className="muted">configured</span></dd>
+            </dl>
+          )}
+        </DrawerSection>
+      </Drawer>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
     </div>
   );
 }

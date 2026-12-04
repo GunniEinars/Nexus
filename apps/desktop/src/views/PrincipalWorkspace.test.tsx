@@ -1,0 +1,186 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FakeBridge } from "../api/bridge";
+import type { CommandKind, ConversationItem, ConversationPage, DccEvent, Snapshot } from "../api/types";
+import { PrincipalWorkspace, SafeMarkdown, TURN_PAGE } from "./PrincipalWorkspace";
+import { recentIntegrations, teamNow } from "../principal/ContextPanel";
+
+const sup = { running: true, pid: 42, last_tick: "t", paused: false, stop_requested: false, runtime: "abc" };
+const baseSnap: Snapshot = {
+  api_version: 1, project_id: "p1", generated_at_utc: "t", supervisor: sup, tasks_source: "sqlite",
+  tasks: [
+    { id: "T1", state: "RUNNING", attempts: 1, branch: "t1", base: "main", worktree: null, depends_on: [], priority: 50, model: null, session_id: null, started: null, write_scope: null },
+    { id: "T2", state: "MERGED", attempts: 1, branch: "t2", base: "main", worktree: null, depends_on: [], priority: 50, model: null, session_id: null, started: null, write_scope: null },
+  ],
+  runs: [{ run_id: "r1", task_id: "T1", attempt: 1, role: "worker", provider: "kilo", model: "deepseek/flash", session_id: null,
+           started_utc: null, ended_utc: null, exit_code: null, last_seq: 3 }],
+  head_seq: 3, drift: [], lease: null, auth_hold: null,
+  configured: { worker_model: "w", architect_model: "opus", max_workers: 3, auto_architect: true, source: "configuration" },
+};
+const now = new Date().toISOString();
+const ev = (seq: number, kind: string, extra: Partial<DccEvent> = {}): DccEvent => ({
+  seq, event_id: `e${seq}`, kind, observed_at_utc: now, recorded_at_utc: now, project_id: "p1", mission_id: null,
+  task_id: null, attempt: 1, run_id: null, source: "supervisor", actor_role: "supervisor", actor_id: null,
+  provider: null, model: null, session_id: null, provenance: "supervisor_measured", visibility: "project_local",
+  payload: {}, raw_ref: null, has_content: false, ...extra,
+});
+const item = (seq: number, kind: string, role: string, extra: Partial<ConversationItem> = {}): ConversationItem => ({
+  ...ev(seq, kind, { actor_role: role }), content: null, trust: null, ...extra,
+} as ConversationItem);
+
+function setup(opts: { snap?: Partial<Snapshot>; conversation?: ConversationPage; events?: DccEvent[] } = {}) {
+  const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {},
+                                  conversation: opts.conversation ? { p1: opts.conversation } : undefined });
+  const calls: { kind: CommandKind; args?: Record<string, unknown> }[] = [];
+  const submit = vi.fn(async (kind: CommandKind, args?: Record<string, unknown>) => { calls.push({ kind, args }); });
+  const utils = render(<PrincipalWorkspace bridge={bridge} projectId="p1" snapshot={{ ...baseSnap, ...opts.snap }} liveTick={0}
+                                           submit={submit} events={opts.events ?? []} />);
+  return { ...utils, calls, submit };
+}
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); try { window.localStorage.clear(); } catch { /* ignore */ } });
+
+describe("principal workspace (Signal 2)", () => {
+  it("empty state offers starter prompts that fill the composer and never send", async () => {
+    const { calls } = setup();
+    const starter = await screen.findByRole("button", { name: /Status report/ });
+    fireEvent.click(starter);
+    const ta = screen.getByLabelText("Message to the principal") as HTMLTextAreaElement;
+    expect(ta.value).toMatch(/status report/i);
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /Plan a mission/ }));
+    expect(screen.getByRole("radio", { name: "Mission" }).getAttribute("aria-checked")).toBe("true");
+    expect(calls).toEqual([]);
+  });
+
+  it("sends with Ctrl+Enter in the selected mode and reports it as stored, not answered", async () => {
+    const { calls } = setup();
+    const ta = screen.getByLabelText("Message to the principal");
+    fireEvent.click(screen.getByRole("radio", { name: "Mission" }));
+    fireEvent.change(ta, { target: { value: "  Build the parser  " } });
+    await act(async () => { fireEvent.keyDown(ta, { key: "Enter", ctrlKey: true }); });
+    expect(calls).toEqual([{ kind: "owner_message", args: { text: "Build the parser", mode: "mission" } }]);
+    expect(screen.getByText(/Stored in the inbox/)).toBeTruthy();
+    expect((ta as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("keeps the text and says so when sending fails", async () => {
+    const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {} });
+    const submit = vi.fn(async () => { throw new Error("API unreachable"); });
+    render(<PrincipalWorkspace bridge={bridge} projectId="p1" snapshot={baseSnap} liveTick={0} submit={submit} />);
+    const ta = screen.getByLabelText("Message to the principal") as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "hello" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Send/ })); });
+    expect(ta.value).toBe("hello");
+    expect(screen.getByText(/Not sent: .*API unreachable/)).toBeTruthy();
+  });
+
+  it("shows delivery truth, answers as documents, tools as a quiet expandable group and activation separators", async () => {
+    setup({ conversation: {
+      next_after: 6,
+      messages: [{ message_id: "M1", created_utc: now, path: null, state: "answered", command_id: null, activation: null, session_id: null },
+                 { message_id: "M2", created_utc: now, path: null, state: "queued", command_id: null, activation: null, session_id: null }],
+      items: [
+        item(1, "owner.instruction", "owner", { content: "hi", payload: { message_id: "M1", mode: "message" } }),
+        item(2, "session.started", "principal", { model: "claude-opus-5-5", session_id: "abcdef1234567890" }),
+        item(3, "tool.started", "principal", { payload: { tool: "Bash", call_id: "c1" } }),
+        item(4, "tool.completed", "principal", { payload: { tool: "Bash", call_id: "c1", status: "error" } }),
+        item(5, "message.final", "principal", { content: "Done:\n\n```py\nreturn None\n```", model: "claude-opus-5-5" }),
+        item(6, "owner.instruction", "owner", { content: "next", payload: { message_id: "M2", mode: "mission" } }),
+      ] } });
+    expect(await screen.findByText("answered")).toBeTruthy();
+    expect(screen.getByText("queued for the principal")).toBeTruthy();
+    expect(screen.getByText("Principal activation started")).toBeTruthy();
+    const answer = screen.getByRole("article", { name: "Principal answer" });
+    expect(within(answer).getByText("Python")).toBeTruthy();
+    expect(within(answer).getByRole("button", { name: "Copy code" })).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: /1 tool call/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(toggle).getByText("1 error")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.getByText("error", { selector: ".muted" })).toBeTruthy();
+    expect(screen.queryByText("Principal is working")).toBeNull();          // no lease → no working indicator
+  });
+
+  it("shows the working indicator and Stop principal only while the lease says so", async () => {
+    const { calls } = setup({ snap: { lease: { holder: "headless-runner-1", pid: 9, mode: "x", acquired: now } } });
+    expect(screen.getByText("Principal is working")).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Stop principal/ })); });
+    expect(calls).toEqual([{ kind: "cancel_principal", args: { reason: "owner stop from workspace" } }]);
+    cleanup();
+    setup();
+    expect(screen.queryByText("Principal is working")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Stop principal/ })).toBeNull();
+  });
+
+  it("starts a new principal session only after explicit confirmation", async () => {
+    const { calls } = setup();
+    fireEvent.click(screen.getByRole("button", { name: /New session/ }));
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /New session/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start new session" })); });
+    expect(calls).toEqual([{ kind: "new_principal_session", args: { reason: "owner request" } }]);
+  });
+
+  it("context panel shows the running team with human activity and recent integrations; it can be collapsed", async () => {
+    const events = [
+      ev(1, "task.dispatched", { task_id: "T1", actor_role: "worker" }),
+      ev(2, "task.transition", { task_id: "T2", payload: { from_state: "ACCEPTED", to_state: "MERGED" } }),
+    ];
+    setup({ events });
+    const team = screen.getByRole("region", { name: "Team now" });
+    expect(within(team).getByText(/Worker T1/)).toBeTruthy();
+    expect(within(team).getByText("Assignment T1 dispatched to a worker")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Recent integrations" })).getByText("T2 integrated")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide context panel" }));
+    expect(screen.queryByRole("region", { name: "Team now" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show context panel" }));
+    expect(screen.getByRole("region", { name: "Team now" })).toBeTruthy();
+  });
+
+  it("renders only the latest turns of a long history, with a control to show earlier ones", async () => {
+    const items = Array.from({ length: TURN_PAGE + 5 }, (_, i) =>
+      item(i + 1, "message.final", "principal", { content: `answer ${i + 1}`, model: "m" }));
+    setup({ conversation: { items, next_after: items.length, messages: [] } });
+    expect(await screen.findByText(`answer ${TURN_PAGE + 5}`)).toBeTruthy();
+    expect(screen.queryByText("answer 1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Show earlier \(5 older entries\)/ }));
+    expect(screen.getByText("answer 1")).toBeTruthy();
+  });
+
+  it("helpers derive team and integrations from real records only", () => {
+    expect(teamNow(null, [])).toEqual([]);
+    const t = teamNow(baseSnap, [ev(1, "tool.started", { task_id: "T1", actor_role: "worker" })]);
+    expect(t.map((m) => [m.task.id, m.model, m.latest?.seq])).toEqual([["T1", "deepseek/flash", 1]]);
+    const merges = recentIntegrations([ev(1, "task.transition", { payload: { to_state: "MERGED" } }),
+                                       ev(2, "task.transition", { payload: { to_state: "REVIEWING" } }),
+                                       ev(3, "task.transition", { payload: { to_state: "MERGED" } })]);
+    expect(merges.map((e) => e.seq)).toEqual([3, 1]);
+  });
+});
+
+describe("SafeMarkdown (Signal 2 rendering)", () => {
+  it("renders code blocks as text tokens with a language label and a working Copy code button", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { container } = render(<SafeMarkdown text={"```ts\nconst a = \"<img src=x onerror=alert(1)>\";\n```"} />);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector(".tk-kw")?.textContent).toBe("const");
+    expect(screen.getByText("TypeScript")).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy code" })); });
+    expect(writeText).toHaveBeenCalledWith("const a = \"<img src=x onerror=alert(1)>\";");
+    expect(screen.getByText("Copied")).toBeTruthy();
+  });
+
+  it("demotes headings below the page title and keeps links, images and raw HTML neutralised", () => {
+    const { container } = render(<SafeMarkdown text={"# Big\n\n> quoted\n\n[x](https://e.example) ![i](https://e.example/a.png) <i>raw</i>"} />);
+    expect(container.querySelector("h1")).toBeNull();
+    expect(container.querySelector("h3")?.textContent).toBe("Big");
+    expect(container.querySelector("blockquote")).toBeTruthy();
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("i")).toBeNull();
+  });
+});

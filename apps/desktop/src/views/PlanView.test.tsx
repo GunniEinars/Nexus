@@ -1,7 +1,7 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DccEvent, Snapshot, TaskView } from "../api/types";
-import { PlanView, criticalPath, cycleMembers, whyNotRunning } from "./PlanView";
+import { PlanView, criticalPath, cycleMembers, graphTasks, planGraph, whyNotRunning } from "./PlanView";
 
 afterEach(cleanup);
 
@@ -302,5 +302,50 @@ describe("PlanView", () => {
     expect(within(cancelledSection).getByText("C1")).toBeTruthy();
     expect(within(parkedSection).getByText("P1")).toBeTruthy();
     expect(screen.getByText("none")).toBeTruthy(); // empty critical path
+  });
+});
+
+describe("PlanView Signal 2 graph", () => {
+  it("lays out prerequisite → dependant edges and marks the critical path", () => {
+    const tasks = [task("A"), task("B", "READY", ["A"]), task("C", "READY", ["A"]), task("D", "READY", ["B"])];
+    const g = planGraph(tasks, criticalPath(tasks), new Set());
+    expect(g.edges.map((e) => `${e.from}>${e.to}:${e.critical}`).sort()).toEqual(["A>B:true", "A>C:false", "B>D:true"]);
+    expect(g.nodes.filter((n) => n.critical).map((n) => n.id).sort()).toEqual(["A", "B", "D"]);
+    const a = g.nodes.find((n) => n.id === "A") as (typeof g.nodes)[number];
+    const b = g.nodes.find((n) => n.id === "B") as (typeof g.nodes)[number];
+    expect(b.x).toBeGreaterThan(a.x);
+  });
+
+  it("hides merged and cancelled tasks in the outstanding scope but keeps parked ones", () => {
+    const tasks = [task("A", "MERGED"), task("B", "CANCELLED"), task("C", "PARKED"), task("D")];
+    expect(graphTasks(tasks, "outstanding").map((t) => t.id)).toEqual(["C", "D"]);
+    expect(graphTasks(tasks, "all")).toHaveLength(4);
+  });
+
+  it("opens a detail panel with the task facts when a graph node is selected", () => {
+    const tasks = [
+      task("A", "RUNNING"),
+      task("B", "READY", ["A"], { branch: "feat/b", priority: 7, attempts: 2, write_scope: ["src/b/"], model: "m-1" }),
+    ];
+    render(<PlanView snapshot={snapshot(tasks)} events={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Task B, Waiting, on the critical path/ }));
+    const panel = screen.getByLabelText("Task B details");
+    expect(within(panel).getByText("feat/b")).toBeTruthy();
+    expect(within(panel).getByText("7")).toBeTruthy();
+    expect(within(panel).getByText("2")).toBeTruthy();
+    expect(within(panel).getByText("src/b/")).toBeTruthy();
+    expect(within(panel).getByText("m-1")).toBeTruthy();
+    expect(within(panel).getByText("depends on A (RUNNING)")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: /^A/ }));
+    expect(screen.getByLabelText("Task A details")).toBeTruthy();
+  });
+
+  it("filters the graph by state from the legend without touching the board", () => {
+    const tasks = [task("A", "RUNNING"), task("B", "READY")];
+    render(<PlanView snapshot={snapshot(tasks)} events={[]} />);
+    expect(screen.getByRole("button", { name: /^Task B,/ })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("group", { name: "Filter by state" })).getByRole("button", { name: /Waiting/ }));
+    expect(screen.queryByRole("button", { name: /^Task B,/ })).toBeNull();
+    expect(within(screen.getByLabelText("READY")).getByText("B")).toBeTruthy();
   });
 });

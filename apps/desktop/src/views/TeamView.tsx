@@ -1,128 +1,36 @@
-// Team view (R5 T2): interactive xyflow graph of the real team plus a keyboard-accessible fallback list.
-// Positions come from teamGraph(); state colour/label/glyph come only from stateVisual() via StatusBadge.
-import { useMemo, useState } from "react";
-import type { JSX } from "react";
-import {
-  Background,
-  Controls,
-  Handle,
-  Position,
-  ReactFlow,
-  type Edge,
-  type Node,
-  type NodeProps,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
+// Team (SIGNAL_2.md §6): the live AI engineering team as agent INSTANCES — principal, advisor (off unless the owner
+// authorizes it, D14), supervisor/dispatcher and worker instances — with principal↔worker relations taken from
+// events (delegation, handback, review, correction, integration). The task dependency graph belongs to Plan.
+// Animation only for events that arrived live; idle shows a compact "team at rest" roster instead of a big canvas.
+import { useEffect, useMemo, useState } from "react";
+import type { JSX, ReactNode } from "react";
+import { Activity, ArrowUpRight, Bot, BrainCircuit, CheckCircle2, GitMerge, Lightbulb, Radar, RotateCcw, Undo2 } from "lucide-react";
 import "./TeamView.css";
-import type { DccEvent, RunView, Snapshot, TaskView } from "../api/types";
-import { AgentMark, Empty, Mono, StatusBadge, Unknown } from "../design/primitives";
+import type { DccEvent, RunView, Snapshot } from "../api/types";
+import { describeEvent, groupActivity } from "../activity/describe";
+import { AgentMark, Empty, Mono, StatusBadge, Timestamp, Unknown, relativeTime } from "../design/primitives";
 import { stateVisual } from "../design/states";
-import { latestRun, teamGraph, type TeamNode } from "./teamLayout";
+import { principalWorking } from "../shell/status";
+import { TeamCanvas, supervisorLine, type AgentKey } from "../team/TeamCanvas";
+import { RELATIONS, RELATION_META, buildTeam, elapsed, plural, type RelationKind, type WorkerInstance } from "../team/model";
+import { workerNodeId } from "./teamLayout";
 
-export { latestRun, teamGraph } from "./teamLayout";
-export type { TeamEdge, TeamNode } from "./teamLayout";
+export { latestRun, teamTopology } from "./teamLayout";
 
-interface TeamNodeData extends Record<string, unknown> {
-  team: TeamNode;
-  task: TaskView | null;
-  model: string | null;
-  configured: boolean;
-  missingDeps: string[];
-  runId: string | null;
-  live: boolean;
-  onOpen: (runId: string) => void;
+/** Finished worker instances shown on the canvas when the owner asks for them. */
+export const RECENT_FINISHED = 6;
+
+function useNow(ms: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
+  return now;
 }
 
-type TeamFlowNode = Node<TeamNodeData, "team">;
-
-function modelForTask(task: TaskView, snapshot: Snapshot): { value: string | null; configured: boolean } {
-  if (task.model && task.model.trim() !== "") return { value: task.model, configured: false };
-  const configured = snapshot.configured.worker_model;
-  if (configured && configured.trim() !== "") return { value: configured, configured: true };
-  return { value: null, configured: false };
-}
-
-function TeamNodeView({ data }: NodeProps<TeamFlowNode>) {
-  const node = data.team;
-
-  if (node.kind === "advisor") {
-    return (
-      <div className="team-node-card team-advisor">
-        <AgentMark role="advisor" size={24} />
-        <div className="team-node-main">
-          <span className="team-node-name">Advisor</span>
-          <span className="team-node-status">off — not authorized (D14)</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (node.kind === "principal") {
-    return (
-      <div className="team-node-card team-principal">
-        <AgentMark role="principal" size={24} />
-        <div className="team-node-main">
-          <span className="team-node-name">Principal</span>
-          <span className="team-node-status">delegates task work</span>
-        </div>
-        <Handle type="source" position={Position.Bottom} isConnectable={false} />
-      </div>
-    );
-  }
-
-  const task = data.task;
-  if (!task) return null;
-  const visual = stateVisual(task.state);
-
-  return (
-    <>
-      <Handle type="target" position={Position.Top} isConnectable={false} />
-      <button
-        type="button"
-        className={`team-node-card team-task tone-${visual.tone}${data.live ? " signal" : ""}`}
-        aria-label={`${task.id}, ${visual.label}, ${data.runId ? `latest run ${data.runId}` : "no run recorded"}`}
-        aria-disabled={data.runId ? undefined : true}
-        onClick={() => {
-          if (data.runId) data.onOpen(data.runId);
-        }}
-      >
-        <span className="team-node-head">
-          <span className="team-node-id mono">{task.id}</span>
-          <StatusBadge state={task.state} />
-        </span>
-        <span className="team-node-meta">attempts {task.attempts}</span>
-        <span className="team-node-meta">
-          model{" "}
-          {data.model === null ? (
-            <Unknown what="model" />
-          ) : (
-            <Mono>{`${data.model}${data.configured ? " (configured)" : ""}`}</Mono>
-          )}
-        </span>
-        {data.missingDeps.map((dep) => (
-          <span key={dep} className="team-node-missing">
-            depends on {dep} (missing)
-          </span>
-        ))}
-        <span className="team-node-run">{data.runId ? "latest run recorded" : "no run recorded"}</span>
-      </button>
-      <Handle type="source" position={Position.Bottom} isConnectable={false} />
-    </>
-  );
-}
-
-const NODE_TYPES = { team: TeamNodeView };
-
-/** Work that no longer needs attention in the team graph. */
-export const FINISHED = new Set(["MERGED", "CANCELLED", "PARKED"]);
-
-/** The snapshot the graph is drawn from: finished tasks removed unless requested, dependencies on hidden tasks
- *  dropped so no edge dangles. Pure (tested). */
-export function graphSnapshot(snapshot: Snapshot, showFinished: boolean): Snapshot {
-  if (showFinished) return snapshot;
-  const tasks = snapshot.tasks.filter((t) => !FINISHED.has(t.state));
-  const ids = new Set(tasks.map((t) => t.id));
-  return { ...snapshot, tasks: tasks.map((t) => ({ ...t, depends_on: t.depends_on.filter((d) => ids.has(d)) })) };
+/** Workers drawn on the canvas: every running instance, plus recent finished ones on request. Pure (tested). */
+export function canvasWorkers(workers: WorkerInstance[], showFinished: boolean): WorkerInstance[] {
+  const running = workers.filter((w) => w.running);
+  if (!showFinished) return running;
+  return [...running, ...workers.filter((w) => !w.running).slice(0, RECENT_FINISHED)];
 }
 
 export function TeamView(props: {
@@ -132,180 +40,327 @@ export function TeamView(props: {
   onOpenRun: (runId: string) => void;
 }): JSX.Element {
   const { snapshot, liveSeqs, events, onOpenRun } = props;
-  const tasks = snapshot.tasks;
+  const team = useMemo(() => buildTeam(snapshot, events), [snapshot, events]);
+  const running = team.workers.filter((w) => w.running);
+  const finished = team.workers.filter((w) => !w.running);
+  const pWorking = principalWorking(snapshot);
+  const idle = running.length === 0 && !pWorking;
+  const now = useNow(running.length ? 1000 : 30000);
 
-  // Visual review (native, 2026-12-04): with many finished tasks the fitted graph became unreadably small. The graph
-  // therefore shows outstanding work by default; finished work stays one toggle away and is always in the list below.
   const [showFinished, setShowFinished] = useState(false);
-  const finishedCount = tasks.filter((t) => FINISHED.has(t.state)).length;
-  const graph = useMemo(() => teamGraph(graphSnapshot(snapshot, showFinished)), [snapshot, showFinished]);
-  const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
-  const runByTask = useMemo(() => {
-    const map = new Map<string, RunView | null>();
-    for (const task of tasks) map.set(task.id, latestRun(snapshot, task.id));
-    return map;
-  }, [snapshot, tasks]);
-  const liveTaskIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const event of events) {
-      if (event.task_id && liveSeqs.has(event.seq)) ids.add(event.task_id);
-    }
-    return ids;
-  }, [events, liveSeqs]);
+  const [hovered, setHovered] = useState<AgentKey | null>(null);
+  const [selected, setSelected] = useState<AgentKey | null>(null);
+  const onCanvas = useMemo(() => canvasWorkers(team.workers, showFinished), [team.workers, showFinished]);
+  const byKey = useMemo(() => new Map(team.workers.map((w) => [workerNodeId(w.taskId), w])), [team.workers]);
+  const effective: AgentKey = selected && (byKey.has(selected) || !selected.startsWith("worker:"))
+    ? selected : running[0] ? workerNodeId(running[0].taskId) : "principal";
+  const feed = useMemo(() => groupActivity(events, { includeLow: false, limit: 9 }), [events]);
 
-  const flowNodes = useMemo<TeamFlowNode[]>(() => graph.nodes.map((node) => {
-    const task = node.taskId ? taskById.get(node.taskId) ?? null : null;
-    const run = task ? runByTask.get(task.id) ?? null : null;
-    const model = task ? modelForTask(task, snapshot) : { value: null, configured: false };
-    const missingDeps = task ? task.depends_on.filter((dep) => !taskById.has(dep)) : [];
-    return {
-      id: node.id,
-      type: "team",
-      position: { x: node.x, y: node.y },
-      data: {
-        team: node,
-        task,
-        model: model.value,
-        configured: model.configured,
-        missingDeps,
-        runId: run?.run_id ?? null,
-        live: task !== null && liveTaskIds.has(task.id),
-        onOpen: onOpenRun,
-      },
-      style: { width: node.width, height: node.height },
-      draggable: false,
-      selectable: node.kind === "task",
-      focusable: false,
-      ariaLabel: node.kind === "task" ? `Task ${node.label}` : `${node.label} node`,
-    };
-  }), [graph, taskById, runByTask, liveTaskIds, snapshot, onOpenRun]);
-
-  const flowEdges = useMemo<Edge[]>(() => graph.edges.map((edge) => ({
-    id: edge.id,
-    source: edge.source,
-    target: edge.target,
-    type: "smoothstep",
-    animated: false,
-    selectable: false,
-    focusable: false,
-    className: `team-edge team-edge-${edge.kind}`,
-  })), [graph]);
+  const statusLine = running.length
+    ? `${plural(running.length, ["worker", "workers"])} running in parallel · principal ${pWorking ? "working" : "idle until a handback"}`
+    : pWorking ? "Principal working · no worker running" : "Team at rest · no worker running";
 
   return (
     <div className="team-view">
-      <div className="team-summary">
-        <div className="team-identity">
-          <AgentMark role="principal" size={26} />
-          <div>
-            <div className="team-identity-name">Principal</div>
-            <div className="muted">delegates task work</div>
-          </div>
+      <header className="team-strip">
+        <div className={`team-status tone-${running.length ? "blue" : pWorking ? "violet" : "emerald"}`}>
+          <span className="pulse-dot" aria-hidden />
+          <span className="team-status-text">{statusLine}</span>
+          {team.queued.length > 0 && (
+            <span className="muted small"> · {plural(team.queued.length, ["task waits", "tasks wait"])} for a worker (see Plan)</span>
+          )}
         </div>
-        <div className="team-identity team-identity-off">
-          <AgentMark role="advisor" size={26} />
-          <div>
-            <div className="team-identity-name">Advisor</div>
-            <div className="muted">off — not authorized (D14)</div>
-          </div>
-        </div>
-        <div className="team-legend" aria-label="Edge legend">
-          <span className="team-legend-item">
-            <span className="team-legend-line team-legend-delegation" aria-hidden /> delegation (principal → task)
-          </span>
-          <span className="team-legend-item">
-            <span className="team-legend-line team-legend-dependency" aria-hidden /> dependency (prerequisite → dependant)
-          </span>
-        </div>
-      </div>
-
-      {tasks.length === 0 && (
-        <Empty
-          title="No tasks yet"
-          detail="The principal and the unconsulted advisor are the whole team until the project has tasks."
-        />
-      )}
-
-      {finishedCount > 0 && (
-        <div className="team-graph-filter">
-          <label>
-            <input type="checkbox" checked={showFinished} onChange={(e) => setShowFinished(e.target.checked)} />
-            {" "}Show finished tasks in the graph
-          </label>
-          {!showFinished && <span className="muted"> · {finishedCount} integrated, cancelled or parked task{finishedCount === 1 ? "" : "s"} hidden here (listed below)</span>}
-        </div>
-      )}
-      <div className="team-canvas" role="region" aria-label="Team graph">
-        <ReactFlow
-          nodes={flowNodes}
-          edges={flowEdges}
-          nodeTypes={NODE_TYPES}
-          fitView
-          fitViewOptions={{ padding: 0.2, minZoom: 0.6 }}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          elementsSelectable
-          minZoom={0.2}
-          maxZoom={1.6}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background color="var(--line)" />
-          <Controls showInteractive={false} />
-        </ReactFlow>
-      </div>
-
-      {tasks.length > 0 && (
-        <section className="team-members" aria-label="Team members">
-          <h2 className="team-members-title">Team members</h2>
-          <p className="muted">A keyboard-accessible list with the same action as each task node.</p>
-          <ul className="team-member-list">
-            {tasks.map((task) => {
-              const visual = stateVisual(task.state);
-              const run = runByTask.get(task.id) ?? null;
-              const model = modelForTask(task, snapshot);
-              const missing = task.depends_on.filter((dep) => !taskById.has(dep));
-              return (
-                <li key={task.id} className="team-member">
-                  <button
-                    type="button"
-                    className="team-member-button"
-                    aria-label={`${task.id}, ${visual.label}, ${run ? `latest run ${run.run_id}` : "no run recorded"}`}
-                    aria-disabled={run ? undefined : true}
-                    onClick={() => {
-                      if (run) onOpenRun(run.run_id);
-                    }}
-                  >
-                    <span className="team-member-head">
-                      <Mono>{task.id}</Mono>
-                      <StatusBadge state={task.state} />
-                    </span>
-                    <span className="team-member-meta">attempts {task.attempts}</span>
-                    <span className="team-member-meta">
-                      model{" "}
-                      {model.value === null ? (
-                        <Unknown what="model" />
-                      ) : (
-                        <Mono>{`${model.value}${model.configured ? " (configured)" : ""}`}</Mono>
-                      )}
-                    </span>
-                    {missing.map((dep) => (
-                      <span key={dep} className="team-member-missing">
-                        depends on {dep} (missing)
-                      </span>
-                    ))}
-                    <span className={`team-member-run${run ? "" : " muted"}`}>
-                      {run ? (
-                        <>latest run <Mono>{run.run_id}</Mono></>
-                      ) : (
-                        "no run recorded"
-                      )}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
+        <div className="team-strip-right">
+          <ul className="team-legend" aria-label="Relation legend">
+            {RELATIONS.map((k) => (
+              <li key={k} className={`tone-${RELATION_META[k].tone}`}><span className="team-legend-line" aria-hidden />{RELATION_META[k].label.toLowerCase()}</li>
+            ))}
           </ul>
-        </section>
-      )}
+          {finished.length > 0 && (
+            <label className="team-toggle">
+              <input type="checkbox" checked={showFinished} onChange={(e) => setShowFinished(e.target.checked)} />
+              <span className="team-toggle-track" aria-hidden><span /></span>
+              Show recently finished workers
+            </label>
+          )}
+        </div>
+      </header>
+
+      <div className="team-layout">
+        <div className="team-main">
+          <section className={`card team-stage${onCanvas.length ? "" : " is-compact"}`} aria-label="Team topology">
+            <TeamCanvas snapshot={snapshot} workers={onCanvas} principalWorking={pWorking} principalLast={team.principalLast}
+                        liveSeqs={liveSeqs} now={now} hovered={hovered} selected={effective}
+                        onHover={setHovered} onSelect={setSelected} />
+            {onCanvas.length === 0 && (
+              <p className="team-stage-note muted small">
+                {snapshot.supervisor.running
+                  ? "No worker is running. Workers appear here, wired to the principal, the moment the supervisor dispatches one."
+                  : "The supervisor is not running, so nothing is dispatched."}
+              </p>
+            )}
+          </section>
+
+          {onCanvas.length === 0 && (
+            <AtRest idle={idle} team={team} snapshot={snapshot} now={now} selected={effective} onSelect={setSelected} onHover={setHovered} />
+          )}
+        </div>
+
+        <aside className="team-side">
+          <AgentDetails agent={effective} team={team} snapshot={snapshot} principalWorking={pWorking} now={now} onOpenRun={onOpenRun} />
+          <Roster team={team} snapshot={snapshot} principalWorking={pWorking} hovered={hovered} onHover={setHovered} onOpenRun={onOpenRun} />
+          <section className="card team-log" aria-label="Team activity">
+            <header className="card-head">
+              <div><h2 className="card-title">Team activity</h2><div className="card-sub">Delegations, handbacks, reviews and results, newest first</div></div>
+              <Activity size={16} className="muted" aria-hidden />
+            </header>
+            {feed.length ? (
+              <ol className="team-log-list">
+                {feed.map((x) => (
+                  <li key={x.key} className={`team-log-item tone-${x.tone}${x.raw.some((e) => liveSeqs.has(e.seq)) ? " signal" : ""}`}>
+                    <span className="dot" aria-hidden />
+                    <AgentMark role={x.actorRole} id={x.raw[0]?.task_id} size={20} />
+                    <span className="team-log-main">
+                      <span className="team-log-title" title={x.raw.map((e) => e.kind).join(", ")}>{x.title}</span>
+                      {x.detail && <span className="team-log-detail">{x.detail}</span>}
+                    </span>
+                    <span className="team-log-time" title={x.at}>{relativeTime(x.at, now) ?? ""}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : <p className="team-log-empty muted small">No team events in the retained history yet.</p>}
+          </section>
+        </aside>
+      </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="team-fact"><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+function RelationCounts({ counts }: { counts: Record<RelationKind, number> }) {
+  const present = RELATIONS.filter((k) => counts[k] > 0);
+  if (!present.length) return <span className="muted small">none in the retained events</span>;
+  return (
+    <span className="team-rel-counts">
+      {present.map((k) => <span key={k} className={`tc-rel tone-${RELATION_META[k].tone}`}>{plural(counts[k], RELATION_META[k].noun)}</span>)}
+    </span>
+  );
+}
+
+function AgentDetails({ agent, team, snapshot, principalWorking: pWorking, now, onOpenRun }: {
+  agent: AgentKey; team: ReturnType<typeof buildTeam>; snapshot: Snapshot; principalWorking: boolean; now: number;
+  onOpenRun: (runId: string) => void;
+}) {
+  let head: ReactNode, body: ReactNode, run: RunView | null = null, tone = "slate";
+  if (agent === "principal") {
+    tone = "violet";
+    run = team.principalRun;
+    const last = team.principalLast;
+    head = <><span className="team-det-avatar tc-hex-mini"><BrainCircuit size={18} aria-hidden /></span>
+      <div className="team-det-id"><div className="team-det-name">Principal</div><div className="team-det-role">Plans, delegates, reviews and integrates</div></div>
+      <span className="state-chip tone-violet">{pWorking ? "Working" : "Idle"}</span></>;
+    body = <dl className="team-facts">
+      <Fact label="Model">{last?.model ? <><Mono>{last.model}</Mono> <span className="tc-tag">observed</span></>
+        : snapshot.configured?.architect_model ? <><Mono>{snapshot.configured.architect_model}</Mono> <span className="tc-tag">configured</span></> : <Unknown what="model" />}</Fact>
+      <Fact label="Last activity">{last ? <>{describeEvent(last).title} · <Timestamp iso={last.observed_at_utc} /></> : <span className="muted">none retained</span>}</Fact>
+      <Fact label="Relations">{<RelationCounts counts={team.relationTotals} />}</Fact>
+    </dl>;
+  } else if (agent === "advisor") {
+    head = <><span className="team-det-avatar is-off"><Lightbulb size={18} aria-hidden /></span>
+      <div className="team-det-id"><div className="team-det-name">Advisor</div><div className="team-det-role">Second opinion for the principal</div></div>
+      <span className="state-chip tone-slate">Off</span></>;
+    body = <p className="team-det-note muted small">off — not authorized (D14). The principal does not consult an advisor; enabling one is a billed
+      route that needs the owner's explicit authorization.</p>;
+  } else if (agent === "supervisor") {
+    const s = snapshot.supervisor;
+    tone = s.running && !s.paused ? "cyan" : "amber";
+    const runningCount = team.workers.filter((w) => w.running).length;
+    head = <><span className="team-det-avatar"><Radar size={18} aria-hidden /></span>
+      <div className="team-det-id"><div className="team-det-name">Supervisor</div><div className="team-det-role">Dispatches workers and wakes the principal</div></div>
+      <span className={`state-chip tone-${tone}`}>{!s.running ? "Offline" : s.paused ? "Paused" : "Running"}</span></>;
+    body = <dl className="team-facts">
+      <Fact label="Dispatch">{supervisorLine(snapshot, runningCount)}</Fact>
+      <Fact label="Last tick">{s.running ? <Timestamp iso={s.last_tick} /> : <span className="muted">not running</span>}</Fact>
+      <Fact label="Worker slots">{snapshot.configured?.max_workers != null
+        ? <>{snapshot.configured.max_workers} <span className="tc-tag">configured</span></> : <Unknown what="worker slots" />}</Fact>
+    </dl>;
+  } else {
+    const w = team.workers.find((x) => workerNodeId(x.taskId) === agent);
+    if (!w) return null;
+    const v = stateVisual(w.task.state);
+    tone = v.tone;
+    run = w.run;
+    const el = w.running ? elapsed(w.startedIso, now) : null;
+    head = <><span className="team-det-avatar is-round"><Bot size={18} aria-hidden /></span>
+      <div className="team-det-id"><div className="team-det-name">Worker <Mono>{w.taskId}</Mono></div>
+        <div className="team-det-role">{w.running ? "Building its assignment" : "Finished its assignment"}</div></div>
+      <StatusBadge state={w.task.state} /></>;
+    body = <dl className="team-facts">
+      <Fact label="Assignment"><Mono>{w.taskId}</Mono>{w.task.attempts > 1 && <span className="muted"> · attempt {w.task.attempts}</span>}</Fact>
+      <Fact label="Branch">{w.task.branch ? <Mono>{w.task.branch}</Mono> : <Unknown what="branch" />}</Fact>
+      <Fact label="Model">{w.model.value === null ? <Unknown what="model" />
+        : <><Mono>{w.model.value}</Mono> <span className="tc-tag">{w.model.source}</span></>}</Fact>
+      <Fact label={w.running ? "Elapsed" : "Ended"}>{w.running ? (el ?? <Unknown what="start time" />)
+        : w.endedIso ? <Timestamp iso={w.endedIso} /> : <Unknown what="end time" />}</Fact>
+      <Fact label="Latest activity">{w.lastEvent ? <>{describeEvent(w.lastEvent).title} · <Timestamp iso={w.lastEvent.observed_at_utc} /></>
+        : <span className="muted">none retained</span>}</Fact>
+      <Fact label="Relations"><RelationCounts counts={w.relationCounts} /></Fact>
+      <Fact label="Runs recorded">{w.runCount}</Fact>
+    </dl>;
+  }
+  return (
+    <section className={`card team-details tone-${tone}`} aria-label="Agent details">
+      <header className="team-det-head">{head}</header>
+      {body}
+      {agent !== "advisor" && agent !== "supervisor" && (
+        <div className="team-det-actions">
+          <button type="button" className="btn primary" disabled={!run} onClick={() => run && onOpenRun(run.run_id)}>
+            {run ? <>Open latest run <Mono>{run.run_id}</Mono> <ArrowUpRight size={13} aria-hidden /></> : "No run recorded"}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Roster({ team, snapshot, principalWorking: pWorking, hovered, onHover, onOpenRun }: {
+  team: ReturnType<typeof buildTeam>; snapshot: Snapshot; principalWorking: boolean; hovered: AgentKey | null;
+  onHover: (k: AgentKey | null) => void; onOpenRun: (runId: string) => void;
+}) {
+  const runningCount = team.workers.filter((w) => w.running).length;
+  const s = snapshot.supervisor;
+  const queued = team.queued.slice(0, 6);
+  return (
+    <section className="card team-members" aria-label="Team members">
+      <header className="card-head">
+        <div><h2 className="card-title">Team members</h2>
+          <div className="card-sub">{plural(team.workers.length, ["worker instance", "worker instances"])} · select a worker to open its latest run</div></div>
+        <span className="count-chip tone-blue">{runningCount}</span>
+      </header>
+      <ul className="team-roster">
+        <li className={`team-row tone-violet${hovered === "principal" ? " is-hot" : ""}`}>
+          <span className="team-row-mark tc-hex-mini"><BrainCircuit size={14} aria-hidden /></span>
+          <span className="team-row-main"><span className="team-row-name">Principal</span>
+            <span className="team-row-sub">{pWorking ? "working" : "idle"}{team.principalLast ? ` · ${describeEvent(team.principalLast).title}` : ""}</span></span>
+          <span className={`dot${pWorking ? "" : " dot-off"}`} aria-hidden />
+        </li>
+        <li className="team-row is-off">
+          <span className="team-row-mark is-off"><Lightbulb size={14} aria-hidden /></span>
+          <span className="team-row-main"><span className="team-row-name">Advisor</span>
+            <span className="team-row-sub">off — not authorized (D14)</span></span>
+          <span className="dot dot-off" aria-hidden />
+        </li>
+        <li className={`team-row tone-${s.running && !s.paused ? "cyan" : "amber"}`}>
+          <span className="team-row-mark"><Radar size={14} aria-hidden /></span>
+          <span className="team-row-main"><span className="team-row-name">Supervisor</span>
+            <span className="team-row-sub">{supervisorLine(snapshot, runningCount)}</span></span>
+          <span className={`dot${s.running ? "" : " dot-off"}`} aria-hidden />
+        </li>
+        {team.workers.map((w) => {
+          const visual = stateVisual(w.task.state);
+          const run = w.run;
+          const key = workerNodeId(w.taskId);
+          return (
+            <li key={w.taskId} className={`team-row team-member tone-${visual.tone}${hovered === key ? " is-hot" : ""}`}>
+              <button type="button" className="team-member-button"
+                      aria-label={`${w.taskId}, ${visual.label}, ${run ? `latest run ${run.run_id}` : "no run recorded"}`}
+                      aria-disabled={run ? undefined : true}
+                      onMouseEnter={() => onHover(key)} onMouseLeave={() => onHover(null)}
+                      onFocus={() => onHover(key)} onBlur={() => onHover(null)}
+                      onClick={() => { if (run) onOpenRun(run.run_id); }}>
+                <span className="team-row-mark is-round"><Bot size={14} aria-hidden />{w.running && <span className="team-row-live" aria-hidden />}</span>
+                <span className="team-row-main">
+                  <span className="team-row-head"><Mono>{w.taskId}</Mono><StatusBadge state={w.task.state} /></span>
+                  <span className="team-row-sub">
+                    <span>model{" "}{w.model.value === null ? <Unknown what="model" />
+                      : <Mono>{`${w.model.value}${w.model.source === "configured" ? " (configured)" : ""}`}</Mono>}</span>
+                    <span>attempts {w.task.attempts}</span>
+                  </span>
+                  <span className="team-row-sub">
+                    <span className={run ? "" : "muted"}>{run ? <>latest run <Mono>{run.run_id}</Mono></> : "no run recorded"}</span>
+                  </span>
+                </span>
+                {run && <ArrowUpRight size={14} className="team-row-go" aria-hidden />}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {team.queued.length > 0 && (
+        <div className="team-queue">
+          <div className="team-queue-label">Awaiting a worker</div>
+          <ul className="team-queue-list">
+            {queued.map((t) => <li key={t.id}><Mono>{t.id}</Mono><StatusBadge state={t.state} /></li>)}
+            {team.queued.length > queued.length && <li className="muted small">+{team.queued.length - queued.length} more in Plan</li>}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AtRest({ idle, team, snapshot, now, selected, onSelect, onHover }: {
+  idle: boolean; team: ReturnType<typeof buildTeam>; snapshot: Snapshot; now: number; selected: AgentKey;
+  onSelect: (k: AgentKey) => void; onHover: (k: AgentKey | null) => void;
+}) {
+  const recent = team.workers.filter((w) => !w.running).slice(0, 8);
+  const t = team.relationTotals;
+  const stats: { label: string; value: number; sub: string; tone: string; icon: ReactNode }[] = [
+    { label: "Worker runs completed", value: team.stats.workerRunsCompleted, sub: `of ${team.stats.workerRunsRecorded} recorded runs`, tone: "blue", icon: <Bot size={15} aria-hidden /> },
+    { label: "Tasks integrated", value: team.stats.tasksIntegrated, sub: "merged into the base branch", tone: "emerald", icon: <GitMerge size={15} aria-hidden /> },
+    { label: "Handbacks", value: t.handback, sub: "in the retained events", tone: "cyan", icon: <Undo2 size={15} aria-hidden /> },
+    { label: "Corrections", value: t.correction, sub: "requested after review, retained events", tone: "amber", icon: <RotateCcw size={15} aria-hidden /> },
+  ];
+  return (
+    <section className={`card team-rest${idle ? " is-idle" : ""}`} aria-label={idle ? "Team at rest" : "Recent contributions"}>
+      <header className="card-head">
+        <div><h2 className="card-title">{idle ? "Team at rest" : "Recent contributions"}</h2>
+          <div className="card-sub">{idle
+            ? snapshot.supervisor.running ? "Nobody is working right now. The supervisor wakes the team when there is work." : "The supervisor is offline."
+            : "What the workers delivered most recently"}</div></div>
+        {idle && <CheckCircle2 size={18} className="ok" aria-hidden />}
+      </header>
+      <div className="team-rest-stats">
+        {stats.map((s) => (
+          <div key={s.label} className={`team-stat tone-${s.tone}`}>
+            <span className="team-stat-icon">{s.icon}</span>
+            <span className="team-stat-value">{s.value}</span>
+            <span className="team-stat-label">{s.label}</span>
+            <span className="team-stat-sub">{s.sub}</span>
+          </div>
+        ))}
+      </div>
+      {snapshot.tasks.length === 0 ? (
+        <Empty title="No tasks yet" detail="The principal, the supervisor and the unconsulted advisor are the whole team until the project has tasks." />
+      ) : recent.length === 0 ? (
+        <p className="team-rest-empty muted small">No worker has finished an assignment yet.</p>
+      ) : (
+        <ul className="team-contrib" aria-label="Recent worker contributions">
+          {recent.map((w) => {
+            const v = stateVisual(w.task.state);
+            const key = workerNodeId(w.taskId);
+            const when = relativeTime(w.endedIso ?? w.lastEvent?.observed_at_utc, now);
+            return (
+              <li key={w.taskId}>
+                <button type="button" className={`team-contrib-card tone-${v.tone}${selected === key ? " is-selected" : ""}`}
+                        aria-pressed={selected === key} aria-label={`Worker ${w.taskId}, ${v.label}, show details`}
+                        onClick={() => onSelect(key)} onMouseEnter={() => onHover(key)} onMouseLeave={() => onHover(null)}>
+                  <span className="team-contrib-avatar"><Bot size={16} aria-hidden /></span>
+                  <span className="team-contrib-main">
+                    <span className="team-contrib-head"><span className="mono team-contrib-id">{w.taskId}</span><StatusBadge state={w.task.state} compact /></span>
+                    <span className="team-contrib-sub">{v.label} · {plural(w.runCount, ["run", "runs"])}{when ? ` · ${when}` : ""}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
