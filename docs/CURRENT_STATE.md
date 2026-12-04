@@ -10,10 +10,10 @@ qualification tooling of the source was not copied. The source locations were on
 ## Does NOT exist yet
 
 - **No Command Center UI.** There is no graphical or web "Command Center"; the system is a CLI plus files.
-- **The owner's Command Center product/build plan was not found locally.** A name search (`*ommand*`, two levels
-  deep under the user's `Build` folder) found nothing besides this repository; folders named "Deepseek Harness" and
-  "Harness folder" exist there and were not inspected. User folders (Documents/Desktop/OneDrive) were deliberately
-  not searched (privacy guard). Any roadmap for a UI/product must come from the owner.
+- **The product (desktop app, adapters, API, dashboard) is not implemented.** The owner's product and build plan
+  was recovered on 2026-12-04 and is kept verbatim in
+  `docs/product/AI_Development_Command_Center_Product_and_Build_Plan.md`. How this extraction maps to its packages,
+  and the verification levels, are in `docs/product/IMPLEMENTATION_BASELINE.md`.
 - No installer/packaging (run from source), no CI, no cross-platform support (Windows only).
 - No licence (see NOTICE.md).
 

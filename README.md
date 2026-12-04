@@ -1,5 +1,11 @@
 # AI Development Command Center
 
+> **Product plan:** [docs/product/AI_Development_Command_Center_Product_and_Build_Plan.md](docs/product/AI_Development_Command_Center_Product_and_Build_Plan.md)
+> (v1.0, 3 Dec 2026), the product baseline. **Implementation status:**
+> [docs/product/IMPLEMENTATION_BASELINE.md](docs/product/IMPLEMENTATION_BASELINE.md). Product development has not
+> started. What exists is the extracted harness described below (49 tests passing with stand-in workers). Real-provider,
+> native-app lifecycle and janitor behaviour have not been re-verified here.
+
 A local orchestration harness for AI-assisted software development on one Windows workstation:
 
 - a **supervisor** (`src/command_center/orch.py`) that keeps a task registry, dispatches ready tasks to coding-agent
