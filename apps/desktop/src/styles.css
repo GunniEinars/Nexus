@@ -15,3 +15,11 @@ th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line
 h2 { font-size: 14px; margin: 14px 0 6px; }
 .events { list-style: none; padding: 0; margin: 0; font-family: Consolas, monospace; font-size: 12px; }
 .muted { color: var(--muted); } .ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--err); }
+.health { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.health-label { color: var(--muted); }
+.health-auth-hold { margin: 6px 0; padding: 6px 10px; border: 2px solid var(--err); border-radius: 4px; font-weight: 600; }
+.view-tabs { display: flex; gap: 4px; margin: 8px 0; border-bottom: 1px solid var(--line); }
+.view-tabs button { padding: 5px 12px; background: none; color: inherit; border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0; cursor: pointer; }
+.view-tabs button[aria-selected="true"] { border-color: var(--line); background: rgba(127,127,127,.12); font-weight: 600; }
+.view-tabs button:focus-visible { outline: 2px solid #3b82f6; }
+.untrusted, pre { white-space: pre-wrap; word-break: break-word; }
