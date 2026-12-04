@@ -141,3 +141,28 @@ All three instances closed `closed`; lane released.
 - D28/D30: one unnamed failure at `e1290f2` (my command chain hid it); named on the next gated run (snapshot
   directory rename, WinError 5) → fixed. Final: **6/6 loaded runs, 331 passed each** at `84d7c61`; promotion of
   `84d7c61ed1eb` 331 passed.
+
+## Mission 03 (2026-12-04, from 17:00 UTC)
+
+- **Schema v2 migration on real data** (`dcc-auto`, 17:56): v1 backup + pre-authority backup taken; 11 tasks imported;
+  registry == pre-migration `tasks.json`; export == registry; integrity OK; `registry_migrated` event (D35).
+- **Desktop shell** (Signal design system) built `7923ef9`; native smoke test 4 via `native.py`: Mission Control,
+  principal workspace with real history (R4 report rendered as markdown), light theme on live data.
+- **First real desktop conversation** (17:59): a message typed in the native app → command `succeeded` → delivered
+  → the real principal (`claude-opus-5-5`, session `92eae73a…`, same session as R3/R4) answered in ≈ 35 s, rendered
+  in the workspace. Finding: the same message reached three activations (trigger not acknowledged when the principal
+  made no changes) → fixed by D37 (regression test fails without the fix).
+- **R5 started from the desktop** (18:02): a 2,579-character mission submitted through the composer (verified
+  complete in the inbox), planned by the real principal into F1 (visual defects), T2 (team graph), Q3 (quality),
+  S4 (settings) with enforced scopes; three real DeepSeek workers dispatched from the SQLite authority.
+- **Owner control during R5**: Pause from the desktop → `succeeded` (`still_running: F1, Q3, T2`), dispatch held;
+  Resume from the desktop → `succeeded`.
+- **Real cancellation (D34)** of worker F1 (18:09:26): owned job terminated, Kilo pid 29884 gone, job active
+  processes 0, exit 3532, `requested → locally_terminated`, remote `unknown`; workers Q3 (16864) and T2 (25500)
+  continued; the IDE's own Kilo processes (22304, 18208) untouched; worktree preserved. The principal accepted the
+  cancellation, recorded it, and asked the owner (decision #6) whether to re-issue → D38 (cancellation wakes the
+  principal). Owner answered from the desktop (18:17, re-issue + critical-path defect).
+- **Promotion + handover during active development** (≈18:12): runtime `d17f9bd114da` (gate 342 passed); the set of
+  running worker processes was identical before and after the supervisor handover.
+- Principal review during R5: Q3 rejected for a real data defect (legacy events carry no attempt number, so run
+  outcomes would mis-attribute) and corrected in the same worker session.
