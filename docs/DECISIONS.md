@@ -358,3 +358,39 @@ earlier. Classification: environmental contention (a scanner briefly holding han
 runtime robustness gap — a real snapshot could fail the same way. Fix: `rename_dir_retry()` (backoff, 30 s bound).
 Regression test injects two access denials. The D28 failure was most likely this one (it also occurred in a
 snapshot-creating test); that link is an inference, not proven.
+
+## D31 — Frontend technology selection (UX mandate §2)
+
+Registry check 2026-12-04 (versions, licences, React 19 peer support). Selected, each added only when the screen
+that needs it is built: **react-aria-components** 1.23 (Apache-2.0; keyboard/focus/screen-reader behaviour,
+collections, tables, menus, dialogs) over Radix (many packages, less complete collections); **@xyflow/react** 13 +
+**@dagrejs/dagre** 3 (MIT) for team and dependency graphs — **elkjs rejected** (EPL-2.0/GPL-3.0 while the
+repository's licence is unresolved); **@tanstack/react-virtual** 3 (large lists); **react-resizable-panels** 4
+(split panes, persisted layouts; detachable panels as extra Tauri windows); **cmdk** 1.1 (command palette);
+**lucide-react** (ISC icons); **@fontsource-variable/inter** and **jetbrains-mono** (OFL, bundled — no CDN, works
+offline); **react-markdown** 10 + **remark-gfm** + **rehype-sanitize** (no raw HTML) for principal responses;
+**shiki** 4 (lazy, fine-grained languages) + **parse-diff** for code and diffs; **uPlot** for time series; Tauri
+plugins **window-state** (and later notification, narrow permissions). **No motion library**: CSS transitions on
+tokens until a measured need exists. Visual regression: native screenshots through `native.py` are authoritative;
+Playwright may drive the Vite build with the installed Edge (`channel: msedge`, no browser download) for component
+states with clearly labelled fixture data only.
+
+## D32 — Design system "Signal" (UX mandate §3, §4, §11, §12)
+
+`docs/design/DESIGN_SYSTEM.md`, `UX_SPEC.md`, `VISUAL_ACCEPTANCE.md`; code in `apps/desktop/src/design/`. Colour is
+reserved for meaning (agent identity, work state); eleven UI states mapped from harness states by one tested function;
+motion only from live events, never on replay; tokens are the only source of colours, sizes, spacing, shadows and
+durations; dark default plus a designed light theme. Visual acceptance gates V01–V14 are part of the acceptance matrix.
+
+## D33 — Owner decisions of Mission 03 (2026-12-04)
+
+- **Termination authorized (amends D1):** DCC may terminate worker processes **whose ownership it has positively
+  established**, when supported graceful cancellation is unavailable or ineffective, with bounded escalation,
+  explicit unresolved states, PID-reuse protection and preservation of worktrees, logs and session evidence. It
+  must never terminate unrelated Kilo, Claude, Trae or workstation processes, and must not claim that remote
+  execution or billing stopped because a local process exited. Agents still never terminate processes by hand
+  (`taskkill`, `Stop-Process`); only the supervisor's ownership-checked mechanism may (D34).
+- **npm/npx:** frontend operations may be pursued through supported, narrowly scoped approvals with pinned
+  versions and lockfiles; no bypass of the classifier or workstation controls; blocked operations are documented.
+- Unchanged: direct DeepSeek route only; no Kilo Gateway or other new billing; Fable advisor disabled; no push,
+  publish, distribution, installer or history rewrite; ownership/licence unresolved (`docs/product/PROVENANCE.md`).
