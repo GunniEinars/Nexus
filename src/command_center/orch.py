@@ -171,6 +171,20 @@ def session_ancestor(pid: int) -> int:
 
 
 # ---------------------------------------------------------------- state lock + tasks
+def unlink_retry(path: Path, seconds: float = 5.0) -> None:
+    """Delete a lock/pid file. On Windows a contender that is reading the file at that instant makes the
+    delete fail with a sharing violation (WinError 32); retry briefly instead of failing (DECISIONS D24)."""
+    end = time.time() + seconds
+    while True:
+        try:
+            Path(path).unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if time.time() >= end:
+                raise
+            time.sleep(0.05)
+
+
 class StateLock:
     @property
     def path(self) -> Path:
@@ -189,7 +203,7 @@ class StateLock:
                 try:
                     pid, start = path.read_text().split()
                     if not alive(int(pid), int(start)):
-                        path.unlink(missing_ok=True)
+                        unlink_retry(path)
                         continue
                 except (ValueError, OSError):
                     pass
@@ -199,7 +213,7 @@ class StateLock:
 
     def __exit__(self, *a):
         os.close(self.fd)
-        self.path.unlink(missing_ok=True)
+        unlink_retry(self.path)
 
 
 def load_tasks() -> dict:
@@ -938,7 +952,7 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
                               stderr=subprocess.STDOUT, creationflags=0x08000000).returncode
     ls = lease_read()  # the runner holds the lease while the architect runs (launcher pid may differ from ours)
     if ls and str(ls.get("holder", "")).startswith("headless-runner"):
-        LEASE.unlink(missing_ok=True)
+        unlink_retry(LEASE)
     sid = stream_session_id(out)
     if sid:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
@@ -989,7 +1003,7 @@ def supervise(max_ticks: int | None = None) -> None:
             time.sleep(cfg["tick_seconds"])
         emit("supervisor_stopped", "SUPERVISOR", pid=os.getpid(), ticks=n)
     finally:
-        me.unlink(missing_ok=True)
+        unlink_retry(me)
 
 
 # ---------------------------------------------------------------- CLI

@@ -245,3 +245,16 @@ controls (DCC-07) will add authenticated command endpoints that go through the s
 path, not direct database writes. Alternatives: a browser-only dashboard (plan: discovery prototype only),
 Electron (larger runtime, no advantage here), a Python GUI toolkit (weaker UI quality/accessibility), a
 named pipe (harder for the webview; loopback + token + host/origin checks is sufficient for one user).
+
+## D24 — Lock and pid-file release retries Windows sharing violations (intermittent promotion failure)
+
+The promotion refusal of `8412662c5b24` (EVIDENCE) was investigated instead of dismissed. A stress run (6
+full suites in parallel, twice, while three real workers also ran tests) reproduced it 2 times in 12:
+`test_supervisor_lifecycle_from_snapshot` failed because `orch add` raised `PermissionError [WinError 32]` in
+`StateLock.__exit__` → `unlink(state.lock)`. Cause: a contending process was reading `state.lock` (to check the
+holder's pid) at the instant of release; Windows refuses to delete a file opened without delete sharing. The
+registry had already been saved, so the command reported failure for a mutation that had happened, and the
+lock file lingered until the holder exited. Classification: **runtime defect** (not test isolation, not merely
+environmental contention — contention only exposes it). Fix: `unlink_retry()` (bounded 5 s) for the state lock,
+stale-lock removal, `supervisor.pid` and the headless lease. Deterministic regression test:
+`test_state_lock_release_survives_a_concurrent_reader`.

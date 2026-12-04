@@ -171,3 +171,20 @@ def test_supervisor_tick_clears_orphan_lock(env):
     orch.lane_file("native").write_text(f"Z1 now x\npid={pid} pid_start={start}\n", encoding="utf-8")
     orch.tick(orch.config())
     assert not orch.lane_file("native").exists()
+
+
+def test_state_lock_release_survives_a_concurrent_reader(env):
+    """Regression (stress run 2026-12-04): a contender reading state.lock while the holder releases it made
+    os.unlink fail with WinError 32 after the registry was already saved (DECISIONS D24)."""
+    import threading
+    lock = orch.StateLock()
+    lock.__enter__()
+    fh = open(lock.path, encoding="utf-8")       # a contender checking the holder pid, without delete sharing
+    t = threading.Timer(0.5, fh.close)
+    t.start()
+    try:
+        lock.__exit__(None, None, None)          # must wait for the reader instead of raising
+    finally:
+        t.join()
+        fh.close()
+    assert not lock.path.exists()
