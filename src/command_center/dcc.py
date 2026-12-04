@@ -364,11 +364,12 @@ def supervisor_info(pid_: str) -> dict:
             info.update(pid=int(spid), running=_alive(int(spid), start))
         except ValueError:
             info["pid_file"] = "unreadable"
-    launch = state / "supervisor-launch.json"
-    if launch.is_file():
-        info["launch"] = read_json(launch)
-    if (state / "supervisor.json").is_file():
-        info["last_tick"] = read_json(state / "supervisor.json").get("last_tick")
+    for name, key in (("supervisor-launch.json", "launch"), ("supervisor.json", "last_tick")):
+        try:  # unreadable while being rewritten -> unknown, never an exception (D24)
+            data = read_json(state / name)
+            info[key] = data if key == "launch" else data.get("last_tick")
+        except (OSError, ValueError):
+            pass
     info["stop_requested"] = (state / "STOP").exists()
     info["paused"] = (state / "PAUSE").exists()
     return info
@@ -406,7 +407,10 @@ def supervisor_start(pid_: str, runtime: str | None, wait: float) -> dict:
     while time.time() < end:  # readiness: our process owns supervisor.pid and has completed a tick
         info = supervisor_info(pid_)
         if info.get("pid") == p.pid and info["running"] and info.get("last_tick"):
-            sup = read_json(state / "supervisor.json")
+            try:
+                sup = read_json(state / "supervisor.json")
+            except (OSError, ValueError):
+                sup = {}
             if sup.get("pid") == p.pid:
                 launch = {"pid": p.pid, "runtime": rid, "runtime_dir": str(rdir), "started": now()}
                 write_json(state / "supervisor-launch.json", launch)

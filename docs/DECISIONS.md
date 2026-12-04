@@ -258,3 +258,9 @@ lock file lingered until the holder exited. Classification: **runtime defect** (
 environmental contention — contention only exposes it). Fix: `unlink_retry()` (bounded 5 s) for the state lock,
 stale-lock removal, `supervisor.pid` and the headless lease. Deterministic regression test:
 `test_state_lock_release_survives_a_concurrent_reader`.
+
+Addendum (validation stress of the fix, 12 loaded runs): 11 passed; the 12th exposed a second, distinct runtime
+defect — `dcc supervisor_info` read `supervisor.json` while the supervisor rewrote it in place (truncate, then
+write) and raised `JSONDecodeError` on the empty file. Fix: the supervisor writes it atomically
+(`write_json_atomic`: temp file + `os.replace` with sharing-violation retry); `dcc` treats an unreadable
+status file as unknown. Regression test: `test_supervisor_info_tolerates_files_being_rewritten`.

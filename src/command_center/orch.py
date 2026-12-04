@@ -185,6 +185,21 @@ def unlink_retry(path: Path, seconds: float = 5.0) -> None:
             time.sleep(0.05)
 
 
+def write_json_atomic(path: Path, data: dict) -> None:
+    """Readers (dcc, the API) poll some files while the supervisor rewrites them; never expose a truncated
+    file (torn read found by stress testing, DECISIONS D24)."""
+    tmp = Path(path).with_suffix(f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    for i in range(100):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if i == 99:
+                raise
+            time.sleep(0.05)
+
+
 class StateLock:
     @property
     def path(self) -> Path:
@@ -784,9 +799,8 @@ def tick(cfg: dict) -> None:
         ingest_pass(tasks, cfg)
     maybe_activate_architect(cfg)
     housekeeping(cfg)
-    (STATE / "supervisor.json").write_text(json.dumps({"pid": os.getpid(), "pid_start": proc_start(os.getpid()),
-                                                       "last_tick": now(), "running": running,
-                                                       "paused": paused}, indent=2), encoding="utf-8")
+    write_json_atomic(STATE / "supervisor.json", {"pid": os.getpid(), "pid_start": proc_start(os.getpid()),
+                                                  "last_tick": now(), "running": running, "paused": paused})
 
 
 _DRIFT = {"last": None}

@@ -192,3 +192,14 @@ def test_principal_role_refused_and_launcher_runs_promoted_runtime(droot, tmp_pa
                  ["supervisor", "start", "any"]):
         with pytest.raises(SystemExit, match="managed principal session"):
             dcc.main(argv)
+
+
+def test_supervisor_info_tolerates_files_being_rewritten(droot, tmp_path):
+    """Regression (stress run): an empty supervisor.json read mid-rewrite raised JSONDecodeError (D24)."""
+    repo = make_repo(tmp_path / "r")
+    init("proj", repo)
+    state = droot / "projects" / "proj" / "state"
+    (state / "supervisor.json").write_text("", encoding="utf-8")
+    (state / "supervisor-launch.json").write_text("{trunc", encoding="utf-8")
+    info = dcc.supervisor_info("proj")
+    assert info["running"] is False and "last_tick" not in info and "launch" not in info
