@@ -171,3 +171,17 @@ describe("TeamView", () => {
     expect(container.querySelector("b")).toBeNull();
   });
 });
+
+
+describe("graphSnapshot (native visual review fix)", () => {
+  it("hides finished tasks and prunes their dependency edges unless requested", async () => {
+    const { graphSnapshot } = await import("./TeamView");
+    const base = { tasks: [
+      { id: "A", state: "MERGED", depends_on: [] }, { id: "B", state: "RUNNING", depends_on: ["A"] },
+      { id: "C", state: "CANCELLED", depends_on: [] }, { id: "D", state: "READY", depends_on: ["B", "C"] },
+    ] } as unknown as Parameters<typeof graphSnapshot>[0];
+    const focused = graphSnapshot(base, false);
+    expect(focused.tasks.map((t) => [t.id, t.depends_on])).toEqual([["B", []], ["D", ["B"]]]);
+    expect(graphSnapshot(base, true)).toBe(base);
+  });
+});

@@ -1,6 +1,6 @@
 // Team view (R5 T2): interactive xyflow graph of the real team plus a keyboard-accessible fallback list.
 // Positions come from teamGraph(); state colour/label/glyph come only from stateVisual() via StatusBadge.
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { JSX } from "react";
 import {
   Background,
@@ -113,6 +113,18 @@ function TeamNodeView({ data }: NodeProps<TeamFlowNode>) {
 
 const NODE_TYPES = { team: TeamNodeView };
 
+/** Work that no longer needs attention in the team graph. */
+export const FINISHED = new Set(["MERGED", "CANCELLED", "PARKED"]);
+
+/** The snapshot the graph is drawn from: finished tasks removed unless requested, dependencies on hidden tasks
+ *  dropped so no edge dangles. Pure (tested). */
+export function graphSnapshot(snapshot: Snapshot, showFinished: boolean): Snapshot {
+  if (showFinished) return snapshot;
+  const tasks = snapshot.tasks.filter((t) => !FINISHED.has(t.state));
+  const ids = new Set(tasks.map((t) => t.id));
+  return { ...snapshot, tasks: tasks.map((t) => ({ ...t, depends_on: t.depends_on.filter((d) => ids.has(d)) })) };
+}
+
 export function TeamView(props: {
   snapshot: Snapshot;
   liveSeqs: Set<number>;
@@ -122,7 +134,11 @@ export function TeamView(props: {
   const { snapshot, liveSeqs, events, onOpenRun } = props;
   const tasks = snapshot.tasks;
 
-  const graph = useMemo(() => teamGraph(snapshot), [snapshot]);
+  // Visual review (native, 2026-12-04): with many finished tasks the fitted graph became unreadably small. The graph
+  // therefore shows outstanding work by default; finished work stays one toggle away and is always in the list below.
+  const [showFinished, setShowFinished] = useState(false);
+  const finishedCount = tasks.filter((t) => FINISHED.has(t.state)).length;
+  const graph = useMemo(() => teamGraph(graphSnapshot(snapshot, showFinished)), [snapshot, showFinished]);
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const runByTask = useMemo(() => {
     const map = new Map<string, RunView | null>();
@@ -209,13 +225,22 @@ export function TeamView(props: {
         />
       )}
 
+      {finishedCount > 0 && (
+        <div className="team-graph-filter">
+          <label>
+            <input type="checkbox" checked={showFinished} onChange={(e) => setShowFinished(e.target.checked)} />
+            {" "}Show finished tasks in the graph
+          </label>
+          {!showFinished && <span className="muted"> · {finishedCount} integrated, cancelled or parked task{finishedCount === 1 ? "" : "s"} hidden here (listed below)</span>}
+        </div>
+      )}
       <div className="team-canvas" role="region" aria-label="Team graph">
         <ReactFlow
           nodes={flowNodes}
           edges={flowEdges}
           nodeTypes={NODE_TYPES}
           fitView
-          fitViewOptions={{ padding: 0.2 }}
+          fitViewOptions={{ padding: 0.2, minZoom: 0.6 }}
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable

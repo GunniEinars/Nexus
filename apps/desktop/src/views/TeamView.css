@@ -274,3 +274,5 @@
 .team-member-missing {
   color: var(--amber);
 }
+
+.team-graph-filter { display: flex; align-items: center; gap: var(--s-2); margin: var(--s-2) 0; font-size: var(--text-sm); }
