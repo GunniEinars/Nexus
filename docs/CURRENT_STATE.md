@@ -1,3 +1,19 @@
+# Current state (2026-12-04, Mission 03 checkpoint)
+
+- **Product milestone reached:** from the native DCC app the owner converses with the real principal
+  (`claude-opus-5-5`, exact session continuation), starts a development mission, watches real DeepSeek workers,
+  pauses/resumes, answers principal decisions, and the team develops DCC itself (R5).
+- **State:** schema v3; SQLite is the scheduling authority (tasks.json = export); durable owner-command inbox;
+  owner-message delivery states; re-derivation with supersession links (D35–D39).
+- **Process ownership:** worker runs in owned job objects; real cancellation qualified; wall-clock and stall limits.
+- **Runtime:** promoted `3d5eb05c793b`; `dcc-auto` supervisor started on it; desktop app built at `3d5eb05`.
+- **Tests:** pytest 343, vitest 132 (incl. V01 token gate), tsc clean.
+- **Open:** IDE-closed qualification (owner procedure), command palette, per-task cancel in the UI, agent-inspector
+  diffs/files, test receipts (`test.result` producers), fixed visual gates in the matrix, budget enforcement.
+- History of earlier checkpoints follows.
+
+---
+
 # Current state (2026-12-04, end of Mission 02 session)
 
 ## Operational now (verified with real providers unless marked)

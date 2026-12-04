@@ -166,3 +166,18 @@ All three instances closed `closed`; lane released.
   running worker processes was identical before and after the supervisor handover.
 - Principal review during R5: Q3 rejected for a real data defect (legacy events carry no attempt number, so run
   outcomes would mis-attribute) and corrected in the same worker session.
+
+### R5 outcome (2026-12-04 18:02–18:35 UTC) and follow-ups
+
+- Planned and executed by the real principal (session `92eae73a…`): T2 Team graph, Q3 Quality (rejected once for
+  attempt attribution, corrected), S4 Settings, F1B (re-issue of the cancelled F1, on the owner's desktop decision,
+  plus the critical-path defect), and its own integration (`150eb97`/`6703ed4`, Alt+7..9, preferences hook).
+  Merged into `main` as `9616073` after the interactive principal's audit (scope: `apps/desktop/src`, `reports/`
+  only; no dependency changes; no HTML sinks or colour literals). Verification on merged `main`: tsc clean, vitest
+  131 passed, build OK, pytest 343 passed.
+- Native visual review of R5 (screenshots in `docs/design/screenshots/2026-12-04/`): Quality and Settings accepted;
+  **Team graph rejected** (17 single-rank nodes unreadable after fit) → fixed by the interactive principal
+  (`3d5eb05`, outstanding work by default, pruned edges, minimum zoom), re-verified natively.
+- **Schema v3 migration on real data** (`dcc-auto`, 18:48): backup `dcc-v2-…`, integrity OK. **Reprocessing**
+  (`dcc store reprocess dcc-auto`, D39): 9 of 30 real logs changed; current view 0 `provider.unknown` (the 40
+  originals kept in history), 59 `tool.progress`; 205 supersession links at normalizer v3; a second run changed 0.
