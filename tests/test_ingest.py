@@ -96,3 +96,33 @@ def test_observed_model_survives_later_passes_and_never_uses_alias(tmp_path):
     models = {e["kind"]: e["model"] for e in s.read_since(0)}
     assert models["session.started"] == "claude-opus-5-5" and models["message.final"] == "claude-opus-5-5"
     s.close()
+
+
+def test_reprocessing_supersedes_without_rewriting_history(tmp_path):
+    """D39: an improved normalizer re-derives events; originals stay (queryable), are linked as superseded, and a
+    second reprocess at the same version adds nothing."""
+    s = st.Store(tmp_path / "dcc.sqlite3", "p1")
+    log = tmp_path / "T1-1.jsonl"
+    write(log, {"type": "text", "text": "same"}, {"type": "future_thing", "x": 1})
+
+    def ctx():
+        return c.RunContext("p1", "T1", 1, "T1-1", "kilo", "m", "worker", "T1-1.jsonl")
+    ingest.ingest_log(s, log, ctx(), fake_normalize)
+    before = s.read_since(0, limit=100, include_superseded=True)
+    assert [e["kind"] for e in before] == ["message.final", "provider.unknown"]
+
+    def better(obj, line_no, cx):  # v2 understands the new type; unchanged for text
+        if obj.get("type") == "future_thing":
+            return [cx.event("resource.observed", line_no, {"resource": "future_thing"})]
+        return fake_normalize(obj, line_no, cx)
+    r1 = ingest.reprocess_log(s, log, ctx(), better, 2)
+    assert r1 == {"lines": 2, "lines_changed": 1, "replaced": 1, "added": 1}
+    assert ingest.reprocess_log(s, log, ctx(), better, 2)["added"] == 0           # idempotent
+    current = [e["kind"] for e in s.read_since(0, limit=100)]
+    full = [e["kind"] for e in s.read_since(0, limit=100, include_superseded=True)]
+    assert current == ["message.final", "resource.observed"]
+    assert full == ["message.final", "provider.unknown", "resource.observed"]     # history kept
+    sup = s.db.execute("SELECT reason, normalizer_version FROM event_supersessions").fetchall()
+    assert [tuple(x) for x in sup] == [("re-derived by kilo normalizer v2", 2)]
+    assert s.check()["ok"]
+    s.close()

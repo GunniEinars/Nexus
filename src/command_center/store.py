@@ -15,7 +15,7 @@ from pathlib import Path
 
 import contracts
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 COMMAND_STATES = ("accepted", "executing", "succeeded", "failed", "rejected")
 
 MIGRATIONS: dict[int, str] = {
@@ -74,6 +74,14 @@ ALTER TABLE owner_messages ADD COLUMN command_id TEXT;
 ALTER TABLE owner_messages ADD COLUMN activation TEXT;
 ALTER TABLE owner_messages ADD COLUMN session_id TEXT;
 ALTER TABLE owner_messages ADD COLUMN answered_seq INTEGER
+""",
+    # v3 (D39): re-derivation never rewrites history; a replaced provider-derived event is linked to its replacement.
+    3: """
+CREATE TABLE event_supersessions (
+  original_event_id TEXT PRIMARY KEY REFERENCES events(event_id),
+  replacement_seq INTEGER NOT NULL, reason TEXT NOT NULL, normalizer_version INTEGER NOT NULL, created_utc TEXT NOT NULL
+);
+CREATE INDEX supersessions_replacement ON event_supersessions(replacement_seq)
 """,
 }
 
@@ -387,12 +395,16 @@ class Store:
         return int(self.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0])
 
     def read_since(self, seq: int = 0, limit: int = 500, include_content: bool = False,
-                   task_id: str | None = None) -> list[dict]:
-        """Events with seq > ``seq`` in order (replay / subscription catch-up)."""
+                   task_id: str | None = None, include_superseded: bool = False) -> list[dict]:
+        """Events with seq > ``seq`` in order (replay / subscription catch-up). Superseded provider-derived events
+        (D39) are hidden unless ``include_superseded``; they are never deleted."""
         q = "SELECT e.*" + (", c.text AS content" if include_content else "") + " FROM events e"
         if include_content:
             q += " LEFT JOIN event_content c ON c.event_id = e.event_id"
-        q += " WHERE e.seq > ?" + (" AND e.task_id = ?" if task_id else "") + " ORDER BY e.seq LIMIT ?"
+        q += " WHERE e.seq > ?" + (" AND e.task_id = ?" if task_id else "")
+        if not include_superseded and self.version() >= 3:
+            q += " AND e.event_id NOT IN (SELECT original_event_id FROM event_supersessions)"
+        q += " ORDER BY e.seq LIMIT ?"
         args = (seq, task_id, limit) if task_id else (seq, limit)
         out = []
         for r in self.db.execute(q, args):
@@ -440,6 +452,36 @@ class Store:
 
     def owner_messages(self, limit: int = 500) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM owner_messages ORDER BY created_utc LIMIT ?", (limit,))]
+
+    def reprocess_line(self, run_id: str, log: str, line_no: int, new_events: list[dict], version: int,
+                       reason: str) -> dict:
+        """D39: replace the derived events of one raw log line by a newer normalizer's output — append the new events
+        and link every current original of that line to the first replacement. Unchanged output is a no-op."""
+        cur = [dict(r) for r in self.db.execute(
+            "SELECT e.event_id, e.seq, e.kind, e.payload_json FROM events e WHERE e.run_id=? "
+            "AND json_extract(e.raw_ref_json, '$.log')=? AND json_extract(e.raw_ref_json, '$.line')=? "
+            "AND e.event_id NOT IN (SELECT original_event_id FROM event_supersessions) ORDER BY e.seq",
+            (run_id, log, line_no))]
+        same = [(c["kind"], json.loads(c["payload_json"])) for c in cur] == [(e["kind"], e["payload"]) for e in new_events]
+        if same or not new_events:
+            return {"replaced": 0, "added": 0}
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            seqs = []
+            for ev in new_events:
+                s = self._insert(ev)
+                if s is not None:
+                    seqs.append(s)
+                    self._project(ev, s)
+            if seqs:
+                for c in cur:
+                    self.db.execute("INSERT OR IGNORE INTO event_supersessions VALUES (?, ?, ?, ?, ?)",
+                                    (c["event_id"], seqs[0], reason, version, _utc()))
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        return {"replaced": len(cur) if seqs else 0, "added": len(seqs)}
 
     def runs(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM runs ORDER BY started_utc")]

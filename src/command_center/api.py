@@ -155,6 +155,8 @@ class Backend:
             return []
         try:
             q, args = "SELECT * FROM events WHERE seq > ?", [after]
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='event_supersessions'").fetchone():
+                q += " AND event_id NOT IN (SELECT original_event_id FROM event_supersessions)"  # D39
             if task:
                 q, args = q + " AND task_id = ?", args + [task]
             if run:
@@ -226,10 +228,14 @@ class Backend:
         db = self._db(pid)
         if db is None:
             return {"items": [], "next_after": after, "messages": []}
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='event_supersessions'").fetchone():
+            db.close()
+            return {"items": [], "next_after": after, "messages": [], "note": "database schema older than v3"}
         try:
             rows = db.execute(
                 "SELECT e.*, c.text AS content FROM events e LEFT JOIN event_content c ON c.event_id = e.event_id "
-                "WHERE e.seq > ? AND (e.actor_role IN ('principal', 'owner') OR e.kind IN ('legacy.architect_run_ended', "
+                "WHERE e.seq > ? AND e.event_id NOT IN (SELECT original_event_id FROM event_supersessions) "
+                "AND (e.actor_role IN ('principal', 'owner') OR e.kind IN ('legacy.architect_run_ended', "
                 "'message.delivery', 'command.state', 'legacy.cancel_state')) ORDER BY e.seq LIMIT ?",
                 (after, limit)).fetchall()
             items = []

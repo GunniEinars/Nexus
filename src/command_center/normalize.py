@@ -37,6 +37,9 @@ def _tokens_only(fn: Normalizer) -> Normalizer:
     return wrapped
 
 
+#: Bump when a provider's mapping changes; `dcc store reprocess` re-derives older events (D39).
+NORMALIZER_VERSION: dict[str, int] = {"kilo": 2, "claude": 3}
+
 NORMALIZERS: dict[str, Normalizer] = {
     "kilo": _tokens_only(normalize_kilo.normalize),
     "claude": _tokens_only(normalize_claude.normalize),

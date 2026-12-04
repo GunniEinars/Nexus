@@ -86,3 +86,36 @@ def ingest_log(store, log_path: Path, ctx: contracts.RunContext, normalize: Norm
     stats["events"] = r["inserted"]
     stats["pending_bytes"] = size - (offset + pos)
     return stats
+
+
+def reprocess_log(store, log_path: Path, ctx: contracts.RunContext, normalize: Normalizer, version: int) -> dict:
+    """D39: re-derive a whole log with the current normalizer. New events get version-tagged idempotency keys (so a
+    second reprocess at the same version is a no-op); originals stay and are linked as superseded. Never touches the
+    raw log or the ingest cursor."""
+    stats = {"lines": 0, "lines_changed": 0, "replaced": 0, "added": 0}
+    ctx.session_id = ctx.session_id or store.last_session(ctx.run_id)
+    with open(log_path, "rb") as f:
+        for line_no, raw in enumerate(f, 1):
+            if not raw.endswith(b"\n"):
+                break  # an incomplete last line is not history yet
+            stats["lines"] += 1
+            try:
+                obj = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            try:
+                evs = normalize(obj, line_no, ctx) or []
+            except Exception:  # noqa: BLE001 - a normalizer fault leaves the original events in place
+                continue
+            for e in evs:
+                e["idempotency_key"] = f"{e['idempotency_key']}:nv{version}"
+                e["raw_ref"] = {**(e.get("raw_ref") or {}), "nv": version}
+            r = store.reprocess_line(ctx.run_id, ctx.log_name, line_no, evs, version,
+                                     f"re-derived by {ctx.provider} normalizer v{version}")
+            if r["added"]:
+                stats["lines_changed"] += 1
+            stats["replaced"] += r["replaced"]
+            stats["added"] += r["added"]
+    return stats

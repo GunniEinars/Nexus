@@ -466,3 +466,15 @@ Found in R5 (2026-12-04 18:09): after the owner cancelled worker F1 (D34, real K
 told to re-plan around cancelled work — was not informed until its next unrelated activation. `task_cancelled` is
 now a trigger event. Deployed mid-run by promotion + supervisor handover while two real workers were running
 (qualification of handover during active development).
+
+## D39 — Re-derivation of provider events without rewriting history (schema v3)
+
+When a normalizer improves, older provider-derived events may be wrong or `provider.unknown`. `dcc store reprocess
+<project>` re-reads the raw logs (inside DCC, never in an agent session) with the current normalizer
+(`normalize.NORMALIZER_VERSION`, now kilo 2, claude 3). Per raw log line, if the new output differs, the new events
+are **appended** (idempotency key suffix `:nv<version>`, `raw_ref.nv`), and every current original of that line is
+linked in `event_supersessions` (original id → first replacement seq, reason, normalizer version). Originals are never
+modified or deleted; readers (store, API, desktop) hide superseded events by default and `include_superseded` shows
+the full history. Lines with identical output are untouched, a repeated reprocess at the same version adds nothing,
+an incomplete last line is not reprocessed, and normalizer faults leave the original in place. `dcc store check`
+runs the integrity check.

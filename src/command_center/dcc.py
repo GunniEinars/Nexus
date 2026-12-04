@@ -486,6 +486,41 @@ def supervisor_stop(pid_: str, wait: float) -> bool:
     return False
 
 
+def store_command(op: str, pid_: str) -> dict:
+    """`dcc store check|reprocess` (D39). Reprocessing reads raw provider logs inside DCC (never an agent session)
+    and appends re-derived events; history is never rewritten."""
+    sys.path.insert(0, str(HERE))
+    import contracts
+    import ingest
+    import normalize
+    import store as st
+    load_project(pid_)
+    state = project_dir(pid_) / "state"
+    s = st.Store(state / "dcc.sqlite3", pid_, migrate=False)
+    try:
+        if op == "check":
+            return s.check()
+        cfg = read_json(project_dir(pid_) / "command_center.json")
+        worker = "kilo" if "kilo" in " ".join(cfg.get("worker_command") or []).lower() else "stub"
+        out = {}
+        for log in sorted((state / "logs").glob("*.jsonl")):
+            tid, _, att = log.stem.rpartition("-")
+            if worker in normalize.NORMALIZERS and att.isdigit():
+                ctx = contracts.RunContext(pid_, tid, int(att), log.stem, worker, None, "worker", log.name)
+                ctx.model = s.observed_model(log.stem)
+                out[log.name] = ingest.reprocess_log(s, log, ctx, normalize.NORMALIZERS[worker],
+                                                     normalize.NORMALIZER_VERSION[worker])
+        for log in sorted((state / "arch-logs").glob("architect-*.jsonl")):
+            rid = "arch-" + log.stem.split("-", 1)[1]
+            ctx = contracts.RunContext(pid_, None, None, rid, "claude", s.observed_model(rid), "principal", log.name)
+            out[log.name] = ingest.reprocess_log(s, log, ctx, normalize.NORMALIZERS["claude"],
+                                                 normalize.NORMALIZER_VERSION["claude"])
+        changed = {k: v for k, v in out.items() if v["added"]}
+        return {"logs": len(out), "logs_changed": len(changed), "changed": changed}
+    finally:
+        s.close()
+
+
 def run_orch(pid_: str, args: list[str]) -> int:
     proj = load_project(pid_)
     launch = supervisor_info(pid_).get("launch") or {}
@@ -521,6 +556,9 @@ def main(argv: list[str] | None = None) -> int:
     s2 = sp.add_parser("stop"); s2.add_argument("id"); s2.add_argument("--wait", type=float, default=120)
     s3 = sp.add_parser("status"); s3.add_argument("id")
     oc = sub.add_parser("orch"); oc.add_argument("id"); oc.add_argument("args", nargs=argparse.REMAINDER)
+    sx = sub.add_parser("store").add_subparsers(dest="op", required=True)
+    sc = sx.add_parser("check"); sc.add_argument("id")
+    sr = sx.add_parser("reprocess"); sr.add_argument("id")
     apx = sub.add_parser("api").add_subparsers(dest="op", required=True)
     a1 = apx.add_parser("serve"); a1.add_argument("--port", type=int, default=0)
     a1.add_argument("--origin", action="append", default=[], help="extra allowed Origin (e.g. a dev server)")
@@ -558,6 +596,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if supervisor_stop(ns.id, ns.wait) else 4
         else:
             print(json.dumps(supervisor_info(ns.id), indent=2))
+    elif ns.cmd == "store":
+        print(json.dumps(store_command(ns.op, ns.id), indent=2))
     elif ns.cmd == "api":
         import api
         if ns.op == "serve":
