@@ -13,6 +13,7 @@ detached process creation flags, user32 window enumeration). Python 3.12, standa
 | Janitor | `src/command_center/janitor.py` | orphan detection in the build output (never terminates) |
 | Native lifecycle | `src/command_center/native.py` | isolated launch, verification, graceful WM_CLOSE, instance registry |
 | Orphan list | `src/command_center/orphans.py` | owner-facing list of janitor-verified orphans |
+| Activation | `src/command_center/dcc.py` | project registration, runtime snapshots/promotion, per-project supervisor start/stop (D16, D17) |
 | Privacy guard | `privacy/content_free.py`, `privacy/privacy_rules.py` | refuses tool calls touching protected locations; sanitizes wrapped output |
 | Hook templates | `templates/hooks/` | Claude Code PreToolUse hook snippet, Kilo plugin |
 | Prompt templates | `templates/prompts/` | worker preamble, architect prompts |
@@ -117,7 +118,8 @@ Trigger kinds (wake the architect): `worker_done`, `worker_stopped`, `worker_fai
 - Lease free = no lease, holder pid dead, or a headless lease whose heartbeat is older than `lease_stale_seconds`.
 - If `auto_architect` is true, the lease is free and trigger events are pending, the supervisor starts
   `orch.py _runarchitect` detached (cwd = `main_checkout`), which runs
-  `<architect_command> -p --model <architect_model> --permission-mode <mode> --output-format json [--resume <session>] <prompt>`
+  `<architect_command> -p --model <architect_model> --permission-mode <mode> --output-format stream-json --verbose [--advisor A] [extra args] [--resume <session>]`
+  with the prompt on stdin (D13)
   and holds the lease (`headless-runner-<pid>`) until it exits; it then releases the lease, stores
   `session_id` as `architect_session` in `<state>/config.json` and emits `architect_run_ended`. Capped at
   `architect_max_activations_per_day`. There is never more than one architect with integration authority.
@@ -186,5 +188,25 @@ the resolved path is exported to child processes). Keys (defaults in `adcc_setti
 Runtime knobs (`runtime` block, overridden by `<state>/config.json`, re-read every tick): `max_workers` 3,
 `model`, `tick_seconds` 30, `fast_fail_seconds` 120, `max_auto_retries` 3, `retry_backoff_seconds`
 [120, 600, 1800], `auto_architect` false, `architect_model`, `architect_permission_mode` auto,
-`architect_max_activations_per_day` 12, `lease_stale_seconds` 5400, `worker_overrun_hours` 6,
+`architect_max_activations_per_day` 12, `architect_advisor` none (D14), `architect_extra_args` [] (D13),
+`lease_stale_seconds` 5400, `worker_overrun_hours` 6,
 `housekeeping_every_ticks` 10, `janitor` {}, `architect_prompt_file`.
+
+## Activation and runtime snapshots (`dcc.py`, D16)
+
+```
+<DCC_DATA_ROOT or %LOCALAPPDATA%/DevelopmentCommandCenter>/
+  projects/<id>/project.json          identity: id, canonical repo root, root commit, base branch, runtime pin
+  projects/<id>/command_center.json   generated once by `project init`, then owner-edited (never overwritten)
+  projects/<id>/state/                the orch state directory of this project (layout above)
+  projects/<id>/worktrees/            task worktrees (outside the managed repository)
+  projects/<id>/supervisor-console.log
+  runtime/<commit12>/                 immutable snapshot (git archive of a commit) + MANIFEST.json (SHA-256 per file)
+  runtime/current.json, promotions.jsonl   promoted snapshot and promotion evidence (test result)
+```
+
+`supervisor start <id>`: refuses a live supervisor, resolves the runtime (`--runtime COMMIT|current|dev`, else
+the project pin, else current), verifies the manifest, clears a leftover STOP, starts `orch.py supervise`
+detached with `ADCC_CONFIG` and a scrubbed environment (D13), and reports ready only when its own pid owns
+`supervisor.pid` and has written a tick. `supervisor stop <id>` writes STOP and waits (wall clock) — it never
+terminates. `dcc orch <id> ...` runs `orch.py` of the runtime the supervisor runs with the project config.

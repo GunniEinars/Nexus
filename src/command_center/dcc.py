@@ -1,0 +1,473 @@
+"""DCC activation: register projects, manage immutable runtime snapshots and per-project supervisors (DCC-A0).
+
+One centrally maintained runtime, explicitly isolated project state (DECISIONS D16). Nothing is copied into a
+managed project's repository.
+
+Data root: ``DCC_DATA_ROOT`` or ``%LOCALAPPDATA%/DevelopmentCommandCenter``::
+
+  projects/<id>/project.json         identity: id, canonical repo root, root commit, base branch, runtime pin
+  projects/<id>/command_center.json  installation config read by orch.py (generated once, then owner-edited)
+  projects/<id>/state/               orch state (tasks, events, runs, prompts, locks of this project)
+  projects/<id>/worktrees/           task worktrees (outside the managed repository)
+  projects/<id>/supervisor-console.log   stdout/stderr of the detached supervisor
+  runtime/<commit12>/                immutable runtime snapshot (git archive of a commit) + MANIFEST.json
+  runtime/current.json               the promoted snapshot used by `supervisor start` by default
+
+Commands (``python src/command_center/dcc.py ...``)::
+
+  probe                                       find worker/architect CLIs and their versions (no model calls)
+  project init --id ID --repo PATH [...]      register a git repository (idempotent; refuses conflicts)
+  project list | show ID
+  runtime snapshot [--source DIR] [--ref REF] create runtime/<commit12> from a commit (never from a dirty tree)
+  runtime verify COMMIT | list
+  runtime promote COMMIT [--skip-tests REASON]  run the snapshot's own test suite, then make it current
+  supervisor start ID [--runtime COMMIT|current|dev] [--wait S]   detached, readiness-checked, no duplicates
+  supervisor stop ID [--wait S] | status ID
+  orch ID ARGS...                             run orch.py of the project's runtime with the project's config
+
+Safety: never terminates processes (D1); refuses to start supervisors or change runtimes from inside a managed
+worker (``ADCC_TASK_ID`` set), which prevents recursive orchestration (D17).
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SOURCE_ROOT = HERE.parents[1]  # the development checkout this file belongs to
+SNAPSHOT_PATHS = ["src", "privacy", "templates", "config", "tests", "pyproject.toml"]
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def data_root() -> Path:
+    v = os.environ.get("DCC_DATA_ROOT")
+    base = Path(v) if v else Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "DevelopmentCommandCenter"
+    return base.resolve()
+
+
+def git(*args: str, cwd: Path | str | None = None, check: bool = True) -> str:
+    r = subprocess.run(["git", *args], cwd=str(cwd) if cwd else None, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise SystemExit(f"git {' '.join(args)} failed: {r.stderr.strip()[:300]}")
+    return r.stdout.strip()
+
+
+def refuse_inside_worker(action: str) -> None:
+    if os.environ.get("ADCC_TASK_ID"):
+        raise SystemExit(f"refusing to {action} from inside managed task {os.environ['ADCC_TASK_ID']} (D17)")
+
+
+def read_json(p: Path) -> dict:
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def write_json(p: Path, data: dict) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, p)
+
+
+# ------------------------------------------------------------------------------------------ probe
+def _version(cmd: list[str]) -> str | None:
+    try:
+        r = subprocess.run([*cmd, "--version"], capture_output=True, text=True, timeout=60,
+                           creationflags=0x08000000)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    out = (r.stdout or "").strip().splitlines()
+    return out[0] if r.returncode == 0 and out else None
+
+
+def find_cli(name: str) -> list[str]:
+    """Candidate executables for a CLI, PATH first, then known user-space install locations (no admin)."""
+    found = []
+    w = shutil.which(name)
+    if w:
+        found.append(w)
+    home = Path.home()
+    patterns = {"claude": [str(home / ".local" / "bin" / "claude.exe")],
+                "kilo": [str(home / ".trae" / "extensions" / "kilocode.kilo-code-*" / "bin" / "kilo.exe"),
+                         str(home / ".vscode" / "extensions" / "kilocode.kilo-code-*" / "bin" / "kilo.exe")]}
+    for pat in patterns.get(name, []):
+        found += sorted(glob.glob(pat), reverse=True)  # newest extension version first
+    out = []
+    for f in found:
+        if os.path.normcase(f) not in {os.path.normcase(x) for x in out}:
+            out.append(f)
+    return out
+
+
+def probe() -> dict:
+    res = {}
+    for name in ("claude", "kilo"):
+        cands = find_cli(name)
+        res[name] = [{"path": c, "version": _version([c])} for c in cands]
+    res["git"] = _version(["git"])
+    res["python"] = sys.executable
+    return res
+
+
+# ------------------------------------------------------------------------------------------ projects
+def project_dir(pid: str) -> Path:
+    return data_root() / "projects" / pid
+
+
+def load_project(pid: str) -> dict:
+    p = project_dir(pid) / "project.json"
+    if not p.is_file():
+        raise SystemExit(f"unknown project {pid!r} (no {p})")
+    return read_json(p)
+
+
+def all_projects() -> list[dict]:
+    root = data_root() / "projects"
+    return [read_json(p) for p in sorted(root.glob("*/project.json"))] if root.is_dir() else []
+
+
+def canonical_repo(path: str) -> Path:
+    p = Path(path).resolve()
+    if not p.is_dir():
+        raise SystemExit(f"repository path does not exist: {p}")
+    top = git("rev-parse", "--show-toplevel", cwd=p, check=False)
+    if not top:
+        raise SystemExit(f"not a git repository: {p}")
+    return Path(top).resolve()
+
+
+def render_template(name: str, values: dict) -> str:
+    text = (HERE.parents[1] / "templates" / "prompts" / name).read_text(encoding="utf-8")
+    for k, v in values.items():
+        text = text.replace("{" + k + "}", v)
+    return text
+
+
+def project_init(ns: argparse.Namespace) -> dict:
+    refuse_inside_worker("register a project")
+    if not ID_RE.match(ns.id):
+        raise SystemExit("project id: 2-40 chars, lower-case letters, digits and '-', starting alphanumeric")
+    repo = canonical_repo(ns.repo)
+    root_commit = git("rev-list", "--max-parents=0", "HEAD", cwd=repo, check=False).splitlines()
+    if not root_commit:
+        raise SystemExit(f"repository has no commits: {repo}")
+    for other in all_projects():
+        same_repo = os.path.normcase(other["repo"]) == os.path.normcase(str(repo))
+        if other["id"] == ns.id and not same_repo:
+            raise SystemExit(f"project id {ns.id!r} is already registered for {other['repo']}")
+        if same_repo and other["id"] != ns.id:
+            raise SystemExit(f"repository already registered as project {other['id']!r}")
+    pdir = project_dir(ns.id)
+    pfile = pdir / "project.json"
+    if pfile.is_file():  # idempotent re-activation: never overwrite owner-edited configuration
+        proj = read_json(pfile)
+        print(f"project {ns.id} already registered ({proj['repo']}); configuration left unchanged")
+        return proj
+    base = ns.base or git("rev-parse", "--abbrev-ref", "HEAD", cwd=repo)
+    worker = [ns.worker_command] if ns.worker_command else (find_cli("kilo")[:1])
+    architect = [ns.architect_command] if ns.architect_command else (find_cli("claude")[:1])
+    if not worker or not architect:
+        raise SystemExit("worker/architect CLI not found; pass --worker-command/--architect-command")
+    proj = {"schema": 1, "id": ns.id, "name": ns.name or ns.id, "repo": str(repo), "root_commit": root_commit[0],
+            "base_branch": base, "created": now(), "runtime": None}
+    cfg = {
+        "_comment": f"Generated by dcc project init for {ns.id}; edit freely (dcc never overwrites it).",
+        "root": ".", "state_dir": "state", "repo": str(repo), "base_branch": base,
+        "worktree_parent": "worktrees", "worktree_prefix": "wt-", "main_checkout": str(repo),
+        "python": sys.executable, "worker_command": worker, "architect_command": architect,
+        "set_cargo_target_dir": bool(ns.cargo),
+        "runtime": {"model": ns.worker_model, "architect_model": ns.architect_model, "max_workers": ns.max_workers,
+                    "auto_architect": False, "architect_extra_args": ["--strict-mcp-config"]},
+    }
+    values = {"PROJECT_NAME": proj["name"], "PROJECT_ID": ns.id, "REPO": repo.as_posix(), "BASE_BRANCH": base,
+              "ORCH_CMD": f"python {(HERE / 'dcc.py').as_posix()} orch {ns.id}",
+              "STATE": (pdir / "state").as_posix()}
+    (pdir / "state" / "prompts").mkdir(parents=True, exist_ok=True)
+    (pdir / "worktrees").mkdir(parents=True, exist_ok=True)
+    (pdir / "state" / "prompts" / "_preamble.md").write_text(render_template("generic_preamble.md", values), encoding="utf-8")
+    (pdir / "state" / "architect_prompt.md").write_text(render_template("generic_architect_prompt.md", values), encoding="utf-8")
+    write_json(pdir / "command_center.json", cfg)
+    write_json(pfile, proj)  # written last: its presence means the activation completed
+    print(f"registered project {ns.id}: repo {repo} base {base} state {pdir / 'state'}")
+    return proj
+
+
+# ------------------------------------------------------------------------------------------ runtimes
+def runtime_root() -> Path:
+    return data_root() / "runtime"
+
+
+def _sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _file_hashes(d: Path) -> dict:
+    return {p.relative_to(d).as_posix(): _sha256(p) for p in sorted(d.rglob("*"))
+            if p.is_file() and p.name != "MANIFEST.json" and "__pycache__" not in p.parts}
+
+
+def runtime_snapshot(source: Path, ref: str) -> Path:
+    refuse_inside_worker("create a runtime snapshot")
+    commit = git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=source)
+    dest = runtime_root() / commit[:12]
+    if dest.exists():
+        print(f"runtime {commit[:12]} already exists (snapshots are immutable)")
+        return dest
+    tracked = [p for p in SNAPSHOT_PATHS if git("ls-tree", "--name-only", commit, p, cwd=source)]
+    data = subprocess.run(["git", "archive", "--format=tar", commit, *tracked], cwd=str(source),
+                          capture_output=True, check=True).stdout
+    tmp = runtime_root() / f".{commit[:12]}.tmp-{os.getpid()}"
+    tmp.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        tar.extractall(tmp, filter="data")
+    manifest = {"schema": 1, "commit": commit, "ref": ref, "source": str(source), "created": now(),
+                "files": _file_hashes(tmp), "promotions": []}
+    write_json(tmp / "MANIFEST.json", manifest)
+    os.replace(tmp, dest)
+    print(f"runtime snapshot {commit[:12]} created ({len(manifest['files'])} files)")
+    return dest
+
+
+def runtime_verify(rid: str) -> Path:
+    d = runtime_root() / rid
+    m = d / "MANIFEST.json"
+    if not m.is_file():
+        raise SystemExit(f"unknown runtime {rid!r}")
+    want = read_json(m)["files"]
+    have = _file_hashes(d)
+    if want != have:
+        changed = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
+        raise SystemExit(f"runtime {rid} does not match its manifest: {changed[:10]}")
+    return d
+
+
+def runtime_current() -> str | None:
+    c = runtime_root() / "current.json"
+    return read_json(c)["runtime"] if c.is_file() else None
+
+
+def runtime_promote(rid: str, skip_tests: str | None) -> None:
+    refuse_inside_worker("promote a runtime")
+    d = runtime_verify(rid)
+    rec = {"time": now(), "runtime": rid}
+    if skip_tests:
+        rec["tests"] = f"skipped: {skip_tests}"
+    else:
+        t0 = time.time()
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=str(d), capture_output=True, text=True,
+                           env=_clean_env())
+        tail = (r.stdout.strip().splitlines() or [""])[-1]
+        rec.update(tests=tail, tests_exit=r.returncode, tests_seconds=round(time.time() - t0, 1))
+        shutil.rmtree(d / ".pytest_cache", ignore_errors=True)
+        for pc in list(d.rglob("__pycache__")):
+            shutil.rmtree(pc, ignore_errors=True)
+        if r.returncode != 0:
+            raise SystemExit(f"runtime {rid} not promoted: tests failed ({tail})")
+    write_json(runtime_root() / "current.json", {"runtime": rid, "promoted": rec["time"], "evidence": rec})
+    hist = runtime_root() / "promotions.jsonl"
+    with open(hist, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec) + "\n")
+    print(f"runtime {rid} promoted ({rec['tests']})")
+
+
+def resolve_runtime(choice: str | None, proj: dict) -> tuple[str, Path]:
+    choice = choice or proj.get("runtime") or "current"
+    if choice == "dev":
+        return "dev", SOURCE_ROOT
+    rid = runtime_current() if choice == "current" else choice
+    if not rid:
+        raise SystemExit("no promoted runtime: run `dcc runtime snapshot` and `dcc runtime promote`, "
+                         "or pass --runtime dev explicitly")
+    return rid, runtime_verify(rid)
+
+
+# ------------------------------------------------------------------------------------------ supervisor
+def _clean_env() -> dict:
+    sys.path.insert(0, str(HERE))
+    import orch  # the scrub list lives in one place
+    return orch.child_env()
+
+
+def _alive(pid: int, start) -> bool:
+    sys.path.insert(0, str(HERE))
+    import orch
+    return orch.alive(pid, None if start in (None, "None") else int(start))
+
+
+def supervisor_info(pid_: str) -> dict:
+    state = project_dir(pid_) / "state"
+    info = {"running": False}
+    pf = state / "supervisor.pid"
+    if pf.is_file():
+        try:
+            spid, start = pf.read_text().split()
+            info.update(pid=int(spid), running=_alive(int(spid), start))
+        except ValueError:
+            info["pid_file"] = "unreadable"
+    launch = state / "supervisor-launch.json"
+    if launch.is_file():
+        info["launch"] = read_json(launch)
+    if (state / "supervisor.json").is_file():
+        info["last_tick"] = read_json(state / "supervisor.json").get("last_tick")
+    info["stop_requested"] = (state / "STOP").exists()
+    info["paused"] = (state / "PAUSE").exists()
+    return info
+
+
+def supervisor_start(pid_: str, runtime: str | None, wait: float) -> dict:
+    refuse_inside_worker("start a supervisor")
+    proj = load_project(pid_)
+    pdir = project_dir(pid_)
+    state = pdir / "state"
+    cur = supervisor_info(pid_)
+    if cur["running"]:
+        raise SystemExit(f"supervisor of {pid_} already running (pid {cur['pid']}); refusing duplicate")
+    rid, rdir = resolve_runtime(runtime, proj)
+    (state / "STOP").unlink(missing_ok=True)  # a STOP left by a completed stop would end the new one at once
+    env = _clean_env()
+    env["ADCC_CONFIG"] = str(pdir / "command_center.json")
+    env["DCC_PROJECT_ID"] = pid_
+    env["DCC_RUNTIME"] = rid
+    orch_py = rdir / "src" / "command_center" / "orch.py"
+    console = open(pdir / "supervisor-console.log", "a", encoding="utf-8")
+    console.write(f"\n--- {now()} start runtime {rid}\n")
+    console.flush()
+    flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED | NEW_PROCESS_GROUP | NO_WINDOW
+    try:
+        p = subprocess.Popen([sys.executable, str(orch_py), "supervise"], cwd=str(pdir), env=env,
+                             stdin=subprocess.DEVNULL, stdout=console, stderr=subprocess.STDOUT,
+                             creationflags=flags | 0x01000000, close_fds=True)
+    except OSError:
+        p = subprocess.Popen([sys.executable, str(orch_py), "supervise"], cwd=str(pdir), env=env,
+                             stdin=subprocess.DEVNULL, stdout=console, stderr=subprocess.STDOUT,
+                             creationflags=flags, close_fds=True)
+    console.close()
+    end = time.time() + wait
+    while time.time() < end:  # readiness: our process owns supervisor.pid and has completed a tick
+        info = supervisor_info(pid_)
+        if info.get("pid") == p.pid and info["running"] and info.get("last_tick"):
+            sup = read_json(state / "supervisor.json")
+            if sup.get("pid") == p.pid:
+                launch = {"pid": p.pid, "runtime": rid, "runtime_dir": str(rdir), "started": now()}
+                write_json(state / "supervisor-launch.json", launch)
+                print(f"supervisor of {pid_} running: pid {p.pid}, runtime {rid}")
+                return launch
+        if p.poll() is not None:
+            tail = (pdir / "supervisor-console.log").read_text(encoding="utf-8", errors="replace")[-600:]
+            raise SystemExit(f"supervisor exited during start (code {p.returncode}):\n{tail}")
+        time.sleep(0.2)
+    raise SystemExit(f"supervisor pid {p.pid} not ready within {wait:g} s (left running; see supervisor-console.log)")
+
+
+def supervisor_stop(pid_: str, wait: float) -> bool:
+    load_project(pid_)
+    state = project_dir(pid_) / "state"
+    info = supervisor_info(pid_)
+    if not info["running"]:
+        print(f"supervisor of {pid_} not running")
+        return True
+    (state / "STOP").write_text(now())
+    end = time.time() + wait  # wall-clock deadline (D12)
+    while time.time() < end:
+        if not supervisor_info(pid_)["running"]:
+            print(f"supervisor of {pid_} stopped (pid {info['pid']}); running workers keep running")
+            return True
+        time.sleep(0.3)
+    print(f"supervisor pid {info['pid']} still running after {wait:g} s (STOP is set; not terminated)")
+    return False
+
+
+def run_orch(pid_: str, args: list[str]) -> int:
+    proj = load_project(pid_)
+    launch = supervisor_info(pid_).get("launch") or {}
+    rdir = Path(launch["runtime_dir"]) if launch.get("runtime_dir") else resolve_runtime(None, proj)[1]
+    env = _clean_env()
+    env["ADCC_CONFIG"] = str(project_dir(pid_) / "command_center.json")
+    return subprocess.run([sys.executable, str(rdir / "src" / "command_center" / "orch.py"), *args], env=env).returncode
+
+
+# ------------------------------------------------------------------------------------------ CLI
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="dcc", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("probe")
+    pr = sub.add_parser("project").add_subparsers(dest="op", required=True)
+    pi = pr.add_parser("init")
+    pi.add_argument("--id", required=True); pi.add_argument("--repo", required=True)
+    pi.add_argument("--name"); pi.add_argument("--base")
+    pi.add_argument("--worker-command"); pi.add_argument("--architect-command")
+    pi.add_argument("--worker-model", required=True, help="provider/model as listed by `kilo models`")
+    pi.add_argument("--architect-model", required=True, help="e.g. opus or a full model id")
+    pi.add_argument("--max-workers", type=int, default=2)
+    pi.add_argument("--cargo", action="store_true", help="rotate CARGO_TARGET_DIR for Rust projects")
+    pr.add_parser("list")
+    ps = pr.add_parser("show"); ps.add_argument("id")
+    rt = sub.add_parser("runtime").add_subparsers(dest="op", required=True)
+    rs = rt.add_parser("snapshot"); rs.add_argument("--source", default=str(SOURCE_ROOT)); rs.add_argument("--ref", default="HEAD")
+    rv = rt.add_parser("verify"); rv.add_argument("id")
+    rp = rt.add_parser("promote"); rp.add_argument("id"); rp.add_argument("--skip-tests", metavar="REASON")
+    rt.add_parser("list")
+    sp = sub.add_parser("supervisor").add_subparsers(dest="op", required=True)
+    s1 = sp.add_parser("start"); s1.add_argument("id"); s1.add_argument("--runtime"); s1.add_argument("--wait", type=float, default=60)
+    s2 = sp.add_parser("stop"); s2.add_argument("id"); s2.add_argument("--wait", type=float, default=120)
+    s3 = sp.add_parser("status"); s3.add_argument("id")
+    oc = sub.add_parser("orch"); oc.add_argument("id"); oc.add_argument("args", nargs=argparse.REMAINDER)
+    ns = ap.parse_args(argv)
+
+    if ns.cmd == "probe":
+        print(json.dumps(probe(), indent=2))
+    elif ns.cmd == "project":
+        if ns.op == "init":
+            project_init(ns)
+        elif ns.op == "list":
+            for p in all_projects():
+                print(f"{p['id']:<20} {p['repo']}  base={p['base_branch']}  running={supervisor_info(p['id'])['running']}")
+        else:
+            print(json.dumps({"project": load_project(ns.id), "supervisor": supervisor_info(ns.id)}, indent=2))
+    elif ns.cmd == "runtime":
+        if ns.op == "snapshot":
+            runtime_snapshot(Path(ns.source).resolve(), ns.ref)
+        elif ns.op == "verify":
+            runtime_verify(ns.id)
+            print(f"runtime {ns.id} matches its manifest")
+        elif ns.op == "promote":
+            runtime_promote(ns.id, ns.skip_tests)
+        else:
+            cur = runtime_current()
+            for d in sorted(runtime_root().glob("*/MANIFEST.json")) if runtime_root().is_dir() else []:
+                m = read_json(d)
+                print(f"{d.parent.name}{' *current' if d.parent.name == cur else ''}  created {m['created']}  ref {m['ref']}")
+    elif ns.cmd == "supervisor":
+        if ns.op == "start":
+            supervisor_start(ns.id, ns.runtime, ns.wait)
+        elif ns.op == "stop":
+            return 0 if supervisor_stop(ns.id, ns.wait) else 4
+        else:
+            print(json.dumps(supervisor_info(ns.id), indent=2))
+    elif ns.cmd == "orch":
+        args = ns.args[1:] if ns.args[:1] == ["--"] else ns.args
+        return run_orch(ns.id, args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

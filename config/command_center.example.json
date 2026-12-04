@@ -59,6 +59,8 @@
     "architect_model": "<architect-model-id>",
     "architect_permission_mode": "auto",
     "architect_max_activations_per_day": 12,
+    "architect_advisor": null,
+    "architect_extra_args": ["--strict-mcp-config"],
     "lease_stale_seconds": 5400,
     "worker_overrun_hours": 6,
     "housekeeping_every_ticks": 10

@@ -451,15 +451,33 @@ def sweep_unregistered_apps() -> None:
 # ---------------------------------------------------------------- worker launch
 DETACHED = 0x00000008 | 0x00000200 | 0x01000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | BREAKAWAY_FROM_JOB
 
+# Session-identity variables a Claude Code session exports to its tool processes. A supervisor started from
+# inside such a session must not hand them to its workers or headless architect: the child would look like a
+# nested session of the owner's IDE session (and receive its messaging token). DECISIONS D13.
+PARENT_SESSION_VARS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT",
+                       "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+                       "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING",
+                       "CLAUDE_CODE_ENABLE_TASKS", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_PID", "CLAUDE_EFFORT")
 
-def spawn_detached(args: list[str], cwd: Path) -> subprocess.Popen:
+
+def child_env(base: dict | None = None) -> dict:
+    """Environment for every process the supervisor starts: the caller's, minus parent-session identity."""
+    env = dict(os.environ if base is None else base)
+    for k in PARENT_SESSION_VARS:
+        env.pop(k, None)
+    return env
+
+
+def spawn_detached(args: list[str], cwd: Path, env: dict | None = None) -> subprocess.Popen:
+    env = child_env(env)
     try:
         return subprocess.Popen(args, cwd=str(cwd), creationflags=DETACHED | 0x08000000, close_fds=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env=env)
     except OSError:  # job without breakaway permission
         return subprocess.Popen(args, cwd=str(cwd), creationflags=0x00000008 | 0x00000200 | 0x08000000,
                                 close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+                                stderr=subprocess.DEVNULL, env=env)
 
 
 def ensure_worktree(task: dict) -> None:
@@ -524,7 +542,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     rec = {"task": tid, "attempt": int(attempt), "start": now(), "start_epoch": time.time(), "pid": os.getpid()}
     Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
     with open(log, "w", encoding="utf-8") as out:
-        env = dict(os.environ)
+        env = child_env()
         env["PATH"] = os.pathsep.join(S.extra_path + [env.get("PATH", "")])
         if S.set_cargo_target_dir:
             env["CARGO_TARGET_DIR"] = cargo_target_dir()
@@ -673,34 +691,57 @@ def maybe_activate_architect(cfg: dict) -> None:
         return
     if str(cfg["architect_model"]).startswith("<"):
         raise RuntimeError("architect model is a placeholder; set runtime.architect_model in the configuration")
-    prompt = Path(cfg.get("architect_prompt_file") or S.architect_prompt_file).read_text(encoding="utf-8")
+    prompt_file = Path(cfg.get("architect_prompt_file") or S.architect_prompt_file)
+    if not prompt_file.is_file():
+        raise RuntimeError(f"architect prompt file missing: {prompt_file}")
+    # The prompt goes to stdin, never onto the command line (plan §5.1; D13). stream-json gives the
+    # session id in the first event and keeps tool activity observable.
     args = [*S.architect_command, "-p", "--model", cfg["architect_model"], "--permission-mode",
-            cfg["architect_permission_mode"], "--output-format", "json"]
+            cfg["architect_permission_mode"], "--output-format", "stream-json", "--verbose"]
+    if cfg.get("architect_advisor"):
+        args += ["--advisor", str(cfg["architect_advisor"])]
+    args += [str(a) for a in cfg.get("architect_extra_args") or []]
     if cfg.get("architect_session"):
         args += ["--resume", cfg["architect_session"]]
-    args.append(prompt)
     arch_logs = STATE / "arch-logs"  # architect output is kept apart from raw worker transcripts (logs/)
     arch_logs.mkdir(parents=True, exist_ok=True)
-    out = arch_logs / f"architect-{datetime.now().strftime('%Y%m%dT%H%M%S')}.json"
-    p = spawn_detached([PY, str(Path(__file__)), "_runarchitect", str(out), json.dumps(args)], S.main_checkout)
+    out = arch_logs / f"architect-{datetime.now().strftime('%Y%m%dT%H%M%S')}.jsonl"
+    p = spawn_detached([PY, str(Path(__file__)), "_runarchitect", str(out), json.dumps(args), str(prompt_file)],
+                       S.main_checkout)
     # The runner pid holds the lease for the whole architect run; it releases it on exit.
     lease_acquire(f"headless-runner-{p.pid}", p.pid, "headless")
     acts.append({"time": datetime.now().isoformat(timespec="seconds"), "runner_pid": p.pid, "events": [e["id"] for e in real]})
     log.write_text(json.dumps(acts, indent=2), encoding="utf-8")
 
 
-def runarchitect(out: str, args_json: str) -> None:
+def stream_session_id(path: str | Path) -> str | None:
+    """Session id from a `claude -p` stream-json (or single json) output: the result's, else the init event's."""
+    sid = None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and ev.get("session_id"):
+                    sid = ev["session_id"]
+                    if ev.get("type") == "result":
+                        break
+    except OSError:
+        return None
+    return sid
+
+
+def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
     args = json.loads(args_json)
-    with open(out, "w", encoding="utf-8") as f:
-        code = subprocess.run(args, cwd=str(S.main_checkout), stdin=subprocess.DEVNULL, stdout=f,
+    with open(out, "w", encoding="utf-8") as f, open(prompt_file, "rb") as prompt:
+        code = subprocess.run(args, cwd=str(S.main_checkout), stdin=prompt, stdout=f, env=child_env(),
                               stderr=subprocess.STDOUT, creationflags=0x08000000).returncode
     ls = lease_read()  # the runner holds the lease while the architect runs (launcher pid may differ from ours)
     if ls and str(ls.get("holder", "")).startswith("headless-runner"):
         LEASE.unlink(missing_ok=True)
-    try:
-        sid = json.loads(Path(out).read_text(encoding="utf-8")).get("session_id")
-    except (ValueError, OSError):
-        sid = None
+    sid = stream_session_id(out)
     if sid:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
         cfg["architect_session"] = sid
@@ -712,14 +753,27 @@ def supervise(max_ticks: int | None = None) -> None:
     """Daemon loop. Exits when <state>/STOP exists, or after max_ticks ticks (bounded mode; addition)."""
     ensure_dirs()
     me = STATE / "supervisor.pid"
-    if me.exists():
+    for _ in range(3):  # exclusive create: two simultaneous starts cannot both win (DECISIONS D15)
         try:
-            pid, start = me.read_text().split()
-            if alive(int(pid), int(start)):
-                raise SystemExit(f"supervisor already running (pid {pid})")
-        except ValueError:
-            pass
-    me.write_text(f"{os.getpid()} {proc_start(os.getpid())}")
+            fd = os.open(me, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                pid, start = me.read_text().split()
+                if alive(int(pid), None if start == "None" else int(start)):
+                    raise SystemExit(f"supervisor already running (pid {pid})")
+            except (ValueError, OSError):
+                try:  # unreadable/empty: another supervisor may be writing it right now
+                    if time.time() - me.stat().st_mtime < 10:
+                        raise SystemExit("supervisor.pid is being created by another process; refusing")
+                except FileNotFoundError:
+                    continue
+            me.unlink(missing_ok=True)  # stale: its process is gone
+            continue
+        with os.fdopen(fd, "w") as f:
+            f.write(f"{os.getpid()} {proc_start(os.getpid())}")
+        break
+    else:
+        raise SystemExit("could not create supervisor.pid")
     emit("supervisor_started", "SUPERVISOR", pid=os.getpid())
     n = 0
     try:
@@ -803,6 +857,7 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_parser(c)
     r = sub.add_parser("_runworker"); r.add_argument("rest", nargs=5)
     ra = sub.add_parser("_runarchitect"); ra.add_argument("out"); ra.add_argument("args_json")
+    ra.add_argument("prompt_file")
     ns = ap.parse_args(argv)
 
     if ns.cmd == "status":
@@ -879,7 +934,7 @@ def main(argv: list[str] | None = None) -> None:
     elif ns.cmd == "_runworker":
         runworker(*ns.rest)
     elif ns.cmd == "_runarchitect":
-        runarchitect(ns.out, ns.args_json)
+        runarchitect(ns.out, ns.args_json, ns.prompt_file)
 
 
 if __name__ == "__main__":

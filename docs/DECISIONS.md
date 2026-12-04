@@ -122,3 +122,54 @@ directories on PATH (`extra_path`).
 `supervise` again; verify with `status` that the PID changed. Never use bash `$SECONDS` for the wait: in a
 persistent shell it counts from shell start, which once made the wait skip, `resume` removed STOP early and the new
 instance (correctly) refused to start as a duplicate.
+
+## D13 — Children never inherit the parent Claude Code session; architect prompt on stdin (DCC-A0, 2026-12-04)
+
+Found while qualifying providers from inside an IDE Claude Code session: that session exports session-identity
+variables (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_MESSAGING_SOCKET`/`_TOKEN`, ...) to every tool
+process. A supervisor started from there passed them to workers and to the headless architect, which would then
+look like a nested child of the owner's session and receive its messaging token. Decision: `orch.child_env()`
+removes `PARENT_SESSION_VARS` for every process the supervisor or `dcc.py` starts. The architect prompt is
+streamed on **stdin** (plan §5.1: no prompts on command lines; also avoids the 32 767-character Windows command
+line limit and Git Bash's rewriting of arguments that start with `/` — observed: `/advisor` arrived as a path).
+The architect runs with `--output-format stream-json --verbose` (session id in the first event, tool activity
+observable); its output file is `arch-logs/architect-<time>.jsonl`. New runtime knobs: `architect_extra_args`
+(default `[]`; `dcc project init` writes `["--strict-mcp-config"]` because a headless run otherwise connects
+every MCP connector of the user's account — observed: 22 servers) and `architect_advisor` (D14).
+
+## D14 — Advisor: explicit, off by default, an owner gate when it can bill usage credits
+
+Verified 2026-12-04 on Claude Code 2.1.336 (Team subscription, claude.ai OAuth, `apiKeySource: none`):
+`--advisor` exists (undocumented in `--help`), `--model opus --advisor fable` passes the launch-time pairing
+check and `/advisor` then reports `Fable 5.2`; without the flag the account default is `Advisor: off`. The
+official advisor page says a Fable advisor bills to usage credits on plans where Fable usage does. Decision:
+`architect_advisor` defaults to none; enabling it is an owner decision (expenditure). Advisor consultation was
+**not** exercised. The advisor's activity is not exposed as a dedicated stream-json event in the probes so far;
+report it as unknown rather than inferring it.
+
+## D15 — Exclusive creation of `supervisor.pid`
+
+The duplicate check read `supervisor.pid` and then wrote it, so two simultaneous starts could both pass.
+Decision: create it with `O_EXCL`; a file whose process is gone is removed and creation retried; an empty or
+unreadable file younger than 10 s is treated as another starter in progress (refuse).
+
+## D16 — One central runtime, isolated project state, immutable runtime snapshots (activation)
+
+Copying the harness into each managed project duplicates code and lets a project's edits change its own
+supervisor. Decision (`src/command_center/dcc.py`): a per-user data root (`DCC_DATA_ROOT` or
+`%LOCALAPPDATA%/DevelopmentCommandCenter`) holds `projects/<id>/` (identity, generated config, state, worktrees,
+supervisor console log) and `runtime/<commit12>/` snapshots created with `git archive` from a **commit** (never
+the working tree) plus a SHA-256 manifest. `runtime promote` runs the snapshot's own test suite and records
+the result; `supervisor start` runs the promoted snapshot (or an explicit pin / `--runtime dev`) and refuses a
+snapshot that no longer matches its manifest. A source change in the development repository therefore never
+alters a running supervisor; handover = `supervisor stop` (wall clock, D12) + `start` on the new runtime;
+rollback = promote the older snapshot. Registration is idempotent and never overwrites the generated
+configuration; the same repository under two ids, or one id for two repositories, is refused. Nothing is
+written into the managed repository; worktrees live under the project's data directory.
+
+## D17 — No recursive orchestration
+
+A worker of the DCC project itself could start a supervisor, snapshot or promote a runtime. Decision: `dcc.py`
+refuses `project init`, `runtime snapshot|promote` and `supervisor start` when `ADCC_TASK_ID` is set (the
+runner exports it for every managed task, `export_task_env`), and the worker preamble forbids starting
+orchestration runs.

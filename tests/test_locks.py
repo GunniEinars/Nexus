@@ -57,12 +57,17 @@ def test_headless_lease_goes_stale(env):
 
 
 def test_headless_architect_activation_with_stub(make_env):
-    e = make_env(runtime={"auto_architect": True})
+    e = make_env(runtime={"auto_architect": True, "architect_advisor": "stub-advisor",
+                          "architect_extra_args": ["--strict-mcp-config"]})
     (e.state / "architect_prompt.md").write_text("synthetic architect prompt\n", encoding="utf-8")
-    e.add(e.task("H1", "done"))
-    e.drive(lambda: e.state_of("H1") == "WORKER_DONE")
+    os.environ["CLAUDECODE"] = "1"  # as if the supervisor ran inside a Claude Code session (D13)
+    try:
+        e.add(e.task("H1", "done"))
+        e.drive(lambda: e.state_of("H1") == "WORKER_DONE")
+        e.drive(lambda: (e.state / "architect-activations.json").exists())
+    finally:
+        os.environ.pop("CLAUDECODE", None)
     # the activation happens in the same tick that emitted worker_done (or the next)
-    e.drive(lambda: (e.state / "architect-activations.json").exists())
     acts = json.loads((e.state / "architect-activations.json").read_text(encoding="utf-8"))
     assert len(acts) == 1 and any("worker_done" in x for x in acts[0]["events"])
     end = time.time() + 30
@@ -73,8 +78,15 @@ def test_headless_architect_activation_with_stub(make_env):
     assert ended[0]["session_id"] == "stub-architect-session"
     assert orch.lease_read() is None  # the runner released its lease
     assert json.loads(orch.CONFIG.read_text(encoding="utf-8"))["architect_session"] == "stub-architect-session"
-    logs = list((e.state / "arch-logs").glob("architect-*.json"))
+    logs = list((e.state / "arch-logs").glob("architect-*.jsonl"))
     assert len(logs) == 1
+    result = [json.loads(x) for x in logs[0].read_text(encoding="utf-8").splitlines() if x.strip()][-1]
+    # prompt on stdin, not argv; advisor and extra args passed; parent-session identity scrubbed
+    assert result["stdin_chars"] == len("synthetic architect prompt\n")
+    assert "synthetic architect prompt\n" not in result["argv"]
+    assert result["argv"][result["argv"].index("--advisor") + 1] == "stub-advisor"
+    assert "--strict-mcp-config" in result["argv"] and "stream-json" in result["argv"]
+    assert result["claudecode_env"] is False
     # a second activation resumes the stored session; the events are still unacknowledged
     e.drive(lambda: len(json.loads((e.state / "architect-activations.json").read_text(encoding="utf-8"))) == 2)
     end = time.time() + 30
