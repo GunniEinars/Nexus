@@ -2,7 +2,11 @@
 import struct
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
+# A runtime snapshot (D16) contains only the runtime paths, not apps/ or docs/; these are repository checks.
+pytestmark = pytest.mark.skipif((ROOT / "MANIFEST.json").is_file(), reason="runtime snapshot: brand assets are not part of it")
 REQUIRED = {16, 24, 32, 48, 64, 128, 256}
 
 
