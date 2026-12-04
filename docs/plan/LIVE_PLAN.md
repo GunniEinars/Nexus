@@ -30,7 +30,31 @@ A0 (done/closing) -> 01 contracts + SQLite event store + project registry (from 
                   -> 06 local API + event replay + read-only dashboard -> 07 controls -> 08 daemon lifecycle
 ```
 
-## Next eligible work (dependency order)
+## Status 2026-12-04 (end of Mission 02 session)
+
+| Package | State |
+|---|---|
+| DCC-01 contracts, store, ingestion | done (Phase A, D20–D22); real R3/R4 logs ingested; re-derivation of history open |
+| DCC-02 scheduler | operational on real providers; scopes/auth/launch-env gates (D25); Phase B (SQLite authority) open |
+| DCC-03/04 adapters | normalizers real-verified; Claude cancel done; Kilo cancel blocked (owner); auth-route checks done |
+| DCC-05 policy | privacy guard (existing), auth route, scopes; hostile-path/injection suite open |
+| DCC-06 API + read-only desktop | done to a first operational level (API v1, Tauri app, 4 views, health bar) |
+| DCC-07 owner controls in UI | not started (CLI controls exist) |
+| DCC-08..10 | not started; no installer (not authorized) |
+
+## Next eligible work
+
+1. **DCC-07 command API** (principal): authenticated POST endpoints routed through the supervisor's single-writer
+   path (pause/resume, mission/owner message, cancel-principal, cancel task) with idempotency keys and audit events;
+   then UI controls (delegate views).
+2. **Phase B (DCC-02′)**: scheduler state in SQLite with lease epochs as fencing tokens; `tasks.json` as export.
+3. **Re-derivation**: versioned re-ingestion of raw logs into a new projection when normalizers change.
+4. **Per-task wall-clock limit** and stall detection from event silence (R4 V2).
+5. **Owner decisions** (see below) unblock Kilo cancellation and headless `npm` verification.
+
+## Earlier queue (kept for history)
+
+(dependency order)
 
 1. **DCC-01a Event contract v1** (principal): versioned normalized event schema (plan §7) as JSON Schema +
    fixtures from the recorded probe shapes; a pure-Python normalizer for Kilo json lines and Claude stream-json.

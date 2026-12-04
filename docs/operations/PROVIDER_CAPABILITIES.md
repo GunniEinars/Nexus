@@ -35,7 +35,8 @@ Python virtualizes writes under `%LOCALAPPDATA%` (D18).
 | MCP loading in headless runs | **Verified**: without `--strict-mcp-config` the run connected 22 account MCP servers (310 tools). DCC passes `--strict-mcp-config` (D13) | probe c1 |
 | Permission modes | `acceptEdits` + `--allowedTools` verified for git/file work; others documented only (`auto`, `dontAsk`, `plan`, `manual`, `bypassPermissions` — the last is never used) | probes; CLI help |
 | PreToolUse hooks in `-p` mode | **Not verified** (the privacy hook template is not installed by this repository; docs do not state it explicitly) | — |
-| Supported cancellation | Documented: background sessions (`--bg`, `claude stop <id>`, `claude agents`). **Not verified**; not yet used by DCC | CLI help, agent-view docs |
+| Supported cancellation | **Verified**: `--input-format stream-json` + `control_request` `interrupt` → `control_response` success, `result` `error_during_execution`/`aborted_tools`, CLI exits after stdin closes, tool child stopped. Implemented (D27). Claude Code blocks standalone foreground `sleep` | cancel probe |
+| Unrecognised stream type | `tool_progress` (long-tool heartbeat; keys `tool_name`, `tool_use_id`, `elapsed_time_seconds`, `written_at`, …) → `tool.progress`. Lines carry `written_at` (provider write time) | R3/R4 ingestion |
 | Advisor | **Verified availability, not exercised**: `--advisor` flag exists (hidden from `--help`); with `--model opus --advisor fable` the launch-time pairing check passed and `/advisor` reported `Fable 5.2`; account default `Advisor: off`. Opus 5.5 + Fable is an accepted pairing per docs. A Fable advisor **bills usage credits** on plans where Fable usage does → owner gate (D14). Advisor events in stream-json: not observed | probe adv; docs R2 |
 | Legal route | Docs (R3): OAuth sign-in is for subscription purchasers' "ordinary use of Claude Code"; DCC launches the unmodified CLI with the user's own login, never extracts tokens, and does not use the Agent SDK with subscription credentials | docs |
 
@@ -53,5 +54,6 @@ Python virtualizes writes under `%LOCALAPPDATA%` (D18).
 | Concurrent independent workers | **Verified**: two runs in different repositories overlapped (11:15:34–11:15:58), both exit 0 with their own sessions and commits | probes k2+k3 |
 | Cost fields | `part.cost` per step (provider-reported, e.g. 0.0034 for probe k1) and `part.tokens`; currency/unit as reported by Kilo, not independently verified | probes |
 | Permission handling | No `--auto` is passed; the global Kilo permission configuration and the content-free guard plugin apply (the guard's load marker advanced) | `guard_loaded_advanced` field |
-| Supported cancellation | **Not documented/verified** for `kilo run`; `kilo serve` exposes a server API (not yet investigated). Open item for DCC-04 | — |
+| Supported cancellation | **Verified unavailable for `kilo run`**: `--port N` does not listen; the run's process tree has no listening socket, so `/session/<id>/abort` cannot be reached. Remaining route `kilo serve` + `run --attach` needs an owner decision (server lifecycle vs D1) | cancel probes |
+| Privacy guard | Global plugin refuses shell calls when the guard (Python) is unavailable ("CONTENT-FREE GUARD unavailable") — fail-closed observed | cancel probe |
 | Recoverable provider/network failures | **Not verified with the real provider** (only the supervisor's fast-fail retry with stubs) | — |

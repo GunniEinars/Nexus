@@ -23,5 +23,7 @@ first, then `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`.
 - Never read `<state>/logs/` (raw worker transcripts). Architect output in `<state>/arch-logs/` may be read.
 - Never enable an advisor or another billed route (Fable usage credits, Kilo Gateway, OpenRouter) without the
   owner's explicit authorization (D14).
+- Gate commits on pytest's own exit code (never on a pipe's `tail`) — D28.
+- Every safety gate needs a test that the legitimate path passes, not only that the bad path is stopped — D26.
 - Git Bash rewrites arguments that start with `/`; pass prompts to CLIs on stdin.
 - The interpreter is the Microsoft Store Python: writes under `%LOCALAPPDATA%` are virtualized (D18).

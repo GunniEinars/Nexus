@@ -78,3 +78,66 @@ R2 timeline and result:
    Before promotion the same command, running the old runtime, did not — the running supervisor was not
    altered by the integrated source change until the explicit promotion.
 5. Supervisor stopped; interactive lease released; no kilo/python process started during R1/R2 remained.
+
+## R3 — Autonomous development of DCC-01 wave 1 (headless principal + DeepSeek workers), 13:38–14:17 UTC
+
+Integration clone `~/.dcc/work/dcc-auto` (project `dcc-auto`), supervisor on runtime `49376dc57a64`. Mission
+`R3-wave1` delivered with `orch mission` (durable owner instruction); no message was relayed by the owner or the
+interactive principal afterwards.
+
+- Principal (`claude-opus-5-5`, session `92eae73a-…`, 2 activations): planned six tasks with disjoint scopes,
+  wrote specs and hidden acceptance files, dispatched them (3 concurrent DeepSeek workers).
+- Reviews: L1, W1, A1, C1 accepted and merged after reproducing tests; **N1 and N2 rejected** by the principal's own
+  adversarial probe (oversized strings made the normalizers raise), corrected in the same worker sessions,
+  re-verified, merged. Principal's own work: `normalize.py` + cross-fixture tests (`2716d2c`); 287 passed on its main.
+- Interactive principal audit before integration (merge `c50e21a`): 5,116 fuzzed events valid, no exceptions;
+  tool input/output never copied; finding: raw provider type strings in `provider.unknown` → token rule (D25).
+- Ingestion of R3's real logs after handover to `8b8ea49eef21`: 10 runs, 1,046 events, no drift; Kilo cost
+  0.2354 (provider-reported, 209 steps), Claude 5.1575 (estimated, subscription, 2 activations); only unknown type:
+  Claude `tool_progress` (37) → contract kind `tool.progress` (R4 P5).
+
+## R4 — Autonomous DCC-06 views (14:26–16:42 UTC, interrupted by two incidents)
+
+Mission `R4-views` delivered to the running supervisor (`8b8ea49eef21`). Principal planned V1–V4 (views) and P5
+(`tool_progress`) with enforced write scopes.
+- **Incident 1 (D26):** after the planning activation the post-run auth check wrote `AUTH_HOLD` although the run was
+  on the subscription route (`apiKeySource: none` in all three inits) — key mismatch inside `authroute`. Held ~2 h
+  (also spanning the owner's break, when dispatch was paused). Fixed in `870623b`; hold cleared with the evidence
+  recorded in the project's decision log; file kept as `AUTH_HOLD.cleared-D26`.
+- **Incident 2 (D28):** worker V2 left `vitest` in watch mode; the run ended only after ~2 h (exit 1). The principal
+  inspected the uncommitted files, re-ran the tests, and dispatched a correction in the same Kilo session (done
+  in 58 s).
+- Principal reviews: V1, V3, V4, P5, V2 merged (`ed389a3`, `9eb9afd`, `cd947bf`, `9851f06`, `f220fb1`); own App
+  integration `4dfcf02`/`0457d69` (WAI-ARIA tabs, health bar on every screen). It recorded that `npm`/`npx`
+  require interactive approval in its headless session and did not route around the prompts; it verified the
+  frontend with the already installed toolchain.
+- Interactive principal verification of merged R4 (`bfe20d8`): scope audit (only `styles.css` outside the listed
+  view files, part of the integration package), `tsc` clean, **53 vitest passed**, build OK, no HTML sinks,
+  328 pytest passed.
+
+## Cancellation probes (2026-12-04, bounded, nothing terminated)
+
+- Claude 2.1.336 stream-json interrupt: requested 7.10 s → `control_response` success 7.14 s → `result`
+  `error_during_execution` / `aborted_tools` 7.20 s → process exited by itself 7.96 s (code 1); tool child
+  (`ping`, 75 s) gone. (A first attempt with `sleep 75` was blocked by Claude Code itself.)
+- Kilo 7.8.40: `run --port N` refused connections on N in three runs; with listener discovery, the run's process
+  tree had no listening socket → abort not deliverable. Each run completed by itself (~89 s). One probe without
+  Python on PATH showed the Kilo privacy guard refusing shell calls (fail-closed).
+
+## Desktop smoke tests (via `native.py`: native lane, isolated data dir, verified start, graceful close)
+
+1. Release exe loaded the dev URL (missing `custom-protocol`); `native.py` still reported a verified start → fixed.
+2. App consumed `v1/projects`, snapshot, events and a stream subscription (API counters); real registry state shown.
+3. After R4 (API from the promoted runtime via the launcher): health bar (API reachable, stream live, seq 1894,
+   supervisor running, no drift, configured models labelled), all 11 R3/R4 tasks, live principal activity, Runs
+   view with observed attribution. Found D29 (alias `opus` on tailed events; ingestion time as start time).
+All three instances closed `closed`; lane released.
+
+## Stress testing (loaded parallel full suites)
+
+- Before D24: 2 failures / 12 runs (lock release race) → fixed; 1 / 12 (torn read of `supervisor.json`) → fixed.
+- D27 work: 4/4 runs of the lock/supervisor tests failed the new cancel test (ordering + `emit` id collision) →
+  fixed; 4/4 passed after.
+- D28/D30: one unnamed failure at `e1290f2` (my command chain hid it); named on the next gated run (snapshot
+  directory rename, WinError 5) → fixed. Final: **6/6 loaded runs, 331 passed each** at `84d7c61`; promotion of
+  `84d7c61ed1eb` 331 passed.

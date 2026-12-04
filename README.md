@@ -1,10 +1,9 @@
 # AI Development Command Center
 
 > **Product plan:** [docs/product/AI_Development_Command_Center_Product_and_Build_Plan.md](docs/product/AI_Development_Command_Center_Product_and_Build_Plan.md)
-> (v1.0, 3 Dec 2026), the product baseline. **Implementation status:**
-> [docs/product/IMPLEMENTATION_BASELINE.md](docs/product/IMPLEMENTATION_BASELINE.md). Product development has not
-> started. What exists is the extracted harness described below (49 tests passing with stand-in workers). Real-provider,
-> native-app lifecycle and janitor behaviour have not been re-verified here.
+> (v1.0, 3 Dec 2026), the product baseline. **Current state:** [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md). **Implementation status:**
+> [docs/product/IMPLEMENTATION_BASELINE.md](docs/product/IMPLEMENTATION_BASELINE.md). DCC-A0, DCC-01 and a first
+> operational DCC-06 desktop exist and were exercised with real providers; see the current-state document.
 
 A local orchestration harness for AI-assisted software development on one Windows workstation:
 
@@ -45,6 +44,20 @@ Platform: **Windows** only. Python **3.12**, standard library only (pytest for t
    python src/command_center/orch.py new --id PKG-1 --branch pkg-1 --phase <spec file> --specific <section.md>
    python src/command_center/orch.py supervise          (foreground; or start it hidden, see below)
    ```
+
+## DCC activation, runtime and desktop (current way to run it)
+
+```
+python src/command_center/dcc.py probe                                  # find kilo/claude, versions
+python src/command_center/dcc.py project init --id ID --repo PATH --worker-model deepseek/deepseek-flash --architect-model opus
+python src/command_center/dcc.py runtime snapshot && python src/command_center/dcc.py runtime promote <commit-prefix>
+python %USERPROFILE%/.dcc/bin/dcc.py supervisor start|stop|status ID   # promoted runtime only
+python %USERPROFILE%/.dcc/bin/dcc.py orch ID mission <file>            # owner instruction to the principal
+python %USERPROFILE%/.dcc/bin/dcc.py orch ID cancel-principal | cancel <task>
+python %USERPROFILE%/.dcc/bin/dcc.py api serve                          # read-only local API for the desktop app
+apps/desktop: npm ci; npx vite build; (src-tauri) cargo build --release  -> target/release/dcc-desktop.exe
+```
+State lives in `%USERPROFILE%\.dcc` (D16, D18). See `docs/CURRENT_STATE.md` for what is verified.
 
 ## Owner commands
 

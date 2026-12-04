@@ -1,4 +1,37 @@
-# Current state (2026-12-04, DCC-A0 operational bootstrap)
+# Current state (2026-12-04, end of Mission 02 session)
+
+## Operational now (verified with real providers unless marked)
+
+- **Runtime:** promoted snapshot `84d7c61ed1eb` (commit `84d7c61`, gate 331 passed); stable launcher
+  `%USERPROFILE%\.dccin\dcc.py`. Project `dcc-auto` (integration clone) supervisor running on it, idle.
+- **Autonomous self-development:** R3 and R4 — a headless Opus principal received missions as durable owner
+  instructions, planned, dispatched DeepSeek workers with enforced write scopes, rejected deficient work, sent
+  corrections into the same worker sessions, merged, and did its own engineering (EVIDENCE).
+- **DCC-01:** event contract v1 (+`tool.progress`), per-project SQLite event store, ingestion of real Kilo and
+  Claude logs with observed model/session attribution (D20–D22, D29).
+- **Safety gates:** write-scope overlap, auth route before and after launch, launch-environment repair, principal
+  role guard, recursion guard (D17, D21, D25, D26).
+- **Cancellation:** Claude principal in-band interrupt (verified + implemented); Kilo worker cancellation recorded
+  as unresolved (no supported mechanism in 7.8.40; owner decision) (D27).
+- **DCC-06:** read-only local API v1 and a Tauri 2 desktop app (Dashboard, Plan, Runs, Activity, health bar) over
+  real state; smoke-tested three times via `native.py` (EVIDENCE).
+- **Tests:** 331 Python (stubs only), 53 frontend (vitest); 6/6 loaded parallel runs passed at `84d7c61`.
+
+## Known limitations / open items
+
+- Phase A authority: `tasks.json` still authoritative for scheduling (Phase B open). Historical events are not
+  re-derived when normalizers improve (40 old `tool_progress` lines stay `provider.unknown`).
+- No owner controls in the UI yet (DCC-07); no owner chat; IDE-closed operation **not demonstrated** (the
+  supervisor is detached from any terminal, but no run was done with Trae closed).
+- Kilo cancellation blocked; headless principal cannot run `npm`/`npx` (owner decision on its allow list).
+- No per-task wall-clock limit (a watch-mode worker held a slot ~2 h in R4).
+- The workstation's IDE setting gives Claude Code sessions `PATH=...;${PATH}` (not expanded); DCC repairs its own
+  launch environment, the setting itself is unchanged.
+- No installer (not authorized); no licence (NOTICE.md).
+
+---
+
+# Earlier: DCC-A0 operational bootstrap (2026-12-04)
 
 ## Summary of 2026-12-04
 
