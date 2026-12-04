@@ -33,8 +33,10 @@ def test_status_annotates_missing_dependency(env, capsys):
 
 
 def test_status_keeps_running_suffix_before_deps(env, capsys):
+    # runner_start=1 can never equal a real process creation time, so teardown's alive(4242, 1) is False
+    # even if an unrelated process happens to have pid 4242 (the stub worker never starts here).
     env.add(env.task("A", state="HOLD"),
-            env.task("B", state="RUNNING", depends=["A"], runner_pid=4242, started=123.5))
+            env.task("B", state="RUNNING", depends=["A"], runner_pid=4242, runner_start=1, started=123.5))
     capsys.readouterr()
     orch.status()
     out = capsys.readouterr().out
