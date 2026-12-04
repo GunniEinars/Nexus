@@ -248,7 +248,19 @@ def runtime_snapshot(source: Path, ref: str) -> Path:
     return dest
 
 
+def resolve_runtime_id(rid: str) -> str:
+    """A runtime id or any unique prefix of one (at least 4 characters)."""
+    if (runtime_root() / rid / "MANIFEST.json").is_file():
+        return rid
+    hits = [p.parent.name for p in runtime_root().glob("*/MANIFEST.json") if p.parent.name.startswith(rid)] \
+        if len(rid) >= 4 and runtime_root().is_dir() else []
+    if len(hits) != 1:
+        raise SystemExit(f"unknown runtime {rid!r}" if not hits else f"ambiguous runtime prefix {rid!r}: {hits}")
+    return hits[0]
+
+
 def runtime_verify(rid: str) -> Path:
+    rid = resolve_runtime_id(rid)
     d = runtime_root() / rid
     m = d / "MANIFEST.json"
     if not m.is_file():
@@ -268,6 +280,7 @@ def runtime_current() -> str | None:
 
 def runtime_promote(rid: str, skip_tests: str | None) -> None:
     refuse_inside_worker("promote a runtime")
+    rid = resolve_runtime_id(rid)
     d = runtime_verify(rid)
     rec = {"time": now(), "runtime": rid}
     if skip_tests:
@@ -277,12 +290,17 @@ def runtime_promote(rid: str, skip_tests: str | None) -> None:
         r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=str(d), capture_output=True, text=True,
                            env=_clean_env())
         tail = (r.stdout.strip().splitlines() or [""])[-1]
-        rec.update(tests=tail, tests_exit=r.returncode, tests_seconds=round(time.time() - t0, 1))
+        log = runtime_root() / "promotion-logs" / f"{rid}-{datetime.now().strftime('%Y%m%dT%H%M%S')}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(r.stdout + "\n--- stderr ---\n" + r.stderr, encoding="utf-8")
+        rec.update(tests=tail, tests_exit=r.returncode, tests_seconds=round(time.time() - t0, 1), log=str(log))
         shutil.rmtree(d / ".pytest_cache", ignore_errors=True)
         for pc in list(d.rglob("__pycache__")):
             shutil.rmtree(pc, ignore_errors=True)
         if r.returncode != 0:
-            raise SystemExit(f"runtime {rid} not promoted: tests failed ({tail})")
+            with open(runtime_root() / "promotions.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({**rec, "promoted": False}) + "\n")
+            raise SystemExit(f"runtime {rid} not promoted: tests failed ({tail}); log {log}")
     write_json(runtime_root() / "current.json", {"runtime": rid, "promoted": rec["time"], "evidence": rec})
     hist = runtime_root() / "promotions.jsonl"
     with open(hist, "a", encoding="utf-8") as f:
@@ -298,6 +316,7 @@ def resolve_runtime(choice: str | None, proj: dict) -> tuple[str, Path]:
     if not rid:
         raise SystemExit("no promoted runtime: run `dcc runtime snapshot` and `dcc runtime promote`, "
                          "or pass --runtime dev explicitly")
+    rid = resolve_runtime_id(rid)
     return rid, runtime_verify(rid)
 
 

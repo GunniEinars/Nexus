@@ -110,7 +110,7 @@ def test_snapshot_immutable_verified_and_promoted(droot, tmp_path, capsys):
     assert (rdir / "src" / "command_center" / "orch.py").read_text(encoding="utf-8") != "broken"
     with pytest.raises(SystemExit, match="no promoted runtime"):
         dcc.resolve_runtime(None, {})
-    assert dcc.main(["runtime", "promote", rid, "--skip-tests", "unit test"]) == 0
+    assert dcc.main(["runtime", "promote", rid[:6], "--skip-tests", "unit test"]) == 0  # unique prefix
     assert dcc.runtime_current() == rid
     # a modified snapshot is refused
     f = rdir / "templates" / "prompts" / "generic_preamble.md"
