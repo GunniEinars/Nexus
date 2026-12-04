@@ -1,0 +1,4 @@
+/* Owner-selected reduced motion (Settings view). Mirrors the prefers-reduced-motion rule in tokens.css and the
+   live-event highlight in base.css. "system" removes data-motion, leaving the OS preference in charge. */
+:root[data-motion="reduce"] { --dur-fast: 0ms; --dur: 0ms; --dur-slow: 0ms; }
+:root[data-motion="reduce"] .signal { animation: none; }
