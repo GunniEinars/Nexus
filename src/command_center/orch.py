@@ -216,6 +216,7 @@ class StateLock:
             try:
                 self.fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 os.write(self.fd, f"{os.getpid()} {proc_start(os.getpid())}".encode())
+                _LOCK["held"] = True
                 return self
             except FileExistsError:
                 try:
@@ -230,12 +231,38 @@ class StateLock:
                 time.sleep(0.2)
 
     def __exit__(self, *a):
+        _LOCK["held"] = False
         os.close(self.fd)
         unlink_retry(self.path)
 
 
+_LOCK = {"held": False}
+
+
+def sqlite_authority() -> bool:
+    """True when the SQLite registry is the scheduling authority (D35). Migrates once, under state.lock."""
+    _need()
+    if not (S.event_store and S.scheduler_authority == "sqlite"):
+        return False
+    st = event_store()
+    if st.authority() == "sqlite":
+        return True
+    if not _LOCK["held"]:
+        return False  # not migrated yet and we may not migrate without the lock: keep reading tasks.json
+    legacy = _read_tasks_json()
+    st.import_registry(legacy, source=f"tasks.json ({len(legacy)} tasks)")
+    emit("registry_migrated", "SUPERVISOR", tasks=len(legacy), authority="sqlite")
+    return True
+
+
 def load_tasks() -> dict:
     _need()
+    if sqlite_authority():
+        return event_store().registry()
+    return _read_tasks_json()
+
+
+def _read_tasks_json() -> dict:
     for i in range(50):  # a concurrent os.replace can briefly deny access on Windows (DECISIONS D9)
         try:
             return json.loads(TASKS.read_text(encoding="utf-8")) if TASKS.exists() else {}
@@ -247,6 +274,11 @@ def load_tasks() -> dict:
 
 
 def save_tasks(tasks: dict) -> None:
+    if sqlite_authority():  # D35: records and their events in one transaction; tasks.json is an export
+        st = event_store()
+        st.commit_registry(tasks, registry_events(st.registry(), tasks))
+        _write_tasks(tasks)
+        return
     try:  # pre-image for transition events; callers hold state.lock (D22)
         old = json.loads(TASKS.read_text(encoding="utf-8")) if TASKS.exists() else {}
     except (OSError, ValueError):
@@ -738,9 +770,52 @@ def dirty(task: dict) -> int:
 
 
 # ---------------------------------------------------------------- supervisor tick
+def process_commands(tasks: dict) -> None:
+    """Execute accepted owner commands in order (D35). Caller holds state.lock; the caller saves the registry."""
+    st = event_store()
+    if st is None or st.version() < 2:
+        return
+    import commands
+    for cmd in st.commands(("accepted",)):
+        cid, kind = cmd["command_id"], cmd["kind"]
+        st.set_command_state(cid, "executing", None, [_command_event(cid, kind, "executing")])
+        try:
+            errs = commands.validate(kind, cmd["args"])
+            final, result = ("rejected", {"error": "; ".join(errs)}) if errs else commands.execute(
+                sys.modules[__name__], cmd, tasks)
+        except Exception as exc:  # noqa: BLE001 - recorded, never retried silently
+            final, result = "failed", {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+        st.set_command_state(cid, final, result, [_command_event(cid, kind, final)])
+        emit("command_" + final, "OWNER", command_id=cid, command_kind=kind)
+
+
+def _command_event(cid: str, kind: str, state: str) -> dict:
+    return _ev("command.state", {"command_id": cid, "kind": kind, "state": state}, source="owner",
+               actor_role="owner", provenance="supervisor_measured", correlation_id=cid,
+               idempotency_key=f"cmd:{cid}:{state}")
+
+
+def recover_commands() -> None:
+    """At supervisor start: a command left `executing` was interrupted with an unknown outcome (D35)."""
+    st = event_store()
+    if st is None or st.version() < 2:
+        return
+    for cmd in st.commands(("executing",)):
+        st.set_command_state(cmd["command_id"], "failed",
+                             {"error": "interrupted while executing; outcome unknown; not re-executed"},
+                             [_command_event(cmd["command_id"], cmd["kind"], "failed")])
+
+
 def tick(cfg: dict) -> None:
     with StateLock():
         tasks = load_tasks()
+        if S.event_store:
+            try:
+                process_commands(tasks)
+            except Exception as exc:  # noqa: BLE001 - Phase A: the store never stops scheduling (D22)
+                if sqlite_authority():
+                    raise
+                _store_failure(exc)
         running = 0
         for tid, t in tasks.items():
             if t.get("state") != "RUNNING":
@@ -850,7 +925,10 @@ _DRIFT = {"last": None}
 
 def check_drift(tasks: dict) -> None:
     """Projection vs registry (Phase A authority). Tasks unknown to the store are adopted once; any remaining
-    difference is reported as integrity.drift when it changes, never repaired silently."""
+    difference is reported as integrity.drift when it changes, never repaired silently. With the SQLite authority
+    (D35) the projection is the registry; nothing to adopt."""
+    if sqlite_authority():
+        return
     def build():
         proj = event_store().tasks()
         return [_ev("task.created", {"state": t.get("state"), "branch": t.get("branch"),
@@ -1135,6 +1213,10 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
 def supervise(max_ticks: int | None = None) -> None:
     """Daemon loop. Exits when <state>/STOP exists, or after max_ticks ticks (bounded mode; addition)."""
     ensure_dirs()
+    if S.event_store:
+        with StateLock():
+            sqlite_authority()  # migrate the registry once, under the lock (D35)
+            recover_commands()
     me = STATE / "supervisor.pid"
     for _ in range(3):  # exclusive create: two simultaneous starts cannot both win (DECISIONS D15)
         try:
@@ -1207,25 +1289,64 @@ def status() -> None:
         print(f"  {tid:<16} {t.get('state'):<15} att={t.get('attempts', 0)} {t.get('branch', ''):<14}{extra}")
 
 
-def deliver_owner_instruction(src: Path, mid: str | None = None) -> str:
-    """Durable owner instruction: a copy under <state>/missions/ plus an `owner_instruction` trigger event that
-    wakes the principal (interactive wait-event or headless activation). Acknowledged when handled (D21)."""
+def deliver_owner_text(text: str, mode: str = "message", command_id: str | None = None,
+                       mid: str | None = None) -> str:
+    """Durable owner message/mission: stored under <state>/missions/, announced with an `owner_instruction` trigger
+    (wakes the principal) and an `owner.instruction` event (delivery state `queued`). Returns the message id."""
     _need()
-    text = src.read_text(encoding="utf-8")
-    mid = mid or f"M-{datetime.now().strftime('%Y%m%dT%H%M%S')}"
+    mid = mid or f"{'M' if mode == 'mission' else 'MSG'}-{datetime.now().strftime('%Y%m%dT%H%M%S%f')[:-3]}"
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", mid):
-        raise SystemExit("mission id: letters, digits, '_', '.', '-' only")
+        raise SystemExit("message id: letters, digits, '_', '.', '-' only")
     dest = STATE / "missions" / f"{mid}.md"
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
-        raise SystemExit(f"mission {mid} already delivered")
+        raise SystemExit(f"message {mid} already delivered")
     dest.write_text(text, encoding="utf-8")
-    emit("owner_instruction", "OWNER", message_id=mid, path=str(dest), chars=len(text))
+    emit("owner_instruction", "OWNER", message_id=mid, path=str(dest), chars=len(text), mode=mode,
+         command_id=command_id)
     if S.event_store:
-        record(lambda: [_ev("owner.instruction", {"message_id": mid, "path": str(dest), "chars": len(text)},
+        record(lambda: [_ev("owner.instruction", {"message_id": mid, "path": str(dest), "chars": len(text),
+                                                  "mode": mode, "command_id": command_id},
                             source="owner", actor_role="owner", provenance="owner_stated",
-                            idempotency_key=f"owner:{mid}")])
-    return f"delivered owner instruction {mid}: {dest}"
+                            correlation_id=command_id, idempotency_key=f"owner:{mid}", content=text[:60000])])
+    return mid
+
+
+def request_principal_cancel(reason: str) -> dict:
+    ls = lease_read()
+    if not ls or not str(ls.get("holder", "")).startswith("headless-runner") \
+            or not alive(ls.get("pid", 0), ls.get("pid_start")):
+        return {"accepted": False, "error": "no headless principal is running"}
+    (STATE / "CANCEL_PRINCIPAL").write_text(reason[:200], encoding="utf-8")
+    return {"accepted": True, "state": "requested", "mechanism": "claude stream-json interrupt"}
+
+
+def request_task_cancel(tasks: dict, tid: str, reason: str) -> dict:
+    """Cancel one task (caller holds state.lock and saves). Not yet dispatched -> CANCELLED. Running -> recorded
+    request; the run ends by its owned-process cancellation (D34) or by itself."""
+    t = tasks.get(tid)
+    if t is None:
+        return {"accepted": False, "error": f"unknown task {tid}"}
+    if t.get("state") in DISPATCHABLE or t.get("state") in ("RETRY_WAIT", "HOLD"):
+        t["state"] = "CANCELLED"
+        history(t, f"cancelled before dispatch: {reason}")
+        return {"accepted": True, "state": "cancelled_before_dispatch"}
+    if t.get("state") != "RUNNING":
+        return {"accepted": False, "error": f"{tid} is {t.get('state')}; nothing to cancel"}
+    mech = "none supported for kilo run (D27)" if worker_provider() == "kilo" else "none supported for stub"
+    t["cancel_requested"] = mech
+    history(t, f"cancel requested: {reason}")
+    cancel_state(tid, "requested", mech, reason=reason[:200])
+    cancel_state(tid, "unresolved", mech, detail="provider offers no supported in-band cancel; the run ends by "
+                 "itself or by owned-process cancellation; the task becomes CANCELLED with its worktree preserved")
+    return {"accepted": True, "state": "requested", "mechanism": mech}
+
+
+def deliver_owner_instruction(src: Path, mid: str | None = None) -> str:
+    """`orch mission FILE`: a durable owner instruction (D21) through the shared delivery path (D35)."""
+    _need()
+    mid = deliver_owner_text(src.read_text(encoding="utf-8"), "mission", None, mid)
+    return f"delivered owner instruction {mid}: {STATE / 'missions' / (mid + '.md')}"
 
 
 def add_task(new: dict) -> None:
@@ -1248,6 +1369,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("status")
     cp = sub.add_parser("cancel-principal", help="interrupt the running headless principal (stream-json mode)")
     cp.add_argument("--reason", default="owner request")
+    co = sub.add_parser("command", help="submit an owner command to the durable inbox (executed by the supervisor)")
+    co.add_argument("kind"); co.add_argument("--args", default="{}"); co.add_argument("--id", default=None)
     cw = sub.add_parser("cancel", help="request cancellation of a task's worker run")
     cw.add_argument("id"); cw.add_argument("--reason", default="owner request")
     mi = sub.add_parser("mission", help="deliver an owner instruction (mission) to the principal")
@@ -1279,33 +1402,30 @@ def main(argv: list[str] | None = None) -> None:
     if ns.cmd == "status":
         status()
     elif ns.cmd == "cancel-principal":
-        ls = lease_read()
-        if not ls or not str(ls.get("holder", "")).startswith("headless-runner")                 or not alive(ls.get("pid", 0), ls.get("pid_start")):
-            raise SystemExit("no headless principal is running")
-        (STATE / "CANCEL_PRINCIPAL").write_text(ns.reason, encoding="utf-8")
+        r = request_principal_cancel(ns.reason)
+        if not r["accepted"]:
+            raise SystemExit(r["error"])
         print("cancel requested; the runner delivers the interrupt and records each state (cancel_state events)")
     elif ns.cmd == "cancel":
         with StateLock():
             tasks = load_tasks()
-            t = tasks.get(ns.id)
-            if t is None:
-                raise SystemExit(f"unknown task {ns.id}")
-            if t.get("state") in DISPATCHABLE or t.get("state") == "RETRY_WAIT":
-                t["state"] = "CANCELLED"
-                history(t, f"cancelled before dispatch: {ns.reason}")
-                save_tasks(tasks)
-                print(f"{ns.id} cancelled before dispatch")
-                return
-            if t.get("state") != "RUNNING":
-                raise SystemExit(f"{ns.id} is {t.get('state')}; nothing to cancel")
-            mech = "none supported for kilo run (D27)" if worker_provider() == "kilo" else "none supported for stub"
-            t["cancel_requested"] = mech
-            history(t, f"cancel requested: {ns.reason}")
+            r = request_task_cancel(tasks, ns.id, ns.reason)
+            if not r["accepted"]:
+                raise SystemExit(r["error"])
             save_tasks(tasks)
-        cancel_state(ns.id, "requested", mech, reason=ns.reason[:200])
-        cancel_state(ns.id, "unresolved", mech, detail="provider offers no supported in-band cancel; "
-                     "the run will end by itself and the task becomes CANCELLED with its worktree preserved")
-        print(f"{ns.id}: cancel recorded as unresolved ({mech})")
+        print(f"{ns.id}: {r['state']}" + (f" ({r['mechanism']})" if r.get("mechanism") else ""))
+    elif ns.cmd == "command":
+        import commands
+        import uuid
+        args = json.loads(ns.args)
+        errs = commands.validate(ns.kind, args)
+        if errs:
+            raise SystemExit("invalid command: " + "; ".join(errs))
+        st = event_store()
+        if st is None:
+            raise SystemExit("commands need the event store (event_store: true)")
+        r = st.submit_command(ns.id or str(uuid.uuid4()), ns.kind, args, "cli")
+        print(json.dumps({k: r[k] for k in ("command_id", "kind", "state", "duplicate")}))
     elif ns.cmd == "mission":
         print(deliver_owner_instruction(Path(ns.file), ns.id))
     elif ns.cmd == "add":

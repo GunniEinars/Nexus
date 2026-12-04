@@ -1,0 +1,151 @@
+"""D35: SQLite scheduling authority (migration, transactional transitions, export) and the owner command inbox
+(idempotency, validation, execution, recovery, concurrency). Stub workers only."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+
+import orch
+import store as st
+from conftest import SRC
+
+SQLITE = {"event_store": True, "project_id": "p-auth", "scheduler_authority": "sqlite"}
+
+
+def store_of(e):
+    return st.Store(e.state / "dcc.sqlite3", "p-auth")
+
+
+def test_migration_from_tasks_json_with_backup_and_export(make_env):
+    e = make_env(extra={"event_store": True, "project_id": "p-auth"})          # Phase A (json authority)
+    e.add(e.task("M1", "done", state="HOLD"), e.task("M2", "done", depends=["M1"], state="HOLD"))
+    before = json.loads((e.state / "tasks.json").read_text(encoding="utf-8"))
+    cfg = json.loads(e.config_file.read_text(encoding="utf-8"))
+    cfg["scheduler_authority"] = "sqlite"
+    e.config_file.write_text(json.dumps(cfg), encoding="utf-8")
+    orch.configure(e.config_file)
+    with orch.StateLock():
+        assert orch.sqlite_authority()
+    s = store_of(e)
+    try:
+        assert s.authority() == "sqlite" and s.registry() == before
+        assert list((e.state / "backups").glob("dcc-pre-authority-*.sqlite3"))
+        assert e.events("registry_migrated")[0]["tasks"] == 2
+    finally:
+        s.close()
+
+
+def test_transitions_and_events_are_one_transaction_and_json_is_only_an_export(make_env):
+    e = make_env(extra=SQLITE)
+    e.add(e.task("T1", "done"))
+    e.drive(lambda: e.state_of("T1") == "WORKER_DONE")
+    s = store_of(e)
+    try:
+        reg = s.registry()
+        assert reg["T1"]["state"] == "WORKER_DONE"
+        tr = [x["payload"]["to_state"] for x in s.read_since(0, limit=500) if x["kind"] == "task.transition"]
+        assert tr == ["RUNNING", "WORKER_DONE"]
+        export = json.loads((e.state / "tasks.json").read_text(encoding="utf-8"))
+        assert export == reg
+    finally:
+        s.close()
+    # a hand edit of the export is ignored: the authority wins on the next save
+    bad = json.loads((e.state / "tasks.json").read_text(encoding="utf-8"))
+    bad["T1"]["state"] = "MERGED"
+    (e.state / "tasks.json").write_text(json.dumps(bad), encoding="utf-8")
+    assert e.state_of("T1") == "WORKER_DONE"
+    orch.tick(orch.config())
+    assert json.loads((e.state / "tasks.json").read_text(encoding="utf-8"))["T1"]["state"] == "WORKER_DONE"
+
+
+def cmd(e, kind, args=None, cid=None):
+    a = ["command", kind, "--args", json.dumps(args or {})] + (["--id", cid] if cid else [])
+    r = e.cli(*a)
+    return r, (json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else None)
+
+
+def test_command_lifecycle_idempotency_validation(make_env):
+    e = make_env(extra=SQLITE)
+    e.add(e.task("C1", "done", state="HOLD"))
+    r, out = cmd(e, "pause", cid="c-pause-1")
+    assert r.returncode == 0 and out["state"] == "accepted" and out["duplicate"] is False
+    r, out = cmd(e, "pause", cid="c-pause-1")                                   # same id, same payload
+    assert out["duplicate"] is True
+    r, _ = cmd(e, "resume", cid="c-pause-1")                                    # same id, other payload
+    assert r.returncode != 0 and "different payload" in r.stderr
+    assert cmd(e, "launch_rockets")[0].returncode != 0                          # unknown kind
+    assert cmd(e, "set_priority", {"task": "C1", "priority": "high"})[0].returncode != 0
+    cmd(e, "set_priority", {"task": "C1", "priority": 5}, cid="c-prio")
+    cmd(e, "set_task_state", {"task": "NOPE", "state": "READY"}, cid="c-unknown")
+    assert not (e.state / "PAUSE").exists()                                     # accepted is not executed
+    orch.tick(orch.config())
+    s = store_of(e)
+    try:
+        states = {c["command_id"]: c["state"] for c in s.commands()}
+        assert states == {"c-pause-1": "succeeded", "c-prio": "succeeded", "c-unknown": "rejected"}
+        assert s.get_command("c-unknown")["result"]["error"].startswith("unknown task")
+        assert s.registry()["C1"]["priority"] == 5
+        seen = [(x["payload"]["command_id"], x["payload"]["state"]) for x in s.read_since(0, limit=500)
+                if x["kind"] == "command.state"]
+        assert ("c-pause-1", "executing") in seen and ("c-pause-1", "succeeded") in seen
+    finally:
+        s.close()
+    assert (e.state / "PAUSE").exists()
+    for _ in range(2):
+        orch.tick(orch.config())                                                # never executed twice
+    assert len(e.events("command_succeeded")) == 2
+
+
+def test_interrupted_command_is_failed_not_reexecuted(make_env):
+    e = make_env(extra=SQLITE)
+    s = store_of(e)
+    try:
+        s.submit_command("c-int", "pause", {}, "test")
+        s.set_command_state("c-int", "executing")
+    finally:
+        s.close()
+    orch.supervise(max_ticks=1)
+    s = store_of(e)
+    try:
+        c = s.get_command("c-int")
+        assert c["state"] == "failed" and "outcome unknown" in c["result"]["error"]
+    finally:
+        s.close()
+    assert not (e.state / "PAUSE").exists()
+
+
+def test_owner_message_command_is_a_durable_trigger(make_env):
+    e = make_env(extra=SQLITE)
+    cmd(e, "owner_message", {"text": "Please review the plan.", "mode": "message"}, cid="c-msg")
+    orch.tick(orch.config())
+    s = store_of(e)
+    try:
+        res = s.get_command("c-msg")["result"]
+        mid = res["message_id"]
+        row = s.db.execute("SELECT state, command_id FROM owner_messages WHERE message_id=?", (mid,)).fetchone()
+        assert tuple(row) == ("queued", "c-msg")
+    finally:
+        s.close()
+    trig = e.events("owner_instruction")
+    assert trig and trig[0]["message_id"] == mid and trig[0]["kind"] in orch.TRIGGER_KINDS
+    assert (e.state / "missions" / f"{mid}.md").read_text(encoding="utf-8") == "Please review the plan."
+
+
+def test_concurrent_submissions_are_each_executed_once(make_env):
+    e = make_env(extra=SQLITE)
+    e.add(*[e.task(f"P{i}", "done", state="HOLD") for i in range(6)])
+    code = ("import sys, json; sys.path.insert(0, %r); import store as st; s = st.Store(%r, 'p-auth');\n"
+            "[s.submit_command(f'c-{sys.argv[1]}-{i}', 'set_priority', {'task': f'P{i}', 'priority': 10 + i}, 'test')"
+            " for i in range(6)]; s.close()") % (str(SRC), str(e.state / "dcc.sqlite3"))
+    procs = [subprocess.Popen([sys.executable, "-c", code, str(n)]) for n in range(4)]
+    assert [p.wait(timeout=120) for p in procs] == [0, 0, 0, 0]
+    orch.tick(orch.config())
+    s = store_of(e)
+    try:
+        cs = s.commands(limit=1000)
+        assert len(cs) == 24 and all(c["state"] == "succeeded" for c in cs)
+        ex = [x for x in s.read_since(0, limit=2000) if x["kind"] == "command.state" and x["payload"]["state"] == "succeeded"]
+        assert len(ex) == 24
+    finally:
+        s.close()

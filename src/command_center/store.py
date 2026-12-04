@@ -15,7 +15,8 @@ from pathlib import Path
 
 import contracts
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+COMMAND_STATES = ("accepted", "executing", "succeeded", "failed", "rejected")
 
 MIGRATIONS: dict[int, str] = {
     1: """
@@ -59,6 +60,20 @@ CREATE TABLE owner_messages (
   message_id TEXT PRIMARY KEY, created_utc TEXT NOT NULL, path TEXT, state TEXT NOT NULL,
   delivered_seq INTEGER
 );
+""",
+    # v2 (D35): tasks becomes the scheduling authority (full record), durable command inbox, message delivery.
+    2: """
+ALTER TABLE tasks ADD COLUMN record_json TEXT;
+ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 50;
+CREATE TABLE commands (
+  command_id TEXT PRIMARY KEY, kind TEXT NOT NULL, args_json TEXT NOT NULL, issued_by TEXT NOT NULL,
+  issued_at_utc TEXT NOT NULL, state TEXT NOT NULL, result_json TEXT, updated_at_utc TEXT NOT NULL
+);
+CREATE INDEX commands_state ON commands(state, issued_at_utc);
+ALTER TABLE owner_messages ADD COLUMN command_id TEXT;
+ALTER TABLE owner_messages ADD COLUMN activation TEXT;
+ALTER TABLE owner_messages ADD COLUMN session_id TEXT;
+ALTER TABLE owner_messages ADD COLUMN answered_seq INTEGER
 """,
 }
 
@@ -188,14 +203,15 @@ class Store:
 
     def _project(self, ev: dict, seq: int) -> None:
         kind, p, tid = ev["kind"], ev["payload"], ev.get("task_id")
-        if kind == "task.created" and tid:
+        if kind == "task.created" and tid and self.authority() != "sqlite":
             self.db.execute(
-                "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(task_id) DO UPDATE SET "
+                "INSERT INTO tasks (task_id, state, attempts, branch, worktree, depends_json, last_seq) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(task_id) DO UPDATE SET "
                 "state=excluded.state, branch=excluded.branch, worktree=excluded.worktree, "
                 "depends_json=excluded.depends_json, last_seq=excluded.last_seq",
                 (tid, p["state"], int(p.get("attempts") or 0), p.get("branch"), p.get("worktree"),
                  json.dumps(p.get("depends_on") or []), seq))
-        elif kind == "task.transition" and tid:
+        elif kind == "task.transition" and tid and self.authority() != "sqlite":
             c = self.db.execute("UPDATE tasks SET state=?, attempts=COALESCE(?, attempts), last_seq=? "
                                 "WHERE task_id=?", (p["to_state"], p.get("attempts"), seq, tid))
             if c.rowcount == 0:  # transition of a task created before the store existed
@@ -215,8 +231,148 @@ class Store:
                 self.db.execute("UPDATE runs SET ended_utc=?, exit_code=? WHERE run_id=?",
                                 (ev["observed_at_utc"], p.get("exit_code"), run_id))
         if kind == "owner.instruction":
-            self.db.execute("INSERT OR IGNORE INTO owner_messages VALUES (?, ?, ?, 'delivered', ?)",
-                            (p["message_id"], ev["observed_at_utc"], p.get("path"), seq))
+            self.db.execute("INSERT OR IGNORE INTO owner_messages (message_id, created_utc, path, state, delivered_seq, "
+                            "command_id) VALUES (?, ?, ?, 'queued', ?, ?)",
+                            (p["message_id"], ev["observed_at_utc"], p.get("path"), seq, p.get("command_id")))
+
+    # ---------------------------------------------------------------------------------------- authority (v2)
+    def meta(self, key: str) -> str | None:
+        r = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return r[0] if r else None
+
+    def authority(self) -> str:
+        """'sqlite' once the registry has been migrated (D35); 'json' before."""
+        return self.meta("scheduler_authority") or "json"
+
+    def registry(self) -> dict[str, dict]:
+        """The authoritative task registry (full records), keyed by task id."""
+        out = {}
+        for r in self.db.execute("SELECT task_id, record_json FROM tasks WHERE record_json IS NOT NULL"):
+            out[r[0]] = json.loads(r[1])
+        return out
+
+    def _upsert_records(self, new: dict[str, dict], changed: list[str], seq: int) -> None:
+        for tid in changed:
+            rec = new[tid]
+            self.db.execute(
+                "INSERT INTO tasks (task_id, state, attempts, branch, worktree, depends_json, last_seq, record_json, "
+                "priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(task_id) DO UPDATE SET state=excluded.state, "
+                "attempts=excluded.attempts, branch=excluded.branch, worktree=excluded.worktree, "
+                "depends_json=excluded.depends_json, last_seq=MAX(tasks.last_seq, excluded.last_seq), "
+                "record_json=excluded.record_json, priority=excluded.priority",
+                (tid, rec.get("state"), int(rec.get("attempts") or 0), rec.get("branch"), rec.get("worktree"),
+                 json.dumps(rec.get("depends_on") or []), seq, json.dumps(rec, ensure_ascii=False),
+                 int(rec.get("priority", 50))))
+
+    def commit_registry(self, new: dict[str, dict], events: list[dict]) -> dict:
+        """Atomically store changed task records and their events (D35). Records unchanged in content are skipped.
+        Raises if the registry is not (yet) the authority."""
+        if self.authority() != "sqlite":
+            raise StoreError("registry authority is not sqlite")
+        for ev in events:
+            errs = contracts.validate(ev)
+            if errs:
+                raise StoreError(f"invalid event {ev.get('kind')!r}: {'; '.join(errs)}")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            current = {r[0]: r[1] for r in self.db.execute("SELECT task_id, record_json FROM tasks")}
+            changed = [tid for tid, rec in new.items()
+                       if current.get(tid) != json.dumps(rec, ensure_ascii=False)]
+            seqs = []
+            for ev in events:
+                s = self._insert(ev)
+                if s is not None:
+                    seqs.append(s)
+                    self._project(ev, s)
+            self._upsert_records(new, changed, max(seqs) if seqs else self._head_in_tx())
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        return {"changed": changed, "events": len(seqs)}
+
+    def _head_in_tx(self) -> int:
+        return int(self.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0])
+
+    def import_registry(self, registry: dict[str, dict], source: str) -> dict:
+        """One-time migration (D35): backup, import every record, verify, then flip the authority."""
+        if self.authority() == "sqlite":
+            return {"imported": 0, "already": True}
+        self.backup(self.backup_dir / f"dcc-pre-authority-{datetime.now().strftime('%Y%m%dT%H%M%S')}.sqlite3")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            self._upsert_records(registry, list(registry), self._head_in_tx())
+            back = {r[0]: json.loads(r[1]) for r in
+                    self.db.execute("SELECT task_id, record_json FROM tasks WHERE record_json IS NOT NULL")}
+            if back != registry:
+                raise StoreError("registry import verification failed")
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('scheduler_authority', 'sqlite')")
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('authority_migrated_from', ?)", (source,))
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        return {"imported": len(registry), "already": False}
+
+    # ---------------------------------------------------------------------------------------- commands (v2)
+    def submit_command(self, command_id: str, kind: str, args: dict, issued_by: str) -> dict:
+        """Durable, idempotent inbox insert. Re-submitting the same id returns the existing command; the same id with
+        a different payload is a conflict (D35)."""
+        payload = json.dumps(args, ensure_ascii=False, sort_keys=True)
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            row = self.db.execute("SELECT * FROM commands WHERE command_id=?", (command_id,)).fetchone()
+            if row is not None:
+                self.db.execute("COMMIT")
+                if row["kind"] != kind or row["args_json"] != payload:
+                    raise StoreError("command id reused with a different payload")
+                return self._command_dict(row) | {"duplicate": True}
+            now = _utc()
+            self.db.execute("INSERT INTO commands VALUES (?, ?, ?, ?, ?, 'accepted', NULL, ?)",
+                            (command_id, kind, payload, issued_by, now, now))
+            self.db.execute("COMMIT")
+        except StoreError:
+            raise
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        return self.get_command(command_id) | {"duplicate": False}
+
+    def _command_dict(self, row) -> dict:
+        d = dict(row)
+        d["args"] = json.loads(d.pop("args_json"))
+        d["result"] = json.loads(d.pop("result_json")) if d.get("result_json") else None
+        return d
+
+    def get_command(self, command_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM commands WHERE command_id=?", (command_id,)).fetchone()
+        return self._command_dict(row) if row else None
+
+    def commands(self, states: tuple[str, ...] | None = None, limit: int = 200) -> list[dict]:
+        q, args = "SELECT * FROM commands", []
+        if states:
+            q += f" WHERE state IN ({','.join('?' * len(states))})"
+            args = list(states)
+        q += " ORDER BY issued_at_utc, rowid LIMIT ?"
+        return [self._command_dict(r) for r in self.db.execute(q, args + [limit])]
+
+    def set_command_state(self, command_id: str, state: str, result: dict | None = None,
+                          events: list[dict] | None = None) -> None:
+        if state not in COMMAND_STATES:
+            raise StoreError(f"invalid command state {state!r}")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            self.db.execute("UPDATE commands SET state=?, result_json=?, updated_at_utc=? WHERE command_id=?",
+                            (state, json.dumps(result, ensure_ascii=False) if result is not None else None, _utc(),
+                             command_id))
+            for ev in events or []:
+                s = self._insert(ev)
+                if s is not None:
+                    self._project(ev, s)
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
 
     # ---------------------------------------------------------------------------------------- reads
     def head(self) -> int:
@@ -277,7 +433,7 @@ class Store:
         ic = [r[0] for r in self.db.execute("PRAGMA integrity_check")]
         fk = [tuple(r) for r in self.db.execute("PRAGMA foreign_key_check")]
         counts = {t: self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-                  for t in ("events", "event_content", "tasks", "runs", "ingest_cursors", "owner_messages")}
+                  for t in ("events", "event_content", "tasks", "runs", "ingest_cursors", "owner_messages", "commands")}
         return {"ok": ic == ["ok"] and not fk, "integrity": ic, "foreign_keys": fk, "schema": self.version(),
                 "head_seq": self.head(), "counts": counts}
 

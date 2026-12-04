@@ -193,7 +193,7 @@ def project_init(ns: argparse.Namespace) -> dict:
         "root": ".", "state_dir": "state", "repo": str(repo), "base_branch": base,
         "worktree_parent": "worktrees", "worktree_prefix": "wt-", "main_checkout": str(repo),
         "python": sys.executable, "worker_command": worker, "architect_command": architect,
-        "set_cargo_target_dir": bool(ns.cargo), "event_store": True, "project_id": ns.id,
+        "set_cargo_target_dir": bool(ns.cargo), "event_store": True, "project_id": ns.id, "scheduler_authority": "sqlite",
         "runtime": {"model": ns.worker_model, "architect_model": ns.architect_model, "max_workers": ns.max_workers,
                     "auto_architect": False, "architect_extra_args": ["--strict-mcp-config"],
                     "enforce_write_scopes": True, "architect_stream_input": True,

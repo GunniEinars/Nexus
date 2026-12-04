@@ -82,7 +82,8 @@ DEFAULT_INSTALL = {
     "preamble_file": None,                   # worker contract template; default: <state_dir>/prompts/_preamble.md
     "privacy_guard_script": None,            # default: <this project>/privacy/content_free.py
     "export_task_env": True,                 # addition: ADCC_TASK_ID/ADCC_STATE_DIR/ADCC_DONE_FILE in worker env
-    "event_store": False,                    # SQLite event store <state>/dcc.sqlite3 (D20, D22); dcc init enables it
+    "event_store": False,
+    "scheduler_authority": "json",           # D35: "sqlite" = SQLite registry is authoritative, tasks.json an export                    # SQLite event store <state>/dcc.sqlite3 (D20, D22); dcc init enables it
     "project_id": None,                      # default: DCC_PROJECT_ID, else the state directory's parent name
     "native": {
         "instances_root": None,              # default: <root>/native-instances
@@ -156,6 +157,7 @@ class Settings:
         self.privacy_guard_script = p(data.get("privacy_guard_script"), project / "privacy" / "content_free.py")
         self.export_task_env = bool(data.get("export_task_env", True))
         self.event_store = bool(data.get("event_store", False))
+        self.scheduler_authority = str(data.get("scheduler_authority", "json"))
         self.project_id = data.get("project_id")
         nat = data["native"]
         self.native = dict(nat)

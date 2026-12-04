@@ -1,0 +1,126 @@
+"""Owner command contract v1 and the supervisor's executor (DCC-07; DECISIONS D35).
+
+Commands arrive in the project database's `commands` inbox (from the local API or `orch command`), identified by a
+client-chosen `command_id` (idempotency). Only the supervisor executes them, inside its tick under `state.lock`:
+`accepted → executing → succeeded | failed | rejected`, each step recorded with a `command.state` event. A command
+found `executing` at supervisor start was interrupted with an unknown outcome: it is marked `failed` and never
+re-executed silently. Accepted is not executed: clients must show the difference.
+"""
+from __future__ import annotations
+
+import re
+
+TASK_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+OWNER_STATES = {"HOLD", "READY", "PARKED", "CANCELLED"}
+MAX_TEXT = 20000
+
+#: kind -> {arg: (type, required)}
+KINDS: dict[str, dict[str, tuple[type, bool]]] = {
+    "pause": {}, "resume": {}, "drain": {}, "stop": {}, "emergency_stop": {"reason": (str, False)},
+    "set_priority": {"task": (str, True), "priority": (int, True)},
+    "set_task_state": {"task": (str, True), "state": (str, True), "note": (str, False)},
+    "cancel_task": {"task": (str, True), "reason": (str, False)},
+    "cancel_principal": {"reason": (str, False)},
+    "owner_message": {"text": (str, True), "mode": (str, False)},
+    "approve": {"scope": (str, True), "detail": (str, False)},
+}
+
+
+def validate(kind: str, args: dict) -> list[str]:
+    """Contract check of a command before it is accepted into the inbox."""
+    if kind not in KINDS:
+        return [f"unknown command kind {kind!r}"]
+    if not isinstance(args, dict):
+        return ["args must be an object"]
+    spec, errs = KINDS[kind], []
+    for name in args:
+        if name not in spec:
+            errs.append(f"unexpected argument {name!r}")
+    for name, (typ, required) in spec.items():
+        if name not in args:
+            if required:
+                errs.append(f"missing argument {name!r}")
+            continue
+        v = args[name]
+        if typ is int and (isinstance(v, bool) or not isinstance(v, int)):
+            errs.append(f"{name} must be an integer")
+        elif typ is str and not isinstance(v, str):
+            errs.append(f"{name} must be a string")
+    if errs:
+        return errs
+    if "task" in args and not TASK_RE.match(args["task"]):
+        errs.append("invalid task id")
+    if kind == "set_priority" and not 0 <= args["priority"] <= 1000:
+        errs.append("priority must be 0..1000")
+    if kind == "set_task_state" and args["state"] not in OWNER_STATES:
+        errs.append(f"state must be one of {sorted(OWNER_STATES)}")
+    if kind == "owner_message":
+        if not args["text"].strip() or len(args["text"]) > MAX_TEXT:
+            errs.append(f"text must be 1..{MAX_TEXT} characters")
+        if args.get("mode", "message") not in ("message", "mission"):
+            errs.append("mode must be 'message' or 'mission'")
+    for name in ("reason", "note", "detail", "scope"):
+        if isinstance(args.get(name), str) and len(args[name]) > 2000:
+            errs.append(f"{name} too long")
+    return errs
+
+
+def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
+    """Execute one validated command against the in-memory registry (caller holds state.lock and saves).
+    Returns (final_state, result)."""
+    kind, a = cmd["kind"], cmd["args"]
+    state_dir = orch.STATE
+    if kind in ("pause", "drain"):
+        (state_dir / "PAUSE").write_text(orch.now())
+        running = sorted(t for t, r in tasks.items() if r.get("state") == "RUNNING")
+        if kind == "drain":
+            (state_dir / "DRAIN").write_text(orch.now())
+        return "succeeded", {"dispatch": "paused", "still_running": running}
+    if kind == "resume":
+        (state_dir / "PAUSE").unlink(missing_ok=True)
+        (state_dir / "DRAIN").unlink(missing_ok=True)
+        return "succeeded", {"dispatch": "resumed"}
+    if kind == "stop":
+        (state_dir / "PAUSE").write_text(orch.now())
+        (state_dir / "STOP").write_text(orch.now())
+        return "succeeded", {"supervisor": "stopping after this tick; running workers continue"}
+    if kind == "emergency_stop":
+        (state_dir / "PAUSE").write_text(orch.now())
+        cancelled = []
+        for tid, t in tasks.items():
+            if t.get("state") == "RUNNING":
+                cancelled.append({"task": tid, "result": orch.request_task_cancel(tasks, tid, a.get("reason", "emergency stop"))})
+            elif t.get("state") in orch.DISPATCHABLE or t.get("state") == "RETRY_WAIT":
+                t["state"] = "HOLD"
+                orch.history(t, "held by emergency stop")
+        principal = orch.request_principal_cancel(a.get("reason", "emergency stop"))
+        (state_dir / "STOP").write_text(orch.now())
+        return "succeeded", {"dispatch": "paused", "running_cancel": cancelled, "principal": principal,
+                             "supervisor": "stopping after this tick"}
+    if kind in ("set_priority", "set_task_state", "cancel_task"):
+        t = tasks.get(a["task"])
+        if t is None:
+            return "rejected", {"error": f"unknown task {a['task']}"}
+        if kind == "set_priority":
+            old = t.get("priority", 50)
+            t["priority"] = a["priority"]
+            orch.history(t, f"owner priority {old} -> {a['priority']}")
+            return "succeeded", {"task": a["task"], "priority": a["priority"], "previous": old}
+        if kind == "set_task_state":
+            if t.get("state") == "RUNNING":
+                return "rejected", {"error": "task is running; cancel it first"}
+            old = t.get("state")
+            t["state"] = a["state"]
+            orch.history(t, f"owner -> {a['state']} {a.get('note', '')}".strip())
+            return "succeeded", {"task": a["task"], "from": old, "to": a["state"]}
+        res = orch.request_task_cancel(tasks, a["task"], a.get("reason", "owner request"))
+        return ("succeeded" if res.get("accepted") else "rejected"), res
+    if kind == "cancel_principal":
+        res = orch.request_principal_cancel(a.get("reason", "owner request"))
+        return ("succeeded" if res.get("accepted") else "rejected"), res
+    if kind == "owner_message":
+        mid = orch.deliver_owner_text(a["text"], a.get("mode", "message"), cmd["command_id"])
+        return "succeeded", {"message_id": mid, "delivery": "queued for the principal"}
+    if kind == "approve":
+        return "succeeded", {"approval_id": cmd["command_id"], "scope": a["scope"]}
+    return "rejected", {"error": f"no executor for {kind}"}

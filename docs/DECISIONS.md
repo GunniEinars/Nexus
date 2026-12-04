@@ -394,3 +394,23 @@ durations; dark default plus a designed light theme. Visual acceptance gates V01
   versions and lockfiles; no bypass of the classifier or workstation controls; blocked operations are documented.
 - Unchanged: direct DeepSeek route only; no Kilo Gateway or other new billing; Fable advisor disabled; no push,
   publish, distribution, installer or history rewrite; ownership/licence unresolved (`docs/product/PROVENANCE.md`).
+
+## D35 — Schema v2: SQLite scheduling authority and the durable owner-command inbox (DCC-01 Phase B, DCC-07)
+
+Decided together (`docs/plan/MISSION_03_PLAN.md` §2) so commands never mutate two authorities. Installation key
+`scheduler_authority` (`json` default = previous behaviour; `dcc project init` writes `sqlite`). With `sqlite`:
+`tasks.record_json` holds the full task record and is the authority; `save_tasks()` commits changed records and their
+`task.*` events in one `BEGIN IMMEDIATE` transaction (`Store.commit_registry`); `tasks.json` is rewritten afterwards as
+a read-only export (hand edits are ignored and overwritten). Migration happens once, only while holding
+`state.lock` (at supervisor start or the first locked mutation): online backup → import → verify equality → set
+`meta.scheduler_authority`; event `registry_migrated`. Rollback = restore the backup and the previous runtime.
+
+Commands (`commands.py`, table `commands`): kinds pause, resume, drain, stop, emergency_stop, set_priority,
+set_task_state (HOLD/READY/PARKED/CANCELLED, never on a running task), cancel_task, cancel_principal, owner_message
+(message or mission), approve. Submitters insert (`orch command`, API v1 POST next) with a client `command_id`;
+same id + same payload = duplicate (no second execution), same id + different payload = refused. The supervisor
+executes in its tick under `state.lock` before dispatch: `accepted → executing → succeeded|failed|rejected` with
+`command.state` events and a stored result; `executing` found at start = interrupted, marked `failed` (outcome
+unknown), never re-executed. Owner messages: stored text, `owner_instruction` trigger, `owner_messages` row
+`queued` linked to the command. In Phase A mode a store failure still never stops scheduling; with the SQLite
+authority a store failure is a real failure of the state and surfaces as `supervisor_error`.

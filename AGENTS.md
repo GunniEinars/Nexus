@@ -5,9 +5,13 @@ This repository is the orchestration harness itself (supervisor, janitor, native
 
 ## Permanent safety rules
 
-1. **Never terminate processes.** No `taskkill`, `Stop-Process`, `TerminateProcess`, `kill`, or code that does so —
-   not in the harness, not in tests, not in helper scripts (DECISIONS D1). Every process a test starts must exit by
-   itself (stub workers exit; `supervise` exits on STOP or `--max-ticks`). If something hangs, report it.
+1. **Never terminate processes by hand.** No `taskkill`, `Stop-Process`, `kill` or ad-hoc termination code — not in
+   tests, not in helper scripts, not interactively (DECISIONS D1). The **only** exception, authorized by the owner
+   (D33), is the supervisor's ownership-verified cancellation mechanism (D34): it may end the process tree of a
+   worker run that DCC itself started and still owns (job object handle, no PID-based targeting), after graceful
+   cancellation is unavailable or failed, with bounded escalation and recorded states. Never terminate unrelated
+   Kilo, Claude, Trae or workstation processes. Every process a test starts must exit by itself or through that
+   mechanism on a process the test started. If something hangs, report it.
 2. **No elevation.** The workstation has no administrator rights: never run anything that can raise a UAC prompt
    (installers, `winget`, `choco`, `msiexec`, `RunAs`, `npm install -g`, machine PATH/HKLM/service changes).
    User-space installs only (D11).
