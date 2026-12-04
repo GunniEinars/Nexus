@@ -171,7 +171,64 @@ describe("runOutcomes", () => {
     expect(figure.rows).toEqual([{ exitCode: "1", endedBy: "not stated", count: 1 }]);
   });
 
-  it("uses a cancellation when no worker_failed ended_by exists", () => {
+  it("attributes a real null-attempt worker_failed to the preceding run", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 2, payload: { exit_code: 1 } }),
+      event(2, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: null,
+        payload: { ended_by: "stalled" },
+      }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "1", endedBy: "stalled", count: 1 }]);
+    expect(figure.sourceKinds).toEqual(["legacy.worker_failed", "run.ended"]);
+    expect(figure.seqs).toEqual([1, 2]);
+  });
+
+  it("attributes a real null-attempt cancellation to the preceding run and keeps its how", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "F1", attempt: 1, payload: { exit_code: null } }),
+      event(2, "legacy.task_cancelled", {
+        task_id: "F1",
+        attempt: null,
+        payload: { how: "terminated by DCC" },
+      }),
+    ]);
+    expect(figure.rows).toEqual([
+      { exitCode: "unknown", endedBy: "cancelled (terminated by DCC)", count: 1 },
+    ]);
+  });
+
+  it("never attributes a null-attempt legacy event to a later run", () => {
+    const figure = runOutcomes([
+      event(1, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: null,
+        payload: { ended_by: "stalled" },
+      }),
+      event(2, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 1 } }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "1", endedBy: "not stated", count: 1 }]);
+    expect(figure.sourceKinds).toEqual(["run.ended"]);
+  });
+
+  it("attributes a null-attempt failure to only the nearest preceding run of the task", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 0 } }),
+      event(2, "run.ended", { task_id: "T1", attempt: 2, payload: { exit_code: 0 } }),
+      event(3, "legacy.worker_failed", {
+        task_id: "T1",
+        attempt: null,
+        payload: { ended_by: "stalled" },
+      }),
+    ]);
+    expect(figure.rows).toEqual([
+      { exitCode: "0", endedBy: "not stated", count: 1 },
+      { exitCode: "0", endedBy: "stalled", count: 1 },
+    ]);
+  });
+
+  it("uses a cancellation and its recorded how when no worker_failed ended_by exists", () => {
     const figure = runOutcomes([
       event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: null } }),
       event(2, "legacy.task_cancelled", {
@@ -180,8 +237,16 @@ describe("runOutcomes", () => {
         payload: { how: "terminated by DCC" },
       }),
     ]);
-    expect(figure.rows).toEqual([{ exitCode: "unknown", endedBy: "cancelled", count: 1 }]);
+    expect(figure.rows).toEqual([{ exitCode: "unknown", endedBy: "cancelled (terminated by DCC)", count: 1 }]);
     expect(figure.sourceKinds).toEqual(["legacy.task_cancelled", "run.ended"]);
+  });
+
+  it("labels a cancellation without a usable how as cancelled", () => {
+    const figure = runOutcomes([
+      event(1, "run.ended", { task_id: "T1", attempt: 1, payload: { exit_code: 0 } }),
+      event(2, "legacy.task_cancelled", { task_id: "T1", attempt: 1, payload: { how: "" } }),
+    ]);
+    expect(figure.rows).toEqual([{ exitCode: "0", endedBy: "cancelled", count: 1 }]);
   });
 
   it("prefers worker_failed ended_by over cancellation and uses the latest matching worker_failed", () => {
@@ -233,7 +298,7 @@ describe("runOutcomes", () => {
       event(4, "legacy.task_cancelled", { task_id: "T1", attempt: 1, payload: { how: "x" } }),
     ]);
     expect(figure.rows).toEqual([
-      { exitCode: "2", endedBy: "cancelled", count: 1 },
+      { exitCode: "2", endedBy: "cancelled (x)", count: 1 },
       { exitCode: "2", endedBy: "not stated", count: 1 },
     ]);
   });

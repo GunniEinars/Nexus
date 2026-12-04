@@ -47,18 +47,6 @@ function epochMs(v: unknown): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
-/**
- * Attribution key for a run/legacy event: the same task and attempt identify the same run.
- * A missing task id cannot be attributed, so it never matches.
- */
-function attributionKey(e: DccEvent): string | null {
-  const taskId = stringValue(e.task_id);
-  if (taskId === null) return null;
-  const attempt = e.attempt as unknown;
-  if (attempt !== null && attempt !== undefined && typeof attempt !== "number") return null;
-  return `${taskId}\u0000${attempt === null || attempt === undefined ? "none" : String(attempt)}`;
-}
-
 /** Build a figure while deduplicating contributing events by seq and deriving the time range. */
 function makeFigure<T>(contributing: DccEvent[], rows: T[]): Figure<T> {
   const bySeq = new Map<number, DccEvent>();
@@ -127,49 +115,92 @@ export function corrections(events: DccEvent[]): Figure<{ taskId: string; count:
   return makeFigure(contributing, rows);
 }
 
+interface RunAttribution {
+  failed: DccEvent | null;
+  cancelled: DccEvent | null;
+}
+
+/**
+ * The single run.ended a legacy event attributes to.
+ *
+ * Real legacy events carry no attempt (`_legacy_event` stores the emitted event with attempt null), while
+ * `run.ended` always has a numeric attempt. A legacy event with a numeric attempt matches the run with the
+ * same task and attempt; a legacy event without one attributes to the nearest preceding run.ended of the
+ * same task (highest seq lower than the legacy event) and never to a later run.
+ */
+function attributedRun(legacy: DccEvent, runs: DccEvent[]): DccEvent | null {
+  const taskId = stringValue(legacy.task_id);
+  if (taskId === null) return null;
+  const sameTask = runs.filter((run) => stringValue(run.task_id) === taskId);
+  if (sameTask.length === 0) return null;
+
+  const attempt = legacy.attempt as unknown;
+  if (typeof attempt === "number" && Number.isFinite(attempt)) {
+    const sameAttempt = sameTask.filter((run) => run.attempt === attempt);
+    if (sameAttempt.length === 0) return null;
+    const preceding = sameAttempt.filter((run) => run.seq < legacy.seq);
+    // Normally the run.ended precedes the legacy event; keep the exact-attempt match if it only follows it.
+    return preceding.length > 0 ? preceding[preceding.length - 1] : sameAttempt[0];
+  }
+
+  const preceding = sameTask.filter((run) => run.seq < legacy.seq);
+  return preceding.length > 0 ? preceding[preceding.length - 1] : null;
+}
+
+/** The recorded reason a cancellation names, when `how` is a non-empty string. */
+function cancelledLabel(event: DccEvent): string {
+  const how = stringValue(event.payload.how);
+  return how === null ? "cancelled" : `cancelled (${how})`;
+}
+
 /**
  * Run outcomes grouped by (exit code, how the run was ended).
  *
- * `endedBy` comes from the legacy.worker_failed event for the same task and attempt (latest seq wins),
- * else from a legacy.task_cancelled event for the same task and attempt, else "not stated".
- * DCC never assumes a run ended by itself.
+ * `endedBy` comes from the legacy.worker_failed event attributed to the run (latest usable seq wins), else
+ * from a legacy.task_cancelled event for the run (with its recorded `how`), else "not stated".
+ * Each legacy event attributes to at most one run. DCC never assumes a run ended by itself.
  */
 export function runOutcomes(events: DccEvent[]): Figure<{ exitCode: string; endedBy: string; count: number }> {
-  const failed = new Map<string, DccEvent>();
-  const cancelled = new Map<string, DccEvent>();
-  for (const e of events) {
-    if (e.kind !== "legacy.worker_failed" && e.kind !== "legacy.task_cancelled") continue;
-    const key = attributionKey(e);
-    if (key === null) continue;
-    const target = e.kind === "legacy.worker_failed" ? failed : cancelled;
-    const previous = target.get(key);
-    if (!previous || e.seq > previous.seq) target.set(key, e);
+  const runs = events
+    .filter((e) => e.kind === "run.ended")
+    .slice()
+    .sort((a, b) => a.seq - b.seq);
+  const legacy = events
+    .filter((e) => e.kind === "legacy.worker_failed" || e.kind === "legacy.task_cancelled")
+    .slice()
+    .sort((a, b) => a.seq - b.seq);
+
+  const attribution = new Map<number, RunAttribution>();
+  for (const event of legacy) {
+    const run = attributedRun(event, runs);
+    if (run === null) continue;
+    const slot = attribution.get(run.seq) ?? { failed: null, cancelled: null };
+    if (event.kind === "legacy.worker_failed") {
+      // An unusable ended_by supplies nothing; a later usable one can still win.
+      if (stringValue(event.payload.ended_by) !== null) {
+        if (slot.failed === null || event.seq > slot.failed.seq) slot.failed = event;
+      }
+    } else if (slot.cancelled === null || event.seq > slot.cancelled.seq) {
+      slot.cancelled = event;
+    }
+    attribution.set(run.seq, slot);
   }
 
   const counts = new Map<string, { exitCode: string; endedBy: string; count: number }>();
   const contributing: DccEvent[] = [];
-  for (const e of events) {
-    if (e.kind !== "run.ended") continue;
+  for (const e of runs) {
     const exit = finiteNumber(e.payload.exit_code);
     const exitCode = exit === null ? "unknown" : String(exit);
-    const key = attributionKey(e);
+    const slot = attribution.get(e.seq);
 
     let endedBy = "not stated";
     let evidence: DccEvent | null = null;
-    const failedEvent = key === null ? undefined : failed.get(key);
-    if (failedEvent) {
-      const value = stringValue(failedEvent.payload.ended_by);
-      if (value !== null) {
-        endedBy = value;
-        evidence = failedEvent;
-      }
-    }
-    if (evidence === null) {
-      const cancelledEvent = key === null ? undefined : cancelled.get(key);
-      if (cancelledEvent) {
-        endedBy = "cancelled";
-        evidence = cancelledEvent;
-      }
+    if (slot?.failed) {
+      endedBy = stringValue(slot.failed.payload.ended_by) as string;
+      evidence = slot.failed;
+    } else if (slot?.cancelled) {
+      endedBy = cancelledLabel(slot.cancelled);
+      evidence = slot.cancelled;
     }
 
     const groupKey = `${exitCode}\u0000${endedBy}`;
