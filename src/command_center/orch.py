@@ -700,6 +700,13 @@ def maybe_activate_architect(cfg: dict) -> None:
             cfg["architect_permission_mode"], "--output-format", "stream-json", "--verbose"]
     if cfg.get("architect_advisor"):
         args += ["--advisor", str(cfg["architect_advisor"])]
+    # Claude Code confines shell/search tools to its working directories; the state directory and the task
+    # worktrees usually lie outside the main checkout (dcc layout), so name them explicitly (D19).
+    for extra_dir in (STATE, S.worktree_parent):
+        try:
+            Path(extra_dir).relative_to(S.main_checkout)
+        except ValueError:
+            args += ["--add-dir", str(extra_dir)]
     args += [str(a) for a in cfg.get("architect_extra_args") or []]
     if cfg.get("architect_session"):
         args += ["--resume", cfg["architect_session"]]

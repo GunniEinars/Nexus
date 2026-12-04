@@ -1,0 +1,50 @@
+# Live development plan
+
+The product plan (`docs/product/...Build_Plan.md`) is the fixed vision; this file is the moving plan. Update it
+when a package changes state. Evidence: `docs/operations/EVIDENCE.md`; gates: `docs/acceptance/ACCEPTANCE_MATRIX.md`.
+
+## DCC-A0 — Operational Bootstrap (inserted before DCC-01; does not replace any package)
+
+Goal: a verified, reusable activation mechanism so DCC coordinates real AI-assisted development (including its
+own) before the desktop application exists. Status 2026-12-04:
+
+| Item | State |
+|---|---|
+| Baseline reproduced and tagged | done (`baseline/extraction-cf7f226`, 49 passed) |
+| Provider qualification (Kilo/DeepSeek, Claude headless, resume, concurrency, advisor availability) | done to the levels in PROVIDER_CAPABILITIES; cancellation and real network-failure recovery open |
+| `dcc.py` activation: projects, snapshots, promotion, supervisor lifecycle | done (D16–D19) |
+| Real activation on a disposable repository with review/correction loop | run R1 (EVIDENCE) |
+| Self-hosted run on the DCC repository | run R2 (EVIDENCE) |
+
+## Critical path (reconciled against the extracted harness)
+
+The harness already provides most of DCC-02 (scheduler, worktrees, retry, lanes) as files + CLI. The plan's
+desktop UI (DCC-06/07) must consume real state and events, so the path runs through the contracts and the
+event store first:
+
+```
+A0 (done/closing) -> 01 contracts + SQLite event store + project registry (from dcc.py)
+                  -> 03 Claude adapter (stream-json normalizer, resume, advisor status)   } parallel after 01
+                  -> 04 Kilo adapter (json normalizer, session export for model id)      }
+                  -> 02' scheduler migration onto 01 state (compatibility layer over tasks.json)
+                  -> 06 local API + event replay + read-only dashboard -> 07 controls -> 08 daemon lifecycle
+```
+
+## Next eligible work (dependency order)
+
+1. **DCC-01a Event contract v1** (principal): versioned normalized event schema (plan §7) as JSON Schema +
+   fixtures from the recorded probe shapes; a pure-Python normalizer for Kilo json lines and Claude stream-json.
+   Freeze before delegating adapters.
+2. **DCC-04a Kilo event normalizer** (worker, after 1): parse runner logs incrementally into normalized events
+   with bounded buffers; unknown events preserved, never treated as success. Fixtures only — no live runs in tests.
+3. **DCC-03a Claude event normalizer** (worker, after 1): same for architect `arch-logs/*.jsonl`.
+4. **DCC-01b SQLite store** (principal): schema v1 (projects, tasks, runs, provider_sessions, events with
+   monotonic `seq`), migrations, single writer = supervisor; import of existing file state.
+5. **A0 follow-ups**: provider cancellation research (`claude --bg`/`stop`, `kilo serve` abort API) as an ADR;
+   auth-route mismatch detection at launch (expected vs. actual `apiKeySource`/provider); task overlap
+   footprint checks before dispatch.
+
+## Owner decisions pending
+
+See the report of 2026-12-04 (Fable advisor billing, Kilo route for "V4.1 Flash 1017", NOTICE/licence,
+source-project name in history, Store Python vs. a user-space CPython).

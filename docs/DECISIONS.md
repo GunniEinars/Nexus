@@ -182,3 +182,12 @@ Observed 2026-12-04: with the Microsoft Store Python 3.12 (the interpreter on th
 (MSIX file-system virtualization) — invisible to non-Store processes such as a future desktop UI. Decision: the
 default data root is `%USERPROFILE%\.dcc`; `DCC_DATA_ROOT` overrides it. Revisit when the desktop application
 chooses its storage location (DCC-01/DCC-10).
+
+## D19 — The headless architect gets the state directory and worktree parent as working directories
+
+Observed in the first real activation (run R1, 2026-12-04): Claude Code 2.1.336 confines Bash/Glob/`cd`/`git -C`
+to the session's working directories; with the dcc layout the state directory and the task worktrees lie outside
+the main checkout, so the headless principal's `git -C <worktree>` and `find <state>` calls were refused (Read
+still worked). Decision: the architect argv adds `--add-dir <state>` and `--add-dir <worktree_parent>` whenever
+they are not inside `main_checkout`. The raw worker transcripts in `<state>/logs/` stay a protected location
+by prompt rule and privacy guard, not by this sandbox.

@@ -87,6 +87,9 @@ def test_headless_architect_activation_with_stub(make_env):
     assert result["argv"][result["argv"].index("--advisor") + 1] == "stub-advisor"
     assert "--strict-mcp-config" in result["argv"] and "stream-json" in result["argv"]
     assert result["claudecode_env"] is False
+    # state dir and worktree parent lie outside the main checkout in this layout: both are added (D19)
+    added = [result["argv"][i + 1] for i, a in enumerate(result["argv"]) if a == "--add-dir"]
+    assert str(e.state) in added and str(e.ws) in added
     # a second activation resumes the stored session; the events are still unacknowledged
     e.drive(lambda: len(json.loads((e.state / "architect-activations.json").read_text(encoding="utf-8"))) == 2)
     end = time.time() + 30

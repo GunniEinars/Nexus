@@ -1,0 +1,27 @@
+# CLAUDE.md
+
+Instructions for Claude Code sessions in this repository. **`AGENTS.md` is binding and takes precedence**; read it
+first, then `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`.
+
+## Where things are
+
+- Product vision (never edit; record changes as DECISIONS entries): `docs/product/AI_Development_Command_Center_Product_and_Build_Plan.md`
+- Actual state: `docs/CURRENT_STATE.md`, `docs/product/IMPLEMENTATION_BASELINE.md`
+- Live plan and next work: `docs/plan/LIVE_PLAN.md`
+- Acceptance gates: `docs/acceptance/ACCEPTANCE_MATRIX.md`; evidence: `docs/operations/EVIDENCE.md`
+- Provider facts (versions, ids, event shapes, routes): `docs/operations/PROVIDER_CAPABILITIES.md`
+
+## Working rules specific to Claude sessions
+
+- Run tests with `python -m pytest` (≈1 min; stub workers only). Never point tests at real `kilo`/`claude`.
+- Real-provider runs go through `src/command_center/dcc.py` against a registered project; keep them bounded and
+  record them in `docs/operations/EVIDENCE.md` with exact commits, session ids and results. Never call a stub run
+  "real".
+- The active supervisor runs from an immutable snapshot under `%USERPROFILE%\.dcc\runtime\`. Editing this
+  repository does not change it; to deploy a change: commit → `dcc runtime snapshot` → `dcc runtime promote <id>`
+  (runs the snapshot's tests) → `dcc supervisor stop <project>` → `dcc supervisor start <project>` (D16).
+- Never read `<state>/logs/` (raw worker transcripts). Architect output in `<state>/arch-logs/` may be read.
+- Never enable an advisor or another billed route (Fable usage credits, Kilo Gateway, OpenRouter) without the
+  owner's explicit authorization (D14).
+- Git Bash rewrites arguments that start with `/`; pass prompts to CLIs on stdin.
+- The interpreter is the Microsoft Store Python: writes under `%LOCALAPPDATA%` are virtualized (D18).

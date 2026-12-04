@@ -196,7 +196,7 @@ def project_init(ns: argparse.Namespace) -> dict:
                     "auto_architect": False, "architect_extra_args": ["--strict-mcp-config"]},
     }
     values = {"PROJECT_NAME": proj["name"], "PROJECT_ID": ns.id, "REPO": repo.as_posix(), "BASE_BRANCH": base,
-              "ORCH_CMD": f"python {(HERE / 'dcc.py').as_posix()} orch {ns.id}",
+              "ORCH_CMD": f'python "{(HERE / "dcc.py").as_posix()}" orch {ns.id}',
               "STATE": (pdir / "state").as_posix()}
     (pdir / "state" / "prompts").mkdir(parents=True, exist_ok=True)
     (pdir / "worktrees").mkdir(parents=True, exist_ok=True)
