@@ -93,7 +93,7 @@ SCOPE_HOLDING = {"RUNNING", "CONTINUE", "RETRY_WAIT", "WORKER_DONE", "WORKER_STO
                  "REVIEWING", "NEEDS_FIX", "ACCEPTED", "DISPATCH_FAILED"}  # only merged work unblocks dependants (new worktrees branch from the base branch)
 # Events that wake the architect (others are informational only).
 TRIGGER_KINDS = {"worker_done", "worker_stopped", "worker_failed", "dispatch_failed", "supervisor_error",
-                 "worker_overrun", "owner_instruction", "auth_route_mismatch"}  # orphan_detected is informational: the janitor already avoids the dir
+                 "worker_overrun", "owner_instruction", "auth_route_mismatch", "task_cancelled"}  # orphan_detected is informational: the janitor already avoids the dir
 
 
 def now() -> str:

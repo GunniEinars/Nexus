@@ -459,3 +459,10 @@ message was delivered to three consecutive activations; the principal itself dia
 Delivery is tracked durably in `owner_messages` (D36), so the trigger event has done its job once the message is
 in an activation: the supervisor now acknowledges it at delivery. Regression test (fails without the fix): a stub
 principal that never acknowledges events gets exactly one activation per message.
+
+## D38 — A cancelled task wakes the principal
+
+Found in R5 (2026-12-04 18:09): after the owner cancelled worker F1 (D34, real Kilo tree terminated), the principal —
+told to re-plan around cancelled work — was not informed until its next unrelated activation. `task_cancelled` is
+now a trigger event. Deployed mid-run by promotion + supervisor handover while two real workers were running
+(qualification of handover during active development).
