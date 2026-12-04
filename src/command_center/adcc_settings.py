@@ -44,6 +44,7 @@ DEFAULT_RUNTIME = {
     "architect_max_activations_per_day": 12,
     "architect_advisor": None,               # e.g. "fable": adds `--advisor <value>`; None = no advisor (D14)
     "architect_extra_args": [],
+    "architect_stream_input": False,         # D27: --input-format stream-json (enables orch cancel-principal)
     "enforce_write_scopes": False,           # D25: serialize tasks whose write_scope overlaps (missing = everything)
     "auth_route": None,                      # D25: e.g. {"claude": {"auth": "subscription"}, "kilo": {"providers": ["deepseek"]}}              # extra argv for the architect, e.g. ["--strict-mcp-config"] (D13)
     "lease_stale_seconds": 5400,

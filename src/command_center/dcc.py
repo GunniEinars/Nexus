@@ -196,7 +196,7 @@ def project_init(ns: argparse.Namespace) -> dict:
         "set_cargo_target_dir": bool(ns.cargo), "event_store": True, "project_id": ns.id,
         "runtime": {"model": ns.worker_model, "architect_model": ns.architect_model, "max_workers": ns.max_workers,
                     "auto_architect": False, "architect_extra_args": ["--strict-mcp-config"],
-                    "enforce_write_scopes": True,
+                    "enforce_write_scopes": True, "architect_stream_input": True,
                     "auth_route": {"claude": {"auth": "subscription"},
                                    "kilo": {"providers": [ns.worker_model.split("/", 1)[0]]}}},
     }

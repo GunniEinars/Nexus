@@ -299,3 +299,28 @@ further principal activations; no billed route was used) but halted R4's reviews
 observer returns the key `check()` defines; tests now compose both functions and cover the positive path
 (`test_principal_on_expected_subscription_route_is_not_held`). Lesson recorded for reviews: every safety gate
 needs a test that the legitimate path passes, not only that the bad path is stopped.
+
+## D27 — Cancellation: verified Claude in-band interrupt; Kilo blocked pending an owner decision
+
+Real probes (2026-12-04, disposable repositories, bounded so every run ends by itself):
+- **Claude Code 2.1.336** (`--input-format stream-json`): a `control_request` `interrupt` sent while a foreground
+  tool ran was acknowledged (`control_response` success) 40 ms later, the turn ended `error_during_execution` /
+  `terminal_reason: aborted_tools`, the CLI exited by itself after stdin was closed (code 1) and the tool's child
+  process (`ping`, 75 s) was gone. Claude Code also blocks a standalone foreground `sleep` (observed).
+- **Kilo 7.8.40**: `kilo run --port N` did not listen on N; during the run the whole process tree had **no
+  listening TCP socket** (`Get-NetTCPConnection`), so `POST /session/<id>/abort` cannot be delivered. The
+  remaining documented route (`kilo serve` + `run --attach`) adds a long-lived server DCC could not end without
+  terminating a process (D1) → **owner decision**. Side observation: the global Kilo privacy guard refused a shell
+  call when Python was not on PATH ("CONTENT-FREE GUARD unavailable") — fail-closed as intended.
+
+Implementation: runtime `architect_stream_input` (default false; `dcc project init` enables it) launches the
+principal with stream-json input; `orch cancel-principal` writes `CANCEL_PRINCIPAL`, the runner records
+`requested`, sends the interrupt, records `acknowledged` on the control response and `terminated_confirmed` only
+when the process has exited (else `unresolved`). `orch cancel <task>`: a not-yet-running task becomes
+`CANCELLED`; for a running Kilo worker the request is recorded `requested` + `unresolved` (no supported
+mechanism), the run ends by itself, and the task becomes `CANCELLED` with its worktree preserved
+(`terminated_confirmed` once the run has exited). Events: legacy `cancel_state` and contract `cancel.state`.
+
+Defects found while stress-testing this (fixed, with regression tests): `emit()` could compute the same event id
+for two concurrent emitters (same second, task and kind) and silently dropped the second event; the runner's
+watcher recorded `requested` after sending, so `acknowledged` could be recorded first.

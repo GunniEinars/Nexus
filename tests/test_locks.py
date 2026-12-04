@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -233,3 +234,37 @@ def test_principal_on_expected_subscription_route_is_not_held(make_env):
         time.sleep(0.2)
     assert e.events("architect_run_ended") and not e.events("auth_route_mismatch")
     assert not (e.state / "AUTH_HOLD").exists()
+
+
+def test_principal_in_band_cancel_records_each_state(make_env, monkeypatch):
+    """D27: orch cancel-principal -> interrupt control request -> acknowledged -> process exits by itself."""
+    monkeypatch.setenv("ADCC_STUB_ARCH_SLEEP", "20")
+    e = make_env(runtime={"auto_architect": True, "architect_stream_input": True})
+    (e.state / "architect_prompt.md").write_text("synthetic architect prompt\n", encoding="utf-8")
+    e.add(e.task("C1", "done"))
+    e.drive(lambda: e.state_of("C1") == "WORKER_DONE")
+    e.drive(lambda: orch.lease_read() is not None)
+    time.sleep(1.5)
+    r = e.cli("cancel-principal", "--reason", "test")
+    assert r.returncode == 0, r.stderr
+    end = time.time() + 30
+    while time.time() < end and not e.events("architect_run_ended"):
+        time.sleep(0.2)
+    states = [x["state"] for x in e.events("cancel_state")]
+    assert states == ["requested", "acknowledged", "terminated_confirmed"], states
+    assert e.events("architect_run_ended")[0]["exit_code"] == 1 and not (e.state / "CANCEL_PRINCIPAL").exists()
+    log = next((e.state / "arch-logs").glob("*.jsonl")).read_text(encoding="utf-8")
+    assert '"terminal_reason": "aborted_tools"' in log
+
+
+def test_worker_cancel_is_recorded_unresolved_and_preserves_work(make_env):
+    e = make_env()
+    e.add(e.task("K1", "done 3"), e.task("K2", "done"))
+    e.drive(lambda: e.state_of("K1") == "RUNNING")
+    r = e.cli("cancel", "K1", "--reason", "owner changed plan")
+    assert r.returncode == 0, r.stderr
+    assert [x["state"] for x in e.events("cancel_state", "K1")] == ["requested", "unresolved"]
+    e.drive(lambda: e.state_of("K1") == "CANCELLED")
+    assert [x["state"] for x in e.events("cancel_state", "K1")][-1] == "terminated_confirmed"
+    assert (Path(e.tasks()["K1"]["worktree"]) / "stub-output.txt").exists()       # work preserved
+    assert not e.events("worker_done", "K1")

@@ -330,3 +330,16 @@ def test_auth_route_mismatch_refuses_dispatch_before_launch(make_env):
     e.drive(lambda: e.state_of("AR") == "DISPATCH_FAILED")
     ev = e.events("dispatch_failed", "AR")[0]
     assert "auth route mismatch" in ev["error"] and e.tasks()["AR"].get("attempts", 0) == 0
+
+
+def test_concurrent_emits_of_same_kind_are_never_dropped(env):
+    """Regression (D27 stress): two threads emitting the same kind for the same task in the same second computed
+    the same event id and the second event was silently dropped."""
+    import threading
+    def burst():
+        for i in range(40):
+            orch.emit("cancel_state", "Z1", state="x", n=i)
+    ts = [threading.Thread(target=burst) for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(env.events("cancel_state", "Z1")) == 120

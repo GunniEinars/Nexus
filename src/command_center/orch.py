@@ -362,12 +362,17 @@ def emit(kind: str, task_id: str, **data) -> str:
     _need()
     EVENTS.mkdir(parents=True, exist_ok=True)
     seq = len(list(EVENTS.glob(f"*-{task_id}-*.json"))) + 1
-    eid = f"{datetime.now().strftime('%Y%m%dT%H%M%S')}-{task_id}-{kind}-{seq}"
-    path = EVENTS / f"{eid}.json"
-    try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        return eid
+    stamp = datetime.now().strftime('%Y%m%dT%H%M%S')
+    for _ in range(1000):  # concurrent emitters (threads, processes) can compute the same id: take the next seq
+        eid = f"{stamp}-{task_id}-{kind}-{seq}"
+        path = EVENTS / f"{eid}.json"
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            seq += 1
+    else:
+        raise RuntimeError(f"could not allocate an event id for {kind}/{task_id}")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, f, indent=2)
     if S.event_store:
@@ -761,7 +766,12 @@ def tick(cfg: dict) -> None:
                                     task_id=tid, attempt=att, run_id=f"{tid}-{att}", provider=worker_provider(),
                                     model=t.get("model", cfg["model"]), session_id=t.get("session_id"),
                                     actor_role="worker", idempotency_key=f"run.ended:{tid}-{att}")])
-            if done:
+            if t.get("cancel_requested"):  # D27: no supported Kilo cancel; the run ended by itself
+                t["state"] = "CANCELLED"
+                history(t, f"cancelled; run ended by itself (exit {rec.get('exit_code')}); worktree preserved")
+                cancel_state(tid, "terminated_confirmed", t["cancel_requested"], exit_code=rec.get("exit_code"),
+                             done_file=bool(done))
+            elif done:
                 t["state"] = "WORKER_DONE"
                 history(t, f"worker done: {done.get('status')} head {info['head']}")
                 emit("worker_done", tid, done=done, **info)
@@ -957,6 +967,8 @@ def maybe_activate_architect(cfg: dict) -> None:
     # session id in the first event and keeps tool activity observable.
     args = [*S.architect_command, "-p", "--model", cfg["architect_model"], "--permission-mode",
             cfg["architect_permission_mode"], "--output-format", "stream-json", "--verbose"]
+    if cfg.get("architect_stream_input"):  # D27: keeps stdin open so the run can be interrupted in-band
+        args += ["--input-format", "stream-json"]
     if cfg.get("architect_advisor"):
         args += ["--advisor", str(cfg["architect_advisor"])]
     # Claude Code confines shell/search tools to its working directories; the state directory and the task
@@ -999,13 +1011,94 @@ def stream_session_id(path: str | Path) -> str | None:
     return sid
 
 
+def cancel_state(target: str, state: str, mechanism: str, **data) -> None:
+    """Record one cancellation state (requested / acknowledged / terminated_confirmed / unresolved; D27)."""
+    task = "ARCHITECT" if target == "principal" else target
+    emit("cancel_state", task, state=state, mechanism=mechanism, **data)
+    if S.event_store:
+        record(lambda: [_ev("cancel.state", {"state": state, "mechanism": mechanism, "target": target,
+                                             **{k: v for k, v in data.items() if isinstance(v, (str, int, float, bool))}},
+                            task_id=None if task in PSEUDO_TASKS else task, provenance="supervisor_measured")])
+
+
+def _run_principal_streaming(args: list[str], prompt_text: str, out_f, env: dict) -> int:
+    """Run the principal with stream-json input: send the prompt as one user message, watch for an owner cancel
+    request (<state>/CANCEL_PRINCIPAL) and deliver it as the documented in-band interrupt, close stdin after the
+    result so the CLI exits by itself. Nothing is terminated (D1, D27)."""
+    import threading
+    proc = subprocess.Popen(args, cwd=str(S.main_checkout), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, env=env, creationflags=0x08000000, text=True,
+                            encoding="utf-8", errors="replace")
+    lock = threading.Lock()
+    order = threading.Lock()  # serializes cancel_state records between the watcher and the reader
+    state = {"done": False, "requested": False, "acked": False}
+
+    def send(obj) -> bool:
+        with lock:
+            if proc.stdin.closed:
+                return False
+            proc.stdin.write(json.dumps(obj) + "\n")
+            proc.stdin.flush()
+            return True
+
+    def watch_cancel():
+        flag = STATE / "CANCEL_PRINCIPAL"
+        while not state["done"]:
+            if flag.exists() and not state["requested"]:
+                reason = flag.read_text(encoding="utf-8", errors="replace")[:200]
+                with order:  # record the request before the interrupt can be acknowledged
+                    state["requested"] = True
+                    cancel_state("principal", "requested", "claude stream-json interrupt", reason=reason)
+                if not send({"type": "control_request", "request_id": f"dcc-cancel-{int(time.time())}",
+                             "request": {"subtype": "interrupt"}}):
+                    with order:
+                        cancel_state("principal", "unresolved", "claude stream-json interrupt",
+                                     detail="input already closed; the run was ending by itself")
+            time.sleep(0.5)
+
+    send({"type": "user", "message": {"role": "user", "content": prompt_text}})
+    threading.Thread(target=watch_cancel, daemon=True).start()
+    for line in proc.stdout:
+        out_f.write(line)
+        out_f.flush()
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if ev.get("type") == "control_response" and state["requested"] and not state["acked"]:
+            resp = ev.get("response") or {}
+            state["acked"] = True
+            with order:
+                cancel_state("principal", "acknowledged" if resp.get("subtype") == "success" else "unresolved",
+                         "claude stream-json interrupt", response=str(resp.get("subtype")))
+        if ev.get("type") == "result":
+            with lock:
+                if not proc.stdin.closed:
+                    proc.stdin.close()  # end of input: the CLI exits by itself
+    try:
+        code = proc.wait(timeout=600)
+    except subprocess.TimeoutExpired:
+        code = None
+    state["done"] = True
+    if state["requested"]:
+        cancel_state("principal", "terminated_confirmed" if code is not None else "unresolved",
+                     "claude stream-json interrupt", exit_code=code if code is not None else -1)
+        unlink_retry(STATE / "CANCEL_PRINCIPAL")
+    return code if code is not None else -1
+
+
 def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
     args = json.loads(args_json)
     with open(out, "w", encoding="utf-8") as f, open(prompt_file, "rb") as prompt:
         env = child_env()
         env["ADCC_ROLE"] = "principal"  # dcc.py refuses supervisor/runtime changes from a principal (D17, D21)
-        code = subprocess.run(args, cwd=str(S.main_checkout), stdin=prompt, stdout=f, env=env,
-                              stderr=subprocess.STDOUT, creationflags=0x08000000).returncode
+        if "--input-format" in args:
+            code = _run_principal_streaming(args, prompt.read().decode("utf-8", errors="replace"), f, env)
+        else:
+            code = subprocess.run(args, cwd=str(S.main_checkout), stdin=prompt, stdout=f, env=env,
+                                  stderr=subprocess.STDOUT, creationflags=0x08000000).returncode
     ls = lease_read()  # the runner holds the lease while the architect runs (launcher pid may differ from ours)
     if ls and str(ls.get("holder", "")).startswith("headless-runner"):
         unlink_retry(LEASE)
@@ -1152,6 +1245,10 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="orch")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
+    cp = sub.add_parser("cancel-principal", help="interrupt the running headless principal (stream-json mode)")
+    cp.add_argument("--reason", default="owner request")
+    cw = sub.add_parser("cancel", help="request cancellation of a task's worker run")
+    cw.add_argument("id"); cw.add_argument("--reason", default="owner request")
     mi = sub.add_parser("mission", help="deliver an owner instruction (mission) to the principal")
     mi.add_argument("file"); mi.add_argument("--id", default=None)
     a = sub.add_parser("add"); a.add_argument("file")
@@ -1180,6 +1277,34 @@ def main(argv: list[str] | None = None) -> None:
 
     if ns.cmd == "status":
         status()
+    elif ns.cmd == "cancel-principal":
+        ls = lease_read()
+        if not ls or not str(ls.get("holder", "")).startswith("headless-runner")                 or not alive(ls.get("pid", 0), ls.get("pid_start")):
+            raise SystemExit("no headless principal is running")
+        (STATE / "CANCEL_PRINCIPAL").write_text(ns.reason, encoding="utf-8")
+        print("cancel requested; the runner delivers the interrupt and records each state (cancel_state events)")
+    elif ns.cmd == "cancel":
+        with StateLock():
+            tasks = load_tasks()
+            t = tasks.get(ns.id)
+            if t is None:
+                raise SystemExit(f"unknown task {ns.id}")
+            if t.get("state") in DISPATCHABLE or t.get("state") == "RETRY_WAIT":
+                t["state"] = "CANCELLED"
+                history(t, f"cancelled before dispatch: {ns.reason}")
+                save_tasks(tasks)
+                print(f"{ns.id} cancelled before dispatch")
+                return
+            if t.get("state") != "RUNNING":
+                raise SystemExit(f"{ns.id} is {t.get('state')}; nothing to cancel")
+            mech = "none supported for kilo run (D27)" if worker_provider() == "kilo" else "none supported for stub"
+            t["cancel_requested"] = mech
+            history(t, f"cancel requested: {ns.reason}")
+            save_tasks(tasks)
+        cancel_state(ns.id, "requested", mech, reason=ns.reason[:200])
+        cancel_state(ns.id, "unresolved", mech, detail="provider offers no supported in-band cancel; "
+                     "the run will end by itself and the task becomes CANCELLED with its worktree preserved")
+        print(f"{ns.id}: cancel recorded as unresolved ({mech})")
     elif ns.cmd == "mission":
         print(deliver_owner_instruction(Path(ns.file), ns.id))
     elif ns.cmd == "add":
