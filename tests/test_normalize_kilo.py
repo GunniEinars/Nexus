@@ -37,6 +37,9 @@ RESUME_PER_LINE = [
 ]
 RESUME_SEQUENCE = [kind for kinds in RESUME_PER_LINE for kind in kinds]
 
+PAYLOAD_STRING_CAP = normalize_kilo._STR_CAP
+BIG = "x" * 10_000
+
 
 def load_lines(path: Path) -> list[dict]:
     return [json.loads(raw) for raw in path.read_text(encoding="utf-8").splitlines() if raw.strip()]
@@ -337,6 +340,49 @@ def test_unknown_payload_stays_under_contract_limit():
     assert len(events[0]["payload"]["keys"]) <= 50
     size = len(json.dumps(events[0]["payload"], ensure_ascii=False).encode("utf-8"))
     assert size <= contracts.MAX_PAYLOAD_BYTES
+    assert contracts.validate(events[0]) == []
+
+
+@pytest.mark.parametrize("obj,kind,field", [
+    ({"type": "tool_use", "part": {"tool": BIG}}, "tool.completed", "tool"),
+    ({"type": "tool_use", "part": {"callID": BIG, "state": {"status": BIG}}}, "tool.completed", "call_id"),
+    ({"type": "tool_use", "part": {"callID": BIG, "state": {"status": BIG}}}, "tool.completed", "status"),
+    ({"type": "step_finish", "part": {"reason": BIG}}, "step.completed", "reason"),
+    ({"type": "error", "error": {"name": BIG}}, "error.provider", "category"),
+])
+def test_oversized_provider_payload_strings_are_clipped(obj, kind, field):
+    events = normalize_kilo.normalize(obj, 1, make_ctx())  # must not raise
+
+    assert all(contracts.validate(event) == [] for event in events)
+    event = next(event for event in events if event["kind"] == kind)
+    assert len(event["payload"][field]) == PAYLOAD_STRING_CAP
+    assert event["payload"][field] == BIG[:PAYLOAD_STRING_CAP]
+    assert len(json.dumps(event["payload"]).encode("utf-8")) <= contracts.MAX_PAYLOAD_BYTES
+
+
+def test_oversized_session_id_line_does_not_break():
+    ctx = make_ctx()
+    events = normalize_kilo.normalize({"type": "step_start", "sessionID": BIG}, 1, ctx)  # must not raise
+    assert [event["kind"] for event in events] == ["session.started"]
+    assert events[0]["provider"]["session_id"] == BIG
+    assert contracts.validate(events[0]) == []
+
+
+class _ExplodingContext(contracts.RunContext):
+    """Envelope construction fails for every kind except the provider.unknown safety net."""
+
+    def event(self, kind, line_no, payload=None, *, sub=0, **kwargs):
+        if kind != "provider.unknown":
+            raise ValueError("synthetic envelope failure")
+        return super().event(kind, line_no, payload, sub=sub, **kwargs)
+
+
+def test_envelope_failure_degrades_to_single_provider_unknown():
+    ctx = _ExplodingContext("p1", "T1", 1, "T1-1", "kilo", None, "worker", "x.jsonl")
+    events = normalize_kilo.normalize({"type": "step_finish", "part": {"reason": "stop"}}, 1, ctx)
+    assert [event["kind"] for event in events] == ["provider.unknown"]
+    assert events[0]["payload"] == {"provider_type": "invalid:step.completed"}
+    assert events[0]["idempotency_key"] == "T1-1:1:0"
     assert contracts.validate(events[0]) == []
 
 

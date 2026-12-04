@@ -6,7 +6,11 @@ byte offsets, complete-line handling and the store. ``contracts`` owns the envel
 and payload/content limits.
 
 The function never raises on odd input. Missing or wrongly typed structures are treated as absent so every
-recognised line still yields the event the mapping calls for, with documented defaults.
+recognised line still yields the event the mapping calls for, with documented defaults. Every provider-supplied
+string placed in a payload is clipped to :data:`_STR_CAP`, so a hostile line cannot push a payload over
+``contracts.MAX_PAYLOAD_BYTES``. As a final safety net, if building any envelope nevertheless raises ``ValueError``,
+the line degrades to a single ``provider.unknown`` event whose ``provider_type`` is ``invalid:<failed kind>``
+(clipped), rather than raising.
 """
 from __future__ import annotations
 
@@ -19,6 +23,9 @@ import contracts
 _TYPE_CAP = 200
 _KEY_CAP = 100
 _MAX_KEYS = 50
+# Any provider-supplied string that lands in a payload is clipped to this many characters.
+_STR_CAP = 200
+
 
 
 def normalize(obj: dict, line_no: int, ctx: contracts.RunContext) -> list[dict]:
@@ -65,10 +72,20 @@ def normalize(obj: dict, line_no: int, ctx: contracts.RunContext) -> list[dict]:
 
 def _emit(ctx: contracts.RunContext, line_no: int, descriptors: list[tuple[str, dict, str | None]],
           observed: str | None) -> list[dict]:
-    """Build envelopes in order; ``sub`` follows the returned order so keys are unique per line."""
+    """Build envelopes in order; ``sub`` follows the returned order so keys are unique per line.
+
+    Final safety net: if any envelope is still rejected (``ValueError`` from ``contracts``), discard the line's
+    events and return one ``provider.unknown`` saying which kind failed. That keeps the "never raises" promise
+    even if a future mapping change lets an oversized value through.
+    """
     events = []
     for sub, (kind, payload, content) in enumerate(descriptors):
-        events.append(ctx.event(kind, line_no, payload, sub=sub, content=content, observed_at_utc=observed))
+        try:
+            events.append(ctx.event(kind, line_no, payload, sub=sub, content=content, observed_at_utc=observed))
+        except ValueError:
+            provider_type = _clip(f"invalid:{kind}", _TYPE_CAP)
+            return [ctx.event("provider.unknown", line_no, {"provider_type": provider_type}, sub=0,
+                              observed_at_utc=observed)]
     return events
 
 
@@ -77,9 +94,9 @@ def _emit(ctx: contracts.RunContext, line_no: int, descriptors: list[tuple[str, 
 
 def _tool_completed(part: dict) -> tuple[str, dict, str | None]:
     state = _as_dict(part.get("state"))
-    tool = _string_or(part.get("tool"), "unknown")
-    call_id = _string_or(part.get("callID"), "")
-    status = _string_or(state.get("status"), "unknown")
+    tool = _payload_string(part.get("tool"), "unknown")
+    call_id = _payload_string(part.get("callID"), "")
+    status = _payload_string(state.get("status"), "unknown")
     payload: dict = {"tool": tool, "call_id": call_id, "status": status}
 
     timing = _as_dict(state.get("time"))
@@ -94,7 +111,8 @@ def _tool_completed(part: dict) -> tuple[str, dict, str | None]:
 
 
 def _step_finish(part: dict) -> list[tuple[str, dict, str | None]]:
-    reason = _string_or(part.get("reason"), "unknown")
+    raw_reason = part.get("reason")
+    reason = _clip(raw_reason, _STR_CAP) if isinstance(raw_reason, str) and raw_reason else "unknown"
     completed = ("step.completed", {"reason": reason}, None)
 
     usage: dict = {"cost_basis": "provider_reported"}
@@ -118,7 +136,7 @@ def _error(obj: dict, part: dict) -> tuple[str, dict, str | None]:
     for error in names:
         candidate = error.get("name")
         if isinstance(candidate, str) and candidate:
-            category = candidate
+            category = _clip(candidate, _STR_CAP)
             break
     content = None
     for error in names:
@@ -179,8 +197,9 @@ def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _string_or(value: object, default: str) -> str:
-    return value if isinstance(value, str) else default
+def _payload_string(value: object, default: str) -> str:
+    """A provider string that goes into a payload: clipped, or ``default`` when the value is not a string."""
+    return _clip(value, _STR_CAP) if isinstance(value, str) else default
 
 
 def _part_text(part: dict) -> str:
