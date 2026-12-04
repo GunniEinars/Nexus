@@ -824,6 +824,10 @@ def status() -> None:
         extra = ""
         if t.get("state") == "RUNNING":
             extra = f" pid={t.get('runner_pid')} since {t.get('started')}"
+        deps = t.get("depends_on") or []
+        if deps:
+            extra += " deps: " + ", ".join(
+                f"{d}({tasks[d].get('state', 'missing') if d in tasks else 'missing'})" for d in deps)
         print(f"  {tid:<16} {t.get('state'):<15} att={t.get('attempts', 0)} {t.get('branch', ''):<14}{extra}")
 
 
