@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, Bot, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, Sun } from "lucide-react";
+import { Activity, Bot, ChartColumn, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, Settings, Sun,
+  Users } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
 import { HealthBar } from "./components/HealthBar";
 import { CommandLog, OwnerControls, useCommands } from "./components/OwnerControls";
 import { Empty, Kbd, Mono, StatusBadge, Timestamp } from "./design/primitives";
+import { usePreferences, type Shortcut } from "./shell/preferences";
 import { useProject } from "./shell/useProject";
 import { ActivityView } from "./views/ActivityView";
 import { MissionControl } from "./views/MissionControl";
 import { PlanView } from "./views/PlanView";
 import { PrincipalWorkspace } from "./views/PrincipalWorkspace";
+import { QualityView } from "./views/QualityView";
 import { RunInspector } from "./views/RunInspector";
+import { SettingsView } from "./views/SettingsView";
+import { TeamView } from "./views/TeamView";
 import "./shell/layout.css";
 
 /** Shown for anything DCC does not know. Never replace with a guess. */
@@ -26,30 +31,30 @@ export const SECTIONS = [
   { id: "runs", label: "Agents & runs", icon: Bot },
   { id: "activity", label: "Activity", icon: Activity },
   { id: "projects", label: "Projects", icon: FolderKanban },
+  { id: "team", label: "Team", icon: Users },
+  { id: "quality", label: "Quality", icon: ChartColumn },
+  { id: "settings", label: "Settings", icon: Settings },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
-type Theme = "dark" | "light";
-function loadTheme(): Theme {
-  try { return localStorage.getItem("dcc-theme") === "light" ? "light" : "dark"; } catch { return "dark"; }
-}
+/** The App owns the shortcut list; the Settings view only renders it. Keep in sync with onKey below. */
+export const SHORTCUTS: Shortcut[] = [
+  ...SECTIONS.map((s, i) => ({ keys: ["Alt", String(i + 1)], action: `Open ${s.label}` })),
+  { keys: ["Ctrl", "Shift", "L"], action: "Toggle light/dark theme" },
+  { keys: ["Ctrl", "Enter"], action: "Send the message to the principal" },
+];
 
 export function App({ bridge }: { bridge: Bridge }) {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [section, setSection] = useState<SectionId>("mission");
-  const [theme, setTheme] = useState<Theme>(loadTheme);
+  const { theme, setTheme, motion, setMotion } = usePreferences();
   const [runId, setRunId] = useState<string | null>(null);
   const [apiStarting, setApiStarting] = useState(false);
 
   const project = useProject(bridge, selected);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem("dcc-theme", theme); } catch { /* per-viewer convenience only */ }
-  }, [theme]);
 
   useEffect(() => {
     let alive = true;
@@ -69,9 +74,11 @@ export function App({ bridge }: { bridge: Bridge }) {
   }, [projects, selected]);
 
   const onKey = useCallback((e: KeyboardEvent) => {
-    if (e.altKey && /^[1-6]$/.test(e.key)) { setSection(SECTIONS[Number(e.key) - 1].id); e.preventDefault(); }
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "l") { setTheme((t) => (t === "dark" ? "light" : "dark")); e.preventDefault(); }
-  }, []);
+    if (e.altKey && /^[1-9]$/.test(e.key) && Number(e.key) <= SECTIONS.length) {
+      setSection(SECTIONS[Number(e.key) - 1].id); e.preventDefault();
+    }
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "l") { setTheme(theme === "dark" ? "light" : "dark"); e.preventDefault(); }
+  }, [theme, setTheme]);
   useEffect(() => { window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); }, [onKey]);
 
   const apiReachable = apiError ? false : projects === null ? null : true;
@@ -168,7 +175,14 @@ export function App({ bridge }: { bridge: Bridge }) {
                 </div>
               )}
               {section === "activity" && <div className="pad"><ActivityView events={project.events} /></div>}
+              {section === "team" && <TeamView snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
+                                               onOpenRun={(id) => { setRunId(id); setSection("runs"); }} />}
+              {section === "quality" && <div className="pad"><QualityView events={project.events} snapshot={snap} /></div>}
             </>
+          )}
+          {section === "settings" && (
+            <SettingsView theme={theme} onTheme={setTheme} motion={motion} onMotion={setMotion}
+                          snapshot={selected ? snap : null} shortcuts={SHORTCUTS} />
           )}
           {section === "projects" && projects && (
             <div className="pad">
@@ -189,7 +203,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                   ))}
                 </tbody>
               </table>
-              <p className="muted">Shortcuts: <Kbd>Alt</Kbd>+<Kbd>1</Kbd>…<Kbd>6</Kbd> sections · <Kbd>Ctrl</Kbd>+<Kbd>Shift</Kbd>+<Kbd>L</Kbd> theme · <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> send</p>
+              <p className="muted">Shortcuts: <Kbd>Alt</Kbd>+<Kbd>1</Kbd>…<Kbd>{SECTIONS.length}</Kbd> sections · <Kbd>Ctrl</Kbd>+<Kbd>Shift</Kbd>+<Kbd>L</Kbd> theme · <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> send</p>
             </div>
           )}
         </main>

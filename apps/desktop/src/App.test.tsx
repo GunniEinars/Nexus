@@ -149,3 +149,73 @@ describe("principal workspace", () => {
     expect(container.querySelector("table")).toBeTruthy();
   });
 });
+
+describe("R5 sections: Team, Quality, Settings", () => {
+  // jsdom lacks the measurement APIs @xyflow/react touches; stub them only for this suite (as TeamView.test does).
+  class ResizeObserverStub { observe(): void {} unobserve(): void {} disconnect(): void {} }
+  class DOMMatrixReadOnlyStub { m22 = 1; }
+  Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, writable: true, configurable: true });
+  Object.defineProperty(window, "DOMMatrixReadOnly", { value: DOMMatrixReadOnlyStub, writable: true, configurable: true });
+
+  afterEach(() => {
+    try { localStorage.clear(); } catch { /* no storage */ }
+    delete document.documentElement.dataset.motion;
+  });
+
+  const run = { run_id: "T1-1", task_id: "T1", attempt: 1, role: "worker", provider: "kilo", model: "deepseek/deepseek-flash",
+                session_id: null, started_utc: "2026-12-04T10:00:00Z", ended_utc: null, exit_code: null, last_seq: 1 };
+
+  it("adds the three sections to the rail with Alt+7..9", async () => {
+    render(<App bridge={bridgeWith()} />);
+    await screen.findByText("Needs attention");
+    const rail = screen.getByRole("navigation", { name: "Sections" });
+    for (const name of ["Team", "Quality", "Settings"]) expect(within(rail).getByRole("button", { name })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "7", altKey: true });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Team");
+    fireEvent.keyDown(window, { key: "8", altKey: true });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Quality");
+    fireEvent.keyDown(window, { key: "9", altKey: true });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Settings");
+    fireEvent.keyDown(window, { key: "0", altKey: true });                // no tenth section: stays put
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Settings");
+  });
+
+  it("Team: opening a task's latest run switches to Agents & runs with that run selected", async () => {
+    render(<App bridge={bridgeWith({ runs: [run] })} />);
+    await screen.findByText("Needs attention");
+    fireEvent.keyDown(window, { key: "7", altKey: true });
+    const members = screen.getByRole("region", { name: "Team members" });
+    fireEvent.click(within(members).getByRole("button", { name: /^T1, .*latest run T1-1/ }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Agents & runs");
+    const runs = screen.getByRole("list", { name: "Runs" });
+    expect(within(runs).getByRole("button", { current: true }).textContent).toContain("T1-1");
+  });
+
+  it("Quality: figures come from the retained events and state their source, without percentages", async () => {
+    const merged = ev(2, "task.transition", { payload: { from_state: "ACCEPTED", to_state: "MERGED", by: "principal" } });
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created"), merged] } });
+    render(<App bridge={b} />);
+    await screen.findByText("Needs attention");
+    fireEvent.keyDown(window, { key: "8", altKey: true });
+    expect(await screen.findByText(/Source: 1 task\.transition event \(to MERGED\), seq 2/)).toBeTruthy();
+    expect(screen.getByText("No corrections after review in the retained events")).toBeTruthy();
+    expect(screen.getByRole("main").textContent).not.toContain("%");
+  });
+
+  it("Settings: theme and reduced motion apply to the document and persist; shortcuts come from the App", async () => {
+    render(<App bridge={bridgeWith()} />);
+    await screen.findByText("Needs attention");
+    fireEvent.keyDown(window, { key: "9", altKey: true });
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(localStorage.getItem("dcc-theme")).toBe("light");
+    fireEvent.click(screen.getByRole("radio", { name: "Reduce motion" }));
+    expect(document.documentElement.dataset.motion).toBe("reduce");
+    expect(localStorage.getItem("dcc-motion")).toBe("reduce");
+    fireEvent.click(screen.getByRole("radio", { name: "Follow system" }));
+    expect(document.documentElement.dataset.motion).toBeUndefined();
+    expect(screen.getByText("Open Team")).toBeTruthy();
+    expect(screen.getByText("off — consultation not authorized by the owner (D14)")).toBeTruthy();
+    expect(screen.getByText("deepseek/deepseek-flash")).toBeTruthy();
+  });
+});
