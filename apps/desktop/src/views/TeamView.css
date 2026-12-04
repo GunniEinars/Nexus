@@ -1,0 +1,276 @@
+/* Team view (R5 T2). Tokens only: every colour, size and duration comes from design/tokens.css. */
+
+.team-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding: var(--s-5);
+  min-height: 100%;
+}
+
+.team-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3) var(--s-5);
+}
+
+.team-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--fg);
+}
+
+.team-identity-name {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.team-identity-off {
+  color: var(--fg-faint);
+}
+
+.team-identity-off .team-identity-name {
+  color: var(--fg-faint);
+}
+
+.team-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.team-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.team-legend-line {
+  display: inline-block;
+  width: var(--s-7);
+  border-top: 2px solid var(--slate);
+}
+
+.team-legend-delegation {
+  border-top-style: dashed;
+  border-top-color: var(--blue);
+}
+
+.team-legend-dependency {
+  border-top-style: solid;
+  border-top-color: var(--slate);
+}
+
+.team-canvas {
+  height: 560px;
+  min-height: 320px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--bg-panel);
+}
+
+/* Map xyflow's own custom properties onto the Signal tokens instead of using its default colours. */
+.team-canvas .react-flow {
+  --xy-background-color: var(--bg-panel);
+  --xy-attribution-background-color: var(--bg-panel);
+  --xy-edge-stroke: var(--line-strong);
+  --xy-edge-stroke-selected: var(--blue);
+  --xy-handle-background-color: var(--line-strong);
+  --xy-handle-border-color: var(--bg-panel);
+  --xy-selection-background-color: var(--blue-soft);
+  --xy-selection-border: 1px dotted var(--blue);
+  --xy-controls-button-background-color: var(--bg-raised);
+  --xy-controls-button-background-color-hover: var(--bg-hover);
+  --xy-controls-button-color: var(--fg);
+  --xy-controls-button-color-hover: var(--fg-strong);
+  --xy-controls-button-border-color: var(--line);
+  --xy-controls-box-shadow: var(--shadow-1);
+}
+
+.team-canvas .react-flow .react-flow__edge.team-edge-delegation .react-flow__edge-path {
+  stroke: var(--blue);
+  stroke-dasharray: 6 4;
+}
+
+.team-canvas .react-flow .react-flow__edge.team-edge-dependency .react-flow__edge-path {
+  stroke: var(--slate);
+}
+
+.team-canvas .react-flow .react-flow__handle {
+  opacity: 0;
+}
+
+.team-node-card {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-raised);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+}
+
+.team-node-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  min-width: 0;
+}
+
+.team-node-name {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+
+.team-node-status {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.team-principal {
+  border-color: color-mix(in srgb, var(--blue) 40%, var(--line));
+}
+
+.team-advisor {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--fg-faint);
+  opacity: 0.65;
+}
+
+.team-advisor .team-node-status {
+  color: var(--fg-faint);
+}
+
+.team-task {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: var(--s-1);
+  cursor: pointer;
+  border-color: color-mix(in srgb, var(--tone) 45%, var(--line));
+}
+
+.team-task:hover {
+  background: var(--bg-hover);
+}
+
+.team-task[aria-disabled="true"] {
+  cursor: default;
+}
+
+.team-canvas .react-flow .react-flow__node.selected .team-node-card,
+.team-task:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.team-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+.team-node-id {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.team-node-meta {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.team-node-missing {
+  font-size: var(--text-xs);
+  color: var(--amber);
+}
+
+.team-node-run {
+  font-size: var(--text-xs);
+  color: var(--fg-faint);
+}
+
+/* Live arrival only: a short single highlight, removed under reduced motion. */
+@keyframes team-signal {
+  from { background: var(--tone-soft); }
+  to { background: var(--bg-raised); }
+}
+
+.team-task.signal {
+  animation: team-signal var(--dur-slow) var(--ease-out) 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-task.signal { animation: none; }
+}
+
+/* Accessible fallback list: the same action as each task node, without canvas measurements. */
+.team-members {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.team-members-title {
+  font-size: var(--text-md);
+}
+
+.team-member-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-2);
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.team-member-button {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-panel);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-member-button:hover {
+  background: var(--bg-hover);
+  border-color: var(--line-strong);
+}
+
+.team-member-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.team-member-meta,
+.team-member-missing,
+.team-member-run {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.team-member-missing {
+  color: var(--amber);
+}
