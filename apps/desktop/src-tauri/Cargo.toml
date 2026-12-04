@@ -16,3 +16,9 @@ ureq = { version = "2", default-features = false }
 [profile.release]
 codegen-units = 1
 lto = true
+
+[features]
+# Embed the built frontend (../dist) and serve it over Tauri's protocol. Without it a plain `cargo build`
+# loads devUrl (found by the first smoke test, 2026-12-04).
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

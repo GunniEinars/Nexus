@@ -68,6 +68,8 @@ export interface Snapshot {
   head_seq: number | null;
   drift: string[] | null;
   lease: Lease | null;
+  configured: { worker_model: string | null; architect_model: string | null; max_workers: number | null;
+                auto_architect: boolean | null; source: string };
 }
 
 export type Provenance = "provider_reported" | "supervisor_measured" | "principal_verified" | "owner_stated";

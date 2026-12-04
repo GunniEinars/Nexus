@@ -119,7 +119,7 @@ export function ProjectView({ bridge, projectId }: { bridge: Bridge; projectId: 
               <tr key={t.id}>
                 <td>{t.id}</td><td>{t.state}</td><td>{t.attempts}</td><td>{fmt(t.branch)}</td>
                 <td>{t.depends_on.length ? t.depends_on.map((d) => `${d} (${byId[d]?.state ?? "missing"})`).join(", ") : "—"}</td>
-                <td>{fmt(t.model)}</td>
+                <td>{t.model ?? (snap.configured?.worker_model ? `${snap.configured.worker_model} (configured default)` : UNKNOWN)}</td>
               </tr>
             ))}
           </tbody>

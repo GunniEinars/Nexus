@@ -121,6 +121,16 @@ class Backend:
             snap["lease"] = json.loads((state / "architect.lease").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
+        runtime: dict = {}
+        for f in (self._pdir(pid) / "command_center.json", state / "config.json"):  # install, then overrides
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                runtime.update(data.get("runtime", {}) if f.name == "command_center.json" else data)
+            except (OSError, ValueError):
+                pass
+        snap["configured"] = {"worker_model": runtime.get("model"), "architect_model": runtime.get("architect_model"),
+                              "max_workers": runtime.get("max_workers"), "auto_architect": runtime.get("auto_architect"),
+                              "source": "configuration, not an observation"}
         db = self._db(pid)
         if db:
             try:
@@ -222,11 +232,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard():
             return
         url = urlparse(self.path)
+        parts0 = [p for p in url.path.split("/") if p]
+        route = "/".join(parts0[:2] + (["{id}"] + parts0[3:4] if len(parts0) > 2 else []))
+        with self.server.lock:
+            self.server.served[route] = self.server.served.get(route, 0) + 1
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         parts = [p for p in url.path.split("/") if p]
         try:
             if parts == ["v1", "health"]:
-                return self._send(200, {"ok": True, "api_version": API_VERSION, "time_utc": _utc()})
+                with self.server.lock:
+                    served = dict(self.server.served)
+                return self._send(200, {"ok": True, "api_version": API_VERSION, "time_utc": _utc(),
+                                        "requests_served": served})
             if parts == ["v1", "projects"]:
                 return self._send(200, {"projects": self.backend.projects()})
             if len(parts) >= 4 and parts[:2] == ["v1", "projects"]:
@@ -288,6 +305,8 @@ class ApiServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), handler)
         self.stopping = threading.Event()
         self.token = handler.token
+        self.lock = threading.Lock()
+        self.served: dict[str, int] = {}  # authenticated requests per route (evidence that a client consumed it)
 
     @property
     def url(self) -> str:

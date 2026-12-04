@@ -12,6 +12,7 @@ const snap: Snapshot = {
     { id: "T2", state: "READY", attempts: 0, branch: "t2", base: "main", worktree: null, depends_on: ["T1", "X"], priority: 50, model: null, session_id: null, started: null, write_scope: null },
   ],
   runs: [], head_seq: 1, drift: [], lease: null,
+  configured: { worker_model: "deepseek/deepseek-flash", architect_model: "opus", max_workers: 3, auto_architect: true, source: "configuration, not an observation" },
 };
 const ev = (seq: number, kind: string): DccEvent => ({
   seq, event_id: `e${seq}`, kind, observed_at_utc: "t", recorded_at_utc: "t", project_id: "p1", mission_id: null,

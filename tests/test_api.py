@@ -60,6 +60,7 @@ def get(srv, path, token="tok-123", host=None, origin=None, method="GET"):
 def test_authentication_host_and_origin_enforced(served):
     srv, _, _ = served
     assert get(srv, "/v1/health")[0] == 200
+    assert get(srv, "/v1/health")[1]["requests_served"]["v1/health"] == 2
     assert get(srv, "/v1/health", token=None)[0] == 401
     assert get(srv, "/v1/health", token="wrong")[0] == 401
     assert get(srv, "/v1/health", host="evil.example:80")[0] == 421          # DNS rebinding
@@ -76,6 +77,7 @@ def test_projects_snapshot_and_read_only(served):
     code, snap, _ = get(srv, "/v1/projects/proj/snapshot")
     assert code == 200 and [t["id"] for t in snap["tasks"]] == ["T1", "T2"]
     assert snap["tasks"][1]["depends_on"] == ["T1"] and snap["head_seq"] == 2
+    assert snap["configured"]["worker_model"] == "m/x" and snap["configured"]["source"].startswith("configuration")
     assert snap["supervisor"]["running"] is False and snap["drift"] == ["T2"]   # T2 unknown to the projection
     assert get(srv, "/v1/projects/nope/snapshot")[0] == 404
     assert get(srv, "/v1/projects/..%2F..%2Fx/snapshot")[0] == 404
