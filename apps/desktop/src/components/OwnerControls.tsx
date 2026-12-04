@@ -9,10 +9,12 @@ export interface Tracked {
   commandId: string;
   kind: CommandKind;
   state: CommandState | "submitting" | "error";
+  /** ms epoch of the last state change (drives toast expiry; the drawer keeps the full list). */
+  changedAt: number;
   detail: string;
 }
 
-const TERMINAL = new Set(["succeeded", "failed", "rejected", "error"]);
+export const TERMINAL = new Set(["succeeded", "failed", "rejected", "error"]);
 
 /** Submit a command and follow it to a terminal state (polling the inbox). */
 export function useCommands(bridge: Bridge, projectId: string | null, supervisorRunning: boolean) {
@@ -30,7 +32,7 @@ export function useCommands(bridge: Bridge, projectId: string | null, supervisor
         if (!u) return t;
         const detail = u.state === "accepted" && !supervisorRunning ? "waiting: no supervisor is running"
           : u.result ? summarize(u.result) : u.state;
-        return { ...t, state: u.state, detail };
+        return u.state === t.state ? { ...t, detail } : { ...t, state: u.state, detail, changedAt: Date.now() };
       }));
     }, 1000);
     return () => { if (timer.current) clearInterval(timer.current); };
@@ -39,12 +41,12 @@ export function useCommands(bridge: Bridge, projectId: string | null, supervisor
   async function submit(kind: CommandKind, args: Record<string, unknown> = {}) {
     if (!projectId) return;
     const commandId = newCommandId();
-    setTracked((p) => [{ commandId, kind, state: "submitting" as const, detail: "submitting…" }, ...p].slice(0, 20));
+    setTracked((p) => [{ commandId, kind, state: "submitting" as const, detail: "submitting…", changedAt: Date.now() }, ...p].slice(0, 20));
     try {
       const r = await bridge.command(projectId, kind, args, commandId);
-      setTracked((p) => p.map((t) => t.commandId === commandId ? { ...t, state: r.state, detail: r.note } : t));
+      setTracked((p) => p.map((t) => t.commandId === commandId ? { ...t, state: r.state, detail: r.note, changedAt: Date.now() } : t));
     } catch (e) {
-      setTracked((p) => p.map((t) => t.commandId === commandId ? { ...t, state: "error", detail: String(e) } : t));
+      setTracked((p) => p.map((t) => t.commandId === commandId ? { ...t, state: "error", detail: String(e), changedAt: Date.now() } : t));
     }
   }
   return { tracked, submit };
@@ -118,4 +120,13 @@ export function CommandLog({ tracked }: { tracked: Tracked[] }) {
       ))}
     </ul>
   );
+}
+
+/** Toast stack: commands still in flight, plus finished ones for `holdMs` after they finished. The Operations
+ *  drawer keeps the full history; a toast never covers the workspace indefinitely. */
+export function CommandToasts({ tracked, holdMs = 6000 }: { tracked: Tracked[]; holdMs?: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const visible = tracked.filter((t) => !TERMINAL.has(t.state) || now - t.changedAt < holdMs);
+  return <CommandLog tracked={visible} />;
 }

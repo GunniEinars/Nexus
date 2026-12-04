@@ -4,7 +4,7 @@ import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, LayoutDashboard, 
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
 import { HealthBar } from "./components/HealthBar";
-import { CommandLog, OwnerControls, useCommands } from "./components/OwnerControls";
+import { CommandLog, CommandToasts, OwnerControls, useCommands } from "./components/OwnerControls";
 import { Empty, Mono, StatusBadge, Timestamp } from "./design/primitives";
 import { stateVisual } from "./design/states";
 import { PRODUCT } from "./brand/brand";
@@ -259,7 +259,7 @@ export function App({ bridge }: { bridge: Bridge }) {
         </main>
       </div>
 
-      <div className="toasts"><CommandLog tracked={tracked} /></div>
+      <div className="toasts"><CommandToasts tracked={tracked} /></div>
 
       <Drawer open={opsOpen} onClose={() => setOpsOpen(false)} title="Operations"
               subtitle={<><span className={`dot tone-${status.tone}`} aria-hidden /> {status.label} — {status.detail}</>}>
