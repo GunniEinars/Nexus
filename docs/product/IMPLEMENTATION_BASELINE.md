@@ -1,31 +1,56 @@
-# Implementation baseline (2026-12-04)
+# Implementation baseline (updated 2026-12-04, DCC-A0)
 
 **Product plan:** `docs/product/AI_Development_Command_Center_Product_and_Build_Plan.md` (version 1.0, 3 December 2026,
 SHA-256 `3294fef154da2b9af3bfd3b0604bddd0af3ae3835447bf8a1f168e1879e484a1`). It is the product baseline. Keep it
-verbatim and record changes as ADRs (plan, "How to use this document").
+verbatim and record changes as decisions.
 
-**Status:** product development has **not started**. This repository contains only the harness extracted on
-2026-12-03/04 from the Teikningayfirferð project, generalised behind one configuration file. There is no desktop
-application, local API, adapter layer, dashboard or packaging. Nothing below claims progress on plan packages beyond
-what is listed.
+**Status:** the desktop product (DCC-01…10) has not started. The repository holds the harness extracted on
+2026-12-03/04 from the owner's earlier engineering project (generalised behind one configuration file), plus the
+DCC-A0 operational bootstrap: provider qualification, reusable project activation (`dcc.py`), immutable runtime
+snapshots and the first real self-hosted runs. Baseline commit `cf7f226` is tagged
+`baseline/extraction-cf7f226` (49 tests passed, reproduced 2026-12-04).
 
-## What the extraction covers, mapped to the plan (§13–§14)
+## Capability classification
 
-| Plan item | State in this repository |
-|---|---|
-| DCC-00: preserve the existing harness, inventory | **Partly done.** The original harness was preserved in the source project's recovery snapshot and protected store. The reusable core was copied and generalised here. Hardcoded paths and model ids moved to configuration. A classification of the app-specific scripts that were not copied is in `docs/DECISIONS.md`. **Not done:** provider/auth spike (§5, §14 item 4), ADRs in the plan's form, dependency/licence review (NOTICE.md). |
-| DCC-02: extract scheduler/worktree/retry/process broker, compatibility tests | **Initial extraction only.** `src/command_center/orch.py` (supervisor, dispatch, worktrees, retries, events, lease, lock lanes), `janitor.py`, `native.py`, `orphans.py`; 49 tests with stand-in workers. It is still the original CLI design, not the versioned core/adapter split of §4. |
-| DCC-05: policy enforcement | **Existing guard extracted, not integrated as product policy.** `privacy/content_free.py` plus hook and plugin templates. |
-| DCC-01, 03, 04, 06–10 | **Not started.** No contracts/schemas, no Claude or Kilo adapters, no API/event replay, no UI, no daemon lifecycle, no packaging. |
+Levels: **OPV** implemented and operationally verified with real providers here · **SYN** implemented and
+synthetically verified (stubs) · **UNV** implemented but unverified here · **PART** partially implemented ·
+**ABS** absent · **BLK** blocked/unavailable. Evidence: `docs/operations/EVIDENCE.md`.
 
-## Verification levels (do not conflate)
-
-| Level | What it covers | Evidence |
+| Capability | Level | Notes |
 |---|---|---|
-| **Verified with stand-in workers** | Supervisor dispatch into own worktree, dependency sequencing, exactly-once events, bounded retry/backoff, worker_stopped/failed, pause/resume/stop, state lock, duplicate-supervisor refusal, architect lease, heavy/native lanes and orphaned-lock clearing, janitor selection rules (pure function and one faked pass), privacy-guard rules, configuration loading, headless-architect *mechanism* with a stub | `python -m pytest`: **49 passed** (re-run independently on 2026-12-04); one end-to-end CLI run with a stub worker on a throwaway repository |
-| **Verified only in the source project (2026-12-02/03), not re-verified here** | Real Kilo/DeepSeek worker dispatch and session resume, Kilo privacy plugin refusing inside Kilo, real headless `claude -p` activation, native app launch/WebView2 check/graceful close, janitor on real orphans | source project's orchestration README (now in its protected store) |
-| **Never verified** | Long-running behaviour at real timescales, many parallel workers, `kilo_session_purge.py`, installation of the hook template from this repository | none |
+| Task registry, dispatch into own worktree/branch | OPV | R1, R2 |
+| Dependency gating (dispatch only after MERGED) | OPV | R1 (T2 after T1's merge) |
+| Worker completion (done file) and exactly-once events | OPV | R1, R2 |
+| Worker session capture and exact resume on continuation | OPV | R1 (T1 attempt 2, same Kilo session) |
+| Concurrent independent workers | OPV | probes k2+k3; R2 (2 workers) |
+| Headless principal activation, lease, session continuation | OPV | R1 (3 activations, one session) |
+| Review → correction → re-review → merge loop | OPV | R1 (seeded defect rejected, fixed, merged) |
+| Fast-failure retry with backoff | SYN | stubs only |
+| Pause / resume / stop | SYN (+ stop OPV) | `supervisor stop` used in R1/R2 |
+| State lock, duplicate-supervisor refusal | SYN + OPV | exclusive pid file (D15); duplicate refusal tested |
+| Architect lease, dead-pid takeover, staleness | SYN | no fencing tokens (PART vs plan §6.3) |
+| Heavy/native lanes, FIFO, orphan-lock clearing | SYN | |
+| Janitor (orphan detection only) | SYN | pure function + one faked pass |
+| Native app lifecycle (`native.py`) | UNV | never exercised here |
+| Privacy guard (Claude hook / Kilo plugin) | SYN + PART | rules unit-tested; the Kilo plugin's load marker advanced in every real worker run; Claude PreToolUse hook in `-p` mode not verified |
+| `kilo_session_purge.py` | UNV | destructive; not run |
+| Project activation, isolated per-project state | OPV | R1, R2 (`dcc.py`) |
+| Immutable runtime snapshots, test-gated promotion, handover | OPV | R1 handover; one promotion refused by the gate |
+| Recursion prevention | SYN | `ADCC_TASK_ID` refusal tested |
+| Advisor | BLK | available (Fable 5.2 accepted at launch) but not consulted: billing gate (D14) |
+| Supported cancellation of provider runs | ABS | research item; D1 forbids termination |
+| Auth-route mismatch detection at launch | ABS | values recorded manually in PROVIDER_CAPABILITIES |
+| Versioned contracts, SQLite store, event normalization | ABS | DCC-01 |
+| Local API, event replay, dashboard, owner controls UI | ABS | DCC-06/07 |
+| Budget enforcement, usage observation records | ABS | costs collected manually in EVIDENCE |
+| Packaging/installer | ABS | DCC-10 (owner gate for distribution) |
 
-Before any product work, run plan §14 (phase-zero discovery) against this repository. Re-verify the
-"source project only" rows with real providers on a toy repository (§14 item 4); that run costs paid usage and needs the
-owner's go-ahead.
+## Mapping to the plan's packages
+
+| Plan item | State |
+|---|---|
+| DCC-00 | Mostly done: harness preserved and tagged, inventory/decisions, provider/auth spike (PROVIDER_CAPABILITIES). Open: licence/ownership (NOTICE.md, owner), cancellation research |
+| DCC-A0 (inserted) | Done to the levels above; see `docs/plan/LIVE_PLAN.md` |
+| DCC-02 | Extracted scheduler operational on real providers; not yet on the versioned core/adapter split |
+| DCC-05 | Existing guard; not integrated as product policy |
+| DCC-01, 03, 04, 06–10 | Not started; critical path in LIVE_PLAN |

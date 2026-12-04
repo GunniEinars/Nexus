@@ -1,4 +1,29 @@
-# Current state (2026-12-03, initial extraction)
+# Current state (2026-12-04, DCC-A0 operational bootstrap)
+
+## Summary of 2026-12-04
+
+- Baseline `cf7f226` reproduced (49 passed) and tagged `baseline/extraction-cf7f226`.
+- Real providers qualified on disposable repositories (`docs/operations/PROVIDER_CAPABILITIES.md`): Kilo 7.8.40 +
+  `deepseek/deepseek-flash` (run, resume, concurrency); Claude Code 2.1.336 headless + `claude-opus-5-5` on the
+  Team subscription (run, resume, interruption/recovery); Fable 5.2 advisor available but not consulted (D14).
+- `src/command_center/dcc.py`: reusable activation with isolated per-project state under `%USERPROFILE%\.dcc`,
+  immutable runtime snapshots with test-gated promotion and supervisor handover (D16–D19).
+- Run R1: real worker + real headless principal on a disposable repository, seeded defect rejected, corrected
+  in the resumed worker session, merged; dependent task dispatched only after the merge.
+- Run R2: DCC developing DCC — see `docs/operations/EVIDENCE.md`.
+- Tests: `python -m pytest` — 53 passed at `f9b48f4` (stub workers only).
+- Capability classification: `docs/product/IMPLEMENTATION_BASELINE.md`; gates: `docs/acceptance/ACCEPTANCE_MATRIX.md`.
+
+## Known limitations added by DCC-A0
+
+- No supported cancellation of a running provider session yet (D1 forbids termination).
+- Auth-route checks are manual; no launch-time mismatch detection.
+- One intermittent test failure under load was seen once during a promotion (EVIDENCE); not yet identified.
+- The workstation's agent shells had `PATH=${PATH}` (unexpanded); start supervisors from a shell with a sane PATH.
+
+---
+
+# Earlier state (2026-12-03, initial extraction)
 
 ## What this repository is
 
