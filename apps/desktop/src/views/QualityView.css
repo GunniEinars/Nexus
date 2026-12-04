@@ -1,0 +1,70 @@
+/* Quality view (R5 Q3). Tokens only; no colours, sizes or spacing outside design/tokens.css. */
+.quality {
+  display: grid;
+  gap: var(--s-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  align-items: start;
+}
+
+.q-panel { min-width: 0; }
+
+.q-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-bottom: var(--s-3);
+}
+
+.q-row {
+  display: grid;
+  grid-template-columns: minmax(72px, 0.9fr) minmax(80px, 1.4fr) auto;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.q-label {
+  color: var(--fg);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.q-track {
+  display: block;
+  height: var(--s-2);
+  background: var(--bg-hover);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+
+.q-count {
+  color: var(--fg-strong);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 2ch;
+}
+
+.q-source {
+  margin: 0 0 var(--s-2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  line-height: var(--lh);
+}
+
+.q-toggle { margin-top: var(--s-1); }
+
+.q-seqs {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: var(--s-2) 0 0;
+  padding: 0;
+}
+
+.q-seqs li {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
