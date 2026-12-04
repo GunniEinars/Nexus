@@ -48,14 +48,14 @@ def kilo_provider(model_id: str | None) -> str | None:
 def observe_claude_init(obj: dict) -> dict:
     """Extract the auth-relevant fields from a Claude stream-json ``system/init`` line.
 
-    Returns ``{"api_key_source": ..., "model": ...}`` for the init line (the wire field is ``apiKeySource``) and
+    Returns ``{"claude_api_key_source": ..., "model": ...}`` (the keys :func:`check` reads) for the init line (the wire field is ``apiKeySource``) and
     ``{}`` for any other line, so a non-init event can never be mistaken for route evidence.
     """
     if not isinstance(obj, Mapping):
         return {}
     if obj.get("type") != "system" or obj.get("subtype") != "init":
         return {}
-    return {"api_key_source": obj.get("apiKeySource"), "model": obj.get("model")}
+    return {"claude_api_key_source": obj.get("apiKeySource"), "model": obj.get("model")}
 
 
 def credential_names(env_or_names: Mapping | Iterable[str] | None) -> list[str]:

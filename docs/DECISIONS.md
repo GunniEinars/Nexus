@@ -287,3 +287,15 @@ status file as unknown. Regression test: `test_supervisor_info_tolerates_files_b
   executables to real files, refuses to start otherwise, and records the result in `supervisor-launch.json`.
 - Principal audit of R3: provider-supplied enum-like payload fields (`provider_type`, `reason`, `category`)
   must be tokens; others become `<non-token len=N>` (`normalize.py`).
+
+## D26 — False auth-route hold in R4 (interface mismatch) and the missing positive-path test
+
+At 14:31 the R4 planning activation was correctly on the subscription route (its init event: `apiKeySource:
+none`, `claude-opus-5-5`), but the post-run check wrote `AUTH_HOLD` with status `unknown`:
+`authroute.observe_claude_init()` returned `api_key_source` while `authroute.check()` reads
+`claude_api_key_source`. The worker's tests exercised the two functions separately, the R3 principal's review did
+not compose them, and the D25 integration tests only covered the mismatch path. The hold failed safe (it stopped
+further principal activations; no billed route was used) but halted R4's reviews for about two hours. Fix: the
+observer returns the key `check()` defines; tests now compose both functions and cover the positive path
+(`test_principal_on_expected_subscription_route_is_not_held`). Lesson recorded for reviews: every safety gate
+needs a test that the legitimate path passes, not only that the bad path is stopped.

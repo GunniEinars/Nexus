@@ -18,7 +18,8 @@ def first_line(name: str) -> dict:
 @pytest.mark.parametrize("name", CLAUDE_FIXTURES)
 def test_observe_claude_init_reads_fixture_init_line(name):
     init = a.observe_claude_init(first_line(name))
-    assert init == {"api_key_source": "none", "model": "claude-opus-5-5"}
+    assert init == {"claude_api_key_source": "none", "model": "claude-opus-5-5"}
+    assert a.check({"claude": {"auth": "subscription"}}, init)["status"] == "ok"   # composes with check()
 
 
 def test_observe_claude_init_ignores_non_init_lines():

@@ -218,3 +218,18 @@ def test_api_key_in_environment_refuses_principal_launch(make_env, monkeypatch):
     ev = e.events("auth_route_mismatch")[0]
     assert ev["phase"] == "before_launch" and "sk-test" not in json.dumps(ev)      # names only, never values
     assert not (e.state / "architect-activations.json").exists()
+
+
+def test_principal_on_expected_subscription_route_is_not_held(make_env):
+    """Regression (R4, 2026-12-04): a correct run (apiKeySource none) was held as 'unknown' because
+    observe_claude_init() and check() used different keys. The positive path must not hold."""
+    e = make_env(runtime={"auto_architect": True, "auth_route": {"claude": {"auth": "subscription"}}})
+    (e.state / "architect_prompt.md").write_text("synthetic\n", encoding="utf-8")
+    e.add(e.task("P3", "done"))
+    e.drive(lambda: e.state_of("P3") == "WORKER_DONE")
+    e.drive(lambda: (e.state / "architect-activations.json").exists())
+    end = time.time() + 30
+    while time.time() < end and not e.events("architect_run_ended"):
+        time.sleep(0.2)
+    assert e.events("architect_run_ended") and not e.events("auth_route_mismatch")
+    assert not (e.state / "AUTH_HOLD").exists()
