@@ -7,6 +7,9 @@ Behaviour is selected by a line in the prompt text: `STUB-MODE: <mode> [seconds]
   fail            exit 1 immediately (provider/auth-style fast failure)
   exit0 s         sleep s, exit 0 without a done file  (-> worker_stopped)
   exit1 s         sleep s, exit 1 without a done file  (-> worker_failed when slower than fast_fail_seconds)
+  hang s          sleep s silently (stall)
+  tree s          start a child process, write uncommitted work, sleep s
+  busy s          CPU work for s seconds without output, then done
 
 The done-file path comes from ADCC_DONE_FILE (exported by the runner when export_task_env is true).
 Every mode first prints a JSON event with a sessionID, as the real worker CLI does.
@@ -25,6 +28,23 @@ task = os.environ.get("ADCC_TASK_ID", "unknown")
 resumed = "-s" in sys.argv
 print(json.dumps({"type": "session", "sessionID": f"stub-session-{task}", "resumed": resumed}), flush=True)
 
+if mode == "hang":  # silent and idle: a stalled worker
+    time.sleep(secs)
+    sys.exit(0)
+if mode == "tree":  # a worker with a child process (both must end when the owned tree is terminated)
+    child = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({secs})"])
+    with open(os.path.join(os.environ["ADCC_STATE_DIR"], f"child-{task}.pid"), "w") as f:
+        f.write(str(child.pid))
+    with open("partial-work.txt", "w") as f:
+        f.write("uncommitted work that must survive cancellation" + chr(10))
+    time.sleep(secs)
+    sys.exit(0)
+if mode == "busy":  # silent but doing real CPU work: never a stall
+    end = time.time() + secs
+    while time.time() < end:
+        sum(i * i for i in range(20000))
+    mode = "done"
+    secs = 0
 if mode == "fail":
     print(json.dumps({"type": "error", "message": "stub fast failure"}), flush=True)
     sys.exit(1)

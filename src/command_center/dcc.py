@@ -197,6 +197,7 @@ def project_init(ns: argparse.Namespace) -> dict:
         "runtime": {"model": ns.worker_model, "architect_model": ns.architect_model, "max_workers": ns.max_workers,
                     "auto_architect": False, "architect_extra_args": ["--strict-mcp-config"],
                     "enforce_write_scopes": True, "architect_stream_input": True,
+                    "task_timeout_seconds": 14400, "stall_seconds": 1200,
                     "auth_route": {"claude": {"auth": "subscription"},
                                    "kilo": {"providers": [ns.worker_model.split("/", 1)[0]]}}},
     }

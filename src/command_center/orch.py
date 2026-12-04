@@ -716,6 +716,54 @@ def launch(task: dict, cfg: dict) -> None:
                             model=model, actor_role="worker", idempotency_key=f"dispatched:{tid}-{attempt}")])
 
 
+def monitor_owned_run(tid: str, proc, job, log: Path, cfg: dict) -> tuple[int | None, str | None]:
+    """Wait for a worker run while enforcing owner cancellation, the wall-clock limit and inactivity (D34).
+    Returns (exit_code, reason it was ended by DCC or None). Only the owned job is ever terminated."""
+    timeout = float(cfg.get("task_timeout_seconds") or 0)
+    stall_s = float(cfg.get("stall_seconds") or 0)
+    stall_cpu = float(cfg.get("stall_cpu_seconds", 2.0))
+    flag = STATE / f"CANCEL-{tid}"
+    start = time.time()
+    last_size, last_cpu, last_activity = -1, 0.0, start
+    while True:
+        try:
+            return proc.wait(timeout=1.0), None
+        except subprocess.TimeoutExpired:
+            pass
+        reason = None
+        if flag.exists():
+            reason = "cancelled"
+        elif timeout and time.time() - start > timeout:
+            reason = "timeout"
+        elif stall_s:
+            size = log.stat().st_size if log.exists() else 0
+            cpu = job.accounting().get("cpu_seconds") or 0.0
+            if size != last_size or cpu - last_cpu >= stall_cpu:  # output grew or the tree did real CPU work
+                last_size, last_cpu, last_activity = size, cpu, time.time()
+            elif time.time() - last_activity > stall_s:
+                reason = "stalled"
+                emit("worker_stalled", tid, idle_seconds=round(time.time() - last_activity),
+                     cpu_seconds=round(cpu, 1), log_bytes=size)
+        if reason is None:
+            continue
+        mech = "job object (owned process tree)"
+        if not job.owned:
+            cancel_state(tid, "unresolved", mech, reason=reason, detail="process tree not owned; not terminated")
+            flag.unlink(missing_ok=True)
+            return proc.wait(), None  # never terminate what DCC does not own; the run ends by itself
+        job.terminate()
+        try:
+            code = proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            cancel_state(tid, "unresolved", mech, reason=reason, detail="process did not exit within 30 s")
+            return proc.wait(), reason
+        cancel_state(tid, "locally_terminated", mech, reason=reason, exit_code=code,
+                     active_processes=job.accounting().get("active_processes"),
+                     remote="unknown: a local exit does not prove the provider stopped work or billing")
+        flag.unlink(missing_ok=True)
+        return code, reason
+
+
 def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) -> None:
     """Detached runner: one worker CLI run, then a run record with the exit code. Session id from json events."""
     cfg = config()
@@ -739,11 +787,17 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_STATE_DIR=str(STATE),
                        ADCC_DONE_FILE=str(DONE / f"{tid}.json"))
-        proc = subprocess.Popen(args, cwd=task["worktree"], stdin=subprocess.DEVNULL, stdout=out,
-                                stderr=subprocess.STDOUT, creationflags=0x08000000, env=env)
-        rec["worker_pid"] = proc.pid
+        import ownedjob
+        job = ownedjob.OwnedJob()
+        proc = job.spawn(args, cwd=task["worktree"], stdin=subprocess.DEVNULL, stdout=out,
+                         stderr=subprocess.STDOUT, env=env)
+        rec.update(worker_pid=proc.pid, worker_start=proc_start(proc.pid), job_owned=job.owned)
         Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
-        code = proc.wait()
+        code, ended_by = monitor_owned_run(tid, proc, job, Path(log), cfg)
+        rec.update(job.accounting())
+        if ended_by:
+            rec["terminated_reason"] = ended_by
+        job.close()
     session = None
     try:
         with open(log, encoding="utf-8", errors="replace") as f:
@@ -841,11 +895,16 @@ def tick(cfg: dict) -> None:
                                     task_id=tid, attempt=att, run_id=f"{tid}-{att}", provider=worker_provider(),
                                     model=t.get("model", cfg["model"]), session_id=t.get("session_id"),
                                     actor_role="worker", idempotency_key=f"run.ended:{tid}-{att}")])
-            if t.get("cancel_requested"):  # D27: no supported Kilo cancel; the run ended by itself
+            if t.get("cancel_requested"):  # D34: owned tree terminated (or the run ended by itself)
                 t["state"] = "CANCELLED"
-                history(t, f"cancelled; run ended by itself (exit {rec.get('exit_code')}); worktree preserved")
-                cancel_state(tid, "terminated_confirmed", t["cancel_requested"], exit_code=rec.get("exit_code"),
-                             done_file=bool(done))
+                (STATE / f"CANCEL-{tid}").unlink(missing_ok=True)
+                how = "terminated by DCC" if rec.get("terminated_reason") == "cancelled" else "ended by itself"
+                history(t, f"cancelled; run {how} (exit {rec.get('exit_code')}); worktree preserved")
+                emit("task_cancelled", tid, how=how, exit_code=rec.get("exit_code"), done_file=bool(done))
+            elif rec.get("terminated_reason") in ("timeout", "stalled"):
+                t["state"] = "WORKER_FAILED"
+                history(t, f"run ended by DCC: {rec['terminated_reason']}; worktree preserved")
+                emit("worker_failed", tid, ended_by=rec["terminated_reason"], **info)
             elif done:
                 t["state"] = "WORKER_DONE"
                 history(t, f"worker done: {done.get('status')} head {info['head']}")
@@ -1403,12 +1462,11 @@ def request_task_cancel(tasks: dict, tid: str, reason: str) -> dict:
         return {"accepted": True, "state": "cancelled_before_dispatch"}
     if t.get("state") != "RUNNING":
         return {"accepted": False, "error": f"{tid} is {t.get('state')}; nothing to cancel"}
-    mech = "none supported for kilo run (D27)" if worker_provider() == "kilo" else "none supported for stub"
+    mech = "job object (owned process tree); no graceful in-band cancel for kilo run 7.8.40 (D27, D34)"
     t["cancel_requested"] = mech
     history(t, f"cancel requested: {reason}")
+    (STATE / f"CANCEL-{tid}").write_text(reason[:200], encoding="utf-8")  # the run's owner (its runner) acts on it
     cancel_state(tid, "requested", mech, reason=reason[:200])
-    cancel_state(tid, "unresolved", mech, detail="provider offers no supported in-band cancel; the run ends by "
-                 "itself or by owned-process cancellation; the task becomes CANCELLED with its worktree preserved")
     return {"accepted": True, "state": "requested", "mechanism": mech}
 
 

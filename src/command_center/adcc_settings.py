@@ -45,6 +45,9 @@ DEFAULT_RUNTIME = {
     "architect_advisor": None,               # e.g. "fable": adds `--advisor <value>`; None = no advisor (D14)
     "architect_extra_args": [],
     "architect_stream_input": False,         # D27: --input-format stream-json (enables orch cancel-principal)
+    "task_timeout_seconds": 0,               # D34: wall-clock limit per worker run (0 = none); init writes 14400
+    "stall_seconds": 0,                      # D34: no log growth and < stall_cpu_seconds CPU for this long = stalled
+    "stall_cpu_seconds": 2.0,
     "enforce_write_scopes": False,           # D25: serialize tasks whose write_scope overlaps (missing = everything)
     "auth_route": None,                      # D25: e.g. {"claude": {"auth": "subscription"}, "kilo": {"providers": ["deepseek"]}}              # extra argv for the architect, e.g. ["--strict-mcp-config"] (D13)
     "lease_stale_seconds": 5400,

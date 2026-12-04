@@ -430,3 +430,23 @@ authority a store failure is a real failure of the state and surfaces as `superv
   (a result was produced) or `failed`, with the session id; each step is a `message.delivery` event. Streaming is
   at the granularity of provider events (each assistant message and tool call as written); token-level deltas
   (`--include-partial-messages`) are not used yet.
+
+## D34 — Owned-process cancellation, wall-clock limit and stall detection (authorized by D33)
+
+Research outcome: Kilo 7.8.40 offers no reachable graceful cancel for `kilo run` (D27); a DCC-owned `kilo serve`
+would add a long-lived server whose lifecycle DCC would again have to end, with no gain for workers. Chosen
+mechanism (`ownedjob.py`): each worker run is created **suspended**, assigned to a Windows **Job Object** created by
+its runner, then resumed (`NtResumeProcess`) — the worker and every descendant belong to the job from their first
+instruction. Ownership is the runner's job handle: termination (`TerminateJobObject`) cannot reach a process
+outside the job and is immune to PID reuse. If assignment fails (`job_owned: false`) nothing is ever terminated and
+cancellation is recorded `unresolved`.
+
+Runner policy (`monitor_owned_run`): owner cancel (`CANCEL-<task>` written by the supervisor's cancel command),
+wall-clock limit `task_timeout_seconds`, inactivity `stall_seconds` = no log growth **and** less than
+`stall_cpu_seconds` of job CPU in the window (a silent but busy build/test is not a stall). On a reason: terminate the
+owned job, wait ≤ 30 s, record `cancel.state` `locally_terminated` with the exit code, the job's remaining active
+processes and `remote: unknown` (a local exit does not prove the provider stopped work or billing) — or
+`unresolved`. Classification: cancelled → `CANCELLED`; timeout/stalled → `WORKER_FAILED` with `ended_by`, a trigger
+for the principal. Worktrees, uncommitted files, logs and session ids are never touched. Defaults: none (previous
+behaviour); `dcc project init` writes 4 h and 20 min. Tests: tree termination with a child process, preserved
+uncommitted work, bystander untouched, stall vs busy, timeout.

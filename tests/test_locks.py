@@ -257,14 +257,47 @@ def test_principal_in_band_cancel_records_each_state(make_env, monkeypatch):
     assert '"terminal_reason": "aborted_tools"' in log
 
 
-def test_worker_cancel_is_recorded_unresolved_and_preserves_work(make_env):
+def test_worker_cancel_terminates_only_the_owned_tree_and_preserves_work(make_env):
+    """D34: cancel -> runner terminates its job (worker + child), worktree and uncommitted files preserved,
+    states requested -> locally_terminated (remote unknown); an unrelated process is untouched."""
+    import subprocess
     e = make_env()
-    e.add(e.task("K1", "done 3"), e.task("K2", "done"))
-    e.drive(lambda: e.state_of("K1") == "RUNNING")
-    r = e.cli("cancel", "K1", "--reason", "owner changed plan")
-    assert r.returncode == 0, r.stderr
-    assert [x["state"] for x in e.events("cancel_state", "K1")] == ["requested", "unresolved"]
-    e.drive(lambda: e.state_of("K1") == "CANCELLED")
-    assert [x["state"] for x in e.events("cancel_state", "K1")][-1] == "terminated_confirmed"
-    assert (Path(e.tasks()["K1"]["worktree"]) / "stub-output.txt").exists()       # work preserved
-    assert not e.events("worker_done", "K1")
+    bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(25)"])
+    try:
+        e.add(e.task("K1", "tree 60"))
+        e.drive(lambda: (e.state / "child-K1.pid").exists())
+        child = int((e.state / "child-K1.pid").read_text())
+        rec = json.loads(Path(e.tasks()["K1"]["run_record"]).read_text(encoding="utf-8"))
+        assert rec["job_owned"] is True
+        r = e.cli("cancel", "K1", "--reason", "owner changed plan")
+        assert r.returncode == 0, r.stderr
+        e.drive(lambda: e.state_of("K1") == "CANCELLED", timeout=60)
+        states = [x["state"] for x in e.events("cancel_state", "K1")]
+        assert states == ["requested", "locally_terminated"], states
+        lt = e.events("cancel_state", "K1")[-1]
+        assert lt["remote"].startswith("unknown") and lt["active_processes"] == 0
+        assert not orch.alive(rec["worker_pid"], rec["worker_start"]) and orch.proc_start(child) is None
+        wt = Path(e.tasks()["K1"]["worktree"])
+        assert (wt / "partial-work.txt").read_text(encoding="utf-8").startswith("uncommitted work")
+        rec = json.loads(Path(e.tasks()["K1"]["run_record"]).read_text(encoding="utf-8"))
+        assert rec["terminated_reason"] == "cancelled" and not (e.state / "CANCEL-K1").exists()
+        assert bystander.poll() is None                                   # unrelated process untouched
+    finally:
+        bystander.wait(timeout=60)
+
+
+def test_stalled_worker_is_ended_but_busy_worker_is_not(make_env):
+    """D34: no output and no CPU for stall_seconds = stalled (ended, WORKER_FAILED); CPU-busy silence is work."""
+    e = make_env(runtime={"stall_seconds": 3, "stall_cpu_seconds": 0.5})
+    e.add(e.task("ST", "hang 120"), e.task("BZ", "busy 8"))
+    e.drive(lambda: e.state_of("ST") == "WORKER_FAILED" and e.state_of("BZ") == "WORKER_DONE", timeout=90)
+    assert e.events("worker_stalled", "ST") and not e.events("worker_stalled", "BZ")
+    assert e.events("worker_failed", "ST")[0]["ended_by"] == "stalled"
+
+
+def test_wall_clock_limit_ends_a_run(make_env):
+    e = make_env(runtime={"task_timeout_seconds": 3})
+    e.add(e.task("TO", "busy 60"))
+    e.drive(lambda: e.state_of("TO") == "WORKER_FAILED", timeout=60)
+    assert e.events("worker_failed", "TO")[0]["ended_by"] == "timeout"
+

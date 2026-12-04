@@ -30,7 +30,7 @@ ROLES = {"supervisor", "principal", "worker", "owner", "reviewer", "system"}
 PROVENANCE = {"provider_reported", "supervisor_measured", "principal_verified", "owner_stated"}
 VISIBILITY = {"project_local", "transcript"}
 COST_BASIS = {"provider_reported", "estimated_subscription", "unknown"}
-CANCEL_STATES = {"requested", "acknowledged", "terminated_confirmed", "unresolved"}
+CANCEL_STATES = {"requested", "acknowledged", "terminated_confirmed", "locally_terminated", "unresolved"}
 
 #: kind -> required payload keys. Optional keys are allowed; documented in the design record.
 KINDS: dict[str, tuple[str, ...]] = {
