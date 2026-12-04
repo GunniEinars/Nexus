@@ -336,3 +336,129 @@ def test_assistant_text_is_the_only_visible_content():
     events, _ = run_file(RUN)
     contents = [e["content"] for e in events if e["content"] is not None]
     assert contents == ["d60f2e2 probe: principal"]
+
+
+# ------------------------------------------------------------------------------------------------------------
+# Correction 1: oversized provider strings/key sets never raise and stay within the payload limits.
+# ------------------------------------------------------------------------------------------------------------
+
+BIG = "B" * 10_000
+
+
+def _many_keys(count: int = 400, width: int = 146) -> dict:
+    return {"type": "x", **{f"{i:04d}-" + "k" * width: i for i in range(count)}}
+
+
+OVERLONG_CASES = {
+    "unknown_type": {"type": BIG},
+    "unknown_keys": _many_keys(),
+    "unknown_block_type": {"type": "assistant", "message": {"content": [{"type": BIG}]}},
+    "big_tool_name": {"type": "assistant",
+                      "message": {"content": [{"type": "tool_use", "name": BIG, "id": "a"}]}},
+    "big_model": {"type": "system", "subtype": "init", "model": BIG},
+    "big_init_strings": {"type": "system", "subtype": "init", "model": BIG,
+                         "permissionMode": BIG, "apiKeySource": BIG},
+    "big_rate_limit": {"type": "rate_limit_event", "status": BIG},
+    "big_result": {"type": "result", "subtype": BIG, "is_error": True},
+}
+
+
+def _payload_strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from _payload_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _payload_strings(item)
+
+
+def _assert_within_limits(event):
+    assert contracts.validate(event) == [], event
+    payload = event["payload"]
+    size = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    assert size <= contracts.MAX_PAYLOAD_BYTES, (size, event)
+    for text in _payload_strings(payload):
+        assert len(text) <= normalize_claude.MAX_STRING_CHARS, text
+    keys = payload.get("keys")
+    if isinstance(keys, list):
+        assert len(keys) <= normalize_claude.MAX_KEYS
+
+
+@pytest.mark.parametrize("name", sorted(OVERLONG_CASES))
+def test_oversized_provider_strings_are_clipped_without_raising(name):
+    obj = OVERLONG_CASES[name]
+    ctx = make_ctx()
+    events = normalize_claude.normalize(obj, 1, ctx)  # must not raise
+    assert events, name
+    for event in events:
+        _assert_within_limits(event)
+        if event["provider"] is not None:
+            assert len(event["provider"]["model"] or "") <= normalize_claude.MAX_STRING_CHARS
+
+    cap = normalize_claude.MAX_STRING_CHARS
+    if name == "unknown_type":
+        assert kinds(events) == ["provider.unknown"]
+        assert len(events[0]["payload"]["provider_type"]) == cap
+    elif name == "unknown_keys":
+        assert kinds(events) == ["provider.unknown"]
+        assert len(events[0]["payload"]["keys"]) <= normalize_claude.MAX_KEYS
+    elif name == "unknown_block_type":
+        assert kinds(events) == ["provider.unknown"]
+        assert events[0]["payload"]["provider_type"].startswith("assistant.")
+        assert len(events[0]["payload"]["provider_type"]) == cap
+    elif name == "big_tool_name":
+        assert kinds(events) == ["tool.started"]
+        assert len(events[0]["payload"]["tool"]) == cap
+        assert ctx.claude_tools["a"] == events[0]["payload"]["tool"]
+    elif name in ("big_model", "big_init_strings"):
+        assert kinds(events) == ["session.started"]
+        payload = events[0]["payload"]
+        assert len(payload["model"]) == cap and ctx.model == payload["model"]
+        if name == "big_init_strings":
+            assert len(payload["permission_mode"]) == cap
+            assert len(payload["api_key_source"]) == cap
+            assert ctx.api_key_source == payload["api_key_source"]
+    elif name == "big_rate_limit":
+        assert kinds(events) == ["resource.observed"]
+        assert len(events[0]["payload"]["status"]) == cap
+    elif name == "big_result":
+        assert kinds(events) == ["session.ended", "usage.observed", "error.provider"]
+        assert len(events[0]["payload"]["reason"]) == cap
+        assert events[2]["payload"]["category"] == events[0]["payload"]["reason"]
+
+
+def test_unknown_key_list_is_byte_bounded_even_with_max_length_keys():
+    obj = {"type": "x", **{f"{i:04d}-" + "k" * 300: i for i in range(400)}}
+    events = normalize_claude.normalize(obj, 1, make_ctx())
+    payload = events[0]["payload"]
+    assert len(payload["keys"]) <= normalize_claude.MAX_KEYS
+    assert len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) <= contracts.MAX_PAYLOAD_BYTES
+    assert all(len(key) <= normalize_claude.MAX_STRING_CHARS for key in payload["keys"])
+
+
+class _FailingEventCtx(contracts.RunContext):
+    """Context whose first ``message.final`` envelope construction fails (safety-net test only)."""
+
+    def event(self, kind, line_no, payload=None, **kw):
+        if kind == "message.final":
+            raise ValueError("synthetic envelope failure")
+        return super().event(kind, line_no, payload, **kw)
+
+
+def test_envelope_failure_degrades_to_provider_unknown_with_contiguous_subs():
+    ctx = _FailingEventCtx("p1", "T1", 1, "T1-1", "claude", None, "principal", "claude.jsonl")
+    events = normalize_claude.normalize(
+        {"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "hi"},
+            {"type": "tool_use", "name": "Bash", "id": "c1"},
+        ]}},
+        1, ctx,
+    )
+    assert kinds(events) == ["provider.unknown", "tool.started"]
+    assert events[0]["payload"] == {"provider_type": "invalid:message.final"}
+    assert [e["idempotency_key"] for e in events] == ["T1-1:1:0", "T1-1:1:1"]
+    for event in events:
+        assert contracts.validate(event) == []

@@ -7,7 +7,9 @@ run state the ingester lets the normalizer keep on the supplied :class:`contract
 
 * ``ctx.session_id`` — first ``session_id`` seen on any line type;
 * ``ctx.model`` — the model named by ``system``/``init`` (so ``provider.model`` is exactly what was observed);
-* ``ctx.api_key_source`` — ``apiKeySource`` from ``system``/``init`` (chooses the usage ``cost_basis``);
+  if the observed string exceeds :data:`MAX_STRING_CHARS` the clipped value is stored on ``ctx`` as well;
+* ``ctx.api_key_source`` — ``apiKeySource`` from ``system``/``init`` (chooses the usage ``cost_basis``), clipped
+  to the same cap;
 * ``ctx.claude_tools`` — call id -> tool name remembered from ``tool_use`` blocks so a later ``tool_result`` can
   name the tool without copying any tool input or result text.
 
@@ -26,12 +28,26 @@ Decisions taken locally (documented in ``reports/N2.md``):
   ``session_id`` never leak into a payload.
 * A timestamp is accepted only when it is timezone-aware with a zero UTC offset; anything else yields ``None`` and
   ``contracts`` fills ``observed_at_utc``.
+
+Oversized provider input never raises: every provider-supplied string that can reach a payload (``provider_type``,
+block type, tool name, call id, model, permission mode, API-key source, result reason/category, rate-limit string
+values and key names) is clipped to :data:`MAX_STRING_CHARS`; ``keys`` lists are capped at :data:`MAX_KEYS` entries
+and then shortened until the payload fits ``contracts.MAX_PAYLOAD_BYTES``. As a final safety net, if envelope
+construction still raises ``ValueError``, that position is replaced by a ``provider.unknown`` event whose
+``provider_type`` is ``"invalid:<kind>"`` (clipped), so ``sub`` stays ``0..n-1`` over the returned list.
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
 import contracts
+
+#: Maximum characters copied into a payload from an unconstrained provider string.
+MAX_STRING_CHARS = 200
+
+#: Maximum number of provider key names copied into a ``provider.unknown`` payload (also bounded by bytes).
+MAX_KEYS = 50
 
 #: Top-level ``rate_limit_event`` keys that may be copied as metadata (scalars only).
 _RATE_LIMIT_KEYS = (
@@ -81,13 +97,37 @@ def _scalar(value: object) -> bool:
     return isinstance(value, (str, int, float, bool))
 
 
+def _clip(value: str) -> str:
+    """Clip a provider-supplied string to ``MAX_STRING_CHARS``; make it UTF-8 encodable (lone surrogates)."""
+    text = value[:MAX_STRING_CHARS]
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        text = text.encode("utf-8", "replace").decode("utf-8")
+    return text
+
+
+def _bounded_keys(mapping: dict) -> list[str]:
+    keys = sorted(_clip(str(key)) for key in mapping)
+    return keys[:MAX_KEYS]
+
+
+def _unknown_payload(provider_type: str, keys: list[str]) -> dict:
+    """A ``provider.unknown`` payload that is guaranteed to fit the contract's payload byte limit."""
+    payload: dict = {"provider_type": _clip(provider_type), "keys": keys[:MAX_KEYS]}
+    while payload["keys"] and len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) \
+            > contracts.MAX_PAYLOAD_BYTES:
+        payload["keys"].pop()
+    return payload
+
+
 def _tool_name(block: dict) -> str:
     name = block.get("name")
-    return name if isinstance(name, str) and name else "unknown"
+    return _clip(name) if isinstance(name, str) and name else "unknown"
 
 
 def _call_id(value: object) -> str:
-    return value if isinstance(value, str) else ""
+    return _clip(value) if isinstance(value, str) else ""
 
 
 def _cost_basis(ctx: contracts.RunContext) -> str:
@@ -146,16 +186,25 @@ def normalize(obj: dict, line_no: int, ctx: contracts.RunContext) -> list[dict]:
     elif kind == "rate_limit_event":
         _normalize_rate_limit(obj, emit)
     else:
-        provider_type = kind if isinstance(kind, str) and kind else "missing"
-        emit("provider.unknown", {"provider_type": provider_type, "keys": sorted(str(k) for k in obj)})
+        provider_type = _clip(kind) if isinstance(kind, str) and kind else "missing"
+        emit("provider.unknown", _unknown_payload(provider_type, _bounded_keys(obj)))
 
     return events
 
 
 def _emit(events: list[dict], ctx: contracts.RunContext, kind: str, line_no: int, payload: dict | None,
           content: str | None, observed_at_utc: str | None) -> None:
-    events.append(ctx.event(kind, line_no, payload, sub=len(events), content=content,
-                            observed_at_utc=observed_at_utc))
+    """Append one event; if envelope construction still fails, degrade to ``provider.unknown`` at this position."""
+    try:
+        event = ctx.event(kind, line_no, payload, sub=len(events), content=content,
+                          observed_at_utc=observed_at_utc)
+    except ValueError:
+        fallback = {"provider_type": _clip(f"invalid:{kind}")}
+        try:
+            event = ctx.event("provider.unknown", line_no, fallback, sub=len(events), observed_at_utc=observed_at_utc)
+        except ValueError:  # pragma: no cover - the fallback payload is tiny and always valid
+            return
+    events.append(event)
 
 
 def _normalize_system(obj: dict, ctx: contracts.RunContext, emit) -> None:
@@ -164,16 +213,18 @@ def _normalize_system(obj: dict, ctx: contracts.RunContext, emit) -> None:
     payload: dict = {}
     model = obj.get("model")
     if isinstance(model, str):
+        model = _clip(model)
         if model != ctx.model:
             ctx.model = model
         payload["model"] = model
     api_key_source = obj.get("apiKeySource")
     if isinstance(api_key_source, str):
+        api_key_source = _clip(api_key_source)
         ctx.api_key_source = api_key_source
         payload["api_key_source"] = api_key_source
     permission_mode = obj.get("permissionMode")
     if isinstance(permission_mode, str):
-        payload["permission_mode"] = permission_mode
+        payload["permission_mode"] = _clip(permission_mode)
     servers = obj.get("mcp_servers")
     if isinstance(servers, list):
         payload["mcp_server_count"] = len(servers)
@@ -209,9 +260,8 @@ def _normalize_assistant(obj: dict, ctx: contracts.RunContext, emit) -> None:
             chars = len(thinking) if isinstance(thinking, str) else 0
             emit("reasoning.observed", {"chars": chars})
         else:
-            name = block_type if isinstance(block_type, str) and block_type else "missing"
-            emit("provider.unknown", {"provider_type": f"assistant.{name}",
-                                      "keys": sorted(str(k) for k in block)})
+            name = _clip(block_type) if isinstance(block_type, str) and block_type else "missing"
+            emit("provider.unknown", _unknown_payload(f"assistant.{name}", _bounded_keys(block)))
 
 
 def _normalize_user(obj: dict, ctx: contracts.RunContext, emit) -> None:
@@ -229,7 +279,7 @@ def _normalize_user(obj: dict, ctx: contracts.RunContext, emit) -> None:
 
 def _normalize_result(obj: dict, ctx: contracts.RunContext, emit) -> None:
     subtype = obj.get("subtype")
-    reason = subtype if isinstance(subtype, str) and subtype else "unknown"
+    reason = _clip(subtype) if isinstance(subtype, str) and subtype else "unknown"
     is_error = obj.get("is_error") is True
 
     ended: dict = {"reason": reason, "is_error": is_error}
@@ -265,5 +315,5 @@ def _normalize_rate_limit(obj: dict, emit) -> None:
     for key in _RATE_LIMIT_KEYS:
         value = obj.get(key)
         if key in obj and _scalar(value):
-            payload[key] = value
+            payload[key] = _clip(value) if isinstance(value, str) else value
     emit("resource.observed", payload)
