@@ -324,3 +324,15 @@ mechanism), the run ends by itself, and the task becomes `CANCELLED` with its wo
 Defects found while stress-testing this (fixed, with regression tests): `emit()` could compute the same event id
 for two concurrent emitters (same second, task and kind) and silently dropped the second event; the runner's
 watcher recorded `requested` after sending, so `acknowledged` could be recorded first.
+
+## D28 — Worker rule: non-interactive commands only; an unnamed intermittent failure stays open
+
+R4 worker V2 ran `vitest` in watch mode after finishing its files; the run never ended and held its slot for
+~2 h (exit 1 after the watcher died). The principal recovered it with a correction in the same session. The
+worker preamble now requires one-shot commands (`vitest run`, no watchers, dev servers or REPLs). Open item: a
+per-task wall-clock limit (today only the 6 h `worker_overrun` notice exists).
+
+Commit `e1290f2` was made while the full suite reported `1 failed, 319 passed`: my command chain tested `tail`'s
+exit status instead of pytest's. The failing test was not captured; it did not recur in 11 further loaded full
+runs (3 + 8 in parallel, 320–328 tests each). Recorded as open and unidentified rather than dismissed; commands
+now gate on pytest's own exit code.
