@@ -172,3 +172,10 @@ def test_owner_message_reaches_principal_prompt_and_is_answered(make_env, monkey
         assert kinds.count("message.delivery") == 2 and "session.started" in kinds and "tool.started" in kinds
     finally:
         s.close()
+    # D37: the stub principal never acknowledges events; the message must still be delivered exactly once
+    for _ in range(5):
+        orch.tick(orch.config())
+        time.sleep(0.3)
+    acts = json.loads((e.state / "architect-activations.json").read_text(encoding="utf-8"))
+    assert len(acts) == 1, acts
+    assert not [x for x in orch.pending_events() if x["kind"] == "owner_instruction"]

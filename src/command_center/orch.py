@@ -1127,6 +1127,9 @@ def maybe_activate_architect(cfg: dict) -> None:
                        S.main_checkout)
     if delivered:
         mark_messages(delivered, "delivered", out.stem)
+        # D37: delivery is the supervisor's act; acknowledge the wake-up now so a principal that (correctly) makes
+        # no changes for a question-only message is not re-activated with the same message (R5 finding).
+        ack([e["id"] for e in real if e["kind"] == "owner_instruction" and e.get("message_id") in delivered])
     # The runner pid holds the lease for the whole architect run; it releases it on exit.
     lease_acquire(f"headless-runner-{p.pid}", p.pid, "headless")
     acts.append({"time": datetime.now().isoformat(timespec="seconds"), "runner_pid": p.pid, "events": [e["id"] for e in real]})

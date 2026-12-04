@@ -450,3 +450,12 @@ processes and `remote: unknown` (a local exit does not prove the provider stoppe
 for the principal. Worktrees, uncommitted files, logs and session ids are never touched. Defaults: none (previous
 behaviour); `dcc project init` writes 4 h and 20 min. Tests: tree termination with a child process, preserved
 uncommitted work, bystander untouched, stall vs busy, timeout.
+
+## D37 — The supervisor acknowledges an owner message's wake-up when it delivers the message
+
+Found in the first real desktop conversation (2026-12-04 17:59): asked a question "without changing any files", the
+real principal (correctly) did not acknowledge the `owner_instruction` event, so it stayed pending and the same
+message was delivered to three consecutive activations; the principal itself diagnosed this and proposed the fix.
+Delivery is tracked durably in `owner_messages` (D36), so the trigger event has done its job once the message is
+in an activation: the supervisor now acknowledges it at delivery. Regression test (fails without the fix): a stub
+principal that never acknowledges events gets exactly one activation per message.
