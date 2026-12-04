@@ -1,0 +1,147 @@
+/// <reference types="vite/client" />
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { StreamStatus } from "../api/bridge";
+import type { Snapshot, SupervisorInfo } from "../api/types";
+import { formatAge, HealthBar } from "./HealthBar";
+import healthBarSource from "./HealthBar.tsx?raw";
+
+const NOW = Date.parse("2026-01-01T12:00:00Z");
+
+function supervisor(over: Partial<SupervisorInfo> = {}): SupervisorInfo {
+  return {
+    running: true,
+    pid: 4242,
+    last_tick: "2026-01-01T11:59:00Z",
+    paused: false,
+    stop_requested: false,
+    runtime: "python 3.12",
+    ...over,
+  };
+}
+
+function snapshot(over: Partial<Snapshot> = {}): Snapshot {
+  return {
+    api_version: 1,
+    project_id: "p1",
+    generated_at_utc: "2026-01-01T12:00:00Z",
+    supervisor: supervisor(),
+    tasks: [],
+    tasks_source: "tasks.json (authoritative)",
+    runs: [],
+    head_seq: 10,
+    drift: [],
+    lease: null,
+    auth_hold: null,
+    configured: {
+      worker_model: "deepseek/deepseek-flash",
+      architect_model: "opus",
+      max_workers: 3,
+      auto_architect: false,
+      source: "configuration, not an observation",
+    },
+    ...over,
+  };
+}
+
+const liveStream: StreamStatus = { state: "live", lastSeq: 42 };
+
+describe("formatAge", () => {
+  it("formats seconds, minutes and hours", () => {
+    expect(formatAge(new Date(NOW - 5_000).toISOString(), NOW)).toBe("5s ago");
+    expect(formatAge(new Date(NOW - 90_000).toISOString(), NOW)).toBe("90s ago");
+    expect(formatAge(new Date(NOW - 120_000).toISOString(), NOW)).toBe("2m ago");
+    expect(formatAge(new Date(NOW - 90 * 60_000).toISOString(), NOW)).toBe("90m ago");
+    expect(formatAge(new Date(NOW - 120 * 60_000).toISOString(), NOW)).toBe("2h ago");
+    expect(formatAge(new Date(NOW - 26 * 3_600_000).toISOString(), NOW)).toBe("26h ago");
+  });
+
+  it("clamps future timestamps and reports unknown input", () => {
+    expect(formatAge(new Date(NOW + 60_000).toISOString(), NOW)).toBe("0s ago");
+    expect(formatAge(null, NOW)).toBe("unknown");
+    expect(formatAge("not-a-date", NOW)).toBe("unknown");
+    expect(formatAge("", NOW)).toBe("unknown");
+  });
+});
+
+describe("HealthBar", () => {
+  it("shows unknown for every item when nothing is known, without an alert", () => {
+    render(
+      <HealthBar apiReachable={null} stream={null} snapshot={null} lastEventObservedAt={null} now={NOW} />,
+    );
+
+    const bar = screen.getByRole("status", { name: "Health" });
+    expect(bar).toBeTruthy();
+    // API, stream, last event, supervisor and drift are each exactly "unknown".
+    expect(screen.getAllByText("unknown")).toHaveLength(5);
+    expect(screen.getByText("worker unknown (configured)")).toBeTruthy();
+    expect(screen.getByText("principal unknown (configured)")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("renders a healthy project", () => {
+    render(
+      <HealthBar
+        apiReachable={true}
+        stream={liveStream}
+        snapshot={snapshot()}
+        lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        now={NOW}
+      />,
+    );
+
+    expect(screen.getByText("reachable")).toBeTruthy();
+    expect(screen.getByText("live")).toBeTruthy();
+    expect(screen.getByText("last seq 42")).toBeTruthy();
+    expect(screen.getByText("5s ago")).toBeTruthy();
+    expect(screen.getByText("running (pid 4242)")).toBeTruthy();
+    expect(screen.getByText("none")).toBeTruthy();
+    expect(screen.getByText("worker deepseek/deepseek-flash (configured)")).toBeTruthy();
+    expect(screen.getByText("principal opus (configured)")).toBeTruthy();
+    expect(screen.queryByText("dispatch paused")).toBeNull();
+    expect(screen.queryByText("stop requested")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("surfaces a degraded state and treats auth-hold text as literal text", () => {
+    const holdText = "<b>hold</b> & <script>alert(1)</script>";
+    render(
+      <HealthBar
+        apiReachable={false}
+        apiError="connection refused"
+        stream={{ state: "reconnecting", lastSeq: 9, detail: "retrying in 2s" }}
+        snapshot={snapshot({
+          supervisor: supervisor({ paused: true, stop_requested: true }),
+          drift: ["task T1 missing", "run R2 ended"],
+          auth_hold: holdText,
+        })}
+        lastEventObservedAt={new Date(NOW - 125_000).toISOString()}
+        now={NOW}
+      />,
+    );
+
+    expect(screen.getByText("unreachable")).toBeTruthy();
+    expect(screen.getByText(/connection refused/)).toBeTruthy();
+    const reconnect = screen.getByText("reconnecting");
+    expect(reconnect.className).toContain("warn");
+    expect(screen.getByText(/retrying in 2s/)).toBeTruthy();
+    expect(screen.getByText("2m ago")).toBeTruthy();
+    expect(screen.getByText("dispatch paused")).toBeTruthy();
+    expect(screen.getByText("stop requested")).toBeTruthy();
+    const drift = screen.getByText("task T1 missing, run R2 ended");
+    expect(drift.className).toContain("warn");
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Auth hold — principal activations halted:");
+    expect(alert.textContent).toContain(holdText);
+    // HTML-like text stays text: no element is created from it.
+    expect(screen.getByText(holdText)).toBeTruthy();
+    expect(alert.querySelector("b")).toBeNull();
+    expect(alert.querySelector("script")).toBeNull();
+  });
+
+  it("never uses HTML injection", () => {
+    expect(healthBarSource).not.toMatch(/dangerouslySetInnerHTML/);
+    expect(healthBarSource).not.toMatch(/\binnerHTML\b/);
+  });
+});
