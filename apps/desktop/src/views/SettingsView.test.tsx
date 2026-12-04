@@ -97,8 +97,9 @@ describe("SettingsView models", () => {
     const scoped = within(models);
     expect(scoped.getByText("deepseek/deepseek-flash").textContent).toBe("deepseek/deepseek-flash");
     expect(scoped.getByText("claude-opus-5-5").textContent).toBe("claude-opus-5-5");
-    expect(scoped.getByText("Worker model (configured)")).toBeTruthy();
-    expect(scoped.getByText("Principal model (configured)")).toBeTruthy();
+    expect(scoped.getByText("Worker model")).toBeTruthy();
+    expect(scoped.getByText("Principal model")).toBeTruthy();
+    expect(scoped.getAllByText("configured")).toHaveLength(2);
     expect(scoped.getByText(/not observed model evidence/)).toBeTruthy();
   });
 
@@ -125,6 +126,7 @@ describe("SettingsView models", () => {
 describe("SettingsView advisor", () => {
   it("shows the advisor as off and never as available", () => {
     render(view());
+    expect(screen.getByText("off — consultation not authorized by the owner (D14)")).toBeTruthy();
     expect(screen.getByText(/off — consultation not authorized by the owner \(D14\)/)).toBeTruthy();
     expect(screen.queryByText(/\bavailable\b/i)).toBeNull();
   });

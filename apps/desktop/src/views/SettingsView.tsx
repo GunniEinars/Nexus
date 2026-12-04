@@ -23,10 +23,16 @@ function ConfiguredModels({ snapshot }: { snapshot: Snapshot | null }): JSX.Elem
   return (
     <>
       <dl className="kv">
-        <dt>Worker model (configured)</dt>
-        <dd>{worker ? <Mono>{worker}</Mono> : <Unknown what="worker model" />}</dd>
-        <dt>Principal model (configured)</dt>
-        <dd>{principal ? <Mono>{principal}</Mono> : <Unknown what="principal model" />}</dd>
+        <dt>Worker model</dt>
+        <dd>
+          {worker ? <Mono>{worker}</Mono> : <Unknown what="worker model" />}
+          {" "}<span className="muted">configured</span>
+        </dd>
+        <dt>Principal model</dt>
+        <dd>
+          {principal ? <Mono>{principal}</Mono> : <Unknown what="principal model" />}
+          {" "}<span className="muted">configured</span>
+        </dd>
       </dl>
       <p className="muted">
         {snapshot
@@ -119,7 +125,8 @@ export function SettingsView({
 
       <Panel title="Advisor">
         <p>
-          <span className="muted">Status:</span> off — consultation not authorized by the owner (D14).
+          <span className="muted">Status:</span>{" "}
+          <span>off — consultation not authorized by the owner (D14)</span>
         </p>
         <p className="muted">
           An advisor consultation could only be displayed from an observed event, and none is authorized.
