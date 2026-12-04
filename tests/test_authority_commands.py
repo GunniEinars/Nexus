@@ -170,6 +170,10 @@ def test_owner_message_reaches_principal_prompt_and_is_answered(make_env, monkey
         assert m["state"] == "answered" and m["session_id"] == "stub-architect-session" and m["activation"]
         kinds = [x["kind"] for x in s.read_since(0, limit=1000)]
         assert kinds.count("message.delivery") == 2 and "session.started" in kinds and "tool.started" in kinds
+        # D44 (found in R6): the principal run is closed by the supervisor-measured process exit
+        runs = [r for r in s.runs() if r["role"] == "principal"]
+        assert len(runs) == 1 and runs[0]["run_id"].startswith("arch-"), runs
+        assert runs[0]["ended_utc"] and runs[0]["exit_code"] == 0, runs[0]
     finally:
         s.close()
     # D37: the stub principal never acknowledges events; the message must still be delivered exactly once

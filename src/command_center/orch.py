@@ -1393,6 +1393,7 @@ def _live_ingest(out: Path) -> None:
 
 def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
     args = json.loads(args_json)
+    t0 = time.time()
     with open(out, "w", encoding="utf-8") as f, open(prompt_file, "rb") as prompt:
         env = child_env()
         env["ADCC_ROLE"] = "principal"  # dcc.py refuses supervisor/runtime changes from a principal (D17, D21)
@@ -1432,6 +1433,11 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
         CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     if S.event_store:
         _live_ingest(Path(out))  # final flush of the stream into the store
+        # D44: the principal activation's run ends at the process exit the supervisor measured (as for workers);
+        # session.ended is the provider's own statement and does not close the run.
+        run_id = "arch-" + Path(out).stem.split("-", 1)[1]
+        record(lambda: [_ev("run.ended", {"exit_code": code, "duration_s": round(time.time() - t0)}, run_id=run_id, provider="claude", session_id=sid,
+                            actor_role="principal", idempotency_key=f"run.ended:{run_id}")])
         side = Path(out).with_suffix(".messages.json")
         if side.exists():
             ids = json.loads(side.read_text(encoding="utf-8"))

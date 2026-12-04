@@ -529,3 +529,13 @@ contrast/sharpening treatment for recognition. The NEXUS green becomes the brand
 focus, selection and brand moments. Semantic colours for agents, work states and operational states are unchanged,
 so brand green never stands for success. The splash is non-blocking and shows only real connection progress. The
 canonical record is docs/design/BRAND.md. No installer.
+
+## D44 — Principal activations end on the supervisor-measured process exit (found in R6)
+
+A `runs` row ended only on `run.ended`, which only the worker path emitted. In R5 and R6, every principal activation
+(10 and 3 runs) therefore had no `ended_utc`/`exit_code`, even though `session.ended` was recorded. Fix: after a
+principal activation the supervisor records `run.ended` for `arch-<stamp>`, with the process exit code and duration
+it measured, provenance `supervisor_measured`. That mirrors the worker path. The provider's `session.ended`
+remains its own statement and never closes a run. Existing rows are not rewritten; they stay "no end recorded".
+Learning: a contract rejection inside `record()` is intentionally silent for scheduling (D22). Every new event type
+needs a store-level assertion in a test, as `test_owner_message_reaches_principal_prompt_and_is_answered` now has.
