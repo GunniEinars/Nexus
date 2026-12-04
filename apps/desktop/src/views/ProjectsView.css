@@ -10,7 +10,7 @@ button.proj-new:disabled { opacity: 0.5; cursor: default; }
 .proj-archived-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; padding: var(--s-2) var(--s-3);
                      border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-panel); font-size: var(--t-small); }
 .proj-archived-row .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wizard { margin-bottom: var(--s-5); max-width: 880px; box-shadow: var(--glow-blue), var(--shadow-card); }
+.wizard { margin-bottom: var(--s-5); max-width: 880px; box-shadow: var(--glow-brand), var(--shadow-card); }
 .wizard-head { display: flex; justify-content: space-between; align-items: flex-start; padding: var(--s-5) var(--s-6) var(--s-3); }
 .wizard-steps { list-style: none; display: flex; gap: var(--s-2); margin: 0; padding: 0 var(--s-6) var(--s-4); flex-wrap: wrap; }
 .wizard-steps li { display: flex; align-items: center; gap: var(--s-2); padding: 5px var(--s-3) 5px 5px; border-radius: var(--r-pill); color: var(--fg-muted);

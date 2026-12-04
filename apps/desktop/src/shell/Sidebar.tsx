@@ -1,8 +1,9 @@
 // Signal 2 sidebar (SIGNAL_2.md §4): brand, project switcher, grouped labelled navigation, collapse, theme and palette.
 import { useEffect, useRef, useState, type ComponentType } from "react";
-import { Check, ChevronsUpDown, Command, Moon, PanelLeftClose, PanelLeftOpen, Sun } from "lucide-react";
+import { Check, ChevronsUpDown, Command, Info, Moon, PanelLeftClose, PanelLeftOpen, Sun } from "lucide-react";
 import type { ProjectSummary } from "../api/types";
-import { BrandMark } from "./BrandMark";
+import { PRODUCT } from "../brand/brand";
+import { BrandMark, Wordmark } from "./BrandMark";
 
 export interface NavSection {
   id: string;
@@ -20,23 +21,24 @@ export function saveCollapsed(v: boolean) {
 }
 
 export function Sidebar({ sections, current, onSelect, projects, selected, onProject, onManageProjects, collapsed,
-  onCollapse, theme, onTheme, onPalette, badges }: {
+  onCollapse, theme, onTheme, onPalette, onAbout, badges }: {
   sections: readonly NavSection[]; current: string; onSelect: (id: string) => void;
   projects: ProjectSummary[] | null; selected: string | null; onProject: (id: string) => void; onManageProjects: () => void;
-  collapsed: boolean; onCollapse: (v: boolean) => void; theme: "dark" | "light"; onTheme: () => void; onPalette: () => void;
+  collapsed: boolean; onCollapse: (v: boolean) => void; theme: "dark" | "light"; onTheme: () => void; onPalette: () => void; onAbout?: () => void;
   badges: Record<string, { n: number; tone: string } | undefined>;
 }) {
   const groups = Array.from(new Set(sections.map((s) => s.group)));
   return (
     <nav className={`sidebar ${collapsed ? "collapsed" : ""}`} aria-label="Sections">
       <div className="sb-brand">
-        <BrandMark size={collapsed ? 28 : 30} />
-        {!collapsed && (
-          <div className="sb-word">
-            <div className="sb-name">Command Center</div>
-            <div className="sb-sub">AI development · DCC</div>
-          </div>
-        )}
+        {collapsed
+          ? <span role="img" aria-label={PRODUCT.name} title={`${PRODUCT.name} — ${PRODUCT.subtitle}`}><BrandMark size={36} /></span>
+          : (
+            <div className="sb-word" title={`${PRODUCT.name} — ${PRODUCT.subtitle}`}>
+              <Wordmark height={40} />
+              <div className="sb-sub">{PRODUCT.subtitle}</div>
+            </div>
+          )}
       </div>
       <ProjectSwitcher projects={projects} selected={selected} onProject={onProject} onManage={onManageProjects} collapsed={collapsed} />
       <div className="sb-nav">
@@ -64,6 +66,11 @@ export function Sidebar({ sections, current, onSelect, projects, selected, onPro
           <Command size={16} aria-hidden />{!collapsed && <><span className="sb-label">Search</span><kbd className="kbd">Ctrl K</kbd></>}
         </button>
         <div className="sb-foot-row">
+          {onAbout && (
+            <button className="sb-icon" onClick={onAbout} aria-label={`About ${PRODUCT.name}`} title={`About ${PRODUCT.name}`}>
+              <Info size={16} aria-hidden />
+            </button>
+          )}
           <button className="sb-icon" onClick={onTheme} aria-label="Toggle theme (Ctrl+Shift+L)" title="Toggle theme (Ctrl+Shift+L)">
             {theme === "dark" ? <Sun size={16} aria-hidden /> : <Moon size={16} aria-hidden />}
           </button>

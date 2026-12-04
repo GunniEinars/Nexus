@@ -93,8 +93,8 @@ export function ProjectsView({ projects, selected, bridge, onOpen, defaults }: {
         <button className="proj-card proj-new" onClick={() => setWizard(true)} disabled={wizard}>
           <span className="proj-new-icon"><Plus size={20} aria-hidden /></span>
           <h2>Register a project</h2>
-          <p className="muted">Bring an existing git repository under DCC. It gets its own state, principal session and worker
-            pool. DCC never moves, modifies or deletes the repository's files.</p>
+          <p className="muted">Bring an existing git repository under NEXUS. It gets its own state, principal session and worker
+            pool. NEXUS never moves, modifies or deletes the repository's files.</p>
         </button>
       </div>
       {archived.length > 0 && (

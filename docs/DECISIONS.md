@@ -516,3 +516,16 @@ archive, restore and list only through the Tauri command `dcc_project`, which va
 drive-letter path, project-id pattern, model pattern, name length, 1..8 workers) and passes each as a single
 `--option=value` argument so no value can become an option. The wizard re-validates with the chosen id immediately
 before registering; archive is offered only for stopped supervisors and needs confirmation (registry only, D40).
+
+## D43 — Product identity NEXUS (visible), DCC (internal)
+
+The owner named the product **NEXUS** with the subtitle "AI Development Command Center" and approved two logo designs
+(full wordmark, standalone symbol) on 2026-12-04. Visible names change: the window title, the Tauri `productName`,
+`document.title`, the sidebar, the splash and the About dialog. Internal identifiers keep the DCC name: runtime, CLI,
+data root, database, API, command kinds, crate/binary and the Tauri identifier. This avoids compatibility risk, and
+no repository migration is done. The approved artwork is used unchanged. The only derived assets are a dark-surface
+wordmark (light letters), trimmed transparent masters and a seven-size Windows ICO; the 16–32 px frames get a
+contrast/sharpening treatment for recognition. The NEXUS green becomes the brand layer of Signal 2: primary actions,
+focus, selection and brand moments. Semantic colours for agents, work states and operational states are unchanged,
+so brand green never stands for success. The splash is non-blocking and shows only real connection progress. The
+canonical record is docs/design/BRAND.md. No installer.

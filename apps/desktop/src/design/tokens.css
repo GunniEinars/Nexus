@@ -1,4 +1,4 @@
-/* DCC design system "Signal 2" — tokens (docs/design/DESIGN_SYSTEM.md, SIGNAL_2.md, DECISIONS D32).
+/* NEXUS design system "Signal 2" (internal name DCC) — tokens (docs/design/DESIGN_SYSTEM.md, SIGNAL_2.md, DECISIONS D32).
    The only place colours, type sizes, spacing, radii, shadows, gradients and durations are defined. */
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/jetbrains-mono";
@@ -23,9 +23,12 @@
   color-scheme: dark;
   --bg-sunken: #05070c; --bg-canvas: #080b12; --bg-panel: #0d121c; --bg-raised: #131a27; --bg-overlay: #182134;
   --bg-sidebar: #0a0e16;
-  --bg-hover: rgba(148, 163, 184, 0.07); --bg-selected: rgba(99, 140, 255, 0.13);
+  --bg-hover: rgba(148, 163, 184, 0.07); --bg-selected: rgba(61, 240, 96, 0.09);
   --fg-strong: #f3f6fb; --fg: #d3dae6; --fg-muted: #8c97ab; --fg-faint: #5c677b; --fg-on-accent: #060910;
-  --line: #1a2232; --line-strong: #283247; --line-glow: rgba(120, 150, 255, 0.28); --focus: #7aa2ff;
+  --line: #1a2232; --line-strong: #283247; --line-glow: rgba(61, 240, 96, 0.32); --focus: #3df060;
+  /* NEXUS brand (electric green, sampled from the approved logo); semantic tones below keep their meaning */
+  --brand: #3df060; --brand-strong: #6cf68a; --brand-deep: #0b6b2e; --brand-ink: #4ff26f; --on-brand: #03110a;
+  --brand-soft: rgba(61, 240, 96, 0.12); --brand-softer: rgba(61, 240, 96, 0.06);
   --blue: #6f9bff; --violet: #a78bfa; --emerald: #34d399; --amber: #fbbf24; --rose: #fb7185; --cyan: #22d3ee; --slate: #94a3b8;
   --pink: #f472b6; --indigo: #818cf8;
   --blue-soft: rgba(111, 155, 255, 0.14); --violet-soft: rgba(167, 139, 250, 0.15); --emerald-soft: rgba(52, 211, 153, 0.13);
@@ -38,12 +41,14 @@
   --glow-violet: 0 0 0 1px rgba(167, 139, 250, 0.35), 0 0 24px rgba(167, 139, 250, 0.3);
   --glow-emerald: 0 0 0 1px rgba(52, 211, 153, 0.35), 0 0 22px rgba(52, 211, 153, 0.26);
   --glow-rose: 0 0 0 1px rgba(251, 113, 133, 0.4), 0 0 22px rgba(251, 113, 133, 0.28);
-  --grad-brand: linear-gradient(135deg, #7aa2ff 0%, #a78bfa 55%, #22d3ee 100%);
-  --grad-hero: radial-gradient(120% 140% at 0% 0%, rgba(111, 155, 255, 0.16) 0%, rgba(167, 139, 250, 0.08) 38%, rgba(8, 11, 18, 0) 70%),
+  --glow-brand: 0 0 0 1px rgba(61, 240, 96, 0.4), 0 0 26px rgba(61, 240, 96, 0.3);
+  --grad-brand: linear-gradient(135deg, #6cf68a 0%, #3df060 40%, #14a845 100%);
+  --grad-brand-deep: linear-gradient(135deg, #3df060 0%, #0b6b2e 100%);
+  --grad-hero: radial-gradient(120% 140% at 0% 0%, rgba(61, 240, 96, 0.13) 0%, rgba(61, 240, 96, 0.04) 38%, rgba(8, 11, 18, 0) 70%),
                radial-gradient(90% 120% at 100% 0%, rgba(34, 211, 238, 0.1) 0%, rgba(8, 11, 18, 0) 60%);
   --grad-idle: radial-gradient(120% 140% at 0% 0%, rgba(148, 163, 184, 0.1) 0%, rgba(8, 11, 18, 0) 65%);
   --grad-card: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, rgba(255, 255, 255, 0) 100%);
-  --grad-canvas: radial-gradient(1200px 600px at 70% -10%, rgba(111, 155, 255, 0.07), rgba(8, 11, 18, 0) 70%);
+  --grad-canvas: radial-gradient(1200px 600px at 70% -10%, rgba(61, 240, 96, 0.05), rgba(8, 11, 18, 0) 70%);
   --grad-fade: linear-gradient(180deg, rgba(8, 11, 18, 0), #080b12);
   --scrim: rgba(3, 5, 10, 0.62);
 }
@@ -52,9 +57,11 @@
   color-scheme: light;
   --bg-sunken: #eceff4; --bg-canvas: #f4f6fa; --bg-panel: #ffffff; --bg-raised: #f8f9fc; --bg-overlay: #ffffff;
   --bg-sidebar: #fbfcfe;
-  --bg-hover: rgba(15, 23, 42, 0.045); --bg-selected: rgba(55, 95, 230, 0.09);
+  --bg-hover: rgba(15, 23, 42, 0.045); --bg-selected: rgba(18, 135, 60, 0.08);
   --fg-strong: #0a1120; --fg: #1f2937; --fg-muted: #586273; --fg-faint: #8a93a3; --fg-on-accent: #ffffff;
-  --line: #e3e7ef; --line-strong: #cfd6e1; --line-glow: rgba(55, 95, 230, 0.25); --focus: #2f5be6;
+  --line: #e3e7ef; --line-strong: #cfd6e1; --line-glow: rgba(18, 135, 60, 0.3); --focus: #12873c;
+  --brand: #12873c; --brand-strong: #0f7333; --brand-deep: #0b5c28; --brand-ink: #0f7a35; --on-brand: #ffffff;
+  --brand-soft: rgba(18, 135, 60, 0.1); --brand-softer: rgba(18, 135, 60, 0.05);
   --blue: #2f5be6; --violet: #7c3aed; --emerald: #047857; --amber: #b45309; --rose: #be123c; --cyan: #0e7490; --slate: #64748b;
   --pink: #be185d; --indigo: #4f46e5;
   --blue-soft: rgba(47, 91, 230, 0.09); --violet-soft: rgba(124, 58, 237, 0.09); --emerald-soft: rgba(4, 120, 87, 0.09);
@@ -67,12 +74,14 @@
   --glow-violet: 0 0 0 1px rgba(124, 58, 237, 0.35), 0 4px 16px rgba(124, 58, 237, 0.18);
   --glow-emerald: 0 0 0 1px rgba(4, 120, 87, 0.35), 0 4px 16px rgba(4, 120, 87, 0.16);
   --glow-rose: 0 0 0 1px rgba(190, 18, 60, 0.35), 0 4px 16px rgba(190, 18, 60, 0.16);
-  --grad-brand: linear-gradient(135deg, #2f5be6 0%, #7c3aed 55%, #0e7490 100%);
-  --grad-hero: radial-gradient(120% 140% at 0% 0%, rgba(47, 91, 230, 0.1) 0%, rgba(124, 58, 237, 0.05) 40%, rgba(255, 255, 255, 0) 70%),
+  --glow-brand: 0 0 0 1px rgba(18, 135, 60, 0.35), 0 4px 16px rgba(18, 135, 60, 0.18);
+  --grad-brand: linear-gradient(135deg, #12873c 0%, #0b6029 100%);
+  --grad-brand-deep: linear-gradient(135deg, #12873c 0%, #0b5c28 100%);
+  --grad-hero: radial-gradient(120% 140% at 0% 0%, rgba(18, 135, 60, 0.09) 0%, rgba(18, 135, 60, 0.03) 40%, rgba(255, 255, 255, 0) 70%),
                radial-gradient(90% 120% at 100% 0%, rgba(14, 116, 144, 0.07) 0%, rgba(255, 255, 255, 0) 60%);
   --grad-idle: radial-gradient(120% 140% at 0% 0%, rgba(100, 116, 139, 0.08) 0%, rgba(255, 255, 255, 0) 65%);
   --grad-card: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 100%);
-  --grad-canvas: radial-gradient(1200px 600px at 70% -10%, rgba(47, 91, 230, 0.05), rgba(244, 246, 250, 0) 70%);
+  --grad-canvas: radial-gradient(1200px 600px at 70% -10%, rgba(18, 135, 60, 0.04), rgba(244, 246, 250, 0) 70%);
   --grad-fade: linear-gradient(180deg, rgba(244, 246, 250, 0), #f4f6fa);
   --scrim: rgba(15, 23, 42, 0.28);
 }

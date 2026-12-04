@@ -370,7 +370,7 @@ function ReceiptsCard({ events, retained }: { events: DccEvent[]; retained: numb
           footer={rows.length > 0 && <SourceFooter title={title} figure={figure} qualifier="" retained={retained} />}>
       {rows.length === 0 ? (
         <Empty title="No test receipts recorded yet"
-               detail="DCC shows test results only when a test.result event has been recorded." />
+               detail="NEXUS shows test results only when a test.result event has been recorded." />
       ) : (
         <>
           <div className="qi-receipt-summary">

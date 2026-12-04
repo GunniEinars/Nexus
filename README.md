@@ -1,4 +1,8 @@
-# AI Development Command Center
+# NEXUS — AI Development Command Center
+
+> **Product name:** NEXUS (visible identity, [docs/design/BRAND.md](docs/design/BRAND.md)). Internal identifiers — the DCC runtime,
+> the `dcc` CLI, the `~/.dcc` data root, database and API identities — keep the DCC name (D43).
+
 
 > **Product plan:** [docs/product/AI_Development_Command_Center_Product_and_Build_Plan.md](docs/product/AI_Development_Command_Center_Product_and_Build_Plan.md)
 > (v1.0, 3 Dec 2026), the product baseline. **Current state:** [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md). **Implementation status:**

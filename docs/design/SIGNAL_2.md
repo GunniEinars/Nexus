@@ -1,5 +1,8 @@
 # Signal 2 — design evolution after the independent visual review (2026-12-04)
 
+> Product identity: **NEXUS** (D43). Brand colour, assets and usage rules: [BRAND.md](BRAND.md). The NEXUS green is the
+> brand layer of Signal 2; the semantic tones below are unchanged.
+
 ## 1. The review (owner + independent strategic reviewer, on the native Mission 03 / R5 screenshots)
 
 Assessment ≈ **5/10**; target **≥ 9/10**. Functional and consistent, but a developer administration interface, not a

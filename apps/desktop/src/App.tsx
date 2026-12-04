@@ -7,7 +7,9 @@ import { HealthBar } from "./components/HealthBar";
 import { CommandLog, OwnerControls, useCommands } from "./components/OwnerControls";
 import { Empty, Mono, StatusBadge, Timestamp } from "./design/primitives";
 import { stateVisual } from "./design/states";
+import { PRODUCT } from "./brand/brand";
 import { BrandMark } from "./shell/BrandMark";
+import { AboutDialog, Splash } from "./shell/Startup";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { Drawer, DrawerSection, StatusPill } from "./shell/Operations";
 import { usePreferences, type Shortcut } from "./shell/preferences";
@@ -66,6 +68,8 @@ export function App({ bridge }: { bridge: Bridge }) {
   const [collapsed, setCollapsedState] = useState(loadCollapsed);
   const [opsOpen, setOpsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  useEffect(() => { document.title = PRODUCT.windowTitle; }, []);
 
   const project = useProject(bridge, selected);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);
@@ -146,7 +150,7 @@ export function App({ bridge }: { bridge: Bridge }) {
       items.push({ id: "c-new-session", group: "Principal", label: "Start a new principal session", confirm: "Next activation starts a fresh session — confirm?",
         hint: "context resets", icon: <RotateCcw size={15} aria-hidden />, run: () => void submit("new_principal_session", { reason: "owner request" }) });
       for (const t of snap.tasks) {
-        if (t.state === "RUNNING") items.push({ id: `cancel-${t.id}`, group: "Operate", label: `Cancel task ${t.id}`, confirm: `Cancel ${t.id}? Its worker is terminated by DCC.`,
+        if (t.state === "RUNNING") items.push({ id: `cancel-${t.id}`, group: "Operate", label: `Cancel task ${t.id}`, confirm: `Cancel ${t.id}? Its worker is terminated by NEXUS.`,
           icon: <OctagonX size={15} aria-hidden />, keywords: t.branch ?? "", run: () => void submit("cancel_task", { task: t.id, reason: "owner cancel from command palette" }) });
         items.push({ id: `task-${t.id}`, group: "Tasks", label: `${t.id}`, hint: stateVisual(t.state).label, keywords: `${t.branch ?? ""} task`,
           icon: <Network size={15} aria-hidden />, run: () => setSection("plan") });
@@ -156,6 +160,7 @@ export function App({ bridge }: { bridge: Bridge }) {
           icon: <CirclePlay size={15} aria-hidden />, run: () => { setRunId(r.run_id); setSection("runs"); } });
       }
     }
+    items.push({ id: "about", group: "View", label: `About ${PRODUCT.name}`, icon: <Settings size={15} aria-hidden />, run: () => setAboutOpen(true) });
     items.push({ id: "ops", group: "View", label: "Operations and diagnostics", hint: "Ctrl+.", icon: <Activity size={15} aria-hidden />, run: () => setOpsOpen(true) });
     items.push({ id: "theme", group: "View", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Ctrl+Shift+L", icon: <Moon size={15} aria-hidden />, run: toggleTheme });
     items.push({ id: "sidebar", group: "View", label: collapsed ? "Expand sidebar" : "Collapse sidebar", hint: "Ctrl+B", icon: <PanelLeft size={15} aria-hidden />, run: () => setCollapsed(!collapsed) });
@@ -168,7 +173,7 @@ export function App({ bridge }: { bridge: Bridge }) {
     <div className={`shell2 ${collapsed ? "sb-collapsed" : ""}`}>
       <Sidebar sections={SECTIONS} current={section} onSelect={(id) => setSection(id as SectionId)} projects={projects}
                selected={selected} onProject={openProject} onManageProjects={() => setSection("projects")}
-               collapsed={collapsed} onCollapse={setCollapsed} theme={theme} onTheme={toggleTheme} onPalette={() => setPaletteOpen(true)}
+               collapsed={collapsed} onCollapse={setCollapsed} theme={theme} onTheme={toggleTheme} onPalette={() => setPaletteOpen(true)} onAbout={() => setAboutOpen(true)}
                badges={{ team: running ? { n: running, tone: "blue" } : undefined, mission: attention ? { n: attention, tone: "rose" } : undefined }} />
 
       <div className="main-col">
@@ -195,7 +200,7 @@ export function App({ bridge }: { bridge: Bridge }) {
             <div className="page-body">
               <section className="offline-card" role="status">
                 <BrandMark size={52} />
-                <h2>The DCC local API is not reachable</h2>
+                <h2>The NEXUS local API is not reachable</h2>
                 <p>The desktop reads runtime state only through the local API on this machine. Starting it uses the promoted DCC runtime;
                   supervisors and workers are not affected.</p>
                 <button className="btn primary" onClick={startApi} disabled={apiStarting}>{apiStarting ? "Starting…" : "Start local API"}</button>
@@ -285,6 +290,9 @@ export function App({ bridge }: { bridge: Bridge }) {
         </DrawerSection>
       </Drawer>
 
+      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} runtime={snap?.supervisor.runtime ?? null} apiReachable={apiReachable} />
+      <Splash ready={projects !== null || apiError !== null}
+              status={apiError ? "Local API not reachable" : projects === null ? "Connecting to the local API…" : "Loading projects…"} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
     </div>
   );

@@ -1,21 +1,18 @@
-// DCC brand mark: a hexagonal command node with three converging signal paths (principal + parallel workers).
-// Colours come from tokens through currentColor and the gradient stops' CSS variables.
-export function BrandMark({ size = 30, animated = false }: { size?: number; animated?: boolean }) {
+// NEXUS brand rendering (docs/design/BRAND.md). The approved symbol is used for iconography; the full wordmark for
+// primary branding, with a variant for dark surfaces (light letters) and the original for light surfaces.
+import { BRAND_ASSETS, PRODUCT } from "../brand/brand";
+
+export function BrandMark({ size = 30, glow = false }: { size?: number; glow?: boolean }) {
+  return <img className={`brand-mark ${glow ? "brand-glow" : ""}`} src={BRAND_ASSETS.symbolUrl} width={size} height={size}
+              alt="" aria-hidden draggable={false} />;
+}
+
+/** Both theme variants are in the DOM; CSS shows the one that matches the active theme (no flash on toggle). */
+export function Wordmark({ height = 28, label = true }: { height?: number; label?: boolean }) {
   return (
-    <svg className={`brand-mark ${animated ? "brand-live" : ""}`} width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-      <defs>
-        <linearGradient id="brandgrad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="var(--blue)" />
-          <stop offset="0.55" stopColor="var(--violet)" />
-          <stop offset="1" stopColor="var(--cyan)" />
-        </linearGradient>
-      </defs>
-      <path d="M16 2.5 27.7 9.25v13.5L16 29.5 4.3 22.75V9.25z" fill="none" stroke="url(#brandgrad)" strokeWidth="2" strokeLinejoin="round" />
-      <path d="M16 9.5v5M10.4 19.2l4.3-2.5M21.6 19.2l-4.3-2.5" stroke="url(#brandgrad)" strokeWidth="1.8" strokeLinecap="round" />
-      <circle cx="16" cy="16" r="2.6" fill="url(#brandgrad)" />
-      <circle cx="16" cy="8.4" r="1.5" fill="var(--blue)" />
-      <circle cx="9.3" cy="19.9" r="1.5" fill="var(--violet)" />
-      <circle cx="22.7" cy="19.9" r="1.5" fill="var(--cyan)" />
-    </svg>
+    <span className="wordmark" role={label ? "img" : undefined} aria-label={label ? PRODUCT.name : undefined} aria-hidden={label ? undefined : true}>
+      <img className="wm-on-dark" src={BRAND_ASSETS.wordmarkOnDarkUrl} style={{ height }} alt="" draggable={false} />
+      <img className="wm-on-light" src={BRAND_ASSETS.wordmarkUrl} style={{ height }} alt="" draggable={false} />
+    </span>
   );
 }

@@ -22,7 +22,7 @@ const PROVENANCE: Record<Provenance, { label: string; tone: string; hint: string
   editable: { label: "editable", tone: "blue", hint: "A local preference you can change here." },
   configured: { label: "configured", tone: "violet", hint: "Configuration reported by the local API, not an observation." },
   observed: { label: "observed", tone: "emerald", hint: "A runtime fact from the latest snapshot." },
-  unavailable: { label: "unavailable", tone: "faint", hint: "DCC does not expose this value to the desktop." },
+  unavailable: { label: "unavailable", tone: "faint", hint: "NEXUS does not expose this value to the desktop." },
   authorization: { label: "needs owner authorization", tone: "amber", hint: "Requires the owner's explicit authorization (D14)." },
 };
 
@@ -311,7 +311,7 @@ export function SettingsView({
                  value={<span className="unknown">not shown in the desktop</span>} kind="unavailable" />
             <Row label="Protected locations" description="Privacy guard roots are deliberately not exposed to the desktop."
                  value={<span className="unknown">not shown in the desktop</span>} kind="unavailable" />
-            <Row label="Process control" description="Only DCC's ownership-verified cancellation may end a run it started (D33, D34)."
+            <Row label="Process control" description="Only NEXUS's ownership-verified cancellation may end a run it started (D33, D34)."
                  value={<span>Owner commands only</span>} kind="configured" />
           </Group>
         </Category>

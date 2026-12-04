@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Development Command Center",
+  "productName": "NEXUS",
   "version": "0.1.0",
   "identifier": "local.dcc.desktop",
   "build": {
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Development Command Center",
+        "title": "NEXUS — AI Development Command Center",
         "width": 1600,
         "height": 1000,
         "minWidth": 1280,

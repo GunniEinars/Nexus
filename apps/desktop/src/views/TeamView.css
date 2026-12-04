@@ -185,14 +185,14 @@
 /* ---------- at rest ---------- */
 .team-rest.is-idle { background: var(--grad-idle), var(--grad-card), var(--bg-panel); }
 .team-rest-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); padding: 0 var(--s-5) var(--s-4); }
-@media (max-width: 1360px) { .team-rest-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1500px) { .team-rest-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .team-stat { position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto auto; column-gap: var(--s-3); padding: var(--s-3) var(--s-4);
              border-radius: var(--r-md); border: 1px solid var(--line); background: var(--bg-raised); overflow: hidden; }
 .team-stat::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--tone); opacity: 0.8; }
 .team-stat-icon { grid-row: 1 / 4; width: 30px; height: 30px; display: grid; place-items: center; border-radius: var(--r-md); background: var(--tone-soft); color: var(--tone); align-self: start; }
 .team-stat-value { font-size: var(--t-title); font-weight: 680; color: var(--fg-strong); font-variant-numeric: tabular-nums; line-height: 1.1; }
 .team-stat-label { font-size: var(--t-small); color: var(--fg); font-weight: 550; }
-.team-stat-sub { font-size: var(--t-micro); color: var(--fg-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-stat-sub { font-size: var(--t-micro); color: var(--fg-faint); line-height: 1.35; }
 .team-rest-empty { margin: 0; padding: 0 var(--s-5) var(--s-4); }
 .team-contrib { list-style: none; margin: 0; padding: 0 var(--s-5) var(--s-5); display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--s-2); }
 .team-contrib-card { width: 100%; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-radius: var(--r-md);
