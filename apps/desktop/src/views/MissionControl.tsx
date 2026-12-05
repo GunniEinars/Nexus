@@ -8,6 +8,8 @@ import type { DccEvent, Snapshot, TaskView } from "../api/types";
 import { describeEvent, groupActivity, type ActivityEntry } from "../activity/describe";
 import { AgentMark, Mono, StatusBadge, Timestamp, relativeTime } from "../design/primitives";
 import { STATE_ORDER, stateVisual, type UiState } from "../design/states";
+import { PlanHoldBanner } from "../components/PlanHoldBanner";
+import { isPlanHeld, PLAN_HELD_LABEL, planHolds } from "../plans/holds";
 import type { OpStatus } from "../shell/status";
 import { principalWorking } from "../shell/status";
 import { criticalPath } from "./PlanView";
@@ -123,6 +125,7 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
   const tasks = snapshot.tasks;
   const counts = useMemo(() => stateCounts(tasks), [tasks]);
   const path = useMemo(() => criticalPath(tasks), [tasks]);
+  const planHoldState = useMemo(() => planHolds(events, tasks), [events, tasks]);
   const running = tasks.filter((t) => t.state === "RUNNING");
   const pWorking = principalWorking(snapshot);
   const active = status ? status.active : running.length > 0 || pWorking;
@@ -139,7 +142,11 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
   const sparkActivity = useMemo(() => histogram(events, now, 24, 5 * 60_000), [events, now]);
   const attention = [
     ...tasks.filter((t) => stateVisual(t.state).ui === "failed").map((t) => ({ key: t.id, state: t.state, text: `${t.id} failed — needs principal review`, tone: "rose" })),
-    ...tasks.filter((t) => stateVisual(t.state).ui === "blocked").map((t) => ({ key: t.id, state: t.state, text: `${t.id} is ${t.state.toLowerCase()}`, tone: "amber" })),
+    ...tasks.filter((t) => stateVisual(t.state).ui === "blocked").map((t) => ({
+      key: t.id, state: t.state,
+      text: isPlanHeld(planHoldState, t.id) ? `${t.id} is ${PLAN_HELD_LABEL}` : `${t.id} is ${t.state.toLowerCase()}`,
+      tone: "amber",
+    })),
     ...(snapshot.auth_hold ? [{ key: "auth", state: "HOLD", text: `Principal activations halted: ${snapshot.auth_hold}`, tone: "rose" }] : []),
     ...(snapshot.drift && snapshot.drift.length ? [{ key: "drift", state: "HOLD", text: `State drift: ${snapshot.drift.join(", ")}`, tone: "amber" }] : []),
   ];
@@ -163,6 +170,7 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
 
   return (
     <div className={`mc2 ${active ? "is-active" : "is-idle"}`}>
+      <PlanHoldBanner state={planHoldState} onOpenPrincipal={() => onOpen("principal")} />
       {/* Hero */}
       <section className="mc-hero2" aria-label="Mission">
         <div className="hero-main">
