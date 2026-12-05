@@ -583,3 +583,27 @@ Roadmap F1–F3 (D45) and owner mandate Part A.
   owner chooses.
 - **Still open.** Turn-level application to a running principal session (stream-json `apply_flag_settings`) and
   ACP `session/set_config_option` need owner-authorized qualification probes (capability-matrix §7) before use.
+
+## D47 — Owner decisions of 2026-12-05 and the mandate registry
+
+**Ownership.** The owner is the sole owner and decision-maker of NEXUS, an independent personal product. Workstation,
+network and third-party policies are separate constraints, not product authority. Earlier wording that tied
+remote-access approval to the employer is corrected accordingly: only *workstation/network* policy can require more
+than the owner.
+
+**Defaults (approved).**
+- The principal keeps Claude Opus 5.5's native **Medium**; the workers keep DeepSeek Flash's native **High**.
+- Both are reached by passing no flag. `execution` {} (D46) is the approved configuration, not an accident.
+- No automatic escalation. Adaptive allocation only as an opt-in.
+- Options to expose: for Claude Code, "Model default" plus low/medium/high/xhigh/max; for Kilo + DeepSeek Flash,
+  "Model default" plus low/medium/high. Both come from the D46 manifests and are never hard-coded per UI.
+
+**Authorized.**
+- One bounded real Kilo cancellation qualification.
+- NEXUS Mobile development and local qualification. External network or firewall changes are presented for
+  approval first.
+
+**Registry.** `docs/product/MANDATES.md` plus verbatim texts in `docs/product/mandates/`, extracted from the session
+record, and `docs/product/REQUIREMENTS.md` (master index with statuses). The "Universal AI Engineering Platform" and
+"T3 Code research" originals were never received in this session's record. The owner's REC §6 summary governs
+them; any further detail is listed as missing. The retention rule is permanent; CLAUDE.md points to it.

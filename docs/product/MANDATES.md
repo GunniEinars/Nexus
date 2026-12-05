@@ -1,0 +1,61 @@
+# Owner mandate registry
+
+**Canonical record of every substantive owner instruction**, required by owner mandate REC §7. A fresh principal
+session must be able to rebuild the product requirements from this file, the verbatim texts in
+[`mandates/`](mandates/) and [`REQUIREMENTS.md`](REQUIREMENTS.md), without any earlier conversation.
+
+**Owner and authority (REC §1).** The owner is the sole owner, developer and decision-maker of NEXUS, an independent
+personal product. Product decisions need only the owner. Workstation, network and third-party service policies are
+separate constraints (for example, admin rights on this Windows workstation), not product authority.
+
+## Retention rule (permanent)
+
+1. **Record on receipt.** Every substantive owner instruction is saved verbatim in `mandates/<date>-<ID>-<slug>.md`
+   in the same working session that receives it. It is extracted from the session record, not retyped, and recorded
+   before work on it begins.
+2. **Register it here.** Add a row to this table and add the instruction's requirements to `REQUIREMENTS.md`, with
+   status.
+3. **Interpret elsewhere.** Interpretations, conflicts and supersessions go to `docs/DECISIONS.md`. Mandate texts are
+   never edited.
+4. **Admit gaps.** If a text cannot be recovered, it is listed as **missing**, never claimed as preserved.
+5. **Handover check.** Before work continues after a context compaction or principal handover, the new session
+   re-reads this file and `REQUIREMENTS.md`.
+
+## Registry
+
+| ID | Title | Received | Source | Status | Key decisions |
+|---|---|---|---|---|---|
+| M01 | Principal engineering mission 01: operational bootstrap (DCC-A0) | 2026-12-04 11:10Z | [verbatim](mandates/2026-12-04-M01-mission-01-operational-bootstrap.md) | Done | D1–D19 |
+| M02 | Mission 02: autonomous foundation development (DCC-01 events/SQLite, parallel engineering, cancellation, auth route, scopes, DCC-06 desktop) | 2026-12-04 13:31Z | [verbatim](mandates/2026-12-04-M02-mission-02.md) | Done (R3/R4) | D20–D31 |
+| M03UX | Supplementary product design and UX mandate | 2026-12-04 17:12Z | [verbatim](mandates/2026-12-04-M03UX-ux-mandate.md) | Done (design system Signal); ongoing standard | D31, D32 |
+| M03 | Mission 03: interactive Mission Control, authoritative state, owned cancellation, desktop-driven R5 | 2026-12-04 | [verbatim](mandates/2026-12-04-M03-mission-03.md) | Done, except the owner's IDE-closed procedure | D33–D39 |
+| M04 | Mission 04: professional maturation, multi-project, complete principal workspace, R6, Signal visual maturation, security review | 2026-12-04 18:57Z | [verbatim](mandates/2026-12-04-M04-mission-04.md) | In progress (see REQUIREMENTS M04-*) | D40–D46 |
+| VR | Independent visual review and premium product refinement (Signal 2) | 2026-12-04 | [verbatim](mandates/2026-12-04-VR-independent-visual-review.md) | Implemented; owner acceptance pending | D42; SIGNAL_2.md |
+| REF | Visual reference images (Mission Control, live team, principal workspace, engineering intelligence) | 2026-12-04 | [text verbatim](mandates/2026-12-04-REF-visual-reference-images.md); **12 images not retained** | Implemented in Signal 2 | D42 |
+| BRAND | Official product identity: NEXUS (two approved logos) | 2026-12-04 | [verbatim](mandates/2026-12-04-BRAND-nexus-product-identity.md); logos in `docs/design/brand/approved-*` | Implemented | D43; BRAND.md |
+| STATUS | Live operational status update request | 2026-12-04 | [verbatim](mandates/2026-12-04-STATUS-status-reporting-request.md) | Superseded by REC §8 (standing reporting rule) | — |
+| RES | Addendum: comprehensive competitive research and product elevation | 2026-12-04 23:28Z | [verbatim](mandates/2026-12-04-RES-competitive-research-addendum.md) | Research done; matrix draft; implementation per roadmap | D45; docs/research/ |
+| MOB | Supplementary mandate: reasoning effort, execution profiles, NEXUS Mobile | 2026-12-04 | [verbatim](mandates/2026-12-04-MOB-execution-profiles-and-mobile.md) | F1–F3 implemented (D46); mobile research done | D45, D46 |
+| REC | Owner decisions and canonical mandate reconciliation | 2026-12-05 00:20Z | [verbatim](mandates/2026-12-05-REC-owner-decisions-and-reconciliation.md) | Active | D47 |
+| UNI | "Universal AI Engineering Platform mandate" | **original never received in this session** | Requirements as summarised by the owner in REC §6 (verbatim there) | Governing via REC §6 | D47 |
+| T3R | "T3 Code research mandate" | **original never received in this session** | Covered by RES and REC §6 (T3 Code is a research target in both) | Governing via RES and REC §6 | D47 |
+
+Earlier conversational instructions (pause/continue requests, "just in case the images didn't arrive") are
+operational and carry no product requirements; they are not registered.
+
+**Reconciliation report (REC §6, §7), 2026-12-05.** All texts in this session's record were searched: every owner
+message in the session transcript, and every other transcript for this project. No owner message contains an
+original UNI or T3R text. The terms first appear in RES (23:28Z) and MOB, which refer to them as "already
+supplied". Their requirements are therefore governed by the owner's summary in REC §6. **Material requirements still
+missing:** any detail of UNI or T3R that is not in REC §6 or RES. The owner can re-supply the originals if they
+held more.
+
+## Outstanding owner clarifications and authorizations
+
+| Item | Needed for | Status |
+|---|---|---|
+| Remote network path (Tailscale or another private network needs admin on this workstation; a business/employer tailnet plan for work use; firewall) | Mobile R3+ | Requirements listed in `docs/research/mobile/architecture-options.md`; not yet requested in specific form |
+| Bionic identity confirmation (likely LM Studio's GUI agent app; no headless interface found) | U5 | Open |
+| Paid benchmarking runs; Antigravity/Codex billing routes | U3, U4 | Not authorized |
+| Fable advisor | Advisor | Disabled pending expenditure authorization |
+| Installer, push, publish, distribution | Release | Not authorized |

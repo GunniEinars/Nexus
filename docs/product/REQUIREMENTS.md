@@ -1,0 +1,122 @@
+# NEXUS master requirements index
+
+Consolidated from every registered owner mandate ([MANDATES.md](MANDATES.md)). Verbatim sources are in
+[`mandates/`](mandates/), and the plan of work is in [`../plan/NEXUS_ROADMAP.md`](../plan/NEXUS_ROADMAP.md).
+
+**Status values** (MOB C4):
+- **P** — proposed
+- **I** — implemented: code and unit tests
+- **S** — synthetically verified: stubs or fixtures
+- **Q** — operationally qualified: real providers, devices or apps, recorded in docs/operations/EVIDENCE.md
+- **D** — deferred, with a reason
+
+Every status must be traceable to a commit, decision or evidence entry; do not raise one without that.
+
+## Standing constraints (all mandates)
+
+| ID | Constraint | Source |
+|---|---|---|
+| C1 | No installer, push, publish or distribution until the owner authorizes it | M01–REC |
+| C2 | No elevation or admin actions; user-space only (D11). Workstation and network policy changes need owner approval | AGENTS, MOB B9, REC §5 |
+| C3 | No new billed route: no Fable (disabled), no Gateway, no paid service, unless authorized | M02, MOB, REC §2 |
+| C4 | Privacy guard; no confidential material in the repository or in tool output | AGENTS |
+| C5 | Process control only through ownership-verified mechanisms (D33/D34); never terminate unrelated processes | M03, REC §4 |
+| C6 | Honesty: no invented numbers or claimed confirmations; requested, applied and confirmed kept distinct | AGENTS D8, MOB A12, REC §3 |
+| C7 | Third-party licensing, attribution and provenance recorded; no GPL/AGPL/EPL code copied | RES, REC §1 |
+| C8 | Runtime promotion is test-gated; the worktree discipline holds; no history rewrite | M01–M04 |
+| C9 | Owner mandates retained verbatim and registered (this index) | REC §7 |
+| C10 | Progress reported meaningfully and unprompted during long operations; no repetitive no-change updates | REC §8 |
+
+## Owner-approved defaults (REC §2)
+
+| ID | Default | Status |
+|---|---|---|
+| DEF1 | Principal: Claude Code + Claude Opus 5.5, **native Medium** reasoning effort; no automatic escalation; no `--effort` flag passed (D46: `execution` {}) | I (D46); Q pending a real-run record showing no flag |
+| DEF2 | Workers: Kilo CLI + direct DeepSeek route + DeepSeek Flash, **native High** (no `--variant`) | I (D46) |
+| DEF3 | Fable disabled; adaptive effort allocation available only as an opt-in, off by default | Fable: I (D14). Adaptive allocation: P |
+
+## Requirements
+
+### Operation and runtime (M01–M04)
+
+| ID | Requirement | Status | Evidence / decision |
+|---|---|---|---|
+| OP1 | Principal-led autonomous development with parallel DeepSeek workers in isolated worktrees | Q | R1–R6 (EVIDENCE) |
+| OP2 | Durable authoritative state (SQLite), owner command inbox, idempotent commands | Q | D35–D37, R5 |
+| OP3 | Owned cancellation (Job Objects); stall and timeout detection | Q | D34; Mission 03 evidence |
+| OP4 | Kilo native/in-band cancellation qualification (owner-approved REC §4) | P → in progress | D27, REC §4 |
+| OP5 | Multi-project: registration, validation, switching, archive (registry only), isolation, global worker cap | Q | D40, D42, R6 |
+| OP6 | Recovery with the IDE closed and the desktop closed/reopened (DCC-08) | P (owner procedure ready) | IDE_CLOSED_QUALIFICATION.md |
+| OP7 | Runtime snapshots and promotion with a test gate | Q | D16, D30 |
+| OP8 | Security and reliability review with independent reviewers and adversarial tests | P | M04 |
+| OP9 | Independent host lifecycle: locked workstation, clients closed, reconnect; sleep/reboot documented | P | MOB B10 |
+
+### Desktop product and visual quality (M03UX, M04, VR, REF, BRAND)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| UX1 | Signal 2 design system, premium dark-first app, light theme, reduced motion | I, S | D32, D42 |
+| UX2 | Mission Control flagship (active/idle) | I, Q (native screenshots) | D42; screenshots 2026-12-04 |
+| UX3 | Live AI team visualization from real events only | I, Q (R6 live capture) | R6 evidence |
+| UX4 | Principal workspace: markdown, code copy/highlighting, sessions, interrupt, composer | I | D42 |
+| UX5 | Engineering intelligence (Quality), human-readable Activity, categorized Settings, Plan, Run inspector | I | D42 |
+| UX6 | Projects onboarding wizard | Q (R6) | D42, R6 |
+| UX7 | NEXUS brand: wordmark, symbol, 7-size ICO, splash, About, window title | I, Q (native) | D43 |
+| UX8 | Command palette, shortcuts, accessibility, contrast measurement, 1280×800 and 1920×1080 passes | Palette: I. Accessibility and resolution passes: P | M04 |
+| UX9 | Owner visual acceptance of Signal 2 | P (owner) | VR |
+
+### Execution profiles and reasoning effort (MOB Part A, REC §2–3)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| EP1 | Capability manifests per harness/model with exact tokens; unsupported values refused | I, S | D46 |
+| EP2 | Precedence global → project → preset → role → agent → mission → task → turn, with origins | I for global/project/task; P for the rest | D46 |
+| EP3 | Per-run record: requested, applied, documented default, confirmed, unknown | I (applied/confirmed); P (documented-default display) | D46 |
+| EP4 | Principal workspace controls: model, effort (incl. Model Default), session, pending vs effective | P (W2) | REC §3 |
+| EP5 | Team Builder: per-agent profiles and presets | P (W5) | MOB A7 |
+| EP6 | Usage reporting: tokens, duration, cost where reported, estimates labelled | P | MOB A9 |
+| EP7 | Real qualification of applied effort (flag reaches the harness; no billing change) | P (needs real runs) | MOB A13 |
+| EP8 | Adaptive allocation, opt-in and bounded | P | MOB A8 |
+| EP9 | Model and effort benchmarking workspace (no invented results; paid runs authorized individually) | P | MOB A11 |
+
+### Universal integration (UNI via REC §6)
+
+| ID | Requirement | Status |
+|---|---|---|
+| UN1 | IDE independence: development runs without any IDE session | Q for supervisor/workers (R5/R6 ran from the desktop); the Kilo binary path still lives in the Trae extension folder |
+| UN2 | Harness adapters: Claude Code and Kilo (qualified); ACP; OpenCode; Codex; Antigravity | Claude Code/Kilo: Q. Others: P (U1, U3) |
+| UN3 | Local inference: LM Studio, Ollama; real coding-agent qualification, not text completion; no silent cloud fallback | P (U2) |
+| UN4 | Bionic: research its external-control interfaces; document the limitation if there is none | P (identity to be confirmed) |
+| UN5 | IDE integrations: discover installed editors (Trae, Antigravity, VS Code, Cursor, Windsurf, JetBrains, Visual Studio, custom); open project/worktree/file/diff | P |
+| UN6 | Connections workspace: installation, version, authentication, models, readiness, qualification | P |
+| UN7 | Hybrid cloud/local teams; resource monitoring (CPU, RAM, GPU/VRAM); model load/unload; resource-aware scheduling; per-project resource policy | P |
+
+### Integrated engineering workspace (RES §4, REC §6)
+
+| ID | Requirement | Status |
+|---|---|---|
+| WS1 | Inline git diffs per task/turn with line-level review comments sent as corrections | P (W1; API from D41 exists) |
+| WS2 | Native application screenshot capture (NEXUS-launched windows only), attach, annotate, send to the principal, link to the task, before/after, acceptance | P (W3) |
+| WS3 | Visual regression qualification | P (V2) |
+| WS4 | Application previews (per-task ports, setup/teardown) | P (W4) |
+| WS5 | Integrated terminal; file/worktree inspection; conversation checkpoints | P |
+| WS6 | Element inspection: web via CDP, native via UI Automation within the PID tree; never claimed from pixels alone | P (V1) |
+
+### NEXUS Mobile (MOB Part B, REC §5)
+
+| ID | Requirement | Status |
+|---|---|---|
+| MB1 | Command provenance, device identity, idempotency with payload hash, replay protection | P (F4, next) |
+| MB2 | Remote gateway (loopback, own route table, never the raw API), pairing, device auth, revocation, risk tiers, audit | P (R1) |
+| MB3 | Mobile PWA: projects, Mission Control, conversation, missions, approvals, controls, team, effort controls, evidence, screenshots and annotation | P (R2) |
+| MB4 | Private network path, push notifications, passkey step-up | P (R3–R5; owner/workstation approvals listed in MANDATES) |
+| MB5 | B12 end-to-end acceptance on real devices from a separate network | P |
+
+### Research (RES, REC §6)
+
+| ID | Requirement | Status |
+|---|---|---|
+| RS1 | Source-level research on T3 Code, Orca, Orca CLI, atrium, Moshi, Boxes.dev, bb, TasteCode, Conductor | Done (docs/research/competitive/) |
+| RS2 | Comparison matrix and recommendations | Draft (docs/research/COMPARISON.md) |
+| RS3 | Execution-capability matrix | Done (docs/research/execution-profiles/) |
+| RS4 | Mobile architecture and threat model | Done (docs/research/mobile/) |
