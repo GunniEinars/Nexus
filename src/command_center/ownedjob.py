@@ -74,6 +74,25 @@ def _created(pid: int) -> int | None:
         _k32.CloseHandle(h)
 
 
+class _ASSOC_PORT(ctypes.Structure):
+    _fields_ = [("CompletionKey", ctypes.c_void_p), ("CompletionPort", wintypes.HANDLE)]
+
+
+_k32.CreateIoCompletionPort.restype = wintypes.HANDLE
+_k32.CreateIoCompletionPort.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+_k32.GetQueuedCompletionStatus.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD),
+                                           ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+                                           wintypes.DWORD]
+_k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+_k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_k32.PostQueuedCompletionStatus.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+_STOP_KEY = 0xDCC0FF
+JobObjectBasicProcessIdList = 3
+JobObjectAssociateCompletionPortInformation = 7
+JOB_OBJECT_MSG_NEW_PROCESS = 6
+PIN_ACCESS = 0x100000 | 0x1000 | 0x0001  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION | TERMINATE
+
+
 class _Accounting(ctypes.Structure):
     _fields_ = [("TotalUserTime", ctypes.c_longlong), ("TotalKernelTime", ctypes.c_longlong),
                 ("ThisPeriodTotalUserTime", ctypes.c_longlong), ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
@@ -90,6 +109,86 @@ class OwnedJob:
         if not self.handle:
             raise OSError(ctypes.get_last_error(), "CreateJobObject failed")
         self.owned = False
+        self.escaped_terminated = 0
+        # N6/D80: process handles held open for every member and validated escapee. An open handle keeps the pid
+        # from being reused, so a pinned pid is a stable parent identity even after that process exits.
+        self.pinned: dict[int, tuple[int, int, bool]] = {}  # pid -> (handle, creation time, escaped)
+        # Job notifications registered before any process runs (the port reports members, never escapees).
+        import threading
+        self._lock = threading.RLock()
+        self._listener = None
+        self.port = _k32.CreateIoCompletionPort(wintypes.HANDLE(-1), None, None, 1)
+        if self.port:
+            a = _ASSOC_PORT(None, self.port)
+            if not _k32.SetInformationJobObject(self.handle, JobObjectAssociateCompletionPortInformation,
+                                                ctypes.byref(a), ctypes.sizeof(a)):
+                _k32.CloseHandle(self.port)
+                self.port = None
+            else:  # pin each new member the moment the kernel reports it (before a short-lived one can exit)
+                self._listener = threading.Thread(target=self._listen, name="ownedjob-port", daemon=True)
+                self._listener.start()
+
+    def _listen(self) -> None:
+        n, key, ov = wintypes.DWORD(), ctypes.c_void_p(), ctypes.c_void_p()
+        while True:
+            if not _k32.GetQueuedCompletionStatus(self.port, ctypes.byref(n), ctypes.byref(key), ctypes.byref(ov),
+                                                  0xFFFFFFFF):
+                return
+            if (key.value or 0) == _STOP_KEY:
+                return
+            if n.value == JOB_OBJECT_MSG_NEW_PROCESS and ov.value:
+                with self._lock:
+                    self._pin(int(ov.value), False)
+
+    def _pin(self, pid: int, escaped: bool, created: int | None = None) -> bool:
+        if pid in self.pinned or pid <= 4:
+            return False
+        h = _k32.OpenProcess(PIN_ACCESS, False, pid)
+        if not h:
+            return False
+        c, e, k, u = (ctypes.c_ulonglong() for _ in range(4))
+        if not _k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)) \
+                or (created is not None and c.value != created):
+            _k32.CloseHandle(h)
+            return False
+        self.pinned[pid] = (h, c.value, escaped)
+        return True
+
+    def _member_pids(self) -> list[int]:
+        buf = (ctypes.c_ulonglong * 1026)()  # header (assigned, in list) + up to 1024 ids
+        if not _k32.QueryInformationJobObject(self.handle, JobObjectBasicProcessIdList, buf, ctypes.sizeof(buf), None):
+            return []
+        count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD))[1]
+        return [int(buf[2 + i]) for i in range(min(count, 1024))]
+
+    def track(self) -> dict:
+        """Pin new members (job notifications, plus the member list as a backstop) and escapees: processes outside
+        the job whose parent is a pinned process and which were created after it. Call regularly while a run is live
+        (the runner does it every second) and once more before terminating."""
+        with self._lock:
+            return self._track()
+
+    def _track(self) -> dict:
+        new_members = 0
+        for pid in self._member_pids():
+            new_members += self._pin(pid, False)
+        new_escapees, grew = 0, True
+        while grew:  # escapees' own children too
+            grew = False
+            created = {pid: c for pid, (_h, c, _e) in self.pinned.items()}
+            for pid, ppid in _process_table().items():
+                if pid in self.pinned or ppid not in created:
+                    continue
+                c = _created(pid)
+                if c is None or c < created[ppid]:
+                    continue  # created before the pinned parent: an unrelated process that inherited the pid number
+                if self._in_job(pid):
+                    new_members += self._pin(pid, False, c)
+                elif self._pin(pid, True, c):
+                    new_escapees += 1
+                    grew = True
+        return {"pinned": len(self.pinned), "new_members": new_members, "new_escapees": new_escapees,
+                "escaped_alive": sum(1 for h, _c, e in self.pinned.values() if e and _k32.WaitForSingleObject(h, 0) == 0x102)}
 
     def spawn(self, args: list[str], **popen_kw) -> subprocess.Popen:
         """Start suspended, assign to the job, resume. If assignment fails the process is still resumed (the work
@@ -98,6 +197,8 @@ class OwnedJob:
         proc = subprocess.Popen(args, creationflags=flags, **popen_kw)
         h = wintypes.HANDLE(int(proc._handle))  # noqa: SLF001 - the process handle Popen holds
         self.owned = bool(_k32.AssignProcessToJobObject(self.handle, h))
+        if self.owned:
+            self._pin(proc.pid, False)
         _ntdll.NtResumeProcess(h)
         return proc
 
@@ -112,6 +213,7 @@ class OwnedJob:
             proc.close()
             raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed for a Low agent")
         self.owned = True
+        self._pin(proc.pid, False)
         lowil.resume(proc)
         return proc
 
@@ -134,7 +236,7 @@ class OwnedJob:
         finally:
             _k32.CloseHandle(h)
 
-    def escaped_descendants(self) -> list[tuple[int, int]]:
+    def escaped_descendants_snapshot(self) -> list[tuple[int, int]]:
         """Finding N6: processes started by members of this job that are NOT in it (for example a Store-Python
         program started from a worker's shell lands in its package's job). Found by walking parent ids from the
         current members; each child must have been created after its parent (no pid-reuse adoption).
@@ -166,23 +268,32 @@ class OwnedJob:
         that escaped it (N6), each re-checked by creation time so a reused pid is never hit."""
         if not self.owned:
             return False
-        escaped = self.escaped_descendants()
+        self.track()
         ok = bool(_k32.TerminateJobObject(self.handle, exit_code))
         self.escaped_terminated = 0
-        for pid, c_t in escaped:
-            h = _k32.OpenProcess(0x1000 | 0x0001, False, pid)  # QUERY_LIMITED | TERMINATE
-            if not h:
-                continue
-            try:
-                c, e, k, u = (ctypes.c_ulonglong() for _ in range(4))
-                if _k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)) \
-                        and c.value == c_t and _k32.TerminateProcess(h, exit_code):
-                    self.escaped_terminated += 1
-            finally:
-                _k32.CloseHandle(h)
+        for _pid, (h, _c, escaped) in list(self.pinned.items()):
+            # pinned handles cannot point at a reused pid; only validated escapees (never unrelated processes)
+            if escaped and _k32.WaitForSingleObject(h, 0) == 0x102 and _k32.TerminateProcess(h, exit_code):
+                self.escaped_terminated += 1
         return ok
 
+    def escaped_descendants(self) -> list[tuple[int, int]]:
+        """Validated escapees found so far (after a fresh track())."""
+        self.track()
+        return [(pid, c) for pid, (_h, c, e) in self.pinned.items() if e]
+
     def close(self) -> None:
+        if getattr(self, "_listener", None):
+            _k32.PostQueuedCompletionStatus(self.port, 0, ctypes.c_void_p(_STOP_KEY), None)
+            self._listener.join(5)
+            self._listener = None
+        with self._lock:
+            for h, _c, _e in self.pinned.values():
+                _k32.CloseHandle(h)
+            self.pinned = {}
+        if getattr(self, "port", None):
+            _k32.CloseHandle(self.port)
+            self.port = None
         if self.handle:
             _k32.CloseHandle(self.handle)
             self.handle = None

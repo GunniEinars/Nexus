@@ -10,6 +10,7 @@ Behaviour is selected by a line in the prompt text: `STUB-MODE: <mode> [seconds]
   hang s          sleep s silently (stall)
   tree s          start a child process, write uncommitted work, sleep s
   busy s          CPU work for s seconds without output, then done
+  escape s        start an orphaned Store-Python child via `cmd start /b` (N6), then sleep s
 
 The done-file path comes from ADCC_DONE_FILE (exported by the runner when export_task_env is true).
 Every mode first prints a JSON event with a sessionID, as the real worker CLI does.
@@ -37,6 +38,16 @@ if mode == "tree":  # a worker with a child process (both must end when the owne
         f.write(str(child.pid))
     with open("partial-work.txt", "w") as f:
         f.write("uncommitted work that must survive cancellation" + chr(10))
+    time.sleep(secs)
+    sys.exit(0)
+if mode == "escape":  # N6: leave an orphaned Store-Python process through a shell that exits before it
+    cmd = os.path.join(os.environ.get("SystemRoot", "C:" + chr(92) + "Windows"), "System32", "cmd.exe")
+    pidfile = os.path.abspath(f"escapee-{task}.pid")
+    child = os.path.abspath(f"escapee-{task}.py")
+    with open(child, "w", encoding="utf-8") as f:
+        f.write(f"import os, time\nopen(r'{pidfile}', 'w').write(str(os.getpid()))\ntime.sleep({secs})\n")
+    # the intermediate shell lives ~2 s (observable by the tracker) and exits long before its orphan
+    subprocess.Popen([cmd, "/c", os.path.join(os.path.dirname(cmd), "PING.EXE"), "-n", "3", "127.0.0.1", ">nul", "&", "start", "", "/b", sys.executable, child])
     time.sleep(secs)
     sys.exit(0)
 if mode == "busy":  # silent but doing real CPU work: never a stall

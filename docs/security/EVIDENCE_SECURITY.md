@@ -164,3 +164,12 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
   still verified afterwards.
 - **Unit tests:** `tests/test_agentgit.py` (4) cover the copy being identical and reused, Low reading but not
   writing, tamper detection (modified and unexpected files), and prune removing only other copies.
+
+## 2026-12-05 — N6 ownership improvements qualified (D80)
+
+- `tests/test_ownedjob_escape.py` (6 tests): escaped grandchild ended; exited-launcher orphan found by pinning and
+  ended; members pinned from notifications; normal termination unchanged; supervisor cancellation ends an escaped
+  orphan in `mode0` and `restricted-workers` (two consecutive runs both green); bystanders untouched in every test.
+- Debug trace of the Mode 0 chain (packaged worker → escaped `cmd` → short-lived alias process → Store Python
+  orphan): with the intermediate observable, every link was pinned as an escapee and the orphan was terminated. With a
+  sub-second unobserved intermediate the orphan's parent is unknown, which is the documented residual.

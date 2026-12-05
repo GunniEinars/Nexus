@@ -1543,3 +1543,39 @@ commit `867444aa`, MIT):
   cross-agent isolation.
 - `msys-2.0.dll` is unsigned upstream. Its integrity rests on byte equality with the owner's installation, whose
   executables are signed.
+
+## D80 — Process ownership improvements for N6 (owner mandate N6R §1; research/n6-process-escape.md)
+
+- **`OwnedJob`:**
+  - **Job notifications are registered at creation,** before any process runs: an IO completion port associated with
+    the job.
+  - **A listener thread pins every member** the moment `JOB_OBJECT_MSG_NEW_PROCESS` arrives. Pinning means an open
+    handle (SYNCHRONIZE | QUERY_LIMITED | TERMINATE), so a pinned pid cannot be reused and stays a stable parent
+    identity after its process exits.
+  - **`track()`,** run by the runner every second and before termination, is the backstop. It pins members from the
+    job's process list and pins **validated escapees**: processes outside the job whose parent is pinned and that were
+    created after that parent. The search recurses through escapees' children.
+  - **`terminate()`** runs `track()`, ends the job, then ends only the pinned escapees. A handle-based termination can
+    never hit a reused pid.
+  - **`close()`** stops the listener and releases every handle and the port.
+  - Escapees still alive at a normal run end are recorded (`escaped_alive_at_end`), not terminated.
+  - The desktop-app policy `0x2` is **not** enabled (it redirects writes, SECDEC/N6R).
+- **Qualified (tests, both paths):**
+  - an escaped Store-Python grandchild is ended with the job;
+  - **the escapee of an exited launcher** (`cmd start /b`; the shell exits first) is found through the pinned
+    launcher and ended;
+  - members are pinned from notifications;
+  - a normal job terminates as before;
+  - **the real supervisor cancellation path** ends an escaped orphan in `mode0` and in `restricted-workers`, with the
+    intermediate shell exiting before the orphan;
+  - unrelated processes always survive.
+- **Classification.** A Job Object is a **process lifecycle and cleanup mechanism, not a security containment
+  boundary.** Residuals:
+  - a non-member intermediate that starts and exits within one tracking period without being observed. This happens
+    when the parent is a packaged process, because then the intermediate is itself outside the job and never
+    reported;
+  - escapes through other packaged apps (inferred, untested);
+  - a deliberately hostile same-user agent, which can leave the job and hide its lineage through WMI, Task Scheduler,
+    COM or parent-pid spoofing.
+- **Structural fix (pending owner authorization):** a non-packaged interpreter (research/python-runtime.md), so that
+  test runs stay in the job.

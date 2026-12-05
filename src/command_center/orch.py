@@ -1220,6 +1220,10 @@ def monitor_owned_run(tid: str, proc, job, log: Path, cfg: dict) -> tuple[int | 
             return proc.wait(timeout=1.0), None
         except subprocess.TimeoutExpired:
             pass
+        try:  # N6/D80: pin members and validated escapees while the run is live
+            job.track()
+        except Exception:  # noqa: BLE001 - tracking never stops the monitor
+            pass
         reason = None
         if flag.exists():
             reason = "cancelled"
@@ -1328,6 +1332,10 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
         code, ended_by = monitor_owned_run(tid, proc, job, Path(log), cfg)
         rec.update(job.accounting())
+        try:  # N6/D80: escapees still alive at run end are recorded (normal end terminates nothing)
+            rec["escaped_alive_at_end"] = job.track()["escaped_alive"]
+        except Exception:  # noqa: BLE001
+            pass
         if ended_by:
             rec["terminated_reason"] = ended_by
         job.close()
