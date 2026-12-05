@@ -8,12 +8,12 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, r"C:\Users\goe\Build\AI Development Command Center\src\command_center")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "src", "command_center"))
 import gateway as gw  # noqa: E402
 
 PY = sys.executable
 LAUNCHER = os.path.expanduser(r"~\.dcc\bin\dcc.py")
-STATIC = r"C:\Users\goe\Build\AI Development Command Center\apps\desktop\dist-mobile"
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "apps", "desktop", "dist-mobile")
 PORT = 47123
 results = []
 
@@ -26,6 +26,9 @@ def step(name, ok, detail=""):
 def dcc(*args):
     r = subprocess.run([PY, LAUNCHER, *args], capture_output=True, text=True)
     return r.returncode, r.stdout
+
+
+LAST = {}
 
 
 def req(method, path, body=None, dev=None, key=None):
@@ -41,6 +44,8 @@ def req(method, path, body=None, dev=None, key=None):
     data = r.read()
     c.close()
     ct = r.getheader("Content-Type") or ""
+    LAST.update(status=r.status, raw=data, host=r.getheader("X-Nexus-Host"), sig=r.getheader("X-Nexus-Response-Signature"),
+                nonce=h.get("X-Nexus-Nonce"))
     return r.status, (json.loads(data) if data and "json" in ct else data), r.getheader("Content-Security-Policy")
 
 
@@ -61,9 +66,19 @@ try:
          and red["confirmation_code"] == pairing["confirmation_code"])
     code, _, _ = req("GET", "/r/v1/projects", dev=dev, key=key)
     step("pending device refused", code == 401, f"HTTP {code}")
+    import hostkey
+    hid, hk = red["host"]["host_id"], red["host_key"]
+    step("host proof and ES256 host key verify (D59)", red["host_proof"] == gw.host_proof(pairing["pairing_secret"], hid, dev)
+         and hostkey.verify(hk["public_raw"], hostkey.pairing_message(hid, dev, red["host_proof"], hk["key_id"]),
+                            red["host_key_signature"]), f"{hid} {hk['key_id']}")
     rc, _ = dcc("remote", "confirm", dev, pairing["confirmation_code"])
     code, body, _ = req("GET", "/r/v1/projects", dev=dev, key=key)
     step("confirmed device sees only its project", code == 200 and [p["id"] for p in body["projects"]] == ["dcc-auto"])
+    step("response signed by the paired host for this request (D59)", LAST["host"] == hid and LAST["sig"] ==
+         gw.response_signature(gw._unb64(key), hid, LAST["nonce"], LAST["status"], LAST["raw"]))
+    code, hb, _ = req("GET", "/r/v1/host", dev=dev, key=key)
+    step("host proves the pinned key for a fresh nonce (D59)", code == 200 and hb["host_key"]["key_id"] == hk["key_id"]
+         and hostkey.verify(hk["public_raw"], "\n".join(["nexus-host-key-check/1", hid, LAST["nonce"]]).encode(), hb["key_check"]))
     code, snap, _ = req("GET", "/r/v1/projects/dcc-auto/snapshot", dev=dev, key=key)
     step("snapshot via gateway", code == 200 and snap["project_id"] == "dcc-auto", f"{len(snap.get('tasks', []))} tasks")
     code, ex, _ = req("GET", "/r/v1/projects/dcc-auto/execution", dev=dev, key=key)
