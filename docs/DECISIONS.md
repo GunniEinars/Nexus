@@ -811,3 +811,35 @@ and a `goal_blocked` event is emitted for the owner.
 **Found by test before release:** `goal_continue` must be acknowledged at delivery, like `owner_instruction` (D37).
 Otherwise the principal is re-activated on every tick, bounded only by the daily activation limit. Tests assert
 exactly one activation per continuation.
+
+### D53 G2b delivered — scoped, authorized, cancellable, bounded verification commands (2026-12-05)
+
+- **Authorized scope.** `goal_verifications` (default `{}`) is the **owner's** allow-list:
+  `{name: {argv: [...], timeout_s: 1..14400, max_output_kb}}`. Each entry is an argument list with no shell. A goal
+  criterion can only *name* an entry; anything else in its spec, such as a smuggled `argv`, is ignored. An unlisted
+  name fails with the reason.
+- **Execution.** A detached runner (`orch _runverify`) runs the command in the integration checkout, inside a
+  NEXUS-owned Job Object (the D34 mechanism), with stdin closed and output captured to `<state>/verify/`. It never
+  runs inside the scheduling tick. One verification runs at a time per project.
+- **Bounds and cancellation.**
+  - The timeout terminates the owned job.
+  - `goal_pause` and `goal_cancel` write `verify/CANCEL-<criterion>`, and the runner terminates its owned job.
+  - A lost runner (pid and start time no longer alive) is recorded, never assumed successful.
+  - Only the owned job is ever terminated.
+- **Evidence.**
+  - Satisfied only on exit 0 *and* an unchanged base head during the run, which must also be the current head.
+  - The base head moving during a run invalidates the result.
+  - The base head moving afterwards makes the criterion stale, reopens the goal, and re-runs the check.
+  - The output tail (at most 4,000 characters) is stored as untrusted evidence.
+
+## D56 — Gateway robustness and the Tailscale Serve host (DEC2 §1)
+
+- **Read race.** `RemoteState.load()` treated any read error as "no state". On Windows, a read concurrent with
+  `os.replace` can fail briefly, so a paired device looked unknown and got 401: an intermittent full-suite failure.
+- **Fix.** A missing file means defaults (remote access off). Transient read errors and `PermissionError` on replace
+  are retried, and persistent unreadability fails closed with an error. Temporary files are per thread.
+- **Tailscale Serve.** It forwards the original Host (`<device>.<tailnet>.ts.net`). `dcc remote serve --host <name>`
+  (repeatable, validated) adds it to the allowed hosts. Without it such requests stay 421. Serve also needs a fixed
+  `--port`.
+- **Research.** docs/research/mobile/tailscale-personal-setup.md: Personal plan facts, the owner action list, the
+  access-policy JSON, and rollback.

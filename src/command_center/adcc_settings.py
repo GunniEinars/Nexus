@@ -55,6 +55,7 @@ DEFAULT_RUNTIME = {
     "housekeeping_every_ticks": 10,          # original: every 10th tick (first tick included)
     "janitor": {},                           # janitor thresholds (min_age_s, idle_window_s, idle_cpu_s)
     "execution": {},
+    "goal_verifications": {},               # D53 G2b: OWNER allow-list {name: {argv: [...], timeout_s, max_output_kb}}
     "goal_continuation": False,              # D53 G3: wake the principal for active goals with unmet criteria (opt-in)
     "goal_continue_cooldown_s": 900,         # minimum time between continuations of one goal
     "goal_max_continuations": 10,            # default per-goal limit (a goal's limits.max_continuations overrides)

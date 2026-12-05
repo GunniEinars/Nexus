@@ -1010,7 +1010,8 @@ def execute_goal_command(cmd: dict) -> tuple[str, dict]:
             return "succeeded", {"goal": gid, "criterion": c["criterion_id"], "state": state}
         target = {"goal_pause": "paused", "goal_resume": "active", "goal_cancel": "cancelled"}[kind]
         g = st.set_goal_state(gid, target, a.get("reason"), [_goal_event(gid, target, by=who, reason=a.get("reason"))])
-        return "succeeded", {"goal": gid, "state": g["state"]}
+        stopped = cancel_verifications(g, f"goal {target} by {who}") if target in ("paused", "cancelled") else []
+        return "succeeded", {"goal": gid, "state": g["state"], "verifications_cancelled": len(stopped)}
     except st_mod.StoreError as exc:
         return "rejected", {"error": str(exc)}
 
@@ -1091,12 +1092,141 @@ def _artifact_present(spec: dict) -> tuple[bool, dict]:
     return ok, {"path": path, "base": base, "sha256": digest, "check": "present" if ok else "hash differs"}
 
 
-def evaluate_goals(tasks: dict) -> None:
+VERIFY_STATES = ("running", "done")
+
+
+def _vdir() -> Path:
+    d = STATE / "verify"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _base_head() -> str | None:
+    r = subprocess.run(["git", "-C", str(S.main_checkout), "rev-parse", S.base_branch], capture_output=True, text=True,
+                       creationflags=0x08000000)
+    return r.stdout.strip() or None
+
+
+def verification_spec(name: str, cfg: dict) -> tuple[dict | None, str | None]:
+    """The owner's allow-listed verification, validated; (spec, None) or (None, reason). Never from a goal itself."""
+    spec = (cfg.get("goal_verifications") or {}).get(name)
+    if not isinstance(spec, dict):
+        return None, "not in the owner's goal_verifications allow-list"
+    argv = spec.get("argv")
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
+        return None, "allow-list entry has no valid argv (a list of strings; no shell)"
+    t = spec.get("timeout_s", 900)
+    if not isinstance(t, int) or not 1 <= t <= 14400:
+        return None, "timeout_s must be 1..14400"
+    return {"argv": argv, "timeout_s": t, "max_output_kb": int(spec.get("max_output_kb", 64))}, None
+
+
+def _verification(c: dict, cfg: dict):
+    """Schedule or collect one verify_command criterion. Returns (state, evidence) or None (nothing to change)."""
+    cid, name = c["criterion_id"], c["spec"]["name"]
+    spec, why = verification_spec(name, cfg)
+    if spec is None:
+        return "failed", {"name": name, "check": why}
+    rec_file = _vdir() / f"{cid}.json"
+    rec = json.loads(rec_file.read_text(encoding="utf-8")) if rec_file.exists() else None
+    head = _base_head()
+    if rec and rec.get("state") == "running":
+        if alive(rec.get("runner_pid", 0), rec.get("runner_start")):
+            return None
+        rec = {**rec, "state": "done", "exit_code": None, "ended_by": "runner lost"}
+        write_json_atomic(rec_file, rec)
+    if rec and rec.get("state") == "done" and rec.get("name") == name:
+        ev = {k: rec.get(k) for k in ("name", "exit_code", "ended_by", "duration_s", "head_before", "head_after", "output_tail")}
+        if rec.get("head_before") == head:
+            ok = rec.get("exit_code") == 0 and rec.get("ended_by") is None and rec.get("head_after") == rec.get("head_before")
+            if rec.get("head_after") != rec.get("head_before"):
+                ev["check"] = "base head moved during the run; result not attributable — rerun scheduled"
+                rec_file.unlink(missing_ok=True)
+                return ("stale" if c["state"] == "satisfied" else "pending"), ev
+            ev["check"] = "exit 0 on the current base head" if ok else "verification did not pass"
+            return ("satisfied" if ok else "failed"), ev
+        rec_file.unlink(missing_ok=True)  # the base moved since: the result no longer applies; rerun
+        return ("stale" if c["state"] == "satisfied" else c["state"]), {**ev, "check": "base head moved; rerun scheduled"}
+    for other in _vdir().glob("*.json"):  # one verification at a time per project (resource bound)
+        try:
+            o = json.loads(other.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if o.get("state") == "running" and alive(o.get("runner_pid", 0), o.get("runner_start")):
+            return None
+    p = spawn_detached([PY, str(Path(__file__)), "_runverify", cid, name], S.main_checkout)
+    write_json_atomic(rec_file, {"state": "running", "name": name, "criterion": cid, "head_before": head,
+                                 "started": now(), "runner_pid": p.pid, "runner_start": proc_start(p.pid)})
+    emit("goal_verification_started", "GOALS", criterion=cid, name=name)
+    return None
+
+
+def cancel_verifications(goal: dict, reason: str) -> list[str]:
+    """Ask the runners of a goal's running verifications to terminate their owned job (D34 mechanism)."""
+    out = []
+    for c in goal.get("criteria", []):
+        rec_file = _vdir() / f"{c['criterion_id']}.json"
+        if rec_file.exists() and json.loads(rec_file.read_text(encoding="utf-8")).get("state") == "running":
+            (_vdir() / f"CANCEL-{c['criterion_id']}").write_text(reason, encoding="utf-8")
+            out.append(c["criterion_id"])
+    return out
+
+
+def runverify(cid: str, name: str) -> None:
+    """Detached runner: one allow-listed verification in an owned Job Object, bounded by its timeout, cancellable
+    through <state>/verify/CANCEL-<criterion>. Writes the result record; never decides the criterion itself."""
+    import ownedjob
+    cfg = config()
+    rec_file = _vdir() / f"{cid}.json"
+    rec = json.loads(rec_file.read_text(encoding="utf-8")) if rec_file.exists() else {"criterion": cid, "name": name}
+    spec, why = verification_spec(name, cfg)
+    start = time.time()
+    if spec is None:
+        write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": None, "ended_by": why})
+        return
+    out_file = _vdir() / f"{cid}.out"
+    flag = _vdir() / f"CANCEL-{cid}"
+    flag.unlink(missing_ok=True)
+    job = ownedjob.OwnedJob()
+    ended_by = None
+    with open(out_file, "wb") as out:
+        try:
+            proc = job.spawn(spec["argv"], cwd=str(S.main_checkout), stdout=out, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, env=child_env())
+        except OSError as exc:
+            write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": None, "ended_by": f"could not start: {exc}"})
+            job.close()
+            return
+        while True:
+            try:
+                code = proc.wait(timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if flag.exists():
+                ended_by = "cancelled: " + flag.read_text(encoding="utf-8")[:200]
+            elif time.time() - start > spec["timeout_s"]:
+                ended_by = f"timed out after {spec['timeout_s']} s"
+            if ended_by:
+                job.terminate()
+                code = proc.wait()
+                break
+    job.close()
+    flag.unlink(missing_ok=True)
+    data = out_file.read_bytes()
+    cap = spec["max_output_kb"] * 1024
+    write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": code, "ended_by": ended_by,
+                                 "duration_s": round(time.time() - start, 1), "head_after": _base_head(),
+                                 "output_tail": data[-cap:].decode("utf-8", "replace")[-4000:], "trust": "untrusted"})
+
+
+def evaluate_goals(tasks: dict, cfg: dict | None = None) -> None:
     """D53 evidence gate, every tick: criteria are satisfied only by supervisor-verified facts; a goal completes
     only when all its criteria are satisfied and every child goal is complete or cancelled. Never on a claim."""
     st = event_store()
     if st is None or st.version() < 4:
         return
+    cfg = cfg or config()
     try:
         active = st.goals(("active", "complete"))
     except Exception as exc:  # noqa: BLE001 - goals must never stop scheduling
@@ -1114,8 +1244,23 @@ def evaluate_goals(tasks: dict) -> None:
                 ev = {"task": c["spec"]["task"], "check": how, "state_seen": (t or {}).get("state")}
             elif c["kind"] == "artifact":
                 ok, ev = _artifact_present(c["spec"])
+            elif c["kind"] == "verify_command":
+                if g["state"] != "active":
+                    # a complete goal keeps its evidence only while the base head it was verified on is current
+                    if c["state"] == "satisfied" and (c["evidence"] or {}).get("head_before") != _base_head():
+                        ev = {**(c["evidence"] or {}), "check": "base head moved since verification; re-verification needed"}
+                        st.set_criterion(c["criterion_id"], "stale", ev, [_criterion_event(gid, c["criterion_id"], "stale", ev)])
+                        (_vdir() / f"{c['criterion_id']}.json").unlink(missing_ok=True)
+                    continue
+                res = _verification(c, cfg)
+                if res is None:
+                    continue  # running, queued behind another verification, or nothing new to decide
+                new_state, ev = res
+                if new_state != c["state"] or ev != c["evidence"]:
+                    st.set_criterion(c["criterion_id"], new_state, ev, [_criterion_event(gid, c["criterion_id"], new_state, ev)])
+                continue
             else:
-                continue  # owner_review: owner command only; verify_command: needs the async runner (G2b), stays pending
+                continue  # owner_review: owner command only
             new = "satisfied" if ok else ("stale" if c["state"] == "satisfied" else c["state"])
             if new != c["state"]:
                 st.set_criterion(c["criterion_id"], new, ev, [_criterion_event(gid, c["criterion_id"], new, ev)])
@@ -1847,6 +1992,7 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_parser(c)
     r = sub.add_parser("_runworker"); r.add_argument("rest", nargs=5)
     ra = sub.add_parser("_runarchitect"); ra.add_argument("out"); ra.add_argument("args_json")
+    rv = sub.add_parser("_runverify"); rv.add_argument("criterion"); rv.add_argument("name")
     ra.add_argument("prompt_file")
     ns = ap.parse_args(argv)
     if ns.cmd in ("set", "add", "new", "mission"):
@@ -1954,6 +2100,8 @@ def main(argv: list[str] | None = None) -> None:
         runworker(*ns.rest)
     elif ns.cmd == "_runarchitect":
         runarchitect(ns.out, ns.args_json, ns.prompt_file)
+    elif ns.cmd == "_runverify":
+        runverify(ns.criterion, ns.name)
 
 
 if __name__ == "__main__":

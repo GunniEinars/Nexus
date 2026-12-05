@@ -197,3 +197,20 @@ def test_static_app_is_served_with_csp_and_never_escapes_its_directory(tmp_path,
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_tailscale_serve_host_is_accepted_only_when_configured(tmp_path, monkeypatch):
+    """D56: Tailscale Serve forwards Host=<device>.<tailnet>.ts.net; it is accepted only when the owner passes it."""
+    root = tmp_path / "data"
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    gw.RemoteState(root).set_enabled(True)
+    for extra, expect in (((), 421), (("nx1.example-tailnet.ts.net",), 401)):
+        srv = gw.GatewayServer(root, 0, extra_hosts=extra)
+        th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+        th.start()
+        try:
+            code = Device(srv).call("GET", "/r/v1/projects", host="nx1.example-tailnet.ts.net")[0]
+            assert code == expect, (extra, code)                  # 401 = host accepted, request still unauthenticated
+        finally:
+            srv.shutdown()
+            srv.server_close()

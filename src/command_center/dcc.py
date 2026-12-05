@@ -659,6 +659,8 @@ def main(argv: list[str] | None = None) -> int:
     rp3 = rmx.add_parser("revoke"); rp3.add_argument("device")
     rp4 = rmx.add_parser("serve"); rp4.add_argument("--port", type=int, default=0); rp4.add_argument("--max-seconds", type=float, default=None)
     rp4.add_argument("--static", default=None, help="directory of the built mobile web app (served at /app/)")
+    rp4.add_argument("--host", action="append", default=[],
+                     help="additional allowed Host name, e.g. the Tailscale Serve name <device>.<tailnet>.ts.net (D56)")
     apx = sub.add_parser("api").add_subparsers(dest="op", required=True)
     a1 = apx.add_parser("serve"); a1.add_argument("--port", type=int, default=0)
     a1.add_argument("--origin", action="append", default=[], help="extra allowed Origin (e.g. a dev server)")
@@ -728,7 +730,11 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(rs.revoke(ns.device)))
         else:
             refuse_inside_worker("serve the remote gateway")
-            srv = gateway.GatewayServer(data_root(), ns.port, static_dir=Path(ns.static) if ns.static else None)
+            bad = [h for h in ns.host if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", h)]
+            if bad:
+                raise SystemExit(f"invalid --host {bad}")
+            srv = gateway.GatewayServer(data_root(), ns.port, extra_hosts=tuple(ns.host),
+                                        static_dir=Path(ns.static) if ns.static else None)
             print(f"NEXUS remote gateway on http://127.0.0.1:{srv.server_address[1]} (loopback only; enabled="
                   f"{rs.load().get('enabled', False)})", flush=True)
             end = time.time() + ns.max_seconds if ns.max_seconds else None

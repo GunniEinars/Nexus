@@ -219,3 +219,80 @@ def test_goal_continuation_never_competes_with_work_in_flight(make_env):
         orch.tick(orch.config())
     assert len(e.events("goal_continue")) == before                               # a worker is running
     e.wait_runners_gone()
+
+
+def _verify_env(make_env, verifications):
+    e = make_env(extra=SQLITE, runtime={"goal_verifications": verifications})
+    return e
+
+
+def _wait_criterion(e, gid, pred, timeout=40):
+    import time
+    end = time.time() + timeout
+    while time.time() < end:
+        orch.tick(orch.config())
+        c = goal(e, gid)["criteria"][0]
+        if pred(c):
+            return c
+        time.sleep(0.3)
+    raise AssertionError(f"criterion never reached the expected state: {goal(e, gid)['criteria'][0]}")
+
+
+def _vgoal(e, gid, name, extra_spec=None):
+    cmd(e, "goal_create", {"goal_id": gid, "title": "verified", "outcome": "tests pass", "level": "mission",
+                           "criteria": [{"kind": "verify_command", "spec": {"name": name, **(extra_spec or {})}}]},
+        cid=f"c-{gid}")
+    settle(e, [f"c-{gid}"])
+
+
+def test_verification_runs_only_allow_listed_commands_and_passes_or_fails(make_env):
+    import sys
+    e = _verify_env(make_env, {"ok": {"argv": [sys.executable, "-c", "print('suite ok')"], "timeout_s": 30},
+                               "bad": {"argv": [sys.executable, "-c", "import sys; sys.exit(3)"], "timeout_s": 30}})
+    _vgoal(e, "V-ok", "ok")
+    c = _wait_criterion(e, "V-ok", lambda c: c["state"] == "satisfied")
+    assert c["evidence"]["exit_code"] == 0 and "suite ok" in c["evidence"]["output_tail"] and c["evidence"]["head_before"]
+    assert goal(e, "V-ok")["state"] == "complete"
+    _vgoal(e, "V-bad", "bad")
+    c = _wait_criterion(e, "V-bad", lambda c: c["state"] == "failed")
+    assert c["evidence"]["exit_code"] == 3
+    # a goal can only NAME an owner-approved verification; a smuggled argv is ignored
+    _vgoal(e, "V-evil", "not-listed", {"argv": [sys.executable, "-c", "open('pwned','w')"]})
+    c = _wait_criterion(e, "V-evil", lambda c: c["state"] == "failed")
+    assert "allow-list" in c["evidence"]["check"] and not (e.repo / "pwned").exists()
+    e.wait_runners_gone()
+
+
+def test_verification_is_bounded_cancellable_and_reruns_when_the_base_moves(make_env):
+    import json
+    import sys
+    import time
+    e = _verify_env(make_env, {"slow": {"argv": [sys.executable, "-c", "import time; time.sleep(60)"], "timeout_s": 2},
+                               "long": {"argv": [sys.executable, "-c", "import time; time.sleep(60)"], "timeout_s": 120},
+                               "ok": {"argv": [sys.executable, "-c", "print(1)"], "timeout_s": 30}})
+    t0 = time.time()
+    _vgoal(e, "V-slow", "slow")
+    c = _wait_criterion(e, "V-slow", lambda c: c["state"] == "failed")
+    assert "timed out" in c["evidence"]["ended_by"] and time.time() - t0 < 30        # resource-bounded
+    _vgoal(e, "V-long", "long")
+    rec = e.state / "verify" / "V-long.c1.json"
+    end = time.time() + 20
+    while time.time() < end and not (rec.exists() and json.loads(rec.read_text(encoding="utf-8")).get("state") == "running"):
+        orch.tick(orch.config())
+        time.sleep(0.2)
+    cmd(e, "goal_pause", {"goal": "V-long", "reason": "owner"}, cid="c-vlong-pause")
+    out = settle(e, ["c-vlong-pause"])
+    assert out["c-vlong-pause"]["result"]["verifications_cancelled"] == 1
+    end = time.time() + 20
+    while time.time() < end and json.loads(rec.read_text(encoding="utf-8")).get("state") != "done":
+        time.sleep(0.2)
+    assert "cancelled" in json.loads(rec.read_text(encoding="utf-8"))["ended_by"]     # cancellable through the owned job
+    _vgoal(e, "V-ok2", "ok")
+    c = _wait_criterion(e, "V-ok2", lambda c: c["state"] == "satisfied")
+    first_head = c["evidence"]["head_before"]
+    (e.repo / "new.txt").write_text("x", encoding="utf-8")
+    git("add", "new.txt", cwd=e.repo)
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "move base", cwd=e.repo)
+    c = _wait_criterion(e, "V-ok2", lambda c: c["state"] == "satisfied" and c["evidence"]["head_before"] != first_head)
+    assert c["evidence"]["head_before"] != first_head                                   # re-verified on the new base
+    e.wait_runners_gone()

@@ -112,16 +112,28 @@ class RemoteState:
         self._rate: dict[str, list[float]] = {}
 
     def load(self) -> dict:
-        try:
-            return json.loads(self.file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {"enabled": False, "devices": {}, "pairings": {}}
+        """Missing file = defaults (remote access off). A transient read failure (the file being replaced on Windows)
+        is retried, never mistaken for "no devices" (found under load: a paired device was refused with 401)."""
+        for attempt in range(50):
+            if not self.file.exists():
+                return {"enabled": False, "devices": {}, "pairings": {}}
+            try:
+                return json.loads(self.file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                time.sleep(0.02)
+        raise RuntimeError("remote state unreadable")  # fail closed: the request errors, nothing is granted
 
     def save(self, st: dict) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.file.with_suffix(".tmp")
+        tmp = self.file.with_suffix(f".{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(st, indent=2), encoding="utf-8")
-        os.replace(tmp, self.file)
+        for attempt in range(50):
+            try:
+                os.replace(tmp, self.file)
+                return
+            except PermissionError:  # a reader holds the file open for an instant (Windows)
+                time.sleep(0.02)
+        raise RuntimeError("remote state could not be saved")
 
     def audit(self, **rec) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
