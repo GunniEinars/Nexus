@@ -38,9 +38,40 @@ def is_local(model: str) -> bool:
     return split_model(model)[0] is not None
 
 
+_LMS_PORT: dict = {}
+
+
+def lmstudio_port(ttl_s: float = 60.0) -> int | None:
+    """The port LM Studio's server actually listens on (`lms server status --json`; the owner may have changed it
+    from 1234 — found 2026-12-05: 1235). Cached briefly; None when unknown or not running."""
+    import subprocess
+    import time
+    now = time.time()
+    if _LMS_PORT and now - _LMS_PORT["at"] < ttl_s:
+        return _LMS_PORT["port"]
+    port = None
+    try:
+        import host
+        lms = next((c["path"] for c in host.candidates(host.load_rules(None)["lms"]) if c["auto_select"]), None)
+        if lms:
+            r = subprocess.run([lms, "server", "status", "--json"], capture_output=True, text=True, timeout=20,
+                               creationflags=0x08000000)
+            st = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip().startswith("{") else {}
+            port = int(st["port"]) if st.get("running") and st.get("port") else None
+    except Exception:  # noqa: BLE001 - discovery only
+        port = None
+    _LMS_PORT.update(port=port, at=now)
+    return port
+
+
 def base_url(provider: str, cfg: dict) -> str:
-    """Loopback base URL; a configured override must stay on loopback."""
-    url = ((cfg.get("local_endpoints") or {}).get(provider) or PROVIDERS[provider]["base"]).rstrip("/")
+    """Loopback base URL: the owner's override, else (LM Studio) the discovered port, else the runtime default.
+    Always loopback."""
+    url = (cfg.get("local_endpoints") or {}).get(provider)
+    if not url and provider == "lmstudio" and cfg.get("local_discover_ports", True):
+        port = lmstudio_port()
+        url = f"http://127.0.0.1:{port}" if port else None
+    url = (url or PROVIDERS[provider]["base"]).rstrip("/")
     if not url.startswith(("http://127.0.0.1:", "http://localhost:", "http://[::1]:")):
         raise ValueError(f"local endpoint for {provider} must be a loopback http URL, got {url!r}")
     return url
@@ -58,6 +89,20 @@ def listed_models(provider: str, cfg: dict, timeout: float = 2.0, opener=urllib.
     return [str(m.get(p["name_key"])) for m in items or [] if isinstance(m, dict) and m.get(p["name_key"])]
 
 
+def loaded_models(provider: str, cfg: dict, timeout: float = 2.0, opener=urllib.request.urlopen) -> list[str] | None:
+    """Models the runtime holds in memory now (LM Studio REST `/api/v0/models` state, Ollama `/api/ps`)."""
+    path = "/api/v0/models" if provider == "lmstudio" else "/api/ps"
+    try:
+        with opener(base_url(provider, cfg) + path, timeout=timeout) as r:
+            data = json.loads(r.read(1_000_000))
+    except Exception:  # noqa: BLE001
+        return None
+    items = data.get("data") if provider == "lmstudio" else data.get("models")
+    if provider == "lmstudio":
+        return [str(m.get("id")) for m in items or [] if isinstance(m, dict) and m.get("state") == "loaded"]
+    return [str(m.get("name")) for m in items or [] if isinstance(m, dict)]
+
+
 def free_ram_gb() -> float | None:
     try:
         import host
@@ -67,7 +112,7 @@ def free_ram_gb() -> float | None:
 
 
 def gate(model: str, cfg: dict, running_local: int, host_policy: dict | None = None,
-         models=None, ram=None) -> str | None:
+         models=None, ram=None, loaded=None) -> str | None:
     """None when a local worker may start now; otherwise the reason it must wait. Cloud models always pass."""
     prov, name = split_model(model)
     if prov is None:
@@ -90,6 +135,14 @@ def gate(model: str, cfg: dict, running_local: int, host_policy: dict | None = N
         return f"{prov} is not answering on {base_url(prov, cfg)}; start it (NEXUS does not start it, and never falls back to a cloud model)"
     if name not in listed:
         return f"{prov} does not serve {name!r} (listed: {', '.join(listed[:8]) or 'none'})"
+    if prov == "lmstudio" and not cfg.get("local_allow_load"):
+        # LM Studio loads a requested model on demand ("JIT"); a cold load of a large model behind the owner's back
+        # could evict or starve a model they are using (INK: never interrupt the owner's Bionic use). Require it
+        # loaded already, unless the owner allows NEXUS to load models (local_allow_load).
+        held = (loaded or loaded_models)(prov, cfg)
+        if held is not None and name not in held:
+            return (f"lmstudio has {name!r} on disk but not loaded; load it in LM Studio (or allow NEXUS to load models: "
+                    "local_allow_load) — NEXUS never cold-loads a model on its own")
     return None
 
 

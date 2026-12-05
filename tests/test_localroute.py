@@ -104,3 +104,42 @@ def test_supervisor_waits_without_a_local_route_then_dispatches_with_the_owned_c
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_lmstudio_model_must_be_loaded_unless_the_owner_allows_loading():
+    """D64 (INK): never cold-load a large model behind the owner's back; the legitimate path passes."""
+    on_disk = lambda prov, cfg: ["thinkingmachines/inkling-2-mini"]  # noqa: E731
+    plenty = lambda: 32.0  # noqa: E731
+    m = "lmstudio/thinkingmachines/inkling-2-mini"
+    assert "not loaded" in lr.gate(m, {}, 0, {}, on_disk, plenty, loaded=lambda p, c: [])
+    assert lr.gate(m, {}, 0, {}, on_disk, plenty, loaded=lambda p, c: ["thinkingmachines/inkling-2-mini"]) is None
+    assert lr.gate(m, {"local_allow_load": True}, 0, {}, on_disk, plenty, loaded=lambda p, c: []) is None
+
+
+def test_local_model_discovery_reads_runtimes_without_a_hardcoded_list(tmp_path):
+    """D64: LM Studio via `lms ls/ps --json`; Ollama from manifests on disk; embeddings excluded; per-host qualification."""
+    import localmodels as lm
+    fake = {("ls",): [{"type": "llm", "modelKey": "pub/model-a", "displayName": "Model A", "paramsString": "7B",
+                       "architecture": "x", "quantization": {"name": "Q4_K_M"}, "sizeBytes": 4 * 2**30,
+                       "vision": False, "trainedForToolUse": True, "maxContextLength": 131072},
+                      {"type": "embedding", "modelKey": "emb"}],
+            ("ps",): [{"modelKey": "pub/model-a"}]}
+    rows = lm.lmstudio("lms.exe", run=lambda argv: fake[(argv[1],)])
+    assert [r["worker_model"] for r in rows] == ["lmstudio/pub/model-a"] and rows[0]["loaded"] and rows[0]["tool_use"]
+    root = tmp_path / "ollama"
+    (root / "manifests" / "registry.ollama.ai" / "library" / "coder").mkdir(parents=True)
+    (root / "blobs").mkdir()
+    (root / "blobs" / "sha256-cfg").write_text(json.dumps({"model_family": "qwen3", "model_type": "4.0B",
+                                                            "file_type": "Q4_K_M"}), encoding="utf-8")
+    (root / "blobs" / "sha256-tpl").write_text("{{ if .Tools }}tools{{ end }}", encoding="utf-8")
+    (root / "manifests" / "registry.ollama.ai" / "library" / "coder" / "latest").write_text(json.dumps({
+        "config": {"digest": "sha256:cfg"},
+        "layers": [{"mediaType": "application/vnd.ollama.image.model", "size": 2 * 2**30},
+                   {"mediaType": "application/vnd.ollama.image.template", "digest": "sha256:tpl"}]}), encoding="utf-8")
+    o = lm.ollama_from_disk(root)
+    assert [(r["worker_model"], r["tool_use"], r["quantization"]) for r in o] == [("ollama/coder:latest", True, "Q4_K_M")]
+    assert lm.memory_estimate_gb(4 * 2**30) > 4
+    lm.record_qualification(tmp_path, "ollama/coder:latest", "not_qualified", "EVIDENCE x", {"duration_s": 1})
+    assert lm.qualifications(tmp_path)["ollama/coder:latest"]["status"] == "not_qualified"
+    with pytest.raises(ValueError):
+        lm.record_qualification(tmp_path, "m", "great", "", {})

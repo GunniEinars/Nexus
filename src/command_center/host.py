@@ -198,9 +198,13 @@ def discover(data_root: Path, probe_versions: bool = True, probe_runtimes: bool 
             entry["endpoint"] = rule["endpoint"]
             entry["service"] = loopback_probe(rule["endpoint"])
         tools[name] = entry
+    hw = hardware()
+    import localmodels  # D64: models each local runtime has on this computer (never loads or unloads anything)
+    lms = (tools.get("lms") or {}).get("selected")
+    local = localmodels.discover(data_root, lms, hw.get("ram_available_gb")) if probe_runtimes else []
     prof = {"schema": "nexus.host-profile/1", "host_id": ident["host_id"], "name": ident.get("name"),
             "discovered_utc": _utc(), "python": sys.executable, "data_root": str(data_root),
-            "hardware": hardware(), "tools": tools,
+            "hardware": hw, "tools": tools, "local_models": local,
             "notes": ["found = present on disk/PATH; reachable = loopback service answered now; nothing was started "
                       "or installed", "adapter_manifest false = NEXUS cannot drive this harness yet (draft or none)"]}
     _write(data_root / "host-profile.json", prof)
@@ -220,4 +224,10 @@ def summary(prof: dict) -> list[str]:
                                          if svc.get("reachable") else "; service not running")
         drv = "" if "adapter_manifest" not in t else ("" if t["adapter_manifest"] else "; no adapter yet")
         out.append(f"  {name:<9} {t['role']:<13} {sel}{f' ({ver})' if ver else ''}{svc_s}{drv}")
+    for m in prof.get("local_models") or []:
+        q = m["qualification"]["status"]
+        fit = "" if m.get("fits_now") is None else (" fits in free RAM" if m["fits_now"] else " does NOT fit in free RAM now")
+        out.append(f"  model    {m['worker_model']:<48} {m.get('params') or '?'} {m.get('quantization') or ''}"
+                   f" ~{m.get('memory_estimate_gb')} GB{fit}; tools={'yes' if m['tool_use'] else 'no'}"
+                   f" vision={'yes' if m['vision'] else 'no'}; {q}")
     return out

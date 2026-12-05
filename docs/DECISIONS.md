@@ -194,3 +194,43 @@ independent technical judgment").
   edits App.tsx.
 - **#9 — load-sensitive desktop tests.** Approved and done by the NEXUS principal (test-only): both tests have an
   explicit 30 s budget. One of them had slipped a failure into commit c1e0e89; fixed in 6bcacd5.
+
+## D64 — Dynamic local model discovery and controlled qualification (owner mandate INK)
+
+- **Discovery** (`localmodels.py`, part of `dcc host discover` and `GET /v1/host` as `local_models`). Every runtime is
+  asked what it has on this computer; no model list is hardcoded.
+  - LM Studio through `lms ls/ps --json`: architecture, parameters, quantization, size, vision, tool-use training,
+    maximum context, loaded or not.
+  - Ollama through its manifests and config on disk, or its API: family, size, quantization, and a `.Tools` template
+    meaning it can tool-call. Embedding models are excluded.
+  - Each record has a memory estimate (labelled as an estimate), `fits_now` against the RAM free now, and the
+    host-specific qualification (`<data root>/models/qualifications.json`: qualified / not_qualified / untested,
+    with evidence).
+  - Future runtimes add one discoverer.
+- **Owner protection.**
+  - An LM Studio worker model must already be loaded. NEXUS never cold-loads a model on its own: LM Studio would load
+    it on demand and could starve a model the owner is using (`local_allow_load` is an owner opt-in).
+  - The LM Studio port is discovered with `lms server status --json`; the owner's server runs on 1235, not the
+    default 1234.
+  - The qualification harness refuses when any model is loaded by anyone else, the candidate included. It loads only
+    when the model fits in free RAM, with a TTL so LM Studio unloads it itself if the probe dies. It aborts if another
+    model appears mid-run, and it unloads or stops only what it loaded or started.
+- **First harness run (found and fixed).** The owner had Inkling 2 Mini loaded and busy in Bionic (77k context). The
+  harness accepted that load as usable. It sent nothing — its task waited because LM Studio was not on 1234 — and it
+  was stopped at once. No process remained and nothing was loaded or unloaded by NEXUS. The rules above are the fix.
+- **Qualification** (`docs/operations/probes/qualify_local_model.py <worker model>`), for any discovered model:
+  1. a planted bug to investigate and fix, plus a function and a test; tests run and committed; handback;
+  2. a supervisor correction (CONTINUE) leading to a second handback;
+  3. cancellation of a running worker through the owned Job Object.
+  Plus: the observed model is the local one, tool calls are recorded, only the local provider is enabled, and the
+  tests pass when re-run independently. The result is recorded per host.
+- **Selectable** in Team Builder through `set_model` with `lmstudio/<key>` or `ollama/<name>` (D62). A model is shown
+  as recommended only once it is qualified on this host.
+- **Inkling 2 Mini facts** (docs/research/local-models/inkling-2-mini.md, verified):
+  - genuine Thinking Machines Lab repository, Apache 2.0;
+  - 26.4B mixture-of-experts with 3.4B active; tool calling with a custom template (LM Studio ≥0.4.29 / Bionic 1.2.3
+    parse it; the installed LM Studio app is 0.4.21);
+  - vision through the mmproj file; reasoning effort none…max through a template variable;
+  - up to 1M context; the local Q4_K_M sha256 matches Hugging Face; one shared file serves Bionic and LM Studio, so
+    there is no duplicate download.
+  - Qwen3 4B is recorded as not_qualified on this host (D61 evidence).
