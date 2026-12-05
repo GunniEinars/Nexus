@@ -1351,3 +1351,36 @@ commit `867444aa`, MIT):
   they configured owner-authority keys through state config, which is now intentionally impossible.
 - **Product position (SEC §13).** Owner authority, provider authorization, protected supervisor state and remote
   access are acceptance gates. N1, G1 and G2 remain open as boundaries, so **no production-readiness claim**.
+
+## D73 — Security deployment profiles Mode 0/1/2 and their guarantees (owner mandate ISO)
+
+- **Profiles.** A host runs one security profile.
+  - **Mode 0, cooperative (default today).** Agents run with the owner's Medium token. Every agent-facing control is
+    cooperative (D72). Suitable for owner-supervised development only.
+  - **Mode 1, Low-integrity agents (no admin).** Principal and workers are launched by the supervisor at Low
+    integrity (`src/command_center/lowil.py`) inside owned Job Objects, with the environment allowlist. They work in
+    Low-labelled per-agent clones, TEMP and harness-state folders. Supervisor data is labelled Medium no-write-up and
+    no-read-up. Owner authority goes through an authenticated broker (T2). Integration is a supervisor-side fetch of
+    an untrusted clone (safe integration procedure).
+  - **Mode 2, separate identity or VM.** Stronger, and needs administrator, IT or another machine. Documented only;
+    not provisioned on this workstation (ISO forbids account provisioning and elevation).
+- **Guarantees (Mode 1, once qualified).** Low agents cannot read or write labelled supervisor state, the API token
+  or key blobs. They cannot write the owner's unlabelled Medium files. **Not guaranteed:**
+  - reading unlabelled user files;
+  - network and localhost access;
+  - isolation of agents from each other.
+- **No silent downgrade.** When a harness cannot run under the selected profile, the assignment is refused with a
+  stated reason. It is never started under a weaker profile.
+- **Blockers, status open.**
+  - Git Bash (msys2) fails at Low: the runtime cannot create its `\BaseNamedObjects\msys-2.0S5-*` object directory
+    (0xC0000022). Pre-creating the directory from Medium does not help.
+  - Kilo needs its state folders redirected.
+  - No Medium shell broker will be used for agent commands (ISO).
+- **Labels on live state** are applied only with a verified migration and recovery procedure. Until then, only scratch
+  roots are labelled.
+- **Building block delivered:** `lowil.py` (Low spawn, labels, full-path executable resolution) with `tests/test_lowil.py`.
+  - Tested: a Low child is denied read and write on an NWNR folder; it can work in a Low folder; it cannot write an
+    unlabelled Medium folder. Every test has a positive control proving the command ran.
+  - Note: `resolve_exe` searches PATH first, so on a Git-for-Windows PATH a bare `whoami` resolves to msys coreutils.
+    Mode 1 launch must pass explicit executable paths.
+- **Status:** Mode 1 is implemented as a building block only. Not integrated and not security-qualified.
