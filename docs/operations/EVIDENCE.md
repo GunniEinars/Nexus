@@ -597,3 +597,13 @@ un-20261205T082852`.
 - **Isolation:** each project's tasks, events and worktrees stayed in its own state. R6-VOL and R6-AREA were
   reviewed by r6's own principal (ACCEPTED). dcc-auto's PH1 was merged by its principal. No cross-project task
   appeared.
+
+## Real goal completed through the evidence gate (LQC priority 7; D53), 2026-12-05 — dcc-auto
+
+- `goal_create G-plan-visibility` (`goal-e2e-1`, mission level), with criteria `task_merged` PH1, PH2 and PH3 (the
+  Plan-mode run's tasks).
+- **The supervisor's evidence gate decided each criterion** (`git merge-base --is-ancestor <branch> main` → exit 0):
+  - PH1 satisfied right after creation (already merged);
+  - PH2 satisfied after its merge;
+  - PH3 satisfied after its merge.
+- **Goal state complete at 2026-12-05T17:25:13Z.** No agent claim or owner command completed it.
