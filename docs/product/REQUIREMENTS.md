@@ -147,6 +147,8 @@ Mandatory product acceptance gates (SEC §13). No production-readiness claim whi
 | SD6 | N6 process-escape prevention research; cancellation, emergency stop and recovery qualified on the supported process architectures (SECDEC §5) | P |
 | SD7 | Runtime service independence: API and supervisors survive the end of the development session; application-owned startup, discovery, health, restart, recovery (SECDEC §7) | P |
 | SD8 | Re-review package: every finding with classification, remediation, commits, unit and operational evidence, limitations and applicable profiles (SECDEC §8) | P |
+| SD9 | N6 ownership: job-member handle pinning, notifications registered before execution, periodic discovery backstop, validated escapee tracking, safe termination and handle cleanup; qualified on the reproduced scenarios incl. an exited launcher; unrelated processes untouched (N6R §1) | P |
+| SD10 | Dedicated non-packaged Python runtime: research and recommend exact runtime, version, source and approach (official, portable, uv-managed) before any installation authorization (N6R §2) | P |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 
