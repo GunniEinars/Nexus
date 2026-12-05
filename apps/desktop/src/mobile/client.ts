@@ -15,6 +15,7 @@ const NONCE_BYTES = 24; // 24 bytes -> 32 base64url characters (server accepts 1
 
 export type MobileErrorKind =
   | "unauthorized"
+  | "needs_repair"
   | "forbidden"
   | "confirmation_required"
   | "disabled"
@@ -24,6 +25,16 @@ export type MobileErrorKind =
   | "host_changed"
   | "rate_limited"
   | "clock";
+
+/** G7/T6B: the exact owner-facing text for a device the workstation no longer accepts. */
+export const NEEDS_REPAIR_MESSAGE = "This device is no longer accepted by the workstation — pair again";
+
+/**
+ * The persisted credential object, with the G7 flag stored next to it (same record, same store). A credential stored
+ * before this flag existed simply has no property, which reads as `needsRepair: false`; nothing else about the stored
+ * shape changes.
+ */
+type StoredCredential = Credential & { needsRepair?: boolean };
 
 export interface MobileErrorOptions {
   status?: number;
@@ -350,7 +361,23 @@ export class MobileClient {
       && await verifyHostSignature(credential.hostKey.publicRaw,
         `nexus-host-key-check/1\n${credential.hostId}\n${result.nonce}`, body.key_check);
     if (!ok) throw new MobileError("host_mismatch", HOST_MISMATCH);
+    // G7/T6B: a verified successful signed response means the workstation accepts this device again.
+    await this.markActive(credential);
     return true;
+  }
+
+  /**
+   * G7/T6B: true when a signed-revocation confirmation marked this pairing as needing re-pairing. The credential is
+   * never deleted automatically; the flag is stored with it so a reload still shows the notice. A credential stored
+   * before the flag existed reports false. A successful new pairing replaces the credential and clears the flag.
+   */
+  async needsRepair(): Promise<boolean> {
+    try {
+      const credential = (await this.storage.load()) as StoredCredential | null;
+      return credential?.needsRepair === true;
+    } catch {
+      return false;
+    }
   }
 
   /** Poll for confirmation: true on 200, false on the gateway's 401 for a still-pending device. */
@@ -372,8 +399,8 @@ export class MobileClient {
     return `${this.baseUrl}${pathWithQuery}`;
   }
 
-  private async credential(): Promise<Credential> {
-    const credential = await this.storage.load();
+  private async credential(): Promise<StoredCredential> {
+    const credential = (await this.storage.load()) as StoredCredential | null;
     if (!credential) throw new MobileError("unauthorized", "not paired", { pending: false });
     if (!HOST_ID_RE.test(credential.hostId ?? "")) {
       // Paired before host identity existed (D59): it cannot verify responses, so it must pair once more.
@@ -402,8 +429,17 @@ export class MobileClient {
   }
 
   private async markActive(credential: Credential): Promise<void> {
-    if (credential.status === "active") return;
-    await this.storage.save({ ...credential, status: "active" });
+    const stored = credential as StoredCredential;
+    // A successful signed response also clears needsRepair (G7/T6B) without replacing the credential.
+    if (stored.status === "active" && stored.needsRepair !== true) return;
+    const next: StoredCredential = { ...stored, status: "active", needsRepair: false };
+    await this.storage.save(next);
+  }
+
+  /** G7/T6B: record that the device must re-pair, keeping the credential in place (a flag, not a deletion). */
+  private async setNeedsRepair(credential: Credential): Promise<void> {
+    const next: StoredCredential = { ...(credential as StoredCredential), needsRepair: true };
+    await this.storage.save(next);
   }
 
   private async signedFetch(
@@ -452,8 +488,11 @@ export class MobileClient {
       // D63 (owner-decisions #7): a single 401 is not proof of revocation. Confirm with one fresh signed request
       // before discarding the pairing; anything but another credential refusal keeps it.
       if (credential && await this.confirmRevoked(credential)) {
-        await this.storage.clear();
-        return new MobileError("unauthorized", "device revoked or expired; pair again", { status, pending: false });
+        // G7/T6B: a 401 is not signed (the gateway signs authenticated responses), so a second one is not proof
+        // enough to erase the pairing. Persist a needsRepair flag instead and never clear the credential; only a
+        // successful new pairing replaces it.
+        await this.setNeedsRepair(credential);
+        return new MobileError("needs_repair", NEEDS_REPAIR_MESSAGE, { status, pending: false });
       }
       return new MobileError("http", "The workstation refused one request; the pairing is kept. Try again.", { status });
     }

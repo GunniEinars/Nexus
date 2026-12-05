@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowLeft, Home, Loader2, MessageSquare, ShieldAlert, SlidersHorizontal, WifiOff } from "lucide-react";
 import { BRAND_ASSETS, PRODUCT } from "../brand/brand";
-import { MobileError, type CommandReceipt, type PairResult } from "./client";
+import { MobileError, NEEDS_REPAIR_MESSAGE, type CommandReceipt, type PairResult } from "./client";
 import "./mobile.css";
 
 // ------------------------------------------------------------------------------------------------ client contract
@@ -23,6 +23,8 @@ export interface MobileClientLike {
   get<T>(pathWithQuery: string): Promise<T>;
   command(projectId: string, kind: string, args: Record<string, unknown>, options?: { confirmed?: boolean }): Promise<CommandReceipt>;
   checkConfirmed(): Promise<boolean>;
+  /** G7/T6B: reads the persisted re-pair flag so a reload can show the notice without issuing a request. */
+  needsRepair?(): Promise<boolean>;
 }
 
 /** `/r/v1/projects/{id}` with the id encoded exactly the way the signed client will sign it. */
@@ -45,6 +47,8 @@ export interface ErrorView {
   detail: string | null;
   retry: boolean;
   rePair: boolean;
+  /** Label for the re-pair action; defaults to "Pair again" when omitted. G7/T6B uses "Re-pair". */
+  rePairLabel?: string;
 }
 
 /** Map a typed client failure to the fixed mobile language. Unknown errors never claim a cause. */
@@ -67,6 +71,16 @@ export function describeError(error: unknown): ErrorView {
               retry: false,
               rePair: true,
             };
+      case "needs_repair":
+        // G7/T6B: the workstation refused the pairing twice, but the credential is kept (never auto-deleted).
+        return {
+          tone: "revoked",
+          title: NEEDS_REPAIR_MESSAGE,
+          detail: null,
+          retry: false,
+          rePair: true,
+          rePairLabel: "Re-pair",
+        };
       case "forbidden":
         return {
           tone: "forbidden",
@@ -304,11 +318,39 @@ export function ErrorNotice({ error, onRetry, onPairAgain }: {
           <button type="button" className="mt-btn mt-touch" onClick={onRetry}>Retry</button>
         )}
         {view.rePair && onPairAgain && (
-          <button type="button" className="mt-btn mt-touch mt-primary" onClick={onPairAgain}>Pair again</button>
+          <button type="button" className="mt-btn mt-touch mt-primary" onClick={onPairAgain}>
+            {view.rePairLabel ?? "Pair again"}
+          </button>
         )}
       </div>
     </div>
   );
+}
+
+/**
+ * G7/T6B: show the persisted re-pair notice on load. The client keeps the credential and records `needsRepair`;
+ * this reads it once on mount so a reload still shows the way back to pairing even before a request is made.
+ * `onPairAgain` is the app's existing pairing navigation (the same `goPair` the screens already pass).
+ */
+export function NeedsRepairNotice({ client, onPairAgain }: {
+  client: Pick<MobileClientLike, "needsRepair">;
+  onPairAgain?: () => void;
+}) {
+  const [needsRepair, setNeedsRepair] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    if (typeof client.needsRepair !== "function") return;
+    client.needsRepair().then((value) => {
+      if (alive) setNeedsRepair(value);
+    }).catch(() => {
+      // A store read failure is treated as "no flag": the next request still reports the truth.
+    });
+    return () => {
+      alive = false;
+    };
+  }, [client]);
+  if (!needsRepair) return null;
+  return <ErrorNotice error={new MobileError("needs_repair", NEEDS_REPAIR_MESSAGE)} onPairAgain={onPairAgain} />;
 }
 
 // ------------------------------------------------------------------------------------------------ confirmation
