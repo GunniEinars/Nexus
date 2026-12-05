@@ -120,3 +120,22 @@ un-20261205T082852`.
 - The device's pause and the confirmed resume were executed by the real supervisor. Remote access was left disabled.
 - **Still open:** rendering on a real phone over a private network (R3–R5, B12), which may run on the owner's
   personal computer (HOST).
+
+## W5 Connections / Team Builder and D64 local model discovery — native check, 2026-12-05 (real dcc-auto supervisor and API)
+
+- **Probe:** `qualify_w3_ui.py dcc-auto <out> w5_ui_drive.mjs` (read-only, submits nothing). Runtime `7d4ee7d95e52`.
+- **Steps:**
+  1. Connections lists the harnesses (Claude Code, Kilo).
+  2. Local runtimes: LM Studio reachable on its discovered port 1235.
+  3. Local models: five models discovered with no hardcoded list. Inkling 2 Mini is marked "loaded" (the owner's
+     Bionic session) and untested; Qwen3 4B "not qualified" with its evidence; fit against free RAM shown.
+  4. Team Builder shows principal `opus` and worker `deepseek/deepseek-flash`, both at Model default effort.
+  5. The worker field suggests the five discovered models.
+  6. The owner-approved defaults are visible.
+- **Result: 8/8.**
+- **Found by the first run (fixed):**
+  1. Discovery probed LM Studio on 1234 and reported it unreachable; it now probes the discovered port.
+  2. Team Builder said "local max workers not reported by the API"; the snapshot now reports it.
+- **Screenshots:** `docs/design/screenshots/2026-12-05/nexus-w5-{connections-local-models,team-builder}.png`.
+- **Inkling 2 Mini qualification:** waiting. The owner's Bionic session holds the model and free RAM is short. A
+  watcher (`wait_and_qualify.py`) starts the controlled qualification only after 15 idle minutes with enough free RAM.
