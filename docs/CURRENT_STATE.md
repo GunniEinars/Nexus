@@ -1,3 +1,37 @@
+# Current state (2026-12-05, NEXUS checkpoint)
+
+- **Product:** NEXUS (internal name DCC). The native desktop app (Signal 2, NEXUS brand) has these sections:
+  - Mission Control, Principal (Chat / Plan / Goal modes, goals panel), Team, Activity;
+  - Plan, Runs & review (integrated diff inspector), Visual feedback (W3), Quality;
+  - Projects, Connections, Team Builder, Settings.
+- **Runtime:** promoted `7d4ee7d95e52`. The dcc-auto supervisor and the local API run on it. Since 2026-12-05 the
+  deploy procedure restarts the API too (CLAUDE.md).
+- **Store:** schema v4 (goals). Owner command inbox with issuer provenance. Evidence-gated goals (merge + ancestry,
+  artifacts, verify commands in owned Job Objects, owner review), with guarded continuation (off by default).
+- **Execution:** owner defaults are principal Opus 5.5 Model default (Medium) and worker DeepSeek Flash Model default
+  (High). Fable is disabled and there is no automatic escalation. Team Builder changes models only on authorized
+  routes (D62).
+- **Visual feedback (D58):** PID-tree-scoped native capture, annotation, structured feedback to the principal and
+  review. Qualified natively end to end against the real supervisor (9/9).
+- **Mobile (D52/D59/D63):**
+  - loopback gateway, signed device requests, one app per host origin;
+  - host proof and an ES256 host key pinned by the phone; signed responses;
+  - rate limiting and clock skew never drop a pairing.
+  - Qualified 17/17 against the real supervisor on loopback. A real phone over a private network is open (owner;
+    may run on the personal computer).
+- **Portability (D59):** data-driven tool discovery, host identity and profile (`dcc host discover`), and nothing
+  workstation-specific in product code.
+- **Local models (D61/D64):**
+  - discovered dynamically (LM Studio, Ollama);
+  - the route check uses the discovered LM Studio port; no cloud fallback; never cold-loads; per-host qualification
+    records.
+  - Qwen3 4B is not qualified on this CPU-only workstation. The Inkling 2 Mini qualification is waiting for the
+    owner's Bionic session to end and for free RAM (watcher).
+- **Tests:** pytest 407, vitest 529+ (V01 token and contrast gates), tsc clean, cargo check clean.
+- **Delegated missions completed on dcc-auto and merged:** W1, R2, W3, G4, W5.
+
+---
+
 # Current state (2026-12-04, Mission 03 checkpoint)
 
 - **Product milestone reached:** from the native DCC app the owner converses with the real principal

@@ -1,5 +1,20 @@
 # Live development plan
 
+**Current plan (2026-12-05):** `docs/plan/NEXUS_ROADMAP.md` (phases F, W, R, G, U, H, V) together with the owner
+mandates registered in `docs/product/MANDATES.md`. Status at this checkpoint:
+
+| Area | State |
+|---|---|
+| W1 diff inspector, W3 visual feedback, W5 Connections/Team Builder | Done and natively checked |
+| G1–G4 goals (evidence gate, verify commands, continuation, Chat/Plan/Goal modes, mobile goal controls) | Done; G5 (native Codex goals) waits for a Codex adapter and authorization |
+| R1/R2 gateway + mobile app; D59 multi-host stages 1–2 | Done (loopback 17/17); R3–R5 real-device network path: owner (personal computer possible) |
+| U2 local models: route, discovery, qualification harness | Done; Inkling 2 Mini qualification pending (owner idle + RAM) |
+| H1 portability; H2 host panel | H1 done; host resource-policy editor in the UI next |
+| Next | Inkling qualification when possible; ACP worker adapter (U1); hybrid local/cloud teams; F5 hardening; W4 previews; V1/V2 visual qualification; owner visual acceptance |
+
+---
+
+
 The product plan (`docs/product/...Build_Plan.md`) is the fixed vision; this file is the moving plan. Update it
 when a package changes state. Evidence: `docs/operations/EVIDENCE.md`; gates: `docs/acceptance/ACCEPTANCE_MATRIX.md`.
 
