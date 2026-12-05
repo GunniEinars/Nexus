@@ -163,3 +163,24 @@ def test_d65_local_timeout_host_concurrency_and_model_states(tmp_path):
     assert "qualified" in lm.model_states({**m, "qualification": {"status": "qualified"}})
     lm.record_qualification(tmp_path, "ollama/x", "qualified", "e", {}, {"quantization": "Q8_0"})
     assert lm.qualifications(tmp_path)["ollama/x"]["context"]["quantization"] == "Q8_0"
+
+
+def test_d68_lean_agent_keeps_the_owner_denies_and_allows_the_legitimate_path():
+    """D68: the lean local agent denies every tool by default, allows the coding tools, and its bash rules repeat the
+    owner's global denies (Kilo: per-agent rules come last and the last match wins). Legitimate commands still run."""
+    from fnmatch import fnmatchcase
+    c = lr.kilo_config("lmstudio/qwen/qwen3.5-4b", {"local_discover_ports": False})
+    assert c["default_agent"] == lr.LEAN_AGENT
+    perm = c["agent"][lr.LEAN_AGENT]["permission"]
+    assert perm["*"] == "deny" and all(perm[t] == "allow" for t in ("read", "edit", "glob", "grep", "list"))
+
+    def bash(cmd):  # last matching rule wins, as Kilo resolves them (wildcard approximation)
+        verdict = None
+        for pattern, action in perm["bash"].items():
+            if fnmatchcase(cmd, pattern):
+                verdict = action
+        return verdict
+    assert bash("python -m pytest -q") == "allow" and bash("git commit -m fix") == "allow"   # legitimate path
+    for bad in ("winget install foo", "msiexec /i x.msi", "Start-Process pwsh -Verb RunAs", "npm install -g x"):
+        assert bash(bad) == "deny", bad
+    assert "agent" not in lr.kilo_config("ollama/m", {"local_lean_agent": False})             # owner can opt out

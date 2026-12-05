@@ -154,14 +154,37 @@ def gate(model: str, cfg: dict, running_local: int, host_policy: dict | None = N
     return None
 
 
+LEAN_AGENT = "nexus-worker"
+LEAN_PROMPT = """You are a NEXUS implementation worker running on a local model. Work only inside the task's
+repository. Use the read, glob, grep and list tools to investigate, edit/write to change files, and bash to run
+commands such as the project's tests. Keep changes minimal and correct, run the tests until they pass, commit with
+git, and finish exactly as the task message instructs (its done-file protocol). Windows: prefer PowerShell-compatible
+commands. Never install software or change system settings."""
+# Bash denies repeated in object form: per-agent rules come after the global ones and the last match wins, so a plain
+# "bash": "allow" would silently cancel the owner's global denies (docs/research/harnesses/lighter-local-harnesses.md).
+LEAN_BASH_DENY = ("winget *", "*winget install*", "choco *", "msiexec*", "*msiexec *", "*-Verb RunAs*",
+                  "*-verb runas*", "npm install -g*", "npm i -g*", "*.msi *", "Start-Process * -Verb*")
+
+
+def lean_agent() -> dict:
+    """D68: a small primary agent for CPU-bound local runs — short system prompt, only the tools a coding worker
+    needs (read/edit/glob/grep/list/bash), every other tool denied by default (future tools stay out)."""
+    return {"description": "NEXUS lean local worker", "mode": "primary", "prompt": LEAN_PROMPT,
+            "permission": {"*": "deny", "read": "allow", "edit": "allow", "glob": "allow", "grep": "allow",
+                           "list": "allow", "bash": {"*": "allow", **{p: "deny" for p in LEAN_BASH_DENY}},
+                           "external_directory": "allow", "doom_loop": "allow"}}
+
+
 def kilo_config(model: str, cfg: dict) -> dict:
     """The NEXUS-owned Kilo config for one local model: only that provider is enabled (no cloud fallback)."""
     prov, name = split_model(model)
     if prov is None:
         raise ValueError(f"{model!r} is not a local model")
     ctx = int(cfg.get("local_context", 32768))
+    lean = {"default_agent": LEAN_AGENT, "agent": {LEAN_AGENT: lean_agent()}} if cfg.get("local_lean_agent", True) else {}
     return {
         "$schema": "https://app.kilo.ai/config.json",
+        **lean,
         "enabled_providers": [prov],
         "provider": {prov: {
             "npm": "@ai-sdk/openai-compatible",

@@ -1235,3 +1235,24 @@ Recorded in docs/architecture/TEAM_CONFIGURATIONS.md.
   - a model qualified for planning and review.
   The ACP adapter (U1) is the path, followed by a principal-level qualification recorded per host.
 - The default (Claude Code + Opus 5.5 Medium; Kilo + DeepSeek Flash High) is unchanged.
+
+## D68 — Lean Kilo agent for local runs (LAI §4; docs/research/harnesses/lighter-local-harnesses.md)
+
+- **Why.** Kilo's ~21k-token first prompt dominates CPU inference (D65).
+- **What.** NEXUS-owned local configs add a primary agent `nexus-worker`, selected by `default_agent` and by an
+  explicit `--agent` on the worker command line:
+  - a short system prompt;
+  - `"*": "deny"`, so future tools stay out;
+  - allowed: read, edit, glob, grep, list, bash.
+- **Verified with `kilo debug agent` (Kilo 7.8.40):** the tools are exactly bash, read, glob, grep, edit and write;
+  task, webfetch, todowrite, skill and the rest are disabled; `config check` reports no warnings.
+- **Safety.** Per-agent rules come after the global ones and the last match wins, so the bash rules repeat the
+  owner's global denies (winget, choco, msiexec, RunAs, `npm -g`, `.msi`) in object form. Tests cover the legitimate
+  path (`python -m pytest`, `git commit`) and the denies.
+- **Plugins.** `KILO_DISABLE_DEFAULT_PLUGINS=1` on local runs drops the optional plugins and keeps the
+  content-free-guard (verified by research).
+- **Opt-out.** `local_lean_agent: false`. Cloud workers are unchanged.
+- **Expected effect:** about 3–5k tokens instead of 21k. This is an estimate until measured in a bounded local run.
+- **Alternative harness.** Pi (earendil-works/pi, MIT) is the one alternative worth an adapter, and only if the
+  measured Kilo prompt stays well above about 5k tokens. It has no permission layer, so the denies would move into
+  NEXUS.

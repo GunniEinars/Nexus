@@ -64,7 +64,8 @@ DEFAULT_RUNTIME = {
     "local_max_output": 4096,
     "local_endpoints": {},                   # D61: {"ollama": "http://127.0.0.1:11434"} overrides; loopback only
     "local_allow_load": False,
-    "local_request_timeout_ms": 3600000,     # D65: per-request timeout for local runtimes (CPU prefill can be slow)               # D64: may NEXUS ask LM Studio to load a model on demand? (owner opt-in)
+    "local_request_timeout_ms": 3600000,
+    "local_lean_agent": True,                # D68: local runs use the lean Kilo agent (short prompt, minimal tools)     # D65: per-request timeout for local runtimes (CPU prefill can be slow)               # D64: may NEXUS ask LM Studio to load a model on demand? (owner opt-in)
     "goal_verifications": {},               # D53 G2b: OWNER allow-list {name: {argv: [...], timeout_s, max_output_kb}}
     "visual_max_mb": 2048,                   # D58: refuse new captures when <state>/visual/ PNGs exceed this
     "goal_continuation": False,              # D53 G3: wake the principal for active goals with unmet criteria (opt-in)
