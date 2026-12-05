@@ -18,7 +18,7 @@
     desktop, which polls the snapshot and never calls `/v1/health`, can surface a stale API without a bridge
     change). No other snapshot field or route changed; authentication, the token and response shapes elsewhere are
     untouched.
-- **`tests/test_api.py`**: 11 added cases (6 functions, one parametrized ×5) covering:
+- **`tests/test_api.py`**: 11 added cases (7 test functions, one parametrized ×5) covering:
   - running from `<tmp root>/runtime/abc123/...` with `current.json` `abc123` → matching, `stale: false` (D26
     legitimate path, injected through `_MODULE_PATH`);
   - promoted `def456` → `stale: true`;
