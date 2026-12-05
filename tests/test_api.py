@@ -1,6 +1,7 @@
 """Local API v1: authentication, host/origin checks, read-only behaviour, snapshot, replay, content, SSE."""
 import http.client
 import json
+import logging
 import threading
 import time
 from pathlib import Path
@@ -268,3 +269,139 @@ def test_task_tree_and_file_read_the_branch_through_git_and_refuse_escapes(serve
         code, body, _ = get(srv, f"/v1/projects/proj/tasks/T1/file?path={bad}")
         assert code in (400, 404), bad
     assert get(srv, "/v1/projects/proj/tasks/T1/tree?ref=HEAD~1")[0] == 400                  # refs only from the registry
+
+
+# ---- G10a: SSE cap and POST /commands rate limit; G10d: 409 hygiene -------------------------------
+
+def _open_stream(srv, path="/v1/projects/proj/stream?after=0", token="tok-123"):
+    """Open an SSE stream and return after the status/headers, without reading the event body."""
+    conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+    headers = {"Host": f"127.0.0.1:{srv.server_address[1]}"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    conn.request("GET", path, headers=headers)
+    return conn, conn.getresponse()
+
+
+def _close_stream(conn, resp):
+    """Close both the response file object and the connection so the server sees a real FIN
+    (HTTPConnection.close alone leaves the socket alive through HTTPResponse.fp)."""
+    resp.close()
+    conn.close()
+
+
+def _wait_until(predicate, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+def post_r(srv, path, body, token="tok-123"):
+    """POST and return the response too, for header assertions (the older `post` returns status/body)."""
+    conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+    data = json.dumps(body).encode()
+    h = {"Host": f"127.0.0.1:{srv.server_address[1]}", "Content-Type": "application/json",
+         "Content-Length": str(len(data))}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    conn.request("POST", path, body=data, headers=h)
+    r = conn.getresponse()
+    out = r.read()
+    conn.close()
+    return r.status, (json.loads(out) if out else None), r
+
+
+def test_sse_stream_cap_and_slot_release(served):
+    """G10a (D26): eight concurrent streams are served; the ninth is refused; a freed slot is reused."""
+    srv, _, _ = served
+    streams = []
+    try:
+        for _ in range(api.MAX_STREAMS):
+            conn, r = _open_stream(srv)
+            assert r.status == 200 and r.getheader("Content-Type").startswith("text/event-stream")
+            streams.append((conn, r))
+        code, out, r = get(srv, "/v1/projects/proj/stream?after=0")
+        assert code == 429 and out["error"] == "too many open streams"
+        assert int(r.getheader("Retry-After")) >= 1
+        _close_stream(*streams.pop())                           # release exactly one slot
+        assert _wait_until(lambda: srv.active_streams < srv.max_streams)
+        conn, r = _open_stream(srv)                             # the legitimate path works again
+        assert r.status == 200
+        streams.append((conn, r))
+    finally:
+        for conn, r in streams:
+            _close_stream(conn, r)
+
+
+def test_sse_slot_released_after_client_disconnect(served):
+    """G10a: a client disconnect frees its slot without waiting for a heartbeat."""
+    srv, _, _ = served
+    srv.max_streams = 1
+    conn, r = _open_stream(srv)
+    assert r.status == 200 and srv.active_streams == 1
+    conn2, r2 = _open_stream(srv)
+    assert r2.status == 429                                     # cap reached by the live stream
+    r2.read()
+    _close_stream(conn2, r2)
+    _close_stream(conn, r)                                      # the peer goes away
+    assert _wait_until(lambda: srv.active_streams == 0), "stream slot leaked after disconnect"
+    conn3, r3 = _open_stream(srv)
+    assert r3.status == 200
+    _close_stream(conn3, r3)
+
+
+def test_post_commands_rate_limit_and_recovery(served):
+    """G10a: 60 creates per minute per client host; the 61st is 429 with Retry-After; GET is exempt;
+    an unauthenticated POST is still a 401; after the window POST is accepted again."""
+    srv, _, _ = served
+    now = [1_000_000.0]
+    srv.clock = lambda: now[0]
+    path = "/v1/projects/proj/commands"
+    for i in range(api.MAX_COMMANDS_PER_MIN):
+        code, out = post(srv, path, {"command_id": f"rate-cmd-{i:04d}", "kind": "pause", "args": {}})
+        assert code == 202, (i, code, out)
+    code, out, r = post_r(srv, path, {"command_id": "rate-cmd-0060", "kind": "pause", "args": {}})
+    assert code == 429 and out["error"] == "too many commands"
+    assert int(r.getheader("Retry-After")) >= 1
+    assert get(srv, "/v1/projects/proj/commands")[0] == 200     # reads are not rate limited
+    assert post(srv, path, {"command_id": "rate-cmd-0061", "kind": "pause", "args": {}}, token=None)[0] == 401
+    now[0] += api.COMMAND_WINDOW_S + 1
+    assert post(srv, path, {"command_id": "rate-cmd-0061", "kind": "pause", "args": {}})[0] == 202
+
+
+def test_conflict_does_not_echo_exception_text(served, monkeypatch, caplog):
+    """G10d: a submit_command failure returns a stable message and an id; the detail is only logged."""
+    srv, _, _ = served
+    marker = "SECRET-MARKER-6c1d"
+    def boom(self, *a, **k):
+        raise RuntimeError(f"store blew up: {marker}")
+    monkeypatch.setattr(st.Store, "submit_command", boom)
+    caplog.set_level(logging.ERROR)
+    code, out = post(srv, "/v1/projects/proj/commands",
+                     {"command_id": "conflict-cmd-01", "kind": "pause", "args": {}})
+    assert code == 409
+    assert marker not in json.dumps(out)
+    assert out["error"] == api.ERROR_COMMAND_NOT_ACCEPTED
+    assert len(out["error_id"]) == 12 and all(ch in "0123456789abcdef" for ch in out["error_id"])
+    assert out["error_id"] in caplog.text and marker in caplog.text
+    assert "tok-123" not in caplog.text                         # never the token/headers
+
+
+def test_conflict_lookup_error_path_does_not_echo_exception_text(served, monkeypatch, caplog):
+    """G10d: the LookupError (no event store) path is also stable and does not echo the exception."""
+    srv, _, _ = served
+    marker = "LOOKUP-MARKER-7d2e"
+    def no_store(self, pid):
+        raise LookupError(f"cannot open store: {marker}")
+    monkeypatch.setattr(api.Backend, "_store", no_store)
+    caplog.set_level(logging.ERROR)
+    code, out = post(srv, "/v1/projects/proj/commands",
+                     {"command_id": "lookup-cmd-01", "kind": "pause", "args": {}})
+    assert code == 409
+    assert marker not in json.dumps(out)
+    assert out["error"] == api.ERROR_NO_EVENT_STORE
+    assert out["error_id"] in caplog.text and marker in caplog.text
+    assert "tok-123" not in caplog.text
