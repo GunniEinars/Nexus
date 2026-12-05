@@ -80,7 +80,9 @@ if "STUB-BROKER" in prompt and os.environ.get("ADCC_BROKER_PIPE"):  # T2: talk t
     cli = os.environ["ADCC_BROKER_CLIENT"]
     for argv in (["status"], ["heavy_acquire", "summary=stub suite"], ["heavy_release"], ["report", "note=hello"],
                  ["approve", "scope=plan:x"]):
-        r = subprocess.run([sys.executable, cli, *argv], capture_output=True, text=True)
+        # the stub is a Store-Python (packaged) process: its python children stay in the run job, a PowerShell child
+        # would not (N6), so the stub uses the Python client; Kilo-like shells use broker.ps1 (test_broker.py)
+        r = subprocess.run([sys.executable, cli[:-4] + ".py", *argv], capture_output=True, text=True)
         escapes["broker:" + argv[0]] = (r.stdout or r.stderr).strip()[:300]
 who = subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe"), "/groups"],
                      capture_output=True, text=True, errors="replace").stdout if os.name == "nt" else ""

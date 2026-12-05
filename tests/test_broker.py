@@ -107,3 +107,19 @@ def test_owner_only_verbs_cannot_be_configured():
             broker.Broker(job.handle, "principal", {"status", "approve"}, lambda *a: {})
     finally:
         job.close()
+
+
+def test_powershell_client_from_a_shell_in_the_job_is_served(served, tmp_path):
+    """Agents call broker.ps1 from their PowerShell shell (a normal executable, so it stays in the run's job)."""
+    b, job, script, work, calls, audit = served
+    ps = os.path.join(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    ps1 = os.path.join(SRC, "broker.ps1")
+    out = tmp_path / "ps.txt"
+    env = dict(os.environ, ADCC_BROKER_PIPE=b.name)
+    with open(out, "w", encoding="utf-8") as f:
+        p = job.spawn_low([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                           f"& '{ps1}' report note=hello"], cwd=str(work), env=env, stdout=f)
+        p.wait(60)
+    res = json.loads(out.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert res["ok"] and res["issuer"] == "worker:T1"
+    assert calls == [("worker:T1", "report", {"note": "hello"})]

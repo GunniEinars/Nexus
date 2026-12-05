@@ -515,12 +515,14 @@ def mode1_prompt(text: str, task: dict, ad: Path) -> str:
     for old, new in pairs:
         for o in {str(old), Path(old).as_posix(), str(Path(old))}:
             text = text.replace(o, Path(new).as_posix())
-    client = (Path(__file__).resolve().parent / "broker.py").as_posix()
+    client = (Path(__file__).resolve().parent / "broker.ps1").as_posix()
     return text + (
         "\n\n## Restricted run (NEXUS mode1-preview)\n\nYou run at Low integrity: the supervisor's files are neither "
         "readable nor writable for you, so its command line does not work here. Use the broker (it knows your task):\n"
-        f"- heavy lane: `python \"{client}\" heavy_acquire summary=\"<what>\"`, then `python \"{client}\" heavy_release`\n"
-        f"- a note for the supervisor: `python \"{client}\" report note=\"<text>\"`\n")
+        "Call it from your PowerShell shell directly (not through python or cmd: the broker only answers processes "
+        "of your own run):\n"
+        f"- heavy lane: `& \"{client}\" heavy_acquire summary=\"<what>\"`, then `& \"{client}\" heavy_release`\n"
+        f"- a note for the supervisor: `& \"{client}\" report note=\"<text>\"`\n")
 
 
 def low_worker_env(env: dict, ad: Path) -> dict:
@@ -1281,7 +1283,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             brk = broker.Broker(job.handle, f"worker:{tid}", WORKER_BROKER_VERBS, worker_broker_handler(tid, attempt, rec),
                                 lambda r: audit_log.append(r) if len(audit_log) < 200 else None).start()
             env["ADCC_BROKER_PIPE"] = brk.name
-            env["ADCC_BROKER_CLIENT"] = str(Path(__file__).resolve().parent / "broker.py")
+            env["ADCC_BROKER_CLIENT"] = str(Path(__file__).resolve().parent / "broker.ps1")
             rec["security_profile"] = "mode1-preview"
             rec["msys_guarded"] = guard.names
             proc = job.spawn_low([lowil.resolve_exe(args[0]), *args[1:]], cwd=workdir, env=env, stdout=out)

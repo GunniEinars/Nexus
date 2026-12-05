@@ -118,3 +118,17 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
 - **Meaning:** Low-integrity processes on this host can no longer read the API token, key blobs, owner
   configuration or project state. **Medium processes (every Mode 0 agent, and the principal) are unaffected.** N1 is
   closed against Low agents only.
+
+## 2026-12-05 21:08–21:40 UTC — real Low worker with labelled state and broker (Q3); finding N6
+
+- **Q3** (nexus-m1-qual, runtime `a67831f97f9a`: D75 labels on the scratch project's state, D76 broker, Python
+  shims):
+  - WORKER_DONE, exit 0, session `ses_db7f62e5affembXfnRltxWheco`;
+  - commit `84d9f52` (calc.py, test_calc.py, reports/Q3.md) integrated through safe integration, no violation;
+  - the worker reported pytest 9 passed.
+- **Broker audit: 14 refusals, "client is not in this run's job".** Root cause found by experiment: Store-Python
+  programs started from a normal process in a job land in the package's job (the "ps/cmd → python" chains refused;
+  direct child and PowerShell client served).
+- **N6 (Mode 0 too):** a Medium `cmd → Store Python` grandchild was outside the owned job, and `TerminateJobObject`
+  left it alive. Fixed by the escaped-descendant sweep (D77, tests).
+- The broker client for agents is now PowerShell (`broker.ps1`), served from inside the job.

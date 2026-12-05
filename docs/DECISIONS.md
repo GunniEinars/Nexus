@@ -1473,3 +1473,28 @@ commit `867444aa`, MIT):
   - A real Low stub worker uses status, the heavy lane and report through its broker.
 - **Not yet:** principal verbs (register task, set state, integrate, answer), the principal at Low, a real-provider
   run using the broker, and an independent review.
+
+## D77 — Store-Python processes escape owned jobs (finding N6); broker client in PowerShell
+
+- **Found** in the real Q3 run at Low: all 14 broker calls from the real Kilo worker were refused as "not in this
+  run's job".
+  - Experiments: a Store-Python (packaged) program started by a normal process inside a job (cmd, PowerShell, Kilo)
+    lands in its package's job, **not** in ours. This applies in Mode 0 at Medium too.
+  - `TerminateJobObject` left such a process running.
+  - A packaged parent's children stay in the job, which is why the stub tests passed.
+- **Fix 1, ownership (D34):**
+  - `OwnedJob.escaped_descendants()` walks parent ids from the current job members. Each child must be created after
+    its parent, so a reused pid is never adopted.
+  - `terminate()` ends the job, then those escapees, each re-checked by creation time.
+  - Tests: an escaped Store-Python grandchild is ended, an unrelated process survives, and a normal job terminates as
+    before.
+  - **Limit:** an escapee whose launching shell has already exited is not found by the parent walk.
+- **Fix 2, broker access:**
+  - Agents call `broker.ps1`, a PowerShell client, from their shell. PowerShell is a normal system executable, so it
+    stays in the run's job. The mode1-preview prompt says so.
+  - The Python client remains for packaged callers.
+  - Tested from a PowerShell process in the job (`test_broker.py`).
+- **Q3 itself:**
+  - The real Kilo/DeepSeek worker at Low on labelled-state runtime `a67831f97f9a` completed the task: exit 0,
+    session `ses_db7f62e5affembXfnRltxWheco`, commit `84d9f52` integrated with no scope violation.
+  - It reported pytest 9 passed, running tests without the heavy lane after the broker refused it.
