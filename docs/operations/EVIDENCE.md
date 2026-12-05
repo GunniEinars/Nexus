@@ -244,3 +244,31 @@ All three instances closed `closed`; lane released.
 - **Principal run records are incomplete:** the `runs` rows for principal activations have no `ended_utc`/`exit_code` (worker runs do). To investigate.
 - **Registration doesn't set autonomy:** the wizard does not yet offer the principal's autonomy settings (allowed tools, turns, auto-activation); they were set in configuration.
 - **Supervisor stopped afterwards:** the R6 supervisor was stopped gracefully after the mission (`dcc supervisor stop`).
+
+## Kilo native cancellation qualification over ACP (2026-12-05, real provider, owner-authorized REC §4, verified here)
+
+- **Harness:** `kilo.exe acp` (Kilo 7.8.40, ACP protocol 1).
+  - Declared capabilities: `loadSession`, sessions close/fork/list/resume, MCP http/sse, image and embedded-context
+    prompts.
+  - Spawned **inside a NEXUS-owned Job Object** (ownedjob.py, D34) on an isolated clone of the synthetic R6
+    repository.
+  - Probe: `docs/operations/probes/kilo_acp_cancel_probe.py`.
+- **Route check before any prompt:**
+  - The session's model option was `deepseek/deepseek-flash` (authorized direct route). The probe aborts on any other
+    model.
+  - Effort option `effort` (category `thought_level`): values `low / high / max`, **current `low`**.
+  - The probe set `high` (the owner default for workers) and the agent reported `high`. No other route or billing
+    was used.
+
+| Pass | Cancel trigger | Cancel → turn end | stopReason | Session afterwards | Process end | Worktree |
+|---|---|---|---|---|---|---|
+| 1 | first `agent_thought_chunk` | 293 ms | `cancelled` | follow-up prompt → `end_turn` | exited by itself, exit 0, 0 processes left in the job | clean |
+| 2 | first `tool_call` (agent inspecting the repo) | 425 ms | `cancelled` | follow-up → `end_turn` | exited by itself, exit 0 | clean, no partial files |
+| 3 | new process, `session/load` of pass 2's session | — | — | history replayed (7 updates); model `deepseek/deepseek-flash`, effort `high` retained; a new prompt correctly restated the cancelled request → `end_turn` | exited by itself, exit 0 | clean |
+
+- **Local vs remote:**
+  - `stopReason: cancelled` is Kilo's (the harness's) statement that the turn ended.
+  - Whether DeepSeek stopped generating and billing for an in-flight request is **not confirmed**: neither Kilo nor
+    DeepSeek reports it. Usage updates arrived before the cancel took effect.
+- **Fallback:** the Job Object fallback (terminate after 30 s without exit) was never needed in 4 process runs.
+- **Spend:** 5 short prompts in total on the direct DeepSeek Flash route.

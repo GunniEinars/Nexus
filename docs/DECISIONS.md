@@ -607,3 +607,26 @@ than the owner.
 record, and `docs/product/REQUIREMENTS.md` (master index with statuses). The "Universal AI Engineering Platform" and
 "T3 Code research" originals were never received in this session's record. The owner's REC §6 summary governs
 them; any further detail is listed as missing. The retention rule is permanent; CLAUDE.md points to it.
+
+## D48 — Kilo ACP qualified for in-band cancellation and session recovery; adoption rules
+
+The real, owner-authorized qualification (EVIDENCE 2026-12-05) shows:
+- `kilo acp` `session/cancel` ends a turn in 0.3–0.4 s with `stopReason: cancelled`, during thinking and during a
+  tool call.
+- The session remains usable, and `session/load` in a new process resumes it with model, effort and history
+  retained.
+- The process exits by itself when stdin closes, and no partial files were left.
+
+This resolves the open part of D27: Kilo has a reachable, graceful abort, over ACP.
+
+Adoption, as roadmap U1, with rules:
+1. An ACP worker adapter becomes the preferred Kilo path once it is implemented and passes the conformance tests.
+   The Job Object stays as the bounded fallback when a cancel gets no `cancelled` reply or the process does not
+   exit.
+2. **ACP sessions start at effort `low`.** `kilo run` with no `--variant` uses DeepSeek's native `high`. The ACP
+   adapter must therefore always set the resolved effort explicitly, `high` by default per REC §2. A session must
+   never start at `low` silently.
+3. ACP effort tokens are `low/high/max`, not `--variant`'s `low/medium/high`. The manifest keeps both sets per
+   mechanism; no translation.
+4. Cancellation states keep separate the local end (harness `stopReason`) and the unconfirmed remote stop or
+   billing.
