@@ -110,8 +110,8 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | ID | Requirement | Status |
 |---|---|---|
 | MB1 | Command provenance, device identity, idempotency with payload hash, replay protection | I (issuer bound to the command id; exact payload equality; D49). Device keys and replay window: P (R1) |
-| MB2 | Remote gateway (loopback, own route table, never the raw API), pairing, device auth, revocation, risk tiers, audit | P (R1) |
-| MB3 | Mobile PWA: projects, Mission Control, conversation, missions, approvals, controls, team, effort controls, evidence, screenshots and annotation | P → in progress (delegated mission R2 merged 2026-12-05: R2A client core 4e9c24c, R2B screens 99d25de, R2C shell/build 28e65e9 — pairing, projects, project home, conversation/missions, controls, effort, read-only diff; stub/unit-tested only, no real-device run yet; approvals, team, evidence, screenshots and annotation remain open) |
+| MB2 | Remote gateway (loopback, own route table, never the raw API), pairing, device auth, revocation, risk tiers, audit | Q (local loopback, EVIDENCE 2026-12-05: 14/14 against the real supervisor); network path: P (owner) |
+| MB3 | Mobile PWA: projects, Mission Control, conversation, missions, approvals, controls, team, effort controls, evidence, screenshots and annotation | I, S (R2 merged: 334 desktop tests); rendered on real devices: P (needs R3) |
 | MB4 | Private network path, push notifications, passkey step-up | P (R3–R5; owner/workstation approvals listed in MANDATES) |
 | MB5 | B12 end-to-end acceptance on real devices from a separate network | P |
 

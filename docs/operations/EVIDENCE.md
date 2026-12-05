@@ -272,3 +272,40 @@ All three instances closed `closed`; lane released.
     DeepSeek reports it. Usage updates arrived before the cancel took effect.
 - **Fallback:** the Job Object fallback (terminate after 30 s without exit) was never needed in 4 process runs.
 - **Spend:** 5 short prompts in total on the direct DeepSeek Flash route.
+
+## NEXUS Mobile path — local qualification against the real supervisor (2026-12-05, verified here)
+
+- **Scope.** Loopback only. A Python device client signs requests exactly like the PWA (vectors shared with
+  `gateway.sign`).
+- **Not this:** this is **not** the mandate's B12 acceptance (a real phone, on a separate network, with the owner).
+  That requires the owner-approved private network path (R3).
+- **What ran.**
+  - Runtime `e2a5fcfd2dc8`, promoted after its suite passed (377 passed, 2 skipped). It contains goals G1–G3,
+    gateway R1, mobile app R2, and D54/D55.
+  - The dcc-auto supervisor was restarted onto it: store migrated v3 → v4, with an automatic backup
+    `dcc-v3-20261205T022239.sqlite3`.
+  - Gateway: `dcc remote serve --static apps/desktop/dist-mobile` (R2C build).
+  - Probe: `docs/operations/probes/qualify_mobile_gateway.py`.
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Remote access disabled by default | 503 ✔ |
+| 2 | Mobile app shell served at `/app/` with CSP `default-src 'self'` | 200 ✔ |
+| 3 | Pairing redeemed; device `pending`; device and workstation confirmation codes match | ✔ |
+| 4 | Pending (unconfirmed) device refused | 401 ✔ |
+| 5 | Confirmed device sees only its paired project | ✔ |
+| 6 | Snapshot through the gateway (22 tasks) | ✔ |
+| 7 | Execution defaults visible remotely (principal: Model default) | ✔ |
+| 8 | Emergency-tier `pause` accepted without extra friction | 202 ✔ |
+| 9 | **Real supervisor executed the device's pause**, `issued_by=device:dev-d63de2da4a`, PAUSE file present | ✔ |
+| 10 | Standard-tier `resume` without confirmation refused | 428 ✔ |
+| 11 | Confirmed `resume` executed by the supervisor; PAUSE file removed | ✔ |
+| 12 | Restricted `new_principal_session` refused remotely | 403 ✔ |
+| 13 | Revoked device refused | 401 ✔ |
+| 14 | Remote access disabled again at the end | 503 ✔ |
+
+Result: **14/14.** Remote access was left disabled.
+
+The rendered mobile UI on real iOS/Android devices, Web Push and separate-network access remain open (R3–R5, B12).
+They are blocked on the owner's network decision: a private network path needs admin rights on this workstation,
+and possibly a business plan.
