@@ -26,7 +26,49 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "new_principal_session": {"reason": (str, False)},
     # D50: project-level execution override per role; no "value" = Model default (the harness's own default)
     "set_execution": {"role": (str, True), "control": (str, True), "value": (str, False)},
+    # D53 goals (G1). Completion is never a command: the supervisor's evidence gate decides it.
+    "goal_create": {"goal_id": (str, True), "title": (str, True), "outcome": (str, True), "level": (str, True),
+                    "parent": (str, False), "priority": (int, False), "criteria": (list, True),
+                    "depends_on": (list, False), "limits": (dict, False), "responsible": (str, False)},
+    "goal_pause": {"goal": (str, True), "reason": (str, False)},
+    "goal_resume": {"goal": (str, True)},
+    "goal_cancel": {"goal": (str, True), "reason": (str, False)},
+    "goal_edit": {"goal": (str, True), "version": (int, True), "title": (str, False), "outcome": (str, False),
+                  "priority": (int, False), "limits": (dict, False)},
+    "goal_review": {"goal": (str, True), "criterion": (str, True), "decision": (str, True), "note": (str, False)},
 }
+
+GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
+LIMIT_KEYS = {"max_continuations", "max_activations", "max_worker_runs", "max_tokens", "max_wall_hours", "deadline_utc",
+              "max_correction_cycles"}
+
+
+def _validate_criteria(criteria) -> list[str]:
+    errs = []
+    if not criteria:
+        return ["a goal needs at least one criterion (completion is evidence-gated, D53)"]
+    if len(criteria) > 50:
+        return ["at most 50 criteria"]
+    for i, c in enumerate(criteria):
+        if not isinstance(c, dict) or not isinstance(c.get("spec", {}), dict):
+            errs.append(f"criterion {i + 1}: must be an object with kind and spec")
+            continue
+        kind, spec = c.get("kind"), c.get("spec") or {}
+        if kind == "task_merged":
+            if not isinstance(spec.get("task"), str) or not TASK_RE.match(spec["task"]):
+                errs.append(f"criterion {i + 1}: task_merged needs spec.task")
+        elif kind == "owner_review":
+            if not isinstance(spec.get("question"), str) or not spec["question"].strip():
+                errs.append(f"criterion {i + 1}: owner_review needs spec.question")
+        elif kind == "verify_command":
+            if not isinstance(spec.get("name"), str):
+                errs.append(f"criterion {i + 1}: verify_command needs spec.name (an allow-listed verification)")
+        elif kind == "artifact":
+            if not isinstance(spec.get("path"), str) or ".." in spec["path"] or spec["path"].startswith(("/", "\\")):
+                errs.append(f"criterion {i + 1}: artifact needs a relative spec.path inside the repository")
+        else:
+            errs.append(f"criterion {i + 1}: unknown kind {kind!r}")
+    return errs
 
 
 def validate(kind: str, args: dict) -> list[str]:
@@ -47,6 +89,8 @@ def validate(kind: str, args: dict) -> list[str]:
         v = args[name]
         if typ is int and (isinstance(v, bool) or not isinstance(v, int)):
             errs.append(f"{name} must be an integer")
+        elif typ in (list, dict) and not isinstance(v, typ):
+            errs.append(f"{name} must be a {typ.__name__}")
         elif typ is str and not isinstance(v, str):
             errs.append(f"{name} must be a string")
     if errs:
@@ -69,6 +113,25 @@ def validate(kind: str, args: dict) -> list[str]:
             errs.append("control must be 'reasoning_effort'")
         if "value" in args and not re.fullmatch(r"[a-z0-9_-]{1,32}", args["value"]):
             errs.append("value must be a provider token")
+    if kind.startswith("goal_"):
+        gid = args.get("goal_id") or args.get("goal")
+        if not isinstance(gid, str) or not GOAL_ID_RE.match(gid):
+            errs.append("invalid goal id")
+        if kind == "goal_create":
+            if args["level"] not in ("project", "mission", "worker", "task"):
+                errs.append("level must be project, mission, worker or task")
+            errs += _validate_criteria(args["criteria"])
+            if any(not isinstance(d, str) or not GOAL_ID_RE.match(d) for d in args.get("depends_on", [])):
+                errs.append("depends_on must be goal ids")
+            for k in ("title", "outcome"):
+                if not args[k].strip() or len(args[k]) > 4000:
+                    errs.append(f"{k} must be 1..4000 characters")
+        if "limits" in args:
+            bad = set(args["limits"]) - LIMIT_KEYS
+            if bad:
+                errs.append(f"unknown limits {sorted(bad)}")
+        if kind == "goal_review" and args["decision"] not in ("accept", "reject"):
+            errs.append("decision must be accept or reject")
     for name in ("reason", "note", "detail", "scope"):
         if isinstance(args.get(name), str) and len(args[name]) > 2000:
             errs.append(f"{name} too long")
@@ -164,6 +227,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         applies = "from the next principal activation (the session is preserved)" if role == "principal"             else "to tasks dispatched from now on (running work keeps its frozen configuration)"
         return "succeeded", {"role": role, "control": control, "value": value or "model default",
                              "previous": previous or "model default", "applies": applies}
+    if kind.startswith("goal_"):
+        return orch.execute_goal_command(cmd)
     if kind == "approve":
         return "succeeded", {"approval_id": cmd["command_id"], "scope": a["scope"]}
     return "rejected", {"error": f"no executor for {kind}"}

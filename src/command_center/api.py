@@ -20,6 +20,7 @@ Endpoints (JSON unless noted):
   GET /v1/projects/{id}/commands[?limit=N] | /commands/{command_id}
   GET /v1/projects/{id}/conversation?after=SEQ  owner messages and principal activity (text inline, untrusted)
   GET /v1/projects/{id}/execution               execution options/overrides per role (D50)
+  GET /v1/projects/{id}/goals                   goals, criteria and evidence (D53)
   POST /v1/projects/{id}/commands               {"command_id", "kind", "args"} -> 202 accepted (D36)
 
 Commands are only *accepted* here (durable inbox, idempotent by command_id); the supervisor executes them and
@@ -200,6 +201,33 @@ class Backend:
                            "last_applied": last.get(role)}
         return {"project_id": pid, "roles": roles,
                 "note": "options come from the harness capability manifests; 'current: null' means Model default"}
+
+    def goals(self, pid: str) -> dict:
+        """D53: goals with criteria and evidence, read-only. A project whose store predates v4 has no goals yet."""
+        db = self._db(pid)
+        if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE name='goals'").fetchone():
+            if db:
+                db.close()
+            return {"goals": [], "schema": "pre-v4"}
+        try:
+            out = []
+            for g in db.execute("SELECT * FROM goals ORDER BY priority, created_utc"):
+                d = dict(g)
+                d["spec"], d["limits"] = json.loads(d.pop("spec_json")), json.loads(d.pop("limits_json"))
+                crit = []
+                for c in db.execute("SELECT * FROM goal_criteria WHERE goal_id=? ORDER BY criterion_id", (d["goal_id"],)):
+                    cd = dict(c)
+                    cd["spec"] = json.loads(cd.pop("spec_json"))
+                    ev = cd.pop("evidence_json")
+                    cd["evidence"] = json.loads(ev) if ev else None
+                    crit.append(cd)
+                d["criteria"] = crit
+                d["depends_on"] = [r[0] for r in db.execute("SELECT depends_on FROM goal_dependencies WHERE goal_id=?",
+                                                            (d["goal_id"],))]
+                out.append(d)
+            return {"goals": out, "schema": "v4"}
+        finally:
+            db.close()
 
     def events(self, pid: str, after: int, limit: int, task: str | None = None, run: str | None = None) -> list[dict]:
         db = self._db(pid)
@@ -486,6 +514,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, self.backend.snapshot(pid))
                 if rest == ["execution"]:
                     return self._send(200, self.backend.execution(pid))
+                if rest == ["goals"]:
+                    return self._send(200, self.backend.goals(pid))
                 if rest == ["events"]:
                     after, limit = int(q.get("after", 0)), max(1, min(int(q.get("limit", 500)), 2000))
                     evs = self.backend.events(pid, after, limit, q.get("task"), q.get("run"))

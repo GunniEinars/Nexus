@@ -16,8 +16,19 @@ from pathlib import Path
 
 import contracts
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 COMMAND_STATES = ("accepted", "executing", "succeeded", "failed", "rejected")
+#: D53 goals. Levels are ordered (a child sits strictly below its parent). Completion is set by the supervisor's
+#: evidence gate only; owners may pause, resume, cancel and reopen.
+GOAL_LEVELS = ("project", "mission", "worker", "task")
+GOAL_STATES = ("active", "paused", "blocked", "complete", "cancelled")
+GOAL_TRANSITIONS = {"active": ("paused", "blocked", "complete", "cancelled"),
+                    "paused": ("active", "cancelled"),
+                    "blocked": ("active", "cancelled"),
+                    "complete": ("active",),          # reopened when evidence goes stale or the owner rejects it
+                    "cancelled": ()}
+CRITERION_KINDS = ("task_merged", "verify_command", "artifact", "owner_review")
+CRITERION_STATES = ("pending", "satisfied", "failed", "stale")
 
 MIGRATIONS: dict[int, str] = {
     1: """
@@ -83,6 +94,32 @@ CREATE TABLE event_supersessions (
   replacement_seq INTEGER NOT NULL, reason TEXT NOT NULL, normalizer_version INTEGER NOT NULL, created_utc TEXT NOT NULL
 );
 CREATE INDEX supersessions_replacement ON event_supersessions(replacement_seq)
+""",
+    # v4 (D53): persistent goals over the existing lifecycle. Completion is evidence-gated by the supervisor.
+    4: """
+CREATE TABLE goals (
+  goal_id TEXT PRIMARY KEY, parent_id TEXT REFERENCES goals(goal_id),
+  level TEXT NOT NULL CHECK (level IN ('project','mission','worker','task')),
+  title TEXT NOT NULL, outcome TEXT NOT NULL, state TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 50,
+  responsible TEXT NOT NULL, spec_json TEXT NOT NULL, limits_json TEXT NOT NULL,
+  created_by TEXT NOT NULL, created_utc TEXT NOT NULL, updated_utc TEXT NOT NULL, completed_utc TEXT,
+  blocked_reason TEXT, version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX goals_state ON goals(state, priority);
+CREATE TABLE goal_criteria (
+  criterion_id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(goal_id),
+  kind TEXT NOT NULL, spec_json TEXT NOT NULL, state TEXT NOT NULL,
+  evidence_json TEXT, evaluated_utc TEXT
+);
+CREATE INDEX goal_criteria_goal ON goal_criteria(goal_id);
+CREATE TABLE goal_dependencies (
+  goal_id TEXT NOT NULL REFERENCES goals(goal_id), depends_on TEXT NOT NULL REFERENCES goals(goal_id),
+  PRIMARY KEY (goal_id, depends_on)
+);
+CREATE TABLE goal_continuations (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, goal_id TEXT NOT NULL REFERENCES goals(goal_id),
+  created_utc TEXT NOT NULL, reason TEXT NOT NULL, progress_marker TEXT NOT NULL, outcome TEXT
+)
 """,
 }
 
@@ -399,6 +436,126 @@ class Store:
         except BaseException:
             self.db.execute("ROLLBACK")
             raise
+
+    # ---------------------------------------------------------------------------------------- goals (v4, D53)
+    def _tx(self, fn, events):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            out = fn()
+            for ev in events or []:
+                s = self._insert(ev)
+                if s is not None:
+                    self._project(ev, s)
+            self.db.execute("COMMIT")
+            return out
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def create_goal(self, goal: dict, criteria: list, depends_on: list, created_by: str, events_for=None) -> dict:
+        """Insert a goal with its criteria and dependencies in one transaction. `events_for(row)` builds the audit
+        events (the supervisor's contract events) for the same transaction."""
+        level, parent = goal["level"], goal.get("parent_id")
+        if level not in GOAL_LEVELS:
+            raise StoreError(f"invalid goal level {level!r}")
+        if parent:
+            prow = self.db.execute("SELECT level FROM goals WHERE goal_id=?", (parent,)).fetchone()
+            if prow is None:
+                raise StoreError(f"unknown parent goal {parent!r}")
+            if GOAL_LEVELS.index(prow["level"]) >= GOAL_LEVELS.index(level):
+                raise StoreError(f"a {level} goal cannot sit under a {prow[0]} goal")
+        for c in criteria:
+            if c.get("kind") not in CRITERION_KINDS:
+                raise StoreError(f"invalid criterion kind {c.get('kind')!r}")
+        for d in depends_on:
+            if self.db.execute("SELECT 1 FROM goals WHERE goal_id=?", (d,)).fetchone() is None:
+                raise StoreError(f"unknown dependency {d!r}")
+        if self.db.execute("SELECT 1 FROM goals WHERE goal_id=?", (goal["goal_id"],)).fetchone():
+            raise StoreError("goal id already exists")
+        now = _utc()
+        row = {"goal_id": goal["goal_id"], "parent_id": parent, "level": level, "title": goal["title"],
+               "outcome": goal["outcome"], "state": "active", "priority": int(goal.get("priority", 50)),
+               "responsible": goal.get("responsible", "principal"), "spec_json": json.dumps(goal.get("spec") or {}),
+               "limits_json": json.dumps(goal.get("limits") or {}), "created_by": created_by,
+               "created_utc": now, "updated_utc": now}
+
+        def do():
+            cols = ", ".join(row)
+            marks = ", ".join("?" * len(row))
+            self.db.execute(f"INSERT INTO goals ({cols}) VALUES ({marks})", tuple(row.values()))
+            for i, c in enumerate(criteria):
+                self.db.execute("INSERT INTO goal_criteria VALUES (?, ?, ?, ?, ?, NULL, NULL)",
+                                (f"{goal['goal_id']}.c{i + 1}", goal["goal_id"], c["kind"], json.dumps(c.get("spec") or {}),
+                                 "pending"))
+            for d in depends_on:
+                self.db.execute("INSERT INTO goal_dependencies VALUES (?, ?)", (goal["goal_id"], d))
+        self._tx(do, events_for(row) if events_for else None)
+        return self.goal(goal["goal_id"])
+
+    def goal(self, goal_id: str):
+        r = self.db.execute("SELECT * FROM goals WHERE goal_id=?", (goal_id,)).fetchone()
+        if r is None:
+            return None
+        g = dict(r)
+        g["spec"] = json.loads(g.pop("spec_json"))
+        g["limits"] = json.loads(g.pop("limits_json"))
+        crit = []
+        for c in self.db.execute("SELECT * FROM goal_criteria WHERE goal_id=? ORDER BY criterion_id", (goal_id,)):
+            d = dict(c)
+            d["spec"] = json.loads(d.pop("spec_json"))
+            ev = d.pop("evidence_json")
+            d["evidence"] = json.loads(ev) if ev else None
+            crit.append(d)
+        g["criteria"] = crit
+        g["depends_on"] = [x[0] for x in self.db.execute("SELECT depends_on FROM goal_dependencies WHERE goal_id=?", (goal_id,))]
+        return g
+
+    def goals(self, states=None) -> list:
+        q, args = "SELECT goal_id FROM goals", ()
+        if states:
+            q += " WHERE state IN (" + ", ".join("?" * len(states)) + ")"
+            args = tuple(states)
+        return [self.goal(r[0]) for r in self.db.execute(q + " ORDER BY priority, created_utc", args).fetchall()]
+
+    def set_goal_state(self, goal_id: str, state: str, reason=None, events=None, expected_version=None) -> dict:
+        g = self.goal(goal_id)
+        if g is None:
+            raise StoreError(f"unknown goal {goal_id!r}")
+        if state not in GOAL_TRANSITIONS.get(g["state"], ()):
+            raise StoreError(f"goal {goal_id}: {g['state']} -> {state} is not allowed")
+        if expected_version is not None and expected_version != g["version"]:
+            raise StoreError(f"goal {goal_id} changed (version {g['version']}, expected {expected_version})")
+        now = _utc()
+        done = now if state == "complete" else (None if state == "active" else g["completed_utc"])
+        self._tx(lambda: self.db.execute(
+            "UPDATE goals SET state=?, blocked_reason=?, updated_utc=?, completed_utc=?, version=version+1 WHERE goal_id=?",
+            (state, reason if state == "blocked" else None, now, done, goal_id)), events)
+        return self.goal(goal_id)
+
+    def edit_goal(self, goal_id: str, fields: dict, expected_version: int, events=None) -> dict:
+        g = self.goal(goal_id)
+        if g is None:
+            raise StoreError(f"unknown goal {goal_id!r}")
+        if expected_version != g["version"]:
+            raise StoreError(f"goal {goal_id} changed (version {g['version']}, expected {expected_version})")
+        bad = set(fields) - {"title", "outcome", "priority", "spec", "limits"}
+        if bad:
+            raise StoreError(f"not editable: {sorted(bad)}")
+        sets, args = [], []
+        for k, v in fields.items():
+            col = {"spec": "spec_json", "limits": "limits_json"}.get(k, k)
+            sets.append(col + "=?")
+            args.append(json.dumps(v) if k in ("spec", "limits") else v)
+        sql = "UPDATE goals SET " + ", ".join(sets) + ", updated_utc=?, version=version+1 WHERE goal_id=?"
+        self._tx(lambda: self.db.execute(sql, (*args, _utc(), goal_id)), events)
+        return self.goal(goal_id)
+
+    def set_criterion(self, criterion_id: str, state: str, evidence, events=None) -> None:
+        if state not in CRITERION_STATES:
+            raise StoreError(f"invalid criterion state {state!r}")
+        self._tx(lambda: self.db.execute(
+            "UPDATE goal_criteria SET state=?, evidence_json=?, evaluated_utc=? WHERE criterion_id=?",
+            (state, json.dumps(evidence) if evidence is not None else None, _utc(), criterion_id)), events)
 
     # ---------------------------------------------------------------------------------------- reads
     def head(self) -> int:

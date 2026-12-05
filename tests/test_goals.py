@@ -1,0 +1,138 @@
+"""D53 (G1): persistent goals — owner commands, evidence-gated completion over real git ancestry, staleness,
+lifecycle transitions. Stub workers only; no provider calls."""
+from __future__ import annotations
+
+import orch
+import store as st
+from conftest import git
+from test_authority_commands import cmd
+
+SQLITE = {"event_store": True, "project_id": "p-goal", "scheduler_authority": "sqlite"}
+
+
+def store_of(e):
+    return st.Store(e.state / "dcc.sqlite3", "p-goal")
+
+
+def settle(e, ids):
+    e.drive(lambda: all((store_of(e).get_command(i) or {}).get("state") in ("succeeded", "rejected", "failed") for i in ids))
+    s = store_of(e)
+    try:
+        return {i: s.get_command(i) for i in ids}
+    finally:
+        s.close()
+
+
+def goal(e, gid):
+    s = store_of(e)
+    try:
+        return s.goal(gid)
+    finally:
+        s.close()
+
+
+def test_goal_creation_is_validated_and_needs_evidence_criteria(make_env):
+    e = make_env(extra=SQLITE)
+    base = {"goal_id": "G-x", "title": "t", "outcome": "o", "level": "mission"}
+    r = e.cli("command", "goal_create", "--args", '{"goal_id": "G-y", "title": "t", "outcome": "o", "level": "mission", '
+              '"criteria": [{"kind": "agent_says_done", "spec": {}}]}', "--id", "c-goal-badkind")
+    assert r.returncode != 0 and "unknown kind" in r.stdout + r.stderr                 # refused before the inbox
+    r = e.cli("command", "goal_create", "--args", '{"goal_id": "G-z", "title": "t", "outcome": "o", "level": "mission", '
+              '"criteria": [{"kind": "artifact", "spec": {"path": "../outside"}}]}')
+    assert r.returncode != 0 and "relative spec.path" in r.stdout + r.stderr
+    r = e.cli("command", "goal_create", "--args", '{"goal_id": "G-w", "title": "t", "outcome": "o", "level": "mission", '
+              '"criteria": [{"kind": "owner_review", "spec": {"question": "ok?"}}], "limits": {"max_spend_usd": 5}}')
+    assert r.returncode != 0 and "unknown limits" in r.stdout + r.stderr
+    assert e.cli("command", "goal_complete", "--args", '{"goal": "G-x"}').returncode != 0  # no such command exists
+    r, _ = cmd(e, "goal_create", {**base, "criteria": []}, cid="c-goal-nocrit2")
+    assert r.returncode != 0 and "at least one criterion" in r.stdout + r.stderr
+
+
+def test_completion_requires_verified_merge_and_owner_review_and_reopens_when_stale(make_env):
+    e = make_env(extra=SQLITE)
+    e.add(e.task("T1", "done"))
+    e.drive(lambda: e.state_of("T1") == "WORKER_DONE")
+    cmd(e, "goal_create", {"goal_id": "G-1", "title": "Area conversions", "outcome": "units.area exists and is tested",
+                           "level": "mission", "criteria": [{"kind": "task_merged", "spec": {"task": "T1"}},
+                                                            {"kind": "owner_review", "spec": {"question": "Accept?"}}],
+                           "limits": {"max_continuations": 5}}, cid="c-g1-create")
+    assert settle(e, ["c-g1-create"])["c-g1-create"]["state"] == "succeeded"
+    g = goal(e, "G-1")
+    assert g["state"] == "active" and [c["state"] for c in g["criteria"]] == ["pending", "pending"]
+    # a worker's handback is a claim: WORKER_DONE satisfies nothing
+    orch.tick(orch.config())
+    assert goal(e, "G-1")["criteria"][0]["state"] == "pending"
+    # the registry saying MERGED is not enough either: git ancestry must confirm it
+    assert e.cli("set", "T1", "MERGED").returncode == 0
+    orch.tick(orch.config())
+    assert goal(e, "G-1")["criteria"][0]["state"] == "pending"
+    branch = orch.load_tasks()["T1"]["branch"]
+    git("merge", "-q", "--no-ff", "-m", "merge T1", branch, cwd=e.repo)
+    orch.tick(orch.config())
+    g = goal(e, "G-1")
+    assert g["criteria"][0]["state"] == "satisfied" and "exit 0" in g["criteria"][0]["evidence"]["check"]
+    assert g["state"] == "active"                                                       # owner review still open
+    cmd(e, "goal_review", {"goal": "G-1", "criterion": "G-1.c2", "decision": "accept", "note": "looks right"}, cid="c-g1-rev")
+    settle(e, ["c-g1-rev"])
+    orch.tick(orch.config())
+    g = goal(e, "G-1")
+    assert g["state"] == "complete" and g["completed_utc"]
+    s = store_of(e)
+    try:
+        done = [x for x in s.read_since(0, limit=2000) if x["kind"] == "goal.state" and x["payload"]["state"] == "complete"]
+        assert len(done) == 1 and {d["kind"] for d in done[0]["payload"]["evidence"]} == {"task_merged", "owner_review"}
+    finally:
+        s.close()
+    # the base moves back: the evidence no longer holds, so the goal is reopened (never silently stays complete)
+    git("reset", "-q", "--hard", "HEAD~1", cwd=e.repo)
+    orch.tick(orch.config())
+    g = goal(e, "G-1")
+    assert g["criteria"][0]["state"] == "stale" and g["state"] == "active"
+
+
+def test_lifecycle_commands_and_hierarchy(make_env):
+    e = make_env(extra=SQLITE)
+    rv = {"kind": "owner_review", "spec": {"question": "ok?"}}
+    cmd(e, "goal_create", {"goal_id": "P-1", "title": "Project", "outcome": "o", "level": "project", "criteria": [rv]}, cid="c-p1")
+    cmd(e, "goal_create", {"goal_id": "M-1", "title": "Mission", "outcome": "o", "level": "mission", "parent": "P-1",
+                           "criteria": [rv]}, cid="c-m1")
+    cmd(e, "goal_create", {"goal_id": "X-1", "title": "Bad", "outcome": "o", "level": "project", "parent": "M-1",
+                           "criteria": [rv]}, cid="c-x1")
+    out = settle(e, ["c-p1", "c-m1", "c-x1"])
+    assert out["c-p1"]["state"] == out["c-m1"]["state"] == "succeeded"
+    assert out["c-x1"]["state"] == "rejected" and "cannot sit under" in out["c-x1"]["result"]["error"]
+    cmd(e, "goal_review", {"goal": "P-1", "criterion": "P-1.c1", "decision": "accept"}, cid="c-p1-rev")
+    settle(e, ["c-p1-rev"])
+    orch.tick(orch.config())
+    assert goal(e, "P-1")["state"] == "active"                    # its child mission is not complete yet
+    cmd(e, "goal_pause", {"goal": "M-1", "reason": "later"}, cid="c-m1-pause")
+    cmd(e, "goal_cancel", {"goal": "M-1"}, cid="c-m1-cancel")
+    cmd(e, "goal_resume", {"goal": "M-1"}, cid="c-m1-resume")
+    out = settle(e, ["c-m1-pause", "c-m1-cancel", "c-m1-resume"])
+    assert out["c-m1-pause"]["state"] == "succeeded" and out["c-m1-cancel"]["state"] == "succeeded"
+    assert out["c-m1-resume"]["state"] == "rejected"               # cancelled is final
+    orch.tick(orch.config())
+    assert goal(e, "P-1")["state"] == "complete"                  # child cancelled + own criterion satisfied
+    cmd(e, "goal_edit", {"goal": "P-1", "version": 1, "title": "stale edit"}, cid="c-p1-edit")
+    assert settle(e, ["c-p1-edit"])["c-p1-edit"]["state"] == "rejected"   # optimistic version check
+
+
+def test_goals_read_endpoint_and_gateway_tiers(make_env, tmp_path):
+    import gateway as gw
+    import api
+    e = make_env(extra=SQLITE)
+    cmd(e, "goal_create", {"goal_id": "G-api", "title": "t", "outcome": "o", "level": "mission",
+                           "criteria": [{"kind": "owner_review", "spec": {"question": "ok?"}}]}, cid="c-gapi")
+    settle(e, ["c-gapi"])
+    # the read model the API and gateway use (state dir layout of a registered project is not needed for the store read)
+    s = store_of(e)
+    try:
+        assert s.goal("G-api")["criteria"][0]["kind"] == "owner_review"
+    finally:
+        s.close()
+    assert gw.tier_of("goal_pause") == "standard" and gw.tier_of("goal_review") == "standard"
+    assert gw.tier_of("goal_create") == "restricted" and gw.tier_of("goal_cancel") == "restricted"
+    b = api.Backend(tmp_path / "nodata")
+    import pytest
+    with pytest.raises(KeyError):
+        b.goals("nope")

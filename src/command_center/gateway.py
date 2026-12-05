@@ -43,8 +43,9 @@ DEVICE_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{3,63}")
 
 TIERS = {
     "emergency": {"emergency_stop", "pause", "drain", "stop", "cancel_task", "cancel_principal"},
-    "standard": {"resume", "owner_message", "set_priority", "set_task_state", "set_execution"},
-    "restricted": {"approve", "new_principal_session"},
+    "standard": {"resume", "owner_message", "set_priority", "set_task_state", "set_execution",
+                 "goal_pause", "goal_resume", "goal_review"},
+    "restricted": {"approve", "new_principal_session", "goal_create", "goal_edit", "goal_cancel"},
 }
 
 
@@ -367,6 +368,8 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, b.conversation(pid, int(one("after") or 0), max(1, min(int(one("limit") or 500), 1000)))
             if sub == ["execution"]:
                 return 200, b.execution(pid)
+            if sub == ["goals"]:
+                return 200, b.goals(pid)
             if sub == ["commands"]:
                 return 200, {"commands": b.commands(pid, None, 50)}
             if len(sub) == 3 and sub[0] == "tasks" and sub[2] == "diff" and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", sub[1]):

@@ -745,3 +745,24 @@ audit hygiene).
   - B-1: store v4, goal commands and API, evidence gate for MERGED criteria.
   - B-2: the continuation trigger and its guards.
   - B-3: desktop/mobile Goal mode, plus notifications through the attention model.
+
+### D53 G1 delivered (2026-12-05)
+
+- **Store schema v4:** `goals`, `goal_criteria`, `goal_dependencies`, `goal_continuations`, with an explicit
+  transition table (`active ⇄ paused`, `active → blocked → active`, `→ complete` only by the gate,
+  `complete → active` when evidence fails, `cancelled` final). Edits carry optimistic versions.
+- **Commands:** `goal_create` (at least one criterion is required; criterion specs validated, unknown limits
+  refused), `goal_pause|resume|cancel|edit|review`. There is no command that completes a goal.
+- **Evidence gate:** `orch.evaluate_goals`, every tick, single writer.
+  - `task_merged` requires registry MERGED **and** `git merge-base --is-ancestor` in the integration checkout.
+  - It goes `stale` when that stops holding, and the goal reopens.
+  - `owner_review` is satisfied only by the owner's review command.
+  - `verify_command` and `artifact` stay pending until G2.
+  - A parent completes only when its own criteria are satisfied and every child is complete or cancelled.
+  - Every criterion change and completion is a contract event with its evidence.
+- **Read API:** `GET /v1/projects/{id}/goals`; the gateway route matches.
+- **Remote tiers:** `goal_pause|resume|review` are *standard* (confirmed). `goal_create|edit|cancel` are
+  *restricted* until passkey step-up (R5), because they commit future work and potential expenditure.
+- **Rollout constraint:** a v4 API refuses command submission for a project whose store is still v3 ("start the
+  supervisor"). After promotion, each project's supervisor must be restarted (it migrates) before the desktop sends
+  commands to it.
