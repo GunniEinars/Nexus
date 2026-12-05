@@ -39,6 +39,10 @@ PROV, NAME = localroute.split_model(MODEL)
 if PROV is None:
     sys.exit(f"{MODEL!r} is not a local model id (ollama/... or lmstudio/...)")
 DATA_ROOT = Path(os.environ.get("DCC_DATA_ROOT") or Path.home() / ".dcc")
+# LM Studio: our own instance under our own identifier, so an owner's load of the same model is a separate instance
+# that we can see, never touch, and yield to (INK).
+QUAL_ID = f"nexus-qual-{time.strftime('%H%M%S')}" if PROV == "lmstudio" else NAME
+RUN_MODEL = f"lmstudio/{QUAL_ID}" if PROV == "lmstudio" else MODEL
 root = Path(os.environ.get("QUAL_ROOT") or Path(tempfile.gettempdir()) / "nexus-qualmodel") / time.strftime("run-%Y%m%dT%H%M%S")
 root.mkdir(parents=True, exist_ok=True)
 summary: dict = {"model": MODEL, "context": CTX, "run_dir": str(root), "steps": []}
@@ -66,7 +70,7 @@ def lms(*args, timeout=600):
 def loaded_now() -> list[str]:
     if PROV == "lmstudio":
         try:
-            return [str(m.get("modelKey") or m.get("identifier")) for m in json.loads(lms("ps", "--json").stdout or "[]")]
+            return [str(m.get("identifier") or m.get("modelKey")) for m in json.loads(lms("ps", "--json").stdout or "[]")]
         except ValueError:
             return []
     return sorted(localroute.loaded_models("ollama", {}) or [])
@@ -108,13 +112,12 @@ if PROV == "lmstudio":
         r = lms("server", "start")
         step("LM Studio server started for the qualification (stopped again at the end)", r.returncode == 0, r.stdout[-200:])
         cleanup.append(lambda: lms("server", "stop"))
-    if NAME not in loaded_now():
-        t0 = time.time()
-        r = lms("load", NAME, "--context-length", str(CTX), "--identifier", NAME, "--ttl", "1800", "-y", timeout=1800)  # ttl: self-unloads if this probe dies
-        if not step("model loaded with the requested context", r.returncode == 0 and NAME in loaded_now(),
-                    f"{round(time.time() - t0)} s; {(r.stdout + r.stderr)[-200:]}"):
-            finish(5)
-        cleanup.append(lambda: lms("unload", NAME))
+    t0 = time.time()
+    r = lms("load", NAME, "--context-length", str(CTX), "--identifier", QUAL_ID, "--ttl", "1800", "-y", timeout=1800)  # ttl: self-unloads if this probe dies
+    cleanup.append(lambda: lms("unload", QUAL_ID))  # only our own instance, by its identifier
+    if not step("model loaded as our own instance with the requested context", r.returncode == 0 and QUAL_ID in loaded_now(),
+                f"{QUAL_ID}; {round(time.time() - t0)} s; {(r.stdout + r.stderr)[-200:]}"):
+        finish(5)
 else:
     import ownedjob
     try:
@@ -151,7 +154,7 @@ cfg = {"event_store": True, "project_id": "qual-model", "scheduler_authority": "
        "state_dir": "state", "repo": str(repo), "base_branch": "main", "main_checkout": str(repo),
        "worktree_parent": "worktrees", "worktree_prefix": "wt-", "python": sys.executable,
        "worker_command": toy["worker_command"], "architect_command": toy["architect_command"],
-       "runtime": {"model": MODEL, "architect_model": "opus", "max_workers": 1, "auto_architect": False,
+       "runtime": {"model": RUN_MODEL, "architect_model": "opus", "max_workers": 1, "auto_architect": False,
                    "tick_seconds": 5, "local_context": CTX, "local_min_free_ram_gb": 1, "local_allow_load": False}}
 (proj / "command_center.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 os.environ["ADCC_CONFIG"] = str(proj / "command_center.json")
@@ -183,7 +186,7 @@ def drive(tid, until_states, limit_s, watch_owner=True):
         st = orch.load_tasks()[tid]["state"]
         if st in until_states:
             return st, round(time.time() - t0)
-        if watch_owner and [m for m in loaded_now() if m != NAME]:
+        if watch_owner and [m for m in loaded_now() if m != QUAL_ID]:
             return "OWNER_ACTIVITY", round(time.time() - t0)
         time.sleep(5)
     return orch.load_tasks()[tid]["state"], round(time.time() - t0)
@@ -263,7 +266,7 @@ finally:
 models = sorted({str(e.get("model")) for e in evs if e.get("model")})
 tool_events = sum(1 for e in evs if e["kind"].startswith("tool."))
 summary["observed"] = {"events": len(evs), "tool_events": tool_events, "models": models}
-step("observed model is the local one; tool calls recorded", models and all(NAME in m for m in models) and tool_events > 0,
+step("observed model is the local one; tool calls recorded", models and all(QUAL_ID in m for m in models) and tool_events > 0,
      f"models={models} tool_events={tool_events}")
 summary["failures"] = failures
 summary["qualified"] = not failures and all(x["ok"] for x in summary["steps"] if not x["step"].startswith("cleanup"))
