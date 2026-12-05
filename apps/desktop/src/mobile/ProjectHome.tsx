@@ -179,6 +179,11 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
               </div>
             </section>
 
+            <a className="mt-project" href={`/app/p/${encodeURIComponent(projectId)}/goals`}>
+              <span className="mt-project-name">Goals</span>
+              <span className="mt-project-id">inspect · pause · resume · review</span>
+            </a>
+
             <section className="mt-card" aria-label="Workers now">
               <div className="mt-card-head">
                 <h2 className="mt-card-title"><Users size={16} aria-hidden /> Workers now</h2>

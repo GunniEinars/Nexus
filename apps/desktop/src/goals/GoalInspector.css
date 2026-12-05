@@ -1,0 +1,123 @@
+/* Goal inspector and goal form (mission G4, task G4B; DECISIONS D53, D60). Signal 2 tokens only: no colour,
+   radius, shadow, duration or type-size literal is written here (V01). Classes are prefixed gi- (inspector) and
+   gf- (form); both components import this file. */
+
+.gi { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
+.gi-state, .gi-loading, .gi-state-error {
+  display: flex; align-items: center; gap: var(--s-2); margin: 0; padding: var(--s-4);
+  color: var(--fg-muted); font-size: var(--t-small);
+}
+.gi-state-error { flex-direction: column; align-items: flex-start; }
+.gi-state-error .error { margin: 0; }
+
+.gi-tree, .gi-children, .gi-criteria { list-style: none; margin: 0; padding: 0; }
+.gi-tree { display: flex; flex-direction: column; gap: var(--s-3); }
+.gi-children {
+  display: flex; flex-direction: column; gap: var(--s-3); margin: var(--s-3) 0 0 var(--s-5);
+  padding-left: var(--s-4); border-left: 1px solid var(--line-strong);
+}
+.gi-goal-item { min-width: 0; }
+
+.gi-goal {
+  display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--grad-card), var(--bg-panel);
+  box-shadow: var(--shadow-1); min-width: 0;
+}
+.gi-goal-head { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.gi-goal-title { margin: 0; font-size: var(--t-heading); font-weight: 650; color: var(--fg-strong); min-width: 0;
+                 overflow-wrap: anywhere; flex: 1; }
+.gi-toggle {
+  display: grid; place-items: center; width: 22px; height: 22px; flex: none; padding: 0;
+  border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--fg-muted);
+  cursor: pointer; font-size: var(--t-small);
+}
+.gi-toggle:hover { background: var(--bg-hover); color: var(--fg); }
+.gi-toggle-spacer { width: 22px; flex: none; }
+
+.gi-goal-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); margin: 0;
+                color: var(--fg-muted); font-size: var(--t-small); }
+.gi-goal-id { color: var(--fg); font-size: var(--t-micro); overflow-wrap: anywhere; }
+.gi-blocked { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--rose-soft);
+              color: var(--fg); font-size: var(--t-small); overflow-wrap: anywhere; }
+.gi-blocked strong { color: var(--rose); }
+.gi-depends { margin: 0; color: var(--fg-muted); font-size: var(--t-small); overflow-wrap: anywhere; }
+.gi-depends .mono { color: var(--fg); font-size: var(--t-micro); }
+.gi-pending { margin: 0; color: var(--blue); font-size: var(--t-small); font-weight: 550; }
+.gi-action-error { margin: 0; font-size: var(--t-small); }
+
+.gi-criteria { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-1); }
+.gi-criterion {
+  display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-raised); min-width: 0;
+}
+.gi-criterion-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2);
+                     font-size: var(--t-small); }
+.gi-criterion-kind { font-family: var(--font-mono); font-size: var(--t-micro); color: var(--fg-muted);
+                     text-transform: uppercase; letter-spacing: 0.05em; }
+.gi-evaluated { margin-left: auto; color: var(--fg-faint); font-size: var(--t-micro); }
+.gi-criterion-spec { margin: 0; color: var(--fg); font-size: var(--t-small); overflow-wrap: anywhere; }
+.gi-task-state { margin: 0; color: var(--fg-muted); font-size: var(--t-micro); }
+.gi-task-state .mono { color: var(--fg); }
+
+.gi-evidence { display: flex; flex-direction: column; gap: var(--s-2); }
+.gi-evidence-none { margin: 0; color: var(--fg-faint); font-style: italic; font-size: var(--t-small); }
+.gi-evidence-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px var(--s-3); margin: 0; }
+.gi-evidence-row { display: contents; }
+.gi-evidence-row dt { color: var(--fg-faint); font-size: var(--t-micro); text-transform: uppercase; letter-spacing: 0.04em; }
+.gi-evidence-row dd { margin: 0; color: var(--fg); font-size: var(--t-micro); overflow-wrap: anywhere; }
+.gi-output { border-top: 1px dashed var(--line-strong); padding-top: var(--s-2); }
+.gi-output summary { cursor: pointer; color: var(--fg-muted); font-size: var(--t-small); }
+.gi-output summary:hover { color: var(--fg); }
+.gi-output-text {
+  margin: var(--s-2) 0 0; padding: var(--s-2) var(--s-3); max-height: 260px; overflow: auto;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-sunken);
+  color: var(--fg); white-space: pre-wrap; word-break: break-word; font-size: var(--t-micro);
+}
+
+.gi-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--t-small); color: var(--fg-muted); }
+.gi-field input, .gi-field textarea { width: 100%; padding: 5px var(--s-2); border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm); background: var(--bg-canvas); color: var(--fg); font-size: var(--t-small); }
+.gi-field textarea { resize: vertical; }
+.gi-review { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-2); }
+.gi-review .gi-field { flex: 1 1 180px; min-width: 120px; }
+.gi-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-2); padding-top: var(--s-1); }
+.gi-pause-field { flex: 1 1 180px; min-width: 120px; }
+.gi-edit { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3);
+           border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--bg-canvas); }
+.gi-edit input, .gi-edit textarea { font-size: var(--t-small); }
+.gi-edit-actions { display: flex; gap: var(--s-2); }
+
+.gi-dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+                      padding: var(--s-4); background: var(--scrim); }
+.gi-dialog { width: min(420px, 100%); display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-4);
+             border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--bg-overlay);
+             box-shadow: var(--shadow-2); }
+.gi-dialog-title { margin: 0; font-size: var(--t-heading); color: var(--fg-strong); }
+.gi-dialog-text { margin: 0; color: var(--fg-muted); font-size: var(--t-small); }
+.gi-dialog-actions { display: flex; justify-content: flex-end; gap: var(--s-2); margin-top: var(--s-2); }
+
+/* ---------- goal creation form ---------- */
+.gf { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
+.gf-row { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+.gf-field { display: flex; flex: 1 1 220px; flex-direction: column; gap: 4px; min-width: 0;
+            font-size: var(--t-small); color: var(--fg-muted); }
+.gf-field-narrow { flex: 0 1 140px; }
+.gf-field input, .gf-field textarea, .gf-field select {
+  width: 100%; padding: 5px var(--s-2); border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  background: var(--bg-canvas); color: var(--fg); font-size: var(--t-small);
+}
+.gf-field textarea { resize: vertical; }
+.gf-criteria-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.gf-section-title { margin: 0; font-size: var(--t-small); font-weight: 650; text-transform: uppercase;
+                    letter-spacing: 0.06em; color: var(--fg-muted); }
+.gf-hint { margin: 0; color: var(--fg-faint); font-size: var(--t-micro); }
+.gf-criteria { display: flex; flex-direction: column; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+.gf-criterion { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3);
+                border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-raised); }
+.gf-criterion-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-2); }
+.gf-remove { align-self: flex-end; }
+.gf-errors { margin: 0; padding: var(--s-2) var(--s-3) var(--s-2) var(--s-6); border-radius: var(--r-md);
+             background: var(--rose-soft); color: var(--fg); font-size: var(--t-small); }
+.gf-errors li + li { margin-top: 2px; }
+.gf-submit-error { margin: 0; font-size: var(--t-small); }
+.gf-actions { display: flex; justify-content: flex-end; }

@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeBridge } from "../api/bridge";
-import type { CommandKind, ConversationItem, ConversationPage, DccEvent, Snapshot } from "../api/types";
+import type { CommandKind, ConversationItem, ConversationPage, DccEvent, Goal, GoalsInfo, Snapshot } from "../api/types";
 import { PrincipalWorkspace, SafeMarkdown, TURN_PAGE } from "./PrincipalWorkspace";
 import { recentIntegrations, teamNow } from "../principal/ContextPanel";
+import { missionTextForGoal, planApprovalText } from "../goals/model";
 
 const sup = { running: true, pid: 42, last_tick: "t", paused: false, stop_requested: false, runtime: "abc" };
 const baseSnap: Snapshot = {
@@ -28,14 +29,30 @@ const item = (seq: number, kind: string, role: string, extra: Partial<Conversati
   ...ev(seq, kind, { actor_role: role }), content: null, trust: null, ...extra,
 } as ConversationItem);
 
-function setup(opts: { snap?: Partial<Snapshot>; conversation?: ConversationPage; events?: DccEvent[] } = {}) {
+function setup(opts: {
+  snap?: Partial<Snapshot>; conversation?: ConversationPage; events?: DccEvent[]; goals?: GoalsInfo;
+} = {}) {
   const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {},
-                                  conversation: opts.conversation ? { p1: opts.conversation } : undefined });
+                                  conversation: opts.conversation ? { p1: opts.conversation } : undefined,
+                                  goals: opts.goals ? { p1: opts.goals } : undefined });
   const calls: { kind: CommandKind; args?: Record<string, unknown> }[] = [];
   const submit = vi.fn(async (kind: CommandKind, args?: Record<string, unknown>) => { calls.push({ kind, args }); });
   const utils = render(<PrincipalWorkspace bridge={bridge} projectId="p1" snapshot={{ ...baseSnap, ...opts.snap }} liveTick={0}
                                            submit={submit} events={opts.events ?? []} />);
   return { ...utils, calls, submit };
+}
+
+function fillGoalForm(title = "Ship it", outcome = "It ships") {
+  fireEvent.click(screen.getByRole("button", { name: "Goal" }));
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: title } });
+  fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: outcome } });
+  fireEvent.click(screen.getByRole("button", { name: "Add criterion" }));
+  fireEvent.change(screen.getByLabelText("Criterion 1 task"), { target: { value: "T1" } });
+}
+
+function renderWithSubmit(submit: (kind: CommandKind, args?: Record<string, unknown>) => Promise<void> | void) {
+  const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {} });
+  return render(<PrincipalWorkspace bridge={bridge} projectId="p1" snapshot={baseSnap} liveTick={0} submit={submit} />);
 }
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); try { window.localStorage.clear(); } catch { /* ignore */ } });
@@ -49,19 +66,157 @@ describe("principal workspace (Signal 2)", () => {
     expect(ta.value).toMatch(/status report/i);
     expect(calls).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: /Plan a mission/ }));
-    expect(screen.getByRole("radio", { name: "Mission" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("button", { name: "Plan" }).getAttribute("aria-pressed")).toBe("true");
     expect(calls).toEqual([]);
   });
 
   it("sends with Ctrl+Enter in the selected mode and reports it as stored, not answered", async () => {
     const { calls } = setup();
     const ta = screen.getByLabelText("Message to the principal");
-    fireEvent.click(screen.getByRole("radio", { name: "Mission" }));
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
     fireEvent.change(ta, { target: { value: "  Build the parser  " } });
     await act(async () => { fireEvent.keyDown(ta, { key: "Enter", ctrlKey: true }); });
-    expect(calls).toEqual([{ kind: "owner_message", args: { text: "Build the parser", mode: "mission" } }]);
+    expect(calls).toEqual([{ kind: "owner_message", args: { text: "Build the parser", mode: "plan" } }]);
     expect(screen.getByText(/Stored in the inbox/)).toBeTruthy();
     expect((ta as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("sends chat by default, plan with its helper, and a direct mission with Execute directly", async () => {
+    const first = setup();
+    let ta = screen.getByLabelText("Message to the principal");
+    fireEvent.change(ta, { target: { value: "hello" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+    expect(first.calls).toEqual([{ kind: "owner_message", args: { text: "hello", mode: "message" } }]);
+    cleanup();
+
+    const second = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    expect(screen.getByText(
+      "The principal proposes a plan (tasks, scopes, risks, verification) and does not start work until you approve it.",
+    )).toBeTruthy();
+    ta = screen.getByLabelText("Message to the principal");
+    fireEvent.change(ta, { target: { value: "plan it" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+    expect(second.calls).toEqual([{ kind: "owner_message", args: { text: "plan it", mode: "plan" } }]);
+    cleanup();
+
+    const third = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Execute directly" }));
+    expect(screen.getByText("Skips the plan: the principal plans, dispatches and integrates right away.")).toBeTruthy();
+    ta = screen.getByLabelText("Message to the principal");
+    fireEvent.change(ta, { target: { value: "go now" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+    expect(third.calls).toEqual([{ kind: "owner_message", args: { text: "go now", mode: "mission" } }]);
+  });
+
+  it("labels owner turns by mode: message as chat, plan and mission as themselves", async () => {
+    setup({ conversation: { next_after: 3, messages: [], items: [
+      item(1, "owner.instruction", "owner", { content: "a", payload: { message_id: "M1", mode: "message" } }),
+      item(2, "owner.instruction", "owner", { content: "b", payload: { message_id: "M2", mode: "plan" } }),
+      item(3, "owner.instruction", "owner", { content: "c", payload: { message_id: "M3", mode: "mission" } }),
+    ] } });
+    expect(await screen.findByText("chat")).toBeTruthy();
+    expect(screen.getByText("plan")).toBeTruthy();
+    expect(screen.getByText("mission")).toBeTruthy();
+  });
+
+  it("offers Approve plan only on the answer to a plan turn and sends one mission", async () => {
+    const { calls } = setup({ conversation: {
+      next_after: 4,
+      messages: [],
+      items: [
+        item(1, "owner.instruction", "owner", { content: "plan it", payload: { message_id: "M1", mode: "plan" } }),
+        item(2, "message.final", "principal", { content: "the plan", model: "m" }),
+        item(3, "owner.instruction", "owner", { content: "chat", payload: { message_id: "M2", mode: "message" } }),
+        item(4, "message.final", "principal", { content: "the chat answer", model: "m" }),
+      ],
+    } });
+    const buttons = await screen.findAllByRole("button", { name: "Approve plan" });
+    expect(buttons).toHaveLength(1);
+    await act(async () => { fireEvent.click(buttons[0]); });
+    expect(calls).toEqual([{ kind: "owner_message", args: { mode: "mission", text: planApprovalText("M1") } }]);
+    expect(screen.getByText("Approval sent — accepted by NEXUS")).toBeTruthy();
+  });
+
+  it("shows Plan approved when the approval is already in the conversation", async () => {
+    setup({ conversation: {
+      next_after: 3,
+      messages: [],
+      items: [
+        item(1, "owner.instruction", "owner", { content: "plan it", payload: { message_id: "M9", mode: "plan" } }),
+        item(2, "message.final", "principal", { content: "the plan", model: "m" }),
+        item(3, "owner.instruction", "owner", {
+          content: planApprovalText("M9"), payload: { message_id: "M10", mode: "mission" },
+        }),
+      ],
+    } });
+    expect(await screen.findByText("Plan approved")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
+  });
+
+  it("offers no Approve plan for a plan turn without a message id", async () => {
+    setup({ conversation: { next_after: 2, messages: [], items: [
+      item(1, "owner.instruction", "owner", { content: "plan it", payload: { message_id: "", mode: "plan" } }),
+      item(2, "message.final", "principal", { content: "the plan", model: "m" }),
+    ] } });
+    expect(await screen.findByText("the plan")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
+  });
+
+  it("creates a goal then asks the principal to work toward it, in that order", async () => {
+    const { calls } = setup();
+    fillGoalForm();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create goal" })); });
+
+    expect(calls.map((c) => c.kind)).toEqual(["goal_create", "owner_message"]);
+    const created = calls[0].args ?? {};
+    const goalId = String(created.goal_id);
+    expect(goalId).toMatch(/^[A-Za-z0-9_.-]{2,64}$/);
+    expect(created).toMatchObject({
+      title: "Ship it", outcome: "It ships", level: "mission",
+      criteria: [{ kind: "task_merged", spec: { task: "T1" } }],
+    });
+    expect("priority" in created).toBe(false);
+    expect("depends_on" in created).toBe(false);
+    expect(calls[1].args).toEqual({
+      mode: "mission",
+      text: missionTextForGoal({
+        goal_id: goalId, title: "Ship it", outcome: "It ships",
+        criteria: [{ kind: "task_merged", spec: { task: "T1" } }],
+      }),
+    });
+    expect(screen.getByText(/accepted by NEXUS/)).toBeTruthy();
+  });
+
+  it("sends no mission when goal_create is rejected", async () => {
+    const submit = vi.fn(async (kind: CommandKind, _args?: Record<string, unknown>) => {
+      if (kind === "goal_create") throw new Error("goal denied");
+    });
+    renderWithSubmit(submit);
+    fillGoalForm();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create goal" })); });
+
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0][0]).toBe("goal_create");
+    expect(screen.getByText(/goal denied/)).toBeTruthy();
+  });
+
+  it("shows a retry when the goal mission fails and the retry sends only the mission", async () => {
+    const submit = vi.fn(async (kind: CommandKind, _args?: Record<string, unknown>) => {
+      if (kind === "goal_create") return;
+      throw new Error("mission unavailable");
+    });
+    renderWithSubmit(submit);
+    fillGoalForm();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create goal" })); });
+
+    expect(submit.mock.calls.map((c) => c[0])).toEqual(["goal_create", "owner_message"]);
+    const missionArgs = submit.mock.calls[1][1];
+    submit.mockClear();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send the goal mission again" })); });
+    expect(submit.mock.calls.map((c) => c[0])).toEqual(["owner_message"]);
+    expect(submit.mock.calls[0][1]).toEqual(missionArgs);
   });
 
   it("keeps the text and says so when sending fails", async () => {
@@ -138,6 +293,22 @@ describe("principal workspace (Signal 2)", () => {
     expect(screen.queryByRole("region", { name: "Team now" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show context panel" }));
     expect(screen.getByRole("region", { name: "Team now" })).toBeTruthy();
+  });
+
+  it("toggles the Goals panel and renders the inspector", async () => {
+    const goal: Goal = {
+      goal_id: "G-1", parent_id: null, level: "mission", title: "Ship the thing", outcome: "It ships",
+      state: "active", priority: 50, responsible: "owner", spec: {}, limits: {}, created_by: "owner",
+      created_utc: "2026-12-05T10:00:00Z", updated_utc: "2026-12-05T10:00:00Z", completed_utc: null,
+      blocked_reason: null, version: 1, criteria: [], depends_on: [],
+    };
+    setup({ goals: { schema: "v4", goals: [goal] } });
+    const toggle = screen.getByRole("button", { name: "Goals" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Ship the thing")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(await screen.findByText("Ship the thing")).toBeTruthy();
   });
 
   it("renders only the latest turns of a long history, with a control to show earlier ones", async () => {
