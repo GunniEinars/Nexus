@@ -51,9 +51,12 @@ No other files were touched. `git status` after the code commit showed only the 
 
 ## Commands run and results (this session)
 
-All Python runs used the interpreter on `PATH` (`Python 3.12.10`) from the worktree root.
+All Python runs used the interpreter on `PATH` (`Python 3.12.10`) from the worktree root. Early runs piped output
+through `tail`, so their shell exit code came from `tail`; the exit codes below are the pytest outcome (a failure
+implies 1), and the last two runs were re-run (or run) with `echo "pytest_exit=$?"` to measure them directly.
 
-- `python -m pytest tests/test_api.py -q` → **26 passed in 19.82s** (exit 0).
+- `python -m pytest tests/test_api.py -q` → **26 passed in 19.82s** (exit 0); re-run after the report commit with a
+  measured exit → **26 passed in 21.94s, `pytest_exit=0`**.
 - `python -m pytest -q`, first attempt with only `DCC_DATA_ROOT` unset → **8 failed, 494 passed, 1 warning in
   507.22s (0:08:27)**. The failures were all supervisor/owner-command tests
   (`test_authority_commands`, `test_goals`, `test_profiles`, `test_security_d72`) and were caused by the
