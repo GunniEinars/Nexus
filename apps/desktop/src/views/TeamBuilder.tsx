@@ -1,0 +1,549 @@
+// Team Builder (W5C, D62): per-role model and reasoning effort, and the team's capacity.
+//
+// Every mutation is an owner command. "Accepted by NEXUS" is not "applied": after submitting we follow the
+// command record and show the server's own outcome (or its refusal) verbatim. Missing values stay "unknown";
+// local_max_workers is not reported by any read API, so it is never invented.
+//
+// Model ids, harness names and server error strings are untrusted display text: React text only, never HTML.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, RotateCcw } from "lucide-react";
+import type { Bridge } from "../api/bridge";
+import type { CommandKind, CommandRecord, ExecutionInfo, Snapshot } from "../api/types";
+import { isLocalWorkerModel, validateModelId, type Role } from "../connections/model";
+import "./TeamBuilder.css";
+
+const UNKNOWN = "unknown";
+const MODEL_DEFAULT = "";
+const DEFAULTS_NOTE =
+  "Owner-approved defaults: principal Opus · native Medium effort; worker DeepSeek Flash · native High effort.";
+const LOCAL_HINT = "Dispatch waits until the local runtime serves this model; there is no cloud fallback.";
+const ACCEPTED_PRINCIPAL = "Accepted by NEXUS — applies from the next activation";
+const ACCEPTED_DISPATCH = "Accepted by NEXUS — applies to newly dispatched tasks";
+const OUTCOME_PENDING = "Outcome not reported yet — check the command log";
+const POLL_MS = 2000;
+const FOLLOW_MS = 30000;
+const CLOCK_SLACK_MS = 5000;
+const BURST_MS = 500;
+
+const ROLES: Role[] = ["principal", "worker"];
+const ROLE_LABEL: Record<Role, string> = { principal: "Principal", worker: "Worker" };
+
+const RESTORE_DEFAULTS: { role: Role; value: string }[] = [
+  { role: "principal", value: "medium" },
+  { role: "worker", value: "high" },
+];
+
+type Outcome = { kind: "applied" | "error" | "pending"; text: string };
+
+function shown(value: string | null | undefined): string {
+  return value === null || value === undefined || value === "" ? UNKNOWN : value;
+}
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function intField(value: string): number | null {
+  const text = value.trim();
+  if (!/^\d+$/.test(text)) return null;
+  const n = Number(text);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+function sameArgs(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k]);
+}
+
+function recordError(record: CommandRecord): string {
+  const error = record.result?.error;
+  if (typeof error === "string") return error;
+  return record.result ? JSON.stringify(record.result) : `command ${record.state}`;
+}
+
+/** The newest record of the same kind and args that could belong to this submission. */
+function newestMatch(records: CommandRecord[], kind: CommandKind, args: Record<string, unknown>,
+                     submittedAt: number): CommandRecord | null {
+  let best: CommandRecord | null = null;
+  let bestMs = -Infinity;
+  for (const record of records) {
+    if (record.kind !== kind || !sameArgs(record.args, args)) continue;
+    const parsed = Date.parse(record.issued_at_utc);
+    const ms = Number.isFinite(parsed) ? parsed : NaN;
+    if (Number.isFinite(ms) && ms < submittedAt - CLOCK_SLACK_MS) continue;
+    const key = Number.isFinite(ms) ? ms : -Infinity;
+    if (!best || key >= bestMs) {
+      best = record;
+      bestMs = key;
+    }
+  }
+  return best;
+}
+
+function acceptedFor(kind: CommandKind, role?: Role): string {
+  if (kind === "set_capacity") return ACCEPTED_DISPATCH;
+  return role === "principal" ? ACCEPTED_PRINCIPAL : ACCEPTED_DISPATCH;
+}
+
+export function TeamBuilder({ bridge, projectId, submit }: {
+  bridge: Bridge;
+  projectId: string;
+  submit: (kind: CommandKind, args?: Record<string, unknown>) => Promise<void> | void;
+}) {
+  const [execution, setExecution] = useState<ExecutionInfo | null>(null);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [modelInput, setModelInput] = useState<Record<Role, string>>({ principal: "", worker: "" });
+  const [effortSelection, setEffortSelection] = useState<Record<Role, string>>({ principal: "", worker: "" });
+  const [capacityInput, setCapacityInput] = useState({ max_workers: "", local_max_workers: "" });
+  const [capacityDirty, setCapacityDirty] = useState({ max_workers: false, local_max_workers: false });
+
+  const [accepted, setAccepted] = useState<string[]>([]);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreNote, setRestoreNote] = useState<string | null>(null);
+
+  const mounted = useRef(true);
+  const timers = useRef<ReturnType<typeof setInterval>[]>([]);
+  const inFlight = useRef<Set<string>>(new Set());
+  const lastSubmit = useRef<{ key: string; at: number } | null>(null);
+  /** Only the newest execution/snapshot read may update the screen (project switches and retries). */
+  const request = useRef(0);
+
+  const applyData = useCallback((info: ExecutionInfo, snap: Snapshot) => {
+    setExecution(info);
+    setSnapshot(snap);
+    setModelInput({
+      principal: info.roles.principal.model_configured ?? "",
+      worker: info.roles.worker.model_configured ?? "",
+    });
+    setEffortSelection({
+      principal: info.roles.principal.reasoning_effort.current?.value ?? MODEL_DEFAULT,
+      worker: info.roles.worker.reasoning_effort.current?.value ?? MODEL_DEFAULT,
+    });
+    setCapacityInput((prev) => ({
+      max_workers: snap.configured.max_workers === null ? "" : String(snap.configured.max_workers),
+      local_max_workers: prev.local_max_workers,
+    }));
+    setCapacityDirty({ max_workers: false, local_max_workers: false });
+  }, []);
+
+  const load = useCallback(async () => {
+    const id = ++request.current;
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [info, snap] = await Promise.all([bridge.execution(projectId), bridge.snapshot(projectId)]);
+      if (!mounted.current || id !== request.current) return;
+      applyData(info, snap);
+    } catch (e) {
+      if (mounted.current && id === request.current) setLoadError(errText(e));
+    } finally {
+      if (mounted.current && id === request.current) setLoading(false);
+    }
+  }, [bridge, projectId, applyData]);
+
+  const refresh = useCallback(async () => {
+    const id = ++request.current;
+    try {
+      const [info, snap] = await Promise.all([bridge.execution(projectId), bridge.snapshot(projectId)]);
+      if (mounted.current && id === request.current) applyData(info, snap);
+    } catch {
+      // The outcome already names what happened; a failed re-read keeps the last known values on screen.
+    }
+  }, [bridge, projectId, applyData]);
+
+  useEffect(() => {
+    mounted.current = true;
+    void load();
+    return () => {
+      mounted.current = false;
+      for (const timer of timers.current) clearInterval(timer);
+      timers.current = [];
+    };
+  }, [load]);
+
+  const followOutcome = useCallback((kind: CommandKind, args: Record<string, unknown>, submittedAt: number) => {
+    const deadline = submittedAt + FOLLOW_MS;
+    let interval: ReturnType<typeof setInterval> | null = null;
+    let finished = false;
+    let reading = false;
+
+    const stop = () => {
+      if (finished) return;
+      finished = true;
+      if (interval !== null) {
+        clearInterval(interval);
+        timers.current = timers.current.filter((t) => t !== interval);
+      }
+    };
+
+    const tick = async () => {
+      if (finished || !mounted.current) {
+        stop();
+        return;
+      }
+      if (reading) return;
+      reading = true;
+      try {
+        const records = await bridge.commands(projectId, 20);
+        if (!mounted.current) {
+          stop();
+          return;
+        }
+        const match = newestMatch(records, kind, args, submittedAt);
+        if (match) {
+          if (match.state === "succeeded") {
+            stop();
+            setOutcome({ kind: "applied", text: "Applied" });
+            void refresh();
+            return;
+          }
+          if (match.state === "rejected" || match.state === "failed") {
+            stop();
+            setOutcome({ kind: "error", text: recordError(match) });
+            return;
+          }
+        }
+        if (Date.now() >= deadline) {
+          stop();
+          setOutcome({ kind: "pending", text: OUTCOME_PENDING });
+        }
+      } catch {
+        // A read failure is not an outcome: keep following until the deadline.
+        if (Date.now() >= deadline) {
+          stop();
+          setOutcome({ kind: "pending", text: OUTCOME_PENDING });
+        }
+      } finally {
+        reading = false;
+      }
+    };
+
+    interval = setInterval(() => { void tick(); }, POLL_MS);
+    timers.current.push(interval);
+    void tick();
+  }, [bridge, projectId, refresh]);
+
+  async function send(kind: CommandKind, args: Record<string, unknown>, role?: Role): Promise<boolean> {
+    const signature = `${kind}:${JSON.stringify(args)}`;
+    const now = Date.now();
+    if (inFlight.current.has(signature)) return false;
+    if (lastSubmit.current && lastSubmit.current.key === signature && now - lastSubmit.current.at < BURST_MS) return false;
+
+    inFlight.current.add(signature);
+    lastSubmit.current = { key: signature, at: now };
+    try {
+      await submit(kind, args);
+    } catch (e) {
+      // A failed submit is not a burst: the owner may retry the same action immediately.
+      lastSubmit.current = null;
+      setAccepted([]);
+      setOutcome({ kind: "error", text: errText(e) });
+      return false;
+    } finally {
+      inFlight.current.delete(signature);
+    }
+
+    setAccepted([acceptedFor(kind, role)]);
+    setOutcome(null);
+    followOutcome(kind, args, now);
+    return true;
+  }
+
+  if (loading) {
+    return (
+      <div className="page-body tb-teambuilder">
+        <p className="tb-loading" role="status">
+          <Loader2 size={14} className="tb-spin" aria-hidden /> Loading the team configuration…
+        </p>
+      </div>
+    );
+  }
+
+  if (loadError || !execution) {
+    return (
+      <div className="page-body tb-teambuilder">
+        <section className="card tb-state-card">
+          <p role="alert" className="tb-error">{loadError ?? "The team configuration is unavailable."}</p>
+          <button type="button" className="btn" onClick={() => void load()}>Retry</button>
+        </section>
+      </div>
+    );
+  }
+
+  const currentMax = snapshot?.configured.max_workers ?? null;
+
+  const modelState = (role: Role) => {
+    const trimmed = modelInput[role].trim();
+    const error = validateModelId(role, trimmed);
+    const current = execution.roles[role].model_configured;
+    const unchanged = current !== null && trimmed === current.trim();
+    return {
+      error,
+      shownError: trimmed === "" ? null : error,
+      unchanged,
+      disabled: error !== null || unchanged,
+    };
+  };
+
+  const effortOptions = (role: Role): string[] => {
+    const effort = execution.roles[role].reasoning_effort;
+    const options = effort.options.slice();
+    const current = effort.current?.value;
+    if (current && !options.includes(current)) options.push(current);
+    return options;
+  };
+
+  const maxText = capacityInput.max_workers.trim();
+  const localText = capacityInput.local_max_workers.trim();
+  const maxNumber = intField(maxText);
+  const localNumber = intField(localText);
+  const maxError = maxText !== "" && (maxNumber === null || maxNumber < 1 || maxNumber > 16)
+    ? "Max workers must be an integer from 1 to 16." : null;
+  const localError = localText !== "" && (localNumber === null || localNumber < 0 || localNumber > 4)
+    ? "Local max workers must be an integer from 0 to 4." : null;
+
+  const capacityArgs: Record<string, unknown> = {};
+  if (capacityDirty.max_workers && maxText !== "" && maxError === null && maxNumber !== null) {
+    capacityArgs.max_workers = maxNumber;
+  }
+  if (capacityDirty.local_max_workers && localText !== "" && localError === null && localNumber !== null) {
+    capacityArgs.local_max_workers = localNumber;
+  }
+  const capacityDisabled = Object.keys(capacityArgs).length === 0 || maxError !== null || localError !== null;
+
+  const applyModel = (role: Role) => {
+    const state = modelState(role);
+    if (state.disabled) return;
+    void send("set_model", { role, model: modelInput[role].trim() }, role);
+  };
+
+  const applyEffort = (role: Role) => {
+    const value = effortSelection[role];
+    const args: Record<string, unknown> = { role, control: "reasoning_effort" };
+    if (value !== MODEL_DEFAULT) args.value = value;
+    void send("set_execution", args, role);
+  };
+
+  const applyCapacity = () => {
+    if (capacityDisabled) return;
+    void send("set_capacity", capacityArgs);
+  };
+
+  const confirmRestore = async () => {
+    setRestoreOpen(false);
+    const skipped: string[] = [];
+    const sends: { role: Role; value: string }[] = [];
+    for (const { role, value } of RESTORE_DEFAULTS) {
+      const declared = execution.roles[role].reasoning_effort.options;
+      if (declared.includes(value)) sends.push({ role, value });
+      else skipped.push(`${role}: “${value}” is not a declared effort option for this model`);
+    }
+    setRestoreNote(skipped.length ? `Skipped — ${skipped.join("; ")}.` : null);
+    for (const item of sends) {
+      await send("set_execution", { role: item.role, control: "reasoning_effort", value: item.value }, item.role);
+    }
+    if (sends.length) setAccepted(sends.map((item) => acceptedFor("set_execution", item.role)));
+  };
+
+  return (
+    <div className="page-body tb-teambuilder">
+      <header className="tb-topbar">
+        <div>
+          <span className="tb-kicker">Owner commands</span>
+          <p className="tb-lede">
+            Model and reasoning effort apply per role. A submit is accepted by NEXUS, not applied: the outcome
+            below follows the command record.
+          </p>
+        </div>
+      </header>
+
+      {accepted.length > 0 && (
+        <div className="tb-notices">
+          {accepted.map((text, i) => <p key={i} role="status" className="tb-notice">{text}</p>)}
+        </div>
+      )}
+      {outcome && (
+        <p role={outcome.kind === "error" ? "alert" : "status"} className={`tb-notice tb-outcome-${outcome.kind}`}>
+          {outcome.text}
+        </p>
+      )}
+
+      <div className="tb-grid">
+        {ROLES.map((role) => {
+          const info = execution.roles[role];
+          const effort = info.reasoning_effort;
+          const state = modelState(role);
+          const options = effortOptions(role);
+          const localHint = role === "worker" && isLocalWorkerModel(modelInput.worker);
+          return (
+            <section className="card tb-card" key={role} aria-label={`${ROLE_LABEL[role]} configuration`}>
+              <div className="card-head">
+                <div>
+                  <h2 className="card-title">{ROLE_LABEL[role]}</h2>
+                  <div className="card-sub">
+                    Harness: <span className="mono">{shown(info.harness)}</span>
+                  </div>
+                </div>
+              </div>
+              <div className="tb-card-body">
+                <dl className="tb-facts">
+                  <div>
+                    <dt>Current model</dt>
+                    <dd className="mono">{shown(info.model_configured)}</dd>
+                  </div>
+                  <div>
+                    <dt>Current effort override</dt>
+                    <dd>{effort.current ? `${effort.current.value} (${effort.current.level})` : "none — Model default"}</dd>
+                  </div>
+                  <div>
+                    <dt>Model default effort</dt>
+                    <dd>{shown(effort.model_default)}</dd>
+                  </div>
+                </dl>
+
+                <label className="tb-field">
+                  <span>{ROLE_LABEL[role]} model</span>
+                  <input
+                    type="text"
+                    aria-label={`${ROLE_LABEL[role]} model`}
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={modelInput[role]}
+                    onChange={(e) => setModelInput((prev) => ({ ...prev, [role]: e.target.value }))}
+                  />
+                </label>
+                {state.shownError && <p className="tb-field-error">{state.shownError}</p>}
+                {role === "worker" && localHint && <p className="tb-local-hint">{LOCAL_HINT}</p>}
+                <div className="tb-actions">
+                  <button
+                    type="button"
+                    className="btn primary"
+                    aria-label={`Apply ${ROLE_LABEL[role].toLowerCase()} model`}
+                    disabled={state.disabled}
+                    onClick={() => applyModel(role)}
+                  >
+                    Apply
+                  </button>
+                  {state.unchanged && <span className="tb-muted">This is already the configured model.</span>}
+                </div>
+
+                <div className="tb-effort">
+                  <label className="tb-field">
+                    <span>{ROLE_LABEL[role]} reasoning effort</span>
+                    <select
+                      aria-label={`${ROLE_LABEL[role]} reasoning effort`}
+                      value={effortSelection[role]}
+                      onChange={(e) => setEffortSelection((prev) => ({ ...prev, [role]: e.target.value }))}
+                    >
+                      <option value={MODEL_DEFAULT}>Model default</option>
+                      {options.map((value) => <option key={value} value={value}>{value}</option>)}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn"
+                    aria-label={`Set ${ROLE_LABEL[role].toLowerCase()} effort`}
+                    onClick={() => applyEffort(role)}
+                  >
+                    Set effort
+                  </button>
+                </div>
+                <p className="tb-muted tb-small">
+                  {role === "principal"
+                    ? "A change applies from the next activation."
+                    : "A change applies to newly dispatched tasks; running work keeps its effort."}
+                </p>
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      <section className="card tb-card" aria-label="Capacity">
+        <div className="card-head">
+          <div>
+            <h2 className="card-title">Capacity</h2>
+            <div className="card-sub">Applies to newly dispatched tasks; running work is unaffected.</div>
+          </div>
+          <span className="count-chip tone-slate">max {currentMax === null ? UNKNOWN : currentMax}</span>
+        </div>
+        <div className="tb-card-body">
+          <div className="tb-capacity">
+            <label className="tb-field">
+              <span>Max workers</span>
+              <input
+                type="number"
+                min={1}
+                max={16}
+                step={1}
+                aria-label="Max workers"
+                value={capacityInput.max_workers}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setCapacityInput((prev) => ({ ...prev, max_workers: value }));
+                  setCapacityDirty((prev) => ({ ...prev, max_workers: true }));
+                }}
+              />
+              <span className="tb-hint">Integer 1–16. Currently configured: {currentMax === null ? UNKNOWN : currentMax}.</span>
+              {maxError && <span className="tb-field-error">{maxError}</span>}
+            </label>
+            <label className="tb-field">
+              <span>Local max workers</span>
+              <input
+                type="number"
+                min={0}
+                max={4}
+                step={1}
+                aria-label="Local max workers"
+                placeholder="current value not reported"
+                value={capacityInput.local_max_workers}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setCapacityInput((prev) => ({ ...prev, local_max_workers: value }));
+                  setCapacityDirty((prev) => ({ ...prev, local_max_workers: true }));
+                }}
+              />
+              <span className="tb-hint">Integer 0–4. Current value not reported by the API.</span>
+              {localError && <span className="tb-field-error">{localError}</span>}
+            </label>
+          </div>
+          <div className="tb-actions">
+            <button type="button" className="btn primary" onClick={applyCapacity} disabled={capacityDisabled}>
+              Apply capacity
+            </button>
+            {capacityDisabled && <span className="tb-muted">Fill a valid value to send capacity.</span>}
+          </div>
+        </div>
+      </section>
+
+      <section className="card tb-card tb-defaults" aria-label="Owner-approved defaults">
+        <div className="tb-card-body">
+          <p className="tb-defaults-note">{DEFAULTS_NOTE}</p>
+          {!restoreOpen && (
+            <div className="tb-actions">
+              <button type="button" className="btn" onClick={() => setRestoreOpen(true)} disabled={!execution}>
+                <RotateCcw size={13} aria-hidden /> Restore defaults
+              </button>
+            </div>
+          )}
+          {restoreOpen && (
+            <div className="tb-confirm" role="alertdialog" aria-label="Confirm restore defaults">
+              <p>Set the principal effort to Medium and the worker effort to High? Models and capacity are unchanged.</p>
+              <div className="tb-actions">
+                <button type="button" className="btn primary" onClick={() => void confirmRestore()}>Confirm restore</button>
+                <button type="button" className="btn ghost" onClick={() => setRestoreOpen(false)}>Cancel</button>
+              </div>
+            </div>
+          )}
+          {restoreNote && <p className="tb-field-error">{restoreNote}</p>}
+        </div>
+      </section>
+    </div>
+  );
+}
