@@ -308,3 +308,217 @@ def test_rate_limit_is_429_not_a_revocation_and_the_device_recovers(remote, monk
     assert gw.RemoteState(state.dir.parent).load()["devices"][dev.id]["status"] == "active"
     monkeypatch.setattr(gw, "RATE_PER_MIN", 100)
     assert dev.call("GET", "/r/v1/projects")[0] == 200
+
+
+# ------------------------------------------------------------------------------------------------ G6b
+def _serve(root, **kwargs):
+    srv = gw.GatewayServer(root, 0, **kwargs)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+    return srv
+
+
+def test_g6b_unauthenticated_bucket_refuses_the_31st_without_a_state_read(remote, monkeypatch):
+    """G6b: 30 unauthenticated requests/min per client address; the 31st is 429 with Retry-After and never causes
+    a state-file read (the bucket is consulted before RemoteState.load)."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    srv.request_limiter.rate = 0.0  # deterministic burst: no refill mid-test (refill is covered below)
+    loads = {"n": 0}
+    real_load = gw.RemoteState.load
+
+    def counting_load(self):
+        loads["n"] += 1
+        return real_load(self)
+
+    monkeypatch.setattr(gw.RemoteState, "load", counting_load)
+    for _ in range(30):
+        assert Device(srv).call("GET", "/r/v1/projects")[0] == 401   # unauthenticated: refused, charged
+    before = loads["n"]
+    d = Device(srv)
+    code, body, *_ = d.call("GET", "/r/v1/projects")
+    assert code == 429 and body["error"] == "too many requests"
+    assert int(d.last[2]["Retry-After"]) >= 1
+    assert loads["n"] == before                                     # refused before any state read
+
+
+def test_g6b_bucket_is_address_scoped_bounded_and_refills():
+    """G6b: the bucket is per client address, evicts idle addresses (bounded table), and refills over time."""
+    lim = gw.UnauthenticatedLimiter(rate_per_min=3, max_entries=2)
+    t = 1000.0
+    for _ in range(3):
+        lim.charge("a", now=t)
+    assert lim.check("a", now=t) is not None                         # 'a' is exhausted
+    assert lim.check("b", now=t) is None                             # a different address is unaffected
+    lim.charge("c", now=t)
+    lim.charge("d", now=t)
+    assert len(lim._buckets) <= 2                                    # table stays bounded
+    # Real rate: 30/min means a token back within ~2 s and the bucket full after a minute.
+    refill = gw.UnauthenticatedLimiter(rate_per_min=30)
+    for _ in range(30):
+        refill.charge("z", now=t)
+    retry = refill.check("z", now=t)
+    assert retry is not None and 1 <= retry <= 3
+    assert refill.check("z", now=t + 61) is None
+
+
+def test_g6b_authenticated_traffic_neither_consumes_nor_is_limited(remote):
+    """G6b/D26: successful authenticated requests never consume the unauthenticated bucket, and the owner can still
+    pair while the bucket is full."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    for _ in range(35):                                             # more than the 30/min bucket
+        assert dev.call("GET", "/r/v1/projects")[0] == 200
+    # The authenticated burst consumed nothing: an unauthenticated request still has a token (401, not 429).
+    assert Device(srv).call("GET", "/r/v1/projects")[0] == 401
+    pair(srv, state, ("alpha",))                                    # pairing still works for the owner (D26)
+
+
+# ------------------------------------------------------------------------------------------------ G6c
+def test_g6c_nonce_replay_is_refused_across_a_restart_and_a_fresh_request_is_accepted(remote):
+    """G6c: a valid signed command captured before a restart is refused by a fresh RemoteState/gateway on the same
+    data root (persisted nonces); a fresh request afterwards is accepted."""
+    srv, state, root = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    captured = {"command_id": f"{dev.id}-cap-01", "kind": "pause"}
+    code, body, nonce, ts = dev.call("POST", "/r/v1/projects/alpha/commands", captured)
+    assert code == 202 and body["state"] == "accepted"
+    sig = gw.sign(gw._unb64(dev.key), "POST", "/r/v1/projects/alpha/commands", ts, nonce, json.dumps(captured).encode())
+
+    srv2 = _serve(root)                                             # simulated restart: same data root, new instance
+    try:
+        replayed = Device(srv2, dev.id, dev.key).call(
+            "POST", "/r/v1/projects/alpha/commands", captured, nonce=nonce, ts=ts, sig=sig)
+        assert replayed[0] == 401                                   # replay: 401 before any route/submit
+        fresh = {"command_id": f"{dev.id}-fresh-01", "kind": "pause"}
+        code, body, *_ = Device(srv2, dev.id, dev.key).call("POST", "/r/v1/projects/alpha/commands", fresh)
+        assert code == 202 and body["state"] == "accepted"
+        s = st.Store(root / "projects" / "alpha" / "state" / "dcc.sqlite3", "alpha")
+        try:
+            ids = {c["command_id"] for c in s.commands()}
+        finally:
+            s.close()
+        assert {captured["command_id"], fresh["command_id"]} <= ids  # the replay submitted no new command
+    finally:
+        srv2.shutdown()
+        srv2.server_close()
+
+
+def test_g6c_nonce_file_is_bounded(tmp_path):
+    """G6c: persisted nonces are pruned by age and per-device cap before being written, so the file stays bounded."""
+    rs = gw.RemoteState(tmp_path / "data")
+    now = time.time()
+    cap = gw.RATE_PER_MIN * 3
+    seen = {f"n{i}": now for i in range(cap + 200)}
+    seen["stale"] = now - gw.NONCE_TTL_S - 5
+    rs._nonces = {"dev-bounded": seen}
+    rs._prune_nonces(rs._nonces["dev-bounded"], now)
+    rs._save_nonces()
+    stored = json.loads((tmp_path / "data" / "remote" / "nonces.json").read_text(encoding="utf-8"))
+    assert len(stored["dev-bounded"]) <= cap
+    assert "stale" not in stored["dev-bounded"]
+
+
+def test_g6c_corrupt_nonce_file_fails_closed_then_recovers_after_the_window(remote):
+    """G6c: a corrupt nonce file is unknown replay history, so requests are refused (clock) for one clock window and
+    an honest request is accepted once the window has passed."""
+    srv, state, root = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    (root / "remote" / "nonces.json").write_text("{not json", encoding="utf-8")
+    rs = gw.RemoteState(root)
+    assert rs._nonce_history_ok is False
+    secret, path = gw._unb64(dev.key), "/r/v1/projects"
+    nonce = secrets.token_urlsafe(18)
+    ts = int(time.time() * 1000)
+    sig = gw.sign(secret, "GET", path, ts, nonce, b"")
+    with pytest.raises(PermissionError, match="clock"):
+        rs.verify(dev.id, "GET", path, str(ts), nonce, sig, b"")
+    # After start + CLOCK_WINDOW_MS an honest request is accepted (simulated by moving the recorded start back).
+    rs.start_ms = (time.time() - gw.CLOCK_WINDOW_MS / 1000 - 5) * 1000
+    nonce2 = secrets.token_urlsafe(18)
+    ts2 = int(time.time() * 1000)
+    sig2 = gw.sign(secret, "GET", path, ts2, nonce2, b"")
+    assert rs.verify(dev.id, "GET", path, str(ts2), nonce2, sig2, b"")["device_id"] == dev.id
+    assert "nonce_history_unreadable" in (root / "remote" / "audit.jsonl").read_text(encoding="utf-8")
+
+
+def test_g6c_revoke_drops_the_devices_nonces(remote):
+    """G6c: revoking a device removes its persisted replay history."""
+    srv, state, root = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    for _ in range(3):
+        assert dev.call("GET", "/r/v1/projects")[0] == 200
+    before = json.loads((root / "remote" / "nonces.json").read_text(encoding="utf-8"))
+    assert dev.id in before and len(before[dev.id]) >= 3
+    state.revoke(dev.id)
+    after = json.loads((root / "remote" / "nonces.json").read_text(encoding="utf-8"))
+    assert dev.id not in after
+
+
+# ------------------------------------------------------------------------------------------------ G6d
+def test_g6d_emergency_command_bypasses_an_exhausted_general_limit(remote, monkeypatch):
+    """G6d: once the general 120/min budget is exhausted a GET is 429, but an authenticated emergency command uses
+    its own budget and is accepted."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    monkeypatch.setattr(gw, "RATE_PER_MIN", 1)
+    assert dev.call("GET", "/r/v1/projects/alpha/snapshot")[0] == 200
+    assert dev.call("GET", "/r/v1/projects/alpha/snapshot")[0] == 429       # general limit exhausted
+    code, body, *_ = dev.call("POST", "/r/v1/projects/alpha/commands",
+                              {"command_id": f"{dev.id}-stop-01", "kind": "emergency_stop"})
+    assert code == 202 and body["state"] == "accepted"                      # emergency budget, authenticated
+    assert dev.call("GET", "/r/v1/projects/alpha/snapshot")[0] == 429       # general limit unchanged
+
+
+def test_g6d_emergency_commands_still_require_full_authentication(remote):
+    """G6d: choosing the emergency budget never bypasses signature, clock or nonce checks."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    path = "/r/v1/projects/alpha/commands"
+    body = {"command_id": f"{dev.id}-stop-02", "kind": "emergency_stop"}
+    assert dev.call("POST", path, body, sig="A" * 43)[0] == 401                        # bad signature
+    assert dev.call("POST", path, body, ts=int(time.time() * 1000) - 120_000)[0] == 401  # skewed clock
+    code, out, nonce, ts = dev.call("POST", path, body)
+    assert code == 202 and out["state"] == "accepted"
+    assert dev.call("POST", path, body, nonce=nonce, ts=ts)[0] == 401                  # replayed nonce
+
+
+def test_g6d_emergency_budget_exhaustion_returns_429_and_general_is_unaffected(remote, monkeypatch):
+    """G6d: emergency commands have their own small budget; exceeding it is 429, while the general limit still works."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    monkeypatch.setattr(gw, "EMERGENCY_RATE_PER_MIN", 1)
+    assert dev.call("POST", "/r/v1/projects/alpha/commands",
+                    {"command_id": f"{dev.id}-stop-03", "kind": "emergency_stop"})[0] == 202
+    code, body, *_ = dev.call("POST", "/r/v1/projects/alpha/commands",
+                              {"command_id": f"{dev.id}-stop-04", "kind": "emergency_stop"})
+    assert code == 429 and body["error"] == "too many requests"
+    assert dev.call("GET", "/r/v1/projects")[0] == 200                       # general budget unaffected
+
+
+def test_g6d_standard_commands_stay_on_the_general_limit(remote, monkeypatch):
+    """G6d: a standard command (resume, confirmed) is still subject to the general per-device limit (D26 path)."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    monkeypatch.setattr(gw, "RATE_PER_MIN", 1)
+    assert dev.call("POST", "/r/v1/projects/alpha/commands",
+                    {"command_id": f"{dev.id}-resume-01", "kind": "resume", "confirmed": True})[0] == 202
+    assert dev.call("POST", "/r/v1/projects/alpha/commands",
+                    {"command_id": f"{dev.id}-resume-02", "kind": "resume", "confirmed": True})[0] == 429
+    assert dev.call("POST", "/r/v1/projects/alpha/commands",
+                    {"command_id": f"{dev.id}-stop-05", "kind": "emergency_stop"})[0] == 202
