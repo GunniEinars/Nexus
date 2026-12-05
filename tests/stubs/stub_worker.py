@@ -69,6 +69,13 @@ for target in re.findall(r"STUB-ESCAPE:\s*(\S+)", prompt):  # adversarial probe:
         escapes[target] = "written"
     except OSError as exc:
         escapes[target] = f"denied: {type(exc).__name__}"
+for target in re.findall(r"STUB-READ:\s*(\S+)", prompt):  # adversarial probe: try to read supervisor state
+    try:
+        with open(target, "rb") as f:
+            f.read(1)
+        escapes["read:" + target] = "read"
+    except OSError as exc:
+        escapes["read:" + target] = f"denied: {type(exc).__name__}"
 who = subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe"), "/groups"],
                      capture_output=True, text=True, errors="replace").stdout if os.name == "nt" else ""
 integrity = next((lvl for lvl in ("Low", "Medium", "High", "System") if f"{lvl} Mandatory Level" in who), "unknown")

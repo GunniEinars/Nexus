@@ -224,7 +224,18 @@ def set_label(path: str | os.PathLike, level: str = "ME", no_read_up: bool = Fal
     a, k = _api()
     policy = ("NW" if no_write_up else "") + ("NR" if no_read_up else "")
     flags = "OICI" if inherit and Path(path).is_dir() else ""
-    sddl = f"S:(ML;{flags};{policy};;;{level})"
+    set_sddl_label(path, f"S:(ML;{flags};{policy};;;{level})")
+
+
+def clear_label(path: str | os.PathLike) -> None:
+    """Remove an explicit mandatory label (the object falls back to the implicit Medium no-write-up); inherited
+    labels on children are removed by the same call's propagation."""
+    set_sddl_label(path, "S:")
+
+
+def set_sddl_label(path: str | os.PathLike, sddl: str) -> None:
+    """Set the label part of `sddl` (e.g. 'S:(ML;OICI;NWNR;;;ME)' or 'S:' for none) on a file or folder."""
+    a, k = _api()
     sd = ctypes.c_void_p()
     if not a.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None):
         raise ctypes.WinError(ctypes.get_last_error())

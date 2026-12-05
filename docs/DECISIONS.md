@@ -1424,3 +1424,26 @@ commit `867444aa`, MIT):
   - No broker yet.
   - No real-provider run at Low yet.
   - Mode 0 stays the default and is unchanged.
+
+## D75 — Supervisor-state labelling migration (owner mandate ISO §3)
+
+- **Scope.** Targeted no-read-up labels, not the whole tree (docs/security/STATE_LABELLING.md). Unlabelled files are
+  already write-protected from Low by the implicit Medium no-write-up label, so the migration adds read protection
+  for:
+  - the API token, remote and host key blobs, and owner configuration;
+  - the slots and every project state folder.
+  The label is inheritable, so new and replaced files are covered.
+- **Procedure:** `dcc security labels plan | apply --yes | verify | rollback --yes`.
+  - It is refused inside agents.
+  - A manifest of the previous labels is written before any change, and a failure part-way rolls back.
+  - `verify` runs a Low-integrity read probe and exits 4 when anything is exposed.
+- **Qualified on scratch roots** (`tests/test_statelabels.py`, both paths):
+  - Low reads are denied after apply, and the Medium owner works as before;
+  - mode1-preview on a labelled root: the Low worker cannot read the registry or the owner config, and its work is
+    still integrated;
+  - a Mode 0 supervisor is unaffected;
+  - rollback restores access.
+- **mode1-preview adjustment:** local-route Kilo configs are copied into the agent folder, because the state copy is
+  unreadable at Low.
+- **Guarantee boundary:** protects against Low-integrity processes only. Mode 0 agents and the Medium principal are
+  unaffected, so N1 stays open for them.

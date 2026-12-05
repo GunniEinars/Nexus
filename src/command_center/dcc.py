@@ -617,6 +617,11 @@ def main(argv: list[str] | None = None) -> int:
     hx = sub.add_parser("host", help="this computer's NEXUS host identity and discovered environment (D59)").add_subparsers(dest="op", required=True)
     hx.add_parser("show")
     hd = hx.add_parser("discover"); hd.add_argument("--json", action="store_true"); hd.add_argument("--no-probe", action="store_true")
+    sx = sub.add_parser("security", help="security profile tools (D73-D75)").add_subparsers(dest="area", required=True)
+    sl = sx.add_parser("labels", help="supervisor-state labelling migration (Mode 1)")
+    sl.add_argument("op", choices=["plan", "apply", "verify", "rollback"])
+    sl.add_argument("--root", default=None, help="data root (default: this host's)")
+    sl.add_argument("--yes", action="store_true", help="required for apply and rollback")
     pr = sub.add_parser("project").add_subparsers(dest="op", required=True)
     pi = pr.add_parser("init")
     pi.add_argument("--id", required=True); pi.add_argument("--repo", required=True)
@@ -669,6 +674,23 @@ def main(argv: list[str] | None = None) -> int:
         else:
             prof = host.discover(data_root(), probe_versions=not ns.no_probe, probe_runtimes=not ns.no_probe)
             print(json.dumps(prof, indent=2) if ns.json else "\n".join(host.summary(prof)))
+    elif ns.cmd == "security":
+        import statelabels
+        refuse_inside_worker("change security labels")
+        root = Path(ns.root).resolve() if ns.root else data_root()
+        if ns.op in ("apply", "rollback") and not ns.yes:
+            raise SystemExit(f"labels {ns.op} changes the protection of {root}; repeat with --yes (D75)")
+        if ns.op == "plan":
+            out = statelabels.plan(root)
+        elif ns.op == "apply":
+            out = statelabels.apply(root)
+        elif ns.op == "rollback":
+            out = statelabels.rollback(root)
+        else:
+            import tempfile
+            out = statelabels.verify(root, Path(tempfile.mkdtemp(prefix="nexus-label-probe-", dir=Path.home())))
+        print(json.dumps(out, indent=2))
+        return 0 if ns.op != "verify" or not out["exposed"] else 4
     elif ns.cmd == "project":
         if ns.op == "init":
             project_init(ns)

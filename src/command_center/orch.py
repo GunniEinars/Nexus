@@ -1210,7 +1210,11 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             import lowil
             guard = lowil.MsysNamespaceGuard(owner_msys_dlls(cfg))  # N5: fails closed before any Low start
             env = low_worker_env(env, ad)
-            if not task.get("kilo_config"):  # a local route brings its own NEXUS config through KILO_CONFIG (D61)
+            if task.get("kilo_config"):  # local route (D61): the config lives in labelled state; give Low a copy
+                local_cfg = ad / "kilo-local.json"
+                local_cfg.write_bytes(Path(task["kilo_config"]).read_bytes())
+                env["KILO_CONFIG"] = str(local_cfg)
+            else:
                 kdir = ad / "xdg" / "config" / "kilo"
                 kdir.mkdir(parents=True, exist_ok=True)
                 (kdir / "kilo.jsonc").write_text(json.dumps(mode1_kilo_config(task.get("model", cfg["model"])),
