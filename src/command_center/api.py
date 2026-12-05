@@ -553,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, {"error": "origin not allowed"})
             return False
         auth = self.headers.get("Authorization") or ""
-        if not secrets.compare_digest(auth, f"Bearer {self.token}"):
+        if not secrets.compare_digest(auth.encode("utf-8", "replace"), f"Bearer {self.token}".encode()):  # D72: bytes
             self._send(401, {"error": "unauthorized"})
             return False
         return True

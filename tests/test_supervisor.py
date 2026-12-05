@@ -329,7 +329,8 @@ def test_auth_route_mismatch_refuses_dispatch_before_launch(make_env):
     e.add(e.task("AR", "done", model="kilo/deepseek/deepseek-v4.1-flash-1017"))   # Kilo Gateway route: not allowed
     e.drive(lambda: e.state_of("AR") == "DISPATCH_FAILED")
     ev = e.events("dispatch_failed", "AR")[0]
-    assert "auth route mismatch" in ev["error"] and e.tasks()["AR"].get("attempts", 0) == 0
+    # refused before launch either by the D72 deny-by-default provider check or by the auth route (both correct)
+    assert ("auth route mismatch" in ev["error"] or "not an authorized route" in ev["error"])         and e.tasks()["AR"].get("attempts", 0) == 0
 
 
 def test_concurrent_emits_of_same_kind_are_never_dropped(env):

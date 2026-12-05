@@ -712,6 +712,8 @@ def main(argv: list[str] | None = None) -> int:
     elif ns.cmd == "remote":
         import gateway
         rs = gateway.RemoteState(data_root())
+        if ns.op in ("enable", "disable", "pair", "confirm", "revoke"):
+            refuse_inside_worker(f"remote {ns.op}")  # D72 (review G2): agents cannot pair or enable devices
         if ns.op in ("enable", "disable"):
             print(json.dumps(rs.set_enabled(ns.op == "enable")))
         elif ns.op == "status":

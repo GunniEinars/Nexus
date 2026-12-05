@@ -107,12 +107,20 @@ def ensure_dirs() -> None:
         d.mkdir(parents=True, exist_ok=True)
 
 
+# D72 (review G1): settings that grant execution, spending or remote reach are owner authority. They come only from
+# the installation config (outside <state>, which agents can write), never from <state>/config.json.
+OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
+                                  "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode"})
+
+
 def config() -> dict:
-    """Runtime knobs: defaults <- install 'runtime' block <- <state>/config.json (re-read every tick)."""
+    """Runtime knobs: defaults <- install 'runtime' block <- <state>/config.json (re-read every tick). The state file
+    cannot set owner-authority keys (D72)."""
     _need()
     cfg = dict(S.runtime_defaults)
     if CONFIG.exists():
-        cfg.update(json.loads(CONFIG.read_text(encoding="utf-8")))
+        over = json.loads(CONFIG.read_text(encoding="utf-8"))
+        cfg.update({k: v for k, v in over.items() if k not in OWNER_AUTHORITY_KEYS})
     return cfg
 
 
@@ -362,6 +370,19 @@ def _ev(kind: str, payload: dict, **kw) -> dict:
     kw.setdefault("source", "supervisor")
     kw.setdefault("actor_role", "supervisor")
     return contracts.make_event(kind, project_id=project_id(), payload=payload, **kw)
+
+
+def worker_route_refusal(model: str, cfg: dict) -> str | None:
+    """D72: the provider of a Kilo worker model must be in allowed_worker_providers (D14/D62) at dispatch time."""
+    import profiles
+    if profiles.harness_id(S.worker_command) != "kilo" or "/" not in (model or ""):
+        return None
+    prov = model.split("/", 1)[0]
+    allowed = list(cfg.get("allowed_worker_providers") or [])
+    if prov not in allowed:
+        return (f"worker model {model!r} uses provider {prov!r}, which is not an authorized route "
+                f"(allowed: {', '.join(allowed)}); not dispatched (D14/D72)")
+    return None
 
 
 def _host_policy() -> dict:
@@ -1365,7 +1386,9 @@ def runverify(cid: str, name: str) -> None:
                 ended_by = f"timed out after {spec['timeout_s']} s"
             if ended_by:
                 job.terminate()
-                code = proc.wait()
+                if not job.owned:  # D72: without an owned job the timeout must still end our own child
+                    proc.kill()
+                code = proc.wait(timeout=60)
                 break
     job.close()
     flag.unlink(missing_ok=True)
@@ -1554,6 +1577,12 @@ def tick(cfg: dict) -> None:
                     break
                 import localroute  # D61: a local-model worker starts only on a verified local route; no fallback
                 model = t.get("model", cfg["model"])
+                why_route = worker_route_refusal(model, cfg)
+                if why_route:  # D72 (review G5): a per-task model must also stay on an authorized route
+                    t["state"] = "DISPATCH_FAILED"
+                    history(t, why_route)
+                    emit("dispatch_failed", tid, error=why_route[:400])
+                    continue
                 if localroute.is_local(model):
                     n_local = sum(1 for o in tasks.values() if o.get("state") == "RUNNING"
                                   and localroute.is_local(o.get("model", cfg["model"])))
@@ -2245,7 +2274,12 @@ def main(argv: list[str] | None = None) -> None:
         st = event_store()
         if st is None:
             raise SystemExit("commands need the event store (event_store: true)")
-        r = st.submit_command(ns.id or str(uuid.uuid4()), ns.kind, args, "cli")
+        agent = "principal" if os.environ.get("ADCC_ROLE") == "principal" else (
+            "worker" if os.environ.get("ADCC_TASK_ID") else None)
+        if agent and ns.kind in commands.OWNER_ONLY:
+            raise SystemExit(f"refusing: {ns.kind} is an owner decision and cannot be submitted from a managed "
+                             f"{agent} (D72)")
+        r = st.submit_command(ns.id or str(uuid.uuid4()), ns.kind, args, agent or "cli")
         print(json.dumps({k: r[k] for k in ("command_id", "kind", "state", "duplicate")}))
     elif ns.cmd == "mission":
         print(deliver_owner_instruction(Path(ns.file), ns.id))

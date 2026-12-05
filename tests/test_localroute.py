@@ -11,7 +11,7 @@ import pytest
 import localroute as lr
 
 
-def fake_runtime(models):
+def fake_runtime(models, port=0):
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/api/tags":
@@ -25,7 +25,8 @@ def fake_runtime(models):
 
         def log_message(self, *a):
             pass
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    ThreadingHTTPServer.allow_reuse_address = True
+    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -91,11 +92,8 @@ def test_supervisor_waits_without_a_local_route_then_dispatches_with_the_owned_c
     finally:
         srv.shutdown()
         srv.server_close()
-    srv = fake_runtime(["qwen3:4b"])
+    srv = fake_runtime(["qwen3:4b"], port)   # same endpoint; local_endpoints is owner authority (D72-a)
     try:
-        data = json.loads(orch.CONFIG.read_text(encoding="utf-8")) if orch.CONFIG.exists() else {}
-        data["local_endpoints"] = {"ollama": f"http://127.0.0.1:{srv.server_address[1]}"}
-        orch.CONFIG.write_text(json.dumps(data), encoding="utf-8")   # the owner's runtime override (state config)
         e.drive(lambda: e.state_of("L1") == "WORKER_DONE")
         t = e.tasks()["L1"]
         assert "local_wait" not in t

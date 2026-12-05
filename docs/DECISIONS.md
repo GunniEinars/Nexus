@@ -1321,3 +1321,33 @@ commit `867444aa`, MIT):
 - Build the adapter if the probe passes coding and correction, or when a GPU host with a context-limited model is in
   use. Drop it if the probe fails like lean Kilo did and no GPU host is planned.
 - Kilo and Claude Code stay the qualified integrations.
+
+## D72 — Security and authority remediation (owner mandate SEC): register, threat model, batch 1
+
+- **Records.** The independent review package (`docs/acceptance/SECURITY_ARCHITECTURE_REVIEW_PACKAGE.md`, `b9c4f9f`)
+  is preserved unchanged.
+  - The principal's validation of all findings G1–G20, plus new findings N1–N4, is in
+    `docs/security/FINDINGS_REGISTER.md`.
+  - The permanent threat model, separating enforced from cooperative boundaries and covering same-user Windows
+    limits and deployment modes 0/1/2, is in `docs/security/THREAT_MODEL.md`.
+  - Security evidence: `docs/security/EVIDENCE_SECURITY.md`.
+- **Root cause.** All NEXUS processes and agents run as one Windows user with one unrestricted token. Agent-facing
+  controls are therefore cooperative until agents run with a reduced token (track T1, in research) and owner authority
+  is held where agents cannot read it (track T2).
+- **Critical new finding N1.** The API bearer token is readable by agents, and every API command is recorded as
+  `desktop`, so any agent can impersonate the owner.
+- **Batch 1 (code), each classified honestly in the register:**
+  - a: `<state>/config.json` cannot set owner-authority keys (`OWNER_AUTHORITY_KEYS`). This closes the cheapest G1
+    path. **Not a boundary.**
+  - b: agent issuers `principal`/`worker`; OWNER_ONLY kinds refused for agents at the CLI; `approve plan:` rejected
+    at execution for agent issuers; `dcc remote` administration refused inside agents. The checks are
+    environment-based, so they are **cooperative** (N3).
+  - e: deny-by-default worker provider check at dispatch (G5).
+  - f: gateway Content-Length guard (G6a).
+  - g: parsed loopback validation in Python and Rust (G8).
+  - h: verification timeout ends our own child when the job is not owned (G9).
+  - i: API token compared as bytes (G10c).
+- **Tests.** 15 adversarial regression tests (`tests/test_security_d72.py`). Two existing tests were adapted because
+  they configured owner-authority keys through state config, which is now intentionally impossible.
+- **Product position (SEC §13).** Owner authority, provider authorization, protected supervisor state and remote
+  access are acceptance gates. N1, G1 and G2 remain open as boundaries, so **no production-readiness claim**.

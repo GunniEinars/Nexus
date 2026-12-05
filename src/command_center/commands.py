@@ -72,6 +72,9 @@ def _validate_annotations(anns) -> list[str]:
     return errs
 
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
+#: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
+OWNER_ONLY = frozenset({"approve", "set_model", "set_capacity", "set_execution", "goal_review", "goal_edit",
+                        "goal_cancel", "new_principal_session"})
 LIMIT_KEYS = {"max_continuations", "max_activations", "max_worker_runs", "max_tokens", "max_wall_hours", "deadline_utc",
               "max_correction_cycles"}
 
@@ -294,6 +297,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
     if kind.startswith("visual_"):
         return orch.execute_visual_command(cmd, tasks)
     if kind == "approve":
+        if a["scope"].startswith("plan:") and cmd.get("issued_by") in ("principal", "worker"):
+            return "rejected", {"error": "a plan can only be approved by the owner (D72)"}
         if a["scope"].startswith("plan:"):  # D66: the owner's plan approval releases the held work
             res = orch.release_plan_hold(tasks, a["scope"][5:], cmd.get("issued_by") or "owner")
             return ("succeeded" if res.get("accepted") else "rejected"), res

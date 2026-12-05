@@ -75,7 +75,14 @@ def base_url(provider: str, cfg: dict) -> str:
         port = lmstudio_port()
         url = f"http://127.0.0.1:{port}" if port else None
     url = (url or PROVIDERS[provider]["base"]).rstrip("/")
-    if not url.startswith(("http://127.0.0.1:", "http://localhost:", "http://[::1]:")):
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(url)  # D72 (review): parse, never prefix-match ("http://127.0.0.1:1@remote/" must fail)
+        port = u.port
+    except ValueError:
+        u, port = None, None
+    if (u is None or u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost", "::1") or u.username
+            or u.password or port is None or u.path not in ("", "/") or u.query or u.fragment):
         raise ValueError(f"local endpoint for {provider} must be a loopback http URL, got {url!r}")
     return url
 

@@ -363,8 +363,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self.remote.load().get("enabled"):
                 return self._send(503, {"error": "remote access is disabled on the workstation"})
             return self._static("/".join(parts[1:]) if parts else "")
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > 64_000:
+        try:  # D72 (review): a negative or malformed length must never mean "read to EOF"
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._send(400, {"error": "bad Content-Length"})
+        if length < 0 or length > 64_000:
             return self._send(413, {"error": "body too large"})
         body = self.rfile.read(length) if length else b""
         st = self.remote.load()

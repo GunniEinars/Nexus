@@ -39,7 +39,9 @@ fn endpoint() -> Result<Endpoint, String> {
     let text = std::fs::read_to_string(&p)
         .map_err(|_| "DCC API is not running (no endpoint file); start it with `dcc api serve`".to_string())?;
     let ep: Endpoint = serde_json::from_str(&text).map_err(|e| format!("invalid endpoint file: {e}"))?;
-    if !ep.url.starts_with("http://127.0.0.1:") {
+    // D72 (review): exactly http://127.0.0.1:<port> — a prefix match would accept "http://127.0.0.1:1@remote/".
+    let port = ep.url.strip_prefix("http://127.0.0.1:").unwrap_or("");
+    if port.is_empty() || port.len() > 5 || !port.bytes().all(|c| c.is_ascii_digit()) {
         return Err("endpoint is not a loopback address; refusing".into());
     }
     Ok(ep)

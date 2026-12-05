@@ -131,7 +131,7 @@ COLUMNS = ("event_id", "idempotency_key", "schema_version", "kind", "observed_at
 
 #: D49: who issued an owner command. `device:<id>` is reserved for the remote gateway (NEXUS Mobile), which sets
 #: it server-side from the authenticated device; no client chooses its own issuer.
-ISSUER_RE = re.compile(r"desktop|cli|device:[a-z0-9][a-z0-9-]{3,63}")
+ISSUER_RE = re.compile(r"desktop|cli|principal|worker|device:[a-z0-9][a-z0-9-]{3,63}")  # D72: agent issuers
 
 class StoreError(RuntimeError):
     pass

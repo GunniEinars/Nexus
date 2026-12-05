@@ -1,0 +1,89 @@
+# NEXUS security findings register (owner mandate SEC; D72)
+
+**Source of the original findings:** `docs/acceptance/SECURITY_ARCHITECTURE_REVIEW_PACKAGE.md`, committed in
+`b9c4f9f`, which cites commit `7502668`. That package is preserved unchanged as the independent review record. This
+register is the **principal's response**. Each finding was re-verified against the source at `8fc9c94` + the D72
+working changes.
+
+## Classification legend
+
+- **Validation:** Confirmed / Partially confirmed / Incorrect / Already resolved / Further investigation.
+- **Severity** (assuming the SEC threat model, docs/security/THREAT_MODEL.md, including a misbehaving or
+  prompt-injected agent): **Critical** / High / Medium / Low.
+- **Remediation status:** Open / In progress / Mitigated (not a boundary) / Resolved (with evidence).
+
+## The root cause shared by most findings
+
+NEXUS runs the supervisor, the API, the gateway, the principal and every worker **under the same Windows user and
+the same unrestricted token**. Under that identity, file ACLs, "refuse inside a worker" checks (which read the
+process's own environment variables) and agent instructions are all **cooperative**. A misbehaving agent can do
+anything the user can, including:
+- reading the API token;
+- writing `<state>`;
+- unprotecting DPAPI blobs;
+- calling the CLIs with a cleaned environment.
+
+A real boundary needs the agent processes to run with a **reduced token**: low integrity, AppContainer, a restricted
+token, or a separate account. Owner-authority operations then go through a broker that holds the authority. This is
+remediation track **T1**; research is under way. Until it lands, every agent-facing control below is classified
+**Mitigated (not a boundary)** at best.
+
+## Findings
+
+| ID | Finding (short) | Validation | Severity | Components | Practical consequence | Remediation | Status |
+|---|---|---|---|---|---|---|---|
+| G1 | `<state>` (config.json, AUTH_HOLD, plan_holds.json, verify/*.json, native/*.json, dcc.sqlite3) is writable by the principal and workers | **Confirmed** | **Critical** | orch, store, commands | An agent can grant itself owner-authority settings: verification argv (executed by the supervisor), providers, advisor, auth route. It can also release holds, forge evidence or insert owner-issued rows | D72-a: state config.json can no longer set owner-authority keys (stops the cheapest path). **T1** (reduced-token agents) plus protected state outside agent reach is the real fix | Mitigated (not a boundary); T1 open |
+| G2 | The CLI `cli` issuer and `dcc remote …` are usable by agents; `approve` does not check the issuer | **Confirmed** | **Critical** | orch CLI, commands, dcc | An agent approves its own plan, changes models or capacity, pairs a device and issues commands as `device:<id>` | D72-b: agent issuers (`principal`/`worker`), OWNER_ONLY kinds refused for agent issuers, `approve plan:` rejected for agent issuers, `dcc remote` admin refused inside agents. The **issuer comes from the agent's environment**, so these are cooperative until T1/T2 | Mitigated (not a boundary) |
+| N1 (new) | **The local API token is in `<data root>/api/endpoint.json`, readable by every same-user process; any holder submits commands recorded as `desktop` (owner)** | **Confirmed (principal)** | **Critical** | api.py, Tauri, endpoint file | An agent can impersonate the owner for every command kind, bypassing all of G2's mitigations | **T2:** owner commands require owner-held authority the agents cannot read: a broker or token protected from reduced-token processes (T1), and an issuer bound to the authentication used rather than a constant | Open |
+| N2 (new) | DPAPI (device keys, host identity key) protects only against other users; any same-user process can unprotect | **Confirmed** (designed, D52 "accepted") | High | gateway, hostkey | An agent can sign as a paired device or as the host | Re-assessed under SEC: acceptable only once agents run with a reduced token (T1). DPAPI is not readable from an AppContainer or low-IL process without access to the profile keys | Open (T1) |
+| N3 (new) | "refuse inside worker/principal" checks (`refuse_inside_worker`, the new OWNER_ONLY check) read `ADCC_TASK_ID`/`ADCC_ROLE`, which the agent controls | **Confirmed** | High | dcc.py, orch.py | Any refusal is bypassed with `env -u` / `set ADCC_ROLE=` | Kept as defence in depth, documented as cooperative; the real control is T1/T2 | Mitigated (not a boundary) |
+| N4 (new) | The principal can call `dcc runtime snapshot/promote`, `dcc supervisor start/stop` and `dcc project …` once it clears its environment | **Confirmed** (consequence of N3) | High | dcc.py | It could promote a runtime built from code it modified (the promotion gate runs that code's own tests) | T1/T2; plus a promotion that requires owner confirmation of the commit (T5) | Open |
+| G3 | Write scopes only order dispatch; nothing checks a worker's diff against its scope | **Confirmed** | High | scope.py, orch | Out-of-scope edits reach review; only the principal's diff review can catch them | D72-c (planned): post-run diff check against `write_scope` blocks integration and flags the task. **Detection, not prevention**; prevention needs T1 file isolation | Open |
+| G4 | No OS sandbox for workers; full user filesystem/network; inherited environment; prompt on the command line | **Confirmed** | High | orch runworker, localroute | A prompt-injected worker can read or modify anything the user can, including other projects and credentials in the environment | T1 (reduced token + filesystem labels); D72-d (planned): environment allowlist; the prompt via a file or stdin instead of argv where the harness allows | Open |
+| G5 | Provider allow-list enforced only by `set_model`, not at dispatch; missing auth_route = unrestricted | **Confirmed** | High | orch dispatch, profiles | A per-task model on a billed route would run | D72-e: dispatch-time deny-by-default check of the worker provider against `allowed_worker_providers`, which cannot be set from state config (D72-a). Remaining: principal-route check at activation, resume/retry paths, alternate harnesses (T3) | In progress |
+| G6a | Gateway: negative or malformed Content-Length reads unbounded before authentication | **Confirmed** | Medium | gateway.py | Pre-auth resource exhaustion (memory/CPU), even with remote access disabled | D72-f: 400 for malformed, 413 for negative or oversized | Resolved in code; test pending |
+| G6b | Unauthenticated requests not rate-limited | Confirmed | Medium | gateway | Pre-auth DoS | T6 (mobile hardening) | Open |
+| G6c | Nonce cache lost on restart (replay ≤ 60 s) | Confirmed | Medium | gateway | A captured request can be replayed right after a restart | T6: persist nonces, or refuse requests older than the gateway start time | Open |
+| G6d | Emergency tier not exempt from the rate limit | Confirmed | Low | gateway | The owner's emergency stop may be refused under the limit | T6: separate, small, authenticated budget for emergency commands (no unauthenticated path) | Open |
+| G6e | No expiring device sessions (threat model I3) | Confirmed | Medium | gateway, client | A stolen device key stays valid until revocation | T6 | Open |
+| G6f | Confirmation code derived from the pairing secret | **Partially confirmed** | Medium | gateway | A leaked QR lets the first redeemer obtain the code. Mitigated by the single-use secret and owner confirmation, but the code does not identify the device | T6: device-bound code (HMAC over the device id and a fresh device nonce) shown on both sides | Open |
+| G6g | Audit log not integrity-protected | Confirmed | Low | gateway | A same-user writer can edit the history | T1 + a hash-chained audit | Open |
+| G6h | Pairing confirmation only in the CLI | Confirmed | Low (UX) | gateway, desktop | — | Later (desktop confirm) | Open |
+| G7 | Unsigned 401s can un-pair the phone (needs a valid TLS origin) | **Confirmed** | Low (availability) | mobile client | An attacker at the same origin can force re-pairing | T6: require a signed revocation notice, or never clear automatically (show "re-pair needed") | Open |
+| G8 | Loopback validation by prefix (`localroute.base_url`, `main.rs` endpoint) | **Confirmed** | Medium (High with G1) | localroute.py, main.rs | "Local" inference or the desktop API URL could point to a remote host | D72-g: URL parsing — scheme http, host exactly 127.0.0.1/localhost/::1, no userinfo, explicit port, no path/query. Rust: exact `127.0.0.1:<digits>`. Remaining: an audit of the other URL uses (T4) | Resolved in code; tests pending |
+| G9 | Verification timeout can hang when the job is not owned | **Confirmed** | Medium | orch runverify | The supervisor's verification runner could block forever | D72-h: when the job is not owned, kill our own child; bounded wait | Resolved in code; test pending |
+| G10a | Local API: no rate limit or SSE cap | Confirmed | Low | api.py | Local DoS | T6 | Open |
+| G10b | API token plaintext in endpoint.json | Confirmed | **Critical** (see N1) | api | See N1 | T2 | Open |
+| G10c | `compare_digest` TypeError on non-ASCII Authorization | **Confirmed** | Low | api.py | A dropped connection (not a bypass) | D72-i: compare bytes | Resolved in code; test pending |
+| G10d | 409 echoes exception text | Confirmed | Low | api | Minor information exposure to a token holder | T4 | Open |
+| G11 | Principal not in a Job Object; permission-mode auto; Claude hook not verified active | **Confirmed** | High | orch principal launch | A misbehaving principal cannot be stopped by process ownership; its guard may not be loaded | T1 (the principal in an owned job); T5 (verify hook presence before activation, the way Kilo's guard evidence works) | Open |
+| G12 | Privacy guard is a denylist; the hook matcher omits Write/Edit/WebFetch/MCP | Confirmed | Medium | privacy/ | Confidentiality guard bypassable | T1 (filesystem isolation is the real control); extend the matcher | Open |
+| G13 | Host key creation not atomic | **Confirmed** | Low | hostkey, host | Two keys on concurrent first pairing | D72-j (planned): exclusive lock, re-read inside the lock, unique temp name | Open |
+| G14 | No adversarial tests; stub-only | Confirmed | High (process) | tests | Controls unproven against misuse | T7: adversarial regression suite (a principal, worker, CLI, API, mobile and alternative-path attempt for each owner-only action) | In progress |
+| G15a | mobile_gallery probe ends Edge with Popen.terminate (not the job mechanism) | **Confirmed** | Low | probe | Policy deviation; Edge children not covered | D72-k: launch Edge in an owned Job Object and terminate the job | Open |
+| G15b | qualify_w3_capture hardcodes a user path | **Confirmed** | Low | probe | Portability | D72-l: remove | Open |
+| G16 | DevTools port during qualification lets any local process drive Tauri IPC | Confirmed | Medium (qualification only) | native.py | A same-user process could submit commands through the app while a probe runs | Accepted for qualification; document; never in normal runs (the `--cdp` flag is probe-only) | Accepted |
+| G17 | Host discovery executes discovered `.exe --version` | Confirmed | Low | host.py | A planted exe in a discovered folder runs on Rediscover | T4: only run `--version` for known publisher paths, or skip version probing for user-writable PATH entries | Open |
+| G18 | Native PID tree uses parent ids; only the root checked for reuse | Confirmed | Low | native, capture | A theoretical capture of a reused-PID window of the right class | T4 | Open |
+| G19 | No TODO markers | Informational | — | — | — | — | — |
+| G20 | Supply-chain residuals (caret ranges, unpinned pytest, no SBOM/audit) | Confirmed | Low | build | Reproducibility | T8: record `npm audit`/`cargo audit`, pin pytest | Open |
+
+## Remediation tracks
+
+- **T1 Reduced-token agents (the boundary).** Run the principal and workers with a token that cannot write (and,
+  where needed, cannot read) protected state. Candidates: low integrity with mandatory labels (`NO_WRITE_UP`,
+  optionally `NO_READ_UP`) on protected files, AppContainer, restricted tokens; feasibility without administrator
+  rights on this workstation, harness compatibility (Claude Code, Kilo, git, node, python). Research → prototype →
+  adversarial qualification. Deployment security modes for what this workstation cannot provide.
+- **T2 Owner authority and command authorization.** An actor model with capabilities; owner-only commands need
+  authority that agents cannot obtain; the issuer derived from the authenticated channel; enforcement at the
+  supervisor's execution boundary.
+- **T3 Provider authorization everywhere.** Dispatch, activation, resume, retry, alternate harnesses, local routes;
+  deny by default.
+- **T4 Endpoint and input validation audit.** All URL, path and size checks in Python, Rust and TypeScript.
+- **T5 Integrity of promotion and agent guards.** Owner confirmation for promotions; verified hook presence.
+- **T6 Mobile and gateway hardening.** G6b–g, G7, G10a.
+- **T7 Adversarial regression and operational qualification.**
+- **T8 Supply chain records.**
+
+Each track records its decisions in DECISIONS.md and its evidence in docs/security/EVIDENCE_SECURITY.md.
