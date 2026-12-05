@@ -661,3 +661,17 @@ from the authenticated device. The issuer is never read from a request body.
   - the last applied record from a real `run.ended`
 
   It never presents a confirmed effective value; neither harness reports one.
+
+## D51 — Measured contrast gate; CSS is now actually scanned by tests
+
+- **Found.** Vitest stubs CSS by default, so every `*.css?raw` import was an empty string in tests (verified: 14 CSS
+  files, 0 bytes each). V01 ("no colour literals outside tokens.css") had therefore only ever checked TS/TSX.
+  Fixed with `test.css: true` in `vite.config.ts`. V01 now scans all CSS files, and still passes.
+- **New gate** `src/design/contrast.test.ts`. WCAG contrast is computed from `tokens.css` for both themes, on
+  canvas, panel, raised, overlay and sidebar surfaces:
+  - body text (strong, normal, muted): at least 4.5:1
+  - accent/state colours and the brand ink: at least 3:1
+  - the faint tier: at least 3:1
+  - text on brand fills: at least 4.5:1
+- **Result.** Everything passed except the faint tier, at 2.82–2.94. Adjusted the faint tier only, keeping it below
+  the muted tier: dark `#5c677b` → `#66718a` (minimum 3.29), light `#8a93a3` → `#7f8898` (minimum 3.30).

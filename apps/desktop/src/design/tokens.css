@@ -24,7 +24,7 @@
   --bg-sunken: #05070c; --bg-canvas: #080b12; --bg-panel: #0d121c; --bg-raised: #131a27; --bg-overlay: #182134;
   --bg-sidebar: #0a0e16;
   --bg-hover: rgba(148, 163, 184, 0.07); --bg-selected: rgba(61, 240, 96, 0.09);
-  --fg-strong: #f3f6fb; --fg: #d3dae6; --fg-muted: #8c97ab; --fg-faint: #5c677b; --fg-on-accent: #060910;
+  --fg-strong: #f3f6fb; --fg: #d3dae6; --fg-muted: #8c97ab; --fg-faint: #66718a; --fg-on-accent: #060910;
   --line: #1a2232; --line-strong: #283247; --line-glow: rgba(61, 240, 96, 0.32); --focus: #3df060;
   /* NEXUS brand (electric green, sampled from the approved logo); semantic tones below keep their meaning */
   --brand: #3df060; --brand-strong: #6cf68a; --brand-deep: #0b6b2e; --brand-ink: #4ff26f; --on-brand: #03110a;
@@ -58,7 +58,7 @@
   --bg-sunken: #eceff4; --bg-canvas: #f4f6fa; --bg-panel: #ffffff; --bg-raised: #f8f9fc; --bg-overlay: #ffffff;
   --bg-sidebar: #fbfcfe;
   --bg-hover: rgba(15, 23, 42, 0.045); --bg-selected: rgba(18, 135, 60, 0.08);
-  --fg-strong: #0a1120; --fg: #1f2937; --fg-muted: #586273; --fg-faint: #8a93a3; --fg-on-accent: #ffffff;
+  --fg-strong: #0a1120; --fg: #1f2937; --fg-muted: #586273; --fg-faint: #7f8898; --fg-on-accent: #ffffff;
   --line: #e3e7ef; --line-strong: #cfd6e1; --line-glow: rgba(18, 135, 60, 0.3); --focus: #12873c;
   --brand: #12873c; --brand-strong: #0f7333; --brand-deep: #0b5c28; --brand-ink: #0f7a35; --on-brand: #ffffff;
   --brand-soft: rgba(18, 135, 60, 0.1); --brand-softer: rgba(18, 135, 60, 0.05);

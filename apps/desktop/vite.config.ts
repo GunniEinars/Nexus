@@ -6,5 +6,6 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true, host: "127.0.0.1" },
   build: { target: "es2022", outDir: "dist", sourcemap: false },
-  test: { environment: "jsdom", include: ["src/**/*.test.ts", "src/**/*.test.tsx"] },
+  // css: true so `?raw` CSS imports carry their real text in tests (V01 and the contrast check read them).
+  test: { environment: "jsdom", include: ["src/**/*.test.ts", "src/**/*.test.tsx"], css: true },
 });
