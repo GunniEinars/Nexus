@@ -11,6 +11,7 @@
 //   /app/p/:id             project home
 //   /app/p/:id/chat        conversation
 //   /app/p/:id/controls    owner controls
+//   /app/p/:id/goals       goal inspection and pause/resume/review
 //   /app/p/:id/diff/:task  read-only task diff
 // Anything else, and any invalid id, resolves to /app/. Project and task ids are untrusted strings from the URL and
 // are only accepted when they match the gateway's own id shapes.
@@ -29,6 +30,7 @@ import { ProjectHome } from "./ProjectHome";
 import { ConversationScreen } from "./ConversationScreen";
 import { ControlsScreen } from "./ControlsScreen";
 import { DiffScreen } from "./DiffScreen";
+import { GoalsScreen } from "./GoalsScreen";
 
 const APP_ROOT = "/app/";
 const PROJECT_ID = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -40,6 +42,7 @@ export type Route =
   | { name: "home"; projectId: string }
   | { name: "chat"; projectId: string }
   | { name: "controls"; projectId: string }
+  | { name: "goals"; projectId: string }
   | { name: "diff"; projectId: string; taskId: string };
 
 /**
@@ -60,6 +63,7 @@ export function matchRoute(pathname: string): Route {
   const section = rest[2];
   if (rest.length === 3 && section === "chat") return { name: "chat", projectId };
   if (rest.length === 3 && section === "controls") return { name: "controls", projectId };
+  if (rest.length === 3 && section === "goals") return { name: "goals", projectId };
   if (rest.length === 4 && section === "diff" && TASK_ID.test(rest[3])) {
     return { name: "diff", projectId, taskId: rest[3] };
   }
@@ -264,6 +268,16 @@ export function MobileApp({ client, store, initialSecret = null }: MobileAppProp
             client={guarded}
             projectId={route.projectId}
             onNavigate={(target) => navigate(navPath(route.projectId, target))}
+            onPairAgain={goPair}
+          />
+        );
+        break;
+      case "goals":
+        screen = (
+          <GoalsScreen
+            client={guarded}
+            projectId={route.projectId}
+            onBack={() => navigate(`/app/p/${route.projectId}`)}
             onPairAgain={goPair}
           />
         );
