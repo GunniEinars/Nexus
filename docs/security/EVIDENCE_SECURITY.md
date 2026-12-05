@@ -98,3 +98,23 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
   - `~\.dcc` is not labelled, so a Low worker can read the state and the API token;
   - no broker;
   - provider credentials in the agent environment are readable by other Low processes.
+
+## 2026-12-05 20:33 UTC — supervisor-state labels applied to the LIVE data root (D75)
+
+- **Preconditions:**
+  - procedure qualified on scratch roots (`tests/test_statelabels.py`, 4 tests, both paths);
+  - full suite 491 passed at `c7e0c6a`;
+  - rollback tested.
+- **Apply:** `dcc security labels apply --yes` labelled 17 paths: `api`, `remote`, `host.json`, `config.json`,
+  `slots`, and the state folder and `command_center.json` of each of the 5 projects. The manifest is
+  `~\.dcc\.nexus-labels.json`. Deep files carry the inherited label (for example `dcc-auto/state/dcc.sqlite3`
+  `S:AI(ML;ID;NWNR;;;ME)`), and `work/` stays unlabelled.
+- **Verify:** `dcc security labels verify`: a Low-integrity probe was **denied on all 22 targets**; exposed: none.
+- **Owner path unaffected:**
+  - the dcc-auto and nexus-r6-units supervisors kept ticking (20:34:44 / 20:34:40);
+  - API: unauthenticated request 401; authenticated request from a Medium process 200;
+  - no process was restarted.
+- **Recovery:** `dcc security labels rollback --yes`.
+- **Meaning:** Low-integrity processes on this host can no longer read the API token, key blobs, owner
+  configuration or project state. **Medium processes (every Mode 0 agent, and the principal) are unaffected.** N1 is
+  closed against Low agents only.
