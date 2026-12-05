@@ -272,6 +272,17 @@
 .pw-merged-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 8px var(--emerald-soft); }
 .pw-merged-title { color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* ---------- collapsible goals panel (in the context side) ---------- */
+.pw-goals { margin-top: var(--s-4); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.pw-goals-toggle { display: flex; align-items: center; gap: var(--s-2); width: 100%; padding: var(--s-2) 0; border: none;
+                   background: transparent; color: var(--fg-muted); font-size: var(--t-micro); font-weight: 700;
+                   text-transform: uppercase; letter-spacing: 0.1em; cursor: pointer; }
+.pw-goals-toggle:hover { color: var(--fg-strong); }
+.pw-goals-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pw-goals-chev { transition: transform var(--dur-fast); flex: none; }
+.pw-goals-chev.rot { transform: rotate(90deg); }
+.pw-goals-body { margin-top: var(--s-3); }
+
 /* ---------- narrow widths ---------- */
 @media (max-width: 1180px) {
   .pw { grid-template-columns: minmax(0, 1fr) 6px min(var(--pw-side, 320px), 300px); }

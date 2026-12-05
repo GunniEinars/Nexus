@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeBridge } from "../api/bridge";
-import type { CommandKind, ConversationItem, ConversationPage, DccEvent, Snapshot } from "../api/types";
+import type { CommandKind, ConversationItem, ConversationPage, DccEvent, Goal, GoalsInfo, Snapshot } from "../api/types";
 import { PrincipalWorkspace, SafeMarkdown, TURN_PAGE } from "./PrincipalWorkspace";
 import { recentIntegrations, teamNow } from "../principal/ContextPanel";
 import { missionTextForGoal, planApprovalText } from "../goals/model";
@@ -29,9 +29,12 @@ const item = (seq: number, kind: string, role: string, extra: Partial<Conversati
   ...ev(seq, kind, { actor_role: role }), content: null, trust: null, ...extra,
 } as ConversationItem);
 
-function setup(opts: { snap?: Partial<Snapshot>; conversation?: ConversationPage; events?: DccEvent[] } = {}) {
+function setup(opts: {
+  snap?: Partial<Snapshot>; conversation?: ConversationPage; events?: DccEvent[]; goals?: GoalsInfo;
+} = {}) {
   const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {},
-                                  conversation: opts.conversation ? { p1: opts.conversation } : undefined });
+                                  conversation: opts.conversation ? { p1: opts.conversation } : undefined,
+                                  goals: opts.goals ? { p1: opts.goals } : undefined });
   const calls: { kind: CommandKind; args?: Record<string, unknown> }[] = [];
   const submit = vi.fn(async (kind: CommandKind, args?: Record<string, unknown>) => { calls.push({ kind, args }); });
   const utils = render(<PrincipalWorkspace bridge={bridge} projectId="p1" snapshot={{ ...baseSnap, ...opts.snap }} liveTick={0}
@@ -290,6 +293,22 @@ describe("principal workspace (Signal 2)", () => {
     expect(screen.queryByRole("region", { name: "Team now" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show context panel" }));
     expect(screen.getByRole("region", { name: "Team now" })).toBeTruthy();
+  });
+
+  it("toggles the Goals panel and renders the inspector", async () => {
+    const goal: Goal = {
+      goal_id: "G-1", parent_id: null, level: "mission", title: "Ship the thing", outcome: "It ships",
+      state: "active", priority: 50, responsible: "owner", spec: {}, limits: {}, created_by: "owner",
+      created_utc: "2026-12-05T10:00:00Z", updated_utc: "2026-12-05T10:00:00Z", completed_utc: null,
+      blocked_reason: null, version: 1, criteria: [], depends_on: [],
+    };
+    setup({ goals: { schema: "v4", goals: [goal] } });
+    const toggle = screen.getByRole("button", { name: "Goals" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Ship the thing")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(await screen.findByText("Ship the thing")).toBeTruthy();
   });
 
   it("renders only the latest turns of a long history, with a control to show earlier ones", async () => {

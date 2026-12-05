@@ -17,6 +17,7 @@ import { ContextPanel } from "../principal/ContextPanel";
 import "./PrincipalWorkspace.css";
 import { ExecutionControl } from "../principal/ExecutionControl";
 import { GoalForm } from "../goals/GoalForm";
+import { GoalInspector } from "../goals/GoalInspector";
 import { missionTextForGoal, newGoalId, planApprovalText, type GoalDraft } from "../goals/model";
 
 export { SafeMarkdown };
@@ -132,6 +133,7 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     const n = Number(store.get("dcc.principal.contextWidth"));
     return Number.isFinite(n) && n >= SIDE_MIN && n <= SIDE_MAX ? n : SIDE_DEFAULT;
   });
+  const [goalsOpen, setGoalsOpen] = useState(() => store.get("dcc-goals-panel") === "open");
   const scroller = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const atBottomRef = useRef(true);
@@ -339,6 +341,10 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     setSideOpen((o) => { store.set("dcc.principal.context", o ? "closed" : "open"); return !o; });
   }
 
+  function toggleGoals() {
+    setGoalsOpen((o) => { store.set("dcc-goals-panel", o ? "closed" : "open"); return !o; });
+  }
+
   const drag = useRef<{ x: number; w: number } | null>(null);
   function setWidth(w: number) {
     const v = Math.max(SIDE_MIN, Math.min(SIDE_MAX, Math.round(w)));
@@ -517,6 +523,18 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
                onPointerCancel={() => { drag.current = null; }} onKeyDown={onResizeKey} />
           <aside className="principal-side pw-side" id="pw-context" aria-label="Principal status">
             <ContextPanel snapshot={snapshot} events={events} working={working} lastSession={lastSession} submit={submit} />
+            <section className="pw-goals" aria-label="Goals panel">
+              <button type="button" className="pw-goals-toggle" aria-expanded={goalsOpen} aria-controls="pw-goals"
+                      onClick={toggleGoals}>
+                <ChevronRight size={14} className={`pw-goals-chev ${goalsOpen ? "rot" : ""}`} aria-hidden />
+                Goals
+              </button>
+              {goalsOpen && (
+                <div className="pw-goals-body" id="pw-goals">
+                  <GoalInspector bridge={bridge} projectId={projectId} submit={submit} tasks={snapshot?.tasks ?? []} />
+                </div>
+              )}
+            </section>
           </aside>
         </>
       )}
