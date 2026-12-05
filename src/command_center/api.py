@@ -74,6 +74,11 @@ ERROR_NO_EVENT_STORE = "project has no event store"
 
 _LOG = logging.getLogger(__name__)
 
+# The file this module was loaded from. A module attribute (not a literal in the method) so a test can point it at
+# a fake runtime path without copying the module. A development checkout resolves under the source tree, not under
+# <data root>/runtime/, and therefore reports no serving runtime (T7B).
+_MODULE_PATH = Path(__file__)
+
 
 def _settings_default(key: str):
     """The product default for a runtime setting the project has not overridden (D62)."""
@@ -99,6 +104,42 @@ class Backend:
 
     def __init__(self, data_root: Path):
         self.root = Path(data_root)
+
+    def api_runtime(self, module_path: Path | None = None) -> dict:
+        """T7B: which runtime this API module serves versus the promoted one.
+
+        `serving` is the runtime id when the module's resolved path is `<root>/runtime/<id>/...`, else None (a
+        development checkout or another root). `promoted` is `<root>/runtime/current.json`'s `runtime` value when it
+        is a non-empty string, else None. `stale` is True only when both are known and differ. This method never
+        raises: any error (missing/unreadable/corrupt `current.json`, odd paths) leaves the affected value None and
+        `stale` False, so `/v1/health` stays 200.
+        """
+        serving = promoted = None
+        try:
+            path = Path(module_path) if module_path is not None else _MODULE_PATH
+            try:
+                resolved = path.resolve()
+            except (OSError, RuntimeError):
+                resolved = path
+            try:
+                runtime_root = (self.root / "runtime").resolve()
+            except (OSError, RuntimeError):
+                runtime_root = self.root / "runtime"
+            # Compare resolved paths case-insensitively on Windows (component-wise normcase keeps the id's own case).
+            rparts = [os.path.normcase(p) for p in runtime_root.parts]
+            mparts = [os.path.normcase(p) for p in resolved.parts]
+            if len(mparts) > len(rparts) and mparts[:len(rparts)] == rparts:
+                serving = resolved.parts[len(rparts)]  # first component under <data root>/runtime/
+        except Exception:  # noqa: BLE001 - a locator must never fail health
+            serving = None
+        try:
+            current = json.loads((self.root / "runtime" / "current.json").read_text(encoding="utf-8"))
+            value = current.get("runtime") if isinstance(current, dict) else None
+            promoted = value if isinstance(value, str) and value else None
+        except (OSError, ValueError):
+            promoted = None
+        return {"serving": serving, "promoted": promoted,
+                "stale": serving is not None and promoted is not None and serving != promoted}
 
     def project_ids(self) -> list[str]:
         d = self.root / "projects"
@@ -167,7 +208,8 @@ class Backend:
                           "depends_on": t.get("depends_on", []), "priority": t.get("priority", 50),
                           "model": t.get("model"), "session_id": t.get("session_id"),
                           "started": t.get("started"), "write_scope": t.get("write_scope")})
-        snap = {"api_version": API_VERSION, "project_id": pid, "generated_at_utc": _utc(),
+        snap = {"api_version": API_VERSION, "api_runtime": self.api_runtime(), "project_id": pid,
+                "generated_at_utc": _utc(),
                 "supervisor": self.supervisor(pid), "tasks": tasks, "tasks_source": "tasks.json (authoritative)",
                 "runs": [], "head_seq": None, "drift": None, "lease": None,
                 "auth_hold": (state / "AUTH_HOLD").read_text(encoding="utf-8")[:500] if (state / "AUTH_HOLD").exists() else None}
@@ -670,6 +712,7 @@ class Handler(BaseHTTPRequestHandler):
                 ident = host.identity(self.backend.root, create=False)
                 return self._send(200, {"ok": True, "api_version": API_VERSION, "time_utc": _utc(),
                                         "requests_served": served,
+                                        "runtime": self.backend.api_runtime(),
                                         "host": {"host_id": ident.get("host_id"), "name": ident.get("name")}})
             if parts == ["v1", "projects"]:
                 return self._send(200, {"projects": self.backend.projects()})

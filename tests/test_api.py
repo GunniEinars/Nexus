@@ -405,3 +405,102 @@ def test_conflict_lookup_error_path_does_not_echo_exception_text(served, monkeyp
     assert out["error"] == api.ERROR_NO_EVENT_STORE
     assert out["error_id"] in caplog.text and marker in caplog.text
     assert "tok-123" not in caplog.text
+
+
+# ---- T7B: the local API states which runtime it serves ------------------------------------------
+
+def _promote(root, rid, promoted="2026-12-05T00:00:00Z"):
+    """Write `<root>/runtime/current.json` and return the path to a fake module inside `<root>/runtime/<rid>`."""
+    (root / "runtime").mkdir(parents=True, exist_ok=True)
+    (root / "runtime" / "current.json").write_text(
+        json.dumps({"runtime": rid, "promoted": promoted, "evidence": {}}), encoding="utf-8")
+    mod = root / "runtime" / rid / "src" / "command_center" / "api.py"
+    mod.parent.mkdir(parents=True, exist_ok=True)
+    mod.write_text("", encoding="utf-8")
+    return mod
+
+
+def test_api_runtime_serving_matches_promoted(tmp_path, monkeypatch):
+    """D26 legitimate path: running from the promoted snapshot reports no staleness. The module path is injected
+    through the module attribute so a real promotion path is exercised without copying the module."""
+    root = tmp_path / "data"
+    mod = _promote(root, "abc123")
+    monkeypatch.setattr(api, "_MODULE_PATH", mod)
+    assert api.Backend(root).api_runtime() == {"serving": "abc123", "promoted": "abc123", "stale": False}
+
+
+def test_api_runtime_detects_stale_promotion(tmp_path):
+    """A process left on the old snapshot after promotion is stale but still says what it serves."""
+    root = tmp_path / "data"
+    mod = _promote(root, "abc123")
+    (root / "runtime" / "current.json").write_text(json.dumps({"runtime": "def456"}), encoding="utf-8")
+    assert api.Backend(root).api_runtime(module_path=mod) == {
+        "serving": "abc123", "promoted": "def456", "stale": True}
+
+
+def test_api_runtime_dev_checkout_has_no_serving_runtime(tmp_path, monkeypatch):
+    """A development checkout (outside <root>/runtime/) never claims to serve a runtime; promoted may be known."""
+    root = tmp_path / "data"
+    _promote(root, "abc123")
+    dev = tmp_path / "checkout" / "src" / "command_center" / "api.py"
+    dev.parent.mkdir(parents=True)
+    dev.write_text("", encoding="utf-8")
+    monkeypatch.setattr(api, "_MODULE_PATH", dev)
+    assert api.Backend(root).api_runtime() == {"serving": None, "promoted": "abc123", "stale": False}
+
+
+@pytest.mark.parametrize("content", [None, "{not json", '{"runtime": 123}', '["abc123"]', '{"runtime": ""}'])
+def test_api_runtime_tolerates_missing_corrupt_and_nonstring_promotion(tmp_path, content):
+    """Missing/unreadable/corrupt `current.json` or a non-string runtime gives promoted null and stale false."""
+    root = tmp_path / "data"
+    mod = tmp_path / "checkout" / "src" / "command_center" / "api.py"
+    mod.parent.mkdir(parents=True)
+    mod.write_text("", encoding="utf-8")
+    (root / "runtime").mkdir(parents=True)
+    if content is not None:
+        (root / "runtime" / "current.json").write_text(content, encoding="utf-8")
+    assert api.Backend(root).api_runtime(module_path=mod) == {"serving": None, "promoted": None, "stale": False}
+
+
+def test_api_runtime_compares_odd_paths_without_raising(tmp_path):
+    """A module path outside the data root and a data root without runtime/ both resolve to nulls, never an error."""
+    root = tmp_path / "data"
+    root.mkdir()
+    outside = tmp_path / "elsewhere" / "api.py"
+    outside.parent.mkdir()
+    outside.write_text("", encoding="utf-8")
+    assert api.Backend(root).api_runtime(module_path=outside) == {
+        "serving": None, "promoted": None, "stale": False}
+
+
+def test_health_and_snapshot_report_api_runtime(served, monkeypatch):
+    """The same block is on /v1/health and on the snapshot the desktop polls; a later promotion is stale."""
+    srv, _, state = served
+    root = state.parents[2]
+    mod = _promote(root, "abc123")
+    monkeypatch.setattr(api, "_MODULE_PATH", mod)
+    want = {"serving": "abc123", "promoted": "abc123", "stale": False}
+    code, health, _ = get(srv, "/v1/health")
+    assert code == 200 and health["runtime"] == want
+    code, snap, _ = get(srv, "/v1/projects/proj/snapshot")
+    assert code == 200 and snap["api_runtime"] == want
+    (root / "runtime" / "current.json").write_text(json.dumps({"runtime": "def456"}), encoding="utf-8")
+    code, health, _ = get(srv, "/v1/health")
+    assert code == 200 and health["runtime"] == {"serving": "abc123", "promoted": "def456", "stale": True}
+    code, snap, _ = get(srv, "/v1/projects/proj/snapshot")
+    assert code == 200 and snap["api_runtime"]["stale"] is True
+
+
+def test_health_stays_200_when_promotion_is_missing_or_corrupt(served):
+    """No runtime/current.json, then a corrupt one: health and snapshot stay 200 with null promoted values."""
+    srv, _, state = served
+    root = state.parents[2]
+    want = {"serving": None, "promoted": None, "stale": False}  # the test runs from a checkout, not runtime/
+    code, health, _ = get(srv, "/v1/health")
+    assert code == 200 and health["runtime"] == want
+    (root / "runtime").mkdir(parents=True, exist_ok=True)
+    (root / "runtime" / "current.json").write_text("{not json", encoding="utf-8")
+    code, health, _ = get(srv, "/v1/health")
+    assert code == 200 and health["runtime"] == want
+    code, snap, _ = get(srv, "/v1/projects/proj/snapshot")
+    assert code == 200 and snap["api_runtime"] == want

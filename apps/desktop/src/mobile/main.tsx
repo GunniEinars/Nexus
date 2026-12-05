@@ -23,7 +23,7 @@ import "../design/base.css";
 import "./mobile.css";
 import { MobileClient, MobileError } from "./client";
 import { createCredentialStore, type CredentialStore } from "./storage";
-import type { MobileClientLike, NavTarget } from "./shared";
+import { NeedsRepairNotice, type MobileClientLike, type NavTarget } from "./shared";
 import { PairScreen } from "./PairScreen";
 import { ProjectsScreen } from "./ProjectsScreen";
 import { ProjectHome } from "./ProjectHome";
@@ -298,6 +298,15 @@ export function MobileApp({ client, store, initialSecret = null }: MobileAppProp
 
   return (
     <div className="mt-router" onClick={handleClick}>
+      {/*
+        G7/T7A: the persisted re-pair notice belongs to the shell, not to one route, so a reload shows the way back
+        to pairing before any screen request completes. It is deliberately absent on the pair route (the owner is
+        already pairing) and remounts on each route change (`key`), which re-reads the flag once — no polling — so a
+        notice cannot linger after a new pairing cleared it.
+      */}
+      {route.name !== "pair" && (
+        <NeedsRepairNotice key={route.name} client={client} onPairAgain={goPair} />
+      )}
       {screen}
     </div>
   );

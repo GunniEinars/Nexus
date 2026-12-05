@@ -70,6 +70,11 @@ export interface Snapshot {
   lease: Lease | null;
   /** Reason text when principal activations are halted after an auth-route mismatch (D25); null otherwise. */
   auth_hold: string | null;
+  /**
+   * Which runtime this API process serves versus the promoted one (T7B). Optional and nullable: an older API
+   * omits it entirely, and a dev checkout has no ids. `stale` is true only when both ids are known and differ.
+   */
+  api_runtime?: { serving: string | null; promoted: string | null; stale: boolean } | null;
   configured: { worker_model: string | null; architect_model: string | null; max_workers: number | null;
                 auto_architect: boolean | null; local_max_workers?: number | null; source: string };
 }
