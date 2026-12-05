@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StreamStatus } from "../api/bridge";
 import type { Snapshot, SupervisorInfo } from "../api/types";
 import { formatAge, HealthBar } from "./HealthBar";
@@ -204,6 +204,29 @@ describe("HealthBar", () => {
     // A status, not an alert: the Health region plus the warning item.
     expect(screen.getAllByRole("status")).toHaveLength(2);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("restarts from the stale warning only when a handler is given", () => {
+    const onRestartApi = vi.fn();
+    const stale = snapshot({ api_runtime: { serving: "rt-old", promoted: "rt-new", stale: true } });
+    const base = { apiReachable: true, stream: liveStream, lastEventObservedAt: new Date(NOW - 5_000).toISOString(), now: NOW };
+    const { rerender } = render(<HealthBar {...base} snapshot={stale} onRestartApi={onRestartApi} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Restart API" }));
+    expect(onRestartApi).toHaveBeenCalledTimes(1);
+
+    rerender(<HealthBar {...base} snapshot={stale} onRestartApi={onRestartApi} restarting />);
+    const busy = screen.getByRole("button", { name: "Restarting…" }) as HTMLButtonElement;
+    expect(busy.disabled).toBe(true);
+
+    // Not stale: no control even with a handler.
+    rerender(<HealthBar {...base} snapshot={snapshot({ api_runtime: { serving: "rt", promoted: "rt", stale: false } })}
+                        onRestartApi={onRestartApi} />);
+    expect(screen.queryByRole("button", { name: "Restart API" })).toBeNull();
+
+    // Stale but no handler: text only, the T7C behaviour.
+    rerender(<HealthBar {...base} snapshot={stale} />);
+    expect(screen.queryByRole("button", { name: "Restart API" })).toBeNull();
   });
 
   it("does not warn when the API runtime is not stale", () => {

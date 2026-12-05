@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
   Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, Users, UsersRound, Waves } from "lucide-react";
 import type { Bridge } from "./api/bridge";
@@ -13,7 +13,7 @@ import { BrandMark } from "./shell/BrandMark";
 import { AboutDialog, Splash } from "./shell/Startup";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { Drawer, DrawerSection, StatusPill } from "./shell/Operations";
-import { usePreferences, type Shortcut } from "./shell/preferences";
+import { loadApiAutostart, saveApiAutostart, usePreferences, type Shortcut } from "./shell/preferences";
 import { loadCollapsed, saveCollapsed, Sidebar } from "./shell/Sidebar";
 import { operationalStatus, principalWorking } from "./shell/status";
 import { useProject } from "./shell/useProject";
@@ -73,6 +73,10 @@ export function App({ bridge }: { bridge: Bridge }) {
   const { theme, setTheme, motion, setMotion } = usePreferences();
   const [runId, setRunId] = useState<string | null>(null);
   const [apiStarting, setApiStarting] = useState(false);
+  const [apiRestarting, setApiRestarting] = useState(false);
+  const [autoStarting, setAutoStarting] = useState(false);
+  const [autostart, setAutostart] = useState<boolean>(loadApiAutostart);
+  const autoStartTried = useRef(false);
   const [collapsed, setCollapsedState] = useState(loadCollapsed);
   const [opsOpen, setOpsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -127,11 +131,29 @@ export function App({ bridge }: { bridge: Bridge }) {
   const attention = snap ? snap.tasks.filter((t) => ["failed", "blocked"].includes(stateVisual(t.state).ui)).length
     + (snap.auth_hold ? 1 : 0) + (snap.drift?.length ? 1 : 0) : 0;
 
-  async function startApi() {
+  async function startApi(auto = false) {
     setApiStarting(true);
+    if (auto) setAutoStarting(true);
     try { await bridge.control("api_start"); } catch (e) { setApiError(String(e)); }
-    setTimeout(() => setApiStarting(false), 4000);
+    setTimeout(() => { setApiStarting(false); if (auto) setAutoStarting(false); }, 4000);
   }
+  async function restartApi() {
+    setApiRestarting(true);
+    try { await bridge.control("api_restart"); } catch (e) { setApiError(String(e)); }
+    setTimeout(() => setApiRestarting(false), 4000);
+  }
+  const toggleAutostart = () => setAutostart((on) => { saveApiAutostart(!on); return !on; });
+
+  // SECDEC §7: one automatic start per app launch, only when the API is first seen unreachable. The ref latches on
+  // the first known answer, so a failed start, a later outage or a re-render can never trigger a retry; after this
+  // the manual "Start local API" control is the only path.
+  useEffect(() => {
+    if (autoStartTried.current || apiReachable === null) return;
+    autoStartTried.current = true;
+    if (apiReachable === false && autostart) void startApi(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiReachable, autostart]);
+
   const openProject = (id: string) => { setSelected(id); setRunId(null); };
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
@@ -173,10 +195,14 @@ export function App({ bridge }: { bridge: Bridge }) {
     items.push({ id: "ops", group: "View", label: "Operations and diagnostics", hint: "Ctrl+.", icon: <Activity size={15} aria-hidden />, run: () => setOpsOpen(true) });
     items.push({ id: "theme", group: "View", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Ctrl+Shift+L", icon: <Moon size={15} aria-hidden />, run: toggleTheme });
     items.push({ id: "sidebar", group: "View", label: collapsed ? "Expand sidebar" : "Collapse sidebar", hint: "Ctrl+B", icon: <PanelLeft size={15} aria-hidden />, run: () => setCollapsed(!collapsed) });
+    items.push({ id: "api-autostart", group: "View", label: autostart ? "Turn off automatic API start" : "Turn on automatic API start",
+                 icon: <Power size={15} aria-hidden />, run: toggleAutostart });
+    // Reachable: restarting fixes a stale runtime. Unreachable: the existing one-shot start is the only path.
+    if (apiReachable === true) items.push({ id: "api-restart", group: "Operate", label: "Restart local API", icon: <RotateCcw size={15} aria-hidden />, run: () => void restartApi() });
     if (apiReachable === false) items.push({ id: "api", group: "Operate", label: "Start local API", icon: <Power size={15} aria-hidden />, run: () => void startApi() });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projects, selected, snap, theme, collapsed, apiReachable, submit, bridge, toggleTheme, setCollapsed]);
+  }, [projects, selected, snap, theme, collapsed, apiReachable, autostart, submit, bridge, toggleTheme, setCollapsed]);
 
   return (
     <div className={`shell2 ${collapsed ? "sb-collapsed" : ""}`}>
@@ -212,7 +238,8 @@ export function App({ bridge }: { bridge: Bridge }) {
                 <h2>The NEXUS local API is not reachable</h2>
                 <p>The desktop reads runtime state only through the local API on this machine. Starting it uses the promoted DCC runtime;
                   supervisors and workers are not affected.</p>
-                <button className="btn primary" onClick={startApi} disabled={apiStarting}>{apiStarting ? "Starting…" : "Start local API"}</button>
+                <button className="btn primary" onClick={() => void startApi()} disabled={apiStarting}>{apiStarting ? "Starting…" : "Start local API"}</button>
+                {autoStarting && <p role="status" className="muted small">Starting local API…</p>}
                 {apiError && <p className="muted small mono">{apiError}</p>}
               </section>
             </div>
@@ -288,7 +315,8 @@ export function App({ bridge }: { bridge: Bridge }) {
         ) : <p className="muted">Select a project to control it.</p>}
         <DrawerSection title="Diagnostics">
           <HealthBar apiReachable={apiReachable} apiError={apiError} stream={selected ? project.status : null}
-                     snapshot={snap} lastEventObservedAt={lastEvent} newestSeq={newestSeq} />
+                     snapshot={snap} lastEventObservedAt={lastEvent} newestSeq={newestSeq}
+                     onRestartApi={() => void restartApi()} restarting={apiRestarting} />
           {snap && (
             <dl className="kv diag">
               <dt>Project</dt><dd><Mono>{snap.project_id}</Mono></dd>

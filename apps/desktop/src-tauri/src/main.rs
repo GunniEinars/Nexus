@@ -108,8 +108,50 @@ struct Launcher {
     python: String,
 }
 
-/// Start/stop a project's supervisor or start the local API through the stable DCC launcher (promoted runtime
-/// only). A supervisor started here is a child of the desktop app, not of an IDE session (DCC-08).
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const DETACHED: u32 = 0x0000_0008 | 0x0000_0200; // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
+/// Creation flags for `api serve`: detached and windowless, plus breakaway when requested. Breakaway lets the API
+/// outlive the desktop app if the app itself runs inside a Job Object (SECDEC §7); some jobs forbid it, so the
+/// caller retries once with `breakaway = false`, which is exactly the flags used before this change.
+fn api_spawn_flags(breakaway: bool) -> u32 {
+    let base = DETACHED | CREATE_NO_WINDOW;
+    if breakaway { base | CREATE_BREAKAWAY_FROM_JOB } else { base }
+}
+
+/// Start `dcc api serve` detached. Returns true when a refused breakaway forced the fallback flags.
+fn spawn_api_detached(python: &str, launcher: &std::path::Path) -> Result<bool, String> {
+    use std::os::windows::process::CommandExt;
+    let spawn = |flags: u32| -> std::io::Result<std::process::Child> {
+        std::process::Command::new(python)
+            .arg(launcher)
+            .args(["api", "serve"])
+            .creation_flags(flags)
+            .spawn()
+    };
+    if spawn(api_spawn_flags(true)).is_ok() {
+        Ok(false)
+    } else {
+        spawn(api_spawn_flags(false))
+            .map(|_| true)
+            .map_err(|e| format!("could not start the API: {e}"))
+    }
+}
+
+/// True while the loopback API answers `GET /v1/health` with its bearer token within a second. A missing or
+/// invalid endpoint file means it is not answering.
+fn api_health_answers() -> bool {
+    let Ok(ep) = endpoint() else { return false };
+    ureq::get(&format!("{}/v1/health", ep.url))
+        .set("Authorization", &format!("Bearer {}", ep.token))
+        .timeout(Duration::from_secs(1))
+        .call()
+        .is_ok()
+}
+
+/// Start/stop a project's supervisor or start/restart the local API through the stable DCC launcher (promoted
+/// runtime only). A supervisor started here is a child of the desktop app, not of an IDE session (DCC-08).
 #[tauri::command(async)]
 fn dcc_control(action: String, project_id: Option<String>) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
@@ -120,8 +162,6 @@ fn dcc_control(action: String, project_id: Option<String>) -> Result<String, Str
             .map_err(|_| "no promoted DCC runtime (bin/launcher.json missing)".to_string())?,
     )
     .map_err(|e| format!("invalid launcher.json: {e}"))?;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED: u32 = 0x0000_0008 | 0x0000_0200; // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     let pid = project_id.unwrap_or_default();
     let args: Vec<String> = match action.as_str() {
         "supervisor_start" | "supervisor_stop" | "supervisor_status" => {
@@ -133,13 +173,37 @@ fn dcc_control(action: String, project_id: Option<String>) -> Result<String, Str
         // D59: rediscover this computer's tools, runtimes and hardware (read-only probes; writes host-profile.json)
         "host_discover" => vec!["host".into(), "discover".into(), "--json".into()],
         "api_start" => {
-            std::process::Command::new(&info.python)
+            let fallback = spawn_api_detached(&info.python, &launcher)?;
+            return Ok(if fallback {
+                "API starting (the job forbids breakaway; started with the fallback flags)".into()
+            } else {
+                "API starting".into()
+            });
+        }
+        // SECDEC §7: stop first, wait for the endpoint to stop answering, then start. Starting before the old
+        // process has released its pid would fail and leave no API once the old one exits, so a slow stop is an
+        // error instead of a second instance.
+        "api_restart" => {
+            let out = std::process::Command::new(&info.python)
                 .arg(&launcher)
-                .args(["api", "serve"])
-                .creation_flags(DETACHED | CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| format!("could not start the API: {e}"))?;
-            return Ok("API starting".into());
+                .args(["api", "stop"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("could not run the DCC launcher: {e}"))?;
+            if !out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout).to_string()
+                    + &String::from_utf8_lossy(&out.stderr);
+                return Err(if text.is_empty() { "could not stop the local API".into() } else { text });
+            }
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while api_health_answers() {
+                if std::time::Instant::now() >= deadline {
+                    return Err("the local API did not stop within 5 s; not starting a second instance".into());
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+            spawn_api_detached(&info.python, &launcher)?;
+            return Ok("API restarting".into());
         }
         _ => return Err("unknown action".into()),
     };
@@ -379,5 +443,14 @@ mod tests {
         assert!(!valid_project("A"));
         assert!(!valid_project("../x"));
         assert!(!valid_project("Dcc"));
+    }
+
+    #[test]
+    fn api_spawn_flags_add_breakaway_only_when_asked() {
+        let fallback = DETACHED | CREATE_NO_WINDOW;
+        assert_eq!(api_spawn_flags(false), fallback);
+        assert_eq!(api_spawn_flags(true), fallback | CREATE_BREAKAWAY_FROM_JOB);
+        assert_eq!(api_spawn_flags(true) & CREATE_BREAKAWAY_FROM_JOB, CREATE_BREAKAWAY_FROM_JOB);
+        assert_eq!(api_spawn_flags(false) & CREATE_BREAKAWAY_FROM_JOB, 0);
     }
 }

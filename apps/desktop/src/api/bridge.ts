@@ -7,7 +7,7 @@ import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccE
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
 /** Launcher actions (Tauri dcc_control). host_discover re-runs read-only discovery of this computer (D59). */
-export type ControlAction = "supervisor_start" | "supervisor_stop" | "api_start" | "host_discover";
+export type ControlAction = "supervisor_start" | "supervisor_stop" | "api_start" | "api_restart" | "host_discover";
 
 export interface StreamStatus {
   state: "connecting" | "live" | "reconnecting" | "closed";
@@ -273,11 +273,15 @@ export class FakeBridge implements Bridge {
              note: "accepted into the inbox; the supervisor executes it" };
   }
   controls: { action: string; projectId?: string }[] = [];
+  /** Test helper: make a control action reject, to simulate a launcher failure. */
+  controlErrors: Partial<Record<ControlAction, string>> = {};
   async host(): Promise<HostInfo> {
     return this.data.host ?? { identity: null, profile: null, stale_hint: "not discovered yet" };
   }
   async control(action: ControlAction, projectId?: string) {
     this.controls.push({ action, projectId });
+    const error = this.controlErrors[action];
+    if (error) throw new Error(error);
     return `${action} ok`;
   }
   async execution(projectId: string): Promise<ExecutionInfo> {

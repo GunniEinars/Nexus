@@ -13,6 +13,9 @@ export interface HealthBarProps {
   lastEventObservedAt: string | null; // observed_at_utc of the newest event seen, or null
   newestSeq?: number | null; // newest event seq actually retained; null/undefined = not known
   now?: number; // ms epoch, for tests; default Date.now()
+  /** Optional restart control shown inside the stale-runtime warning (SECDEC §7). Omitted: text only. */
+  onRestartApi?: () => void;
+  restarting?: boolean; // disables the button and shows "Restarting…" while a restart runs
 }
 
 const UNKNOWN = "unknown";
@@ -50,12 +53,14 @@ export function HealthBar({
   lastEventObservedAt,
   newestSeq = null,
   now = Date.now(),
+  onRestartApi,
+  restarting = false,
 }: HealthBarProps): JSX.Element {
   const drift = snapshot?.drift ?? null;
   const authHold = snapshot ? snapshot.auth_hold : null;
 
   // T7C: the API process can outlive a runtime promotion (T7B's `api_runtime`). Older APIs omit the block, so
-  // only an explicit `stale: true` warns; there is no restart control here, so the warning is text only.
+  // only an explicit `stale: true` warns. SECDEC §7 adds the optional restart control inside the warning.
   const apiRuntime = snapshot?.api_runtime ?? null;
   const staleApiRuntime = apiRuntime?.stale === true;
   const servingRuntime = apiRuntime?.serving ?? null;
@@ -149,6 +154,14 @@ export function HealthBar({
             </>
           ) : null}
         </span>
+        {onRestartApi ? (
+          <>
+            {" "}
+            <button className="btn ghost" onClick={onRestartApi} disabled={restarting}>
+              {restarting ? "Restarting…" : "Restart API"}
+            </button>
+          </>
+        ) : null}
       </div>
     ) : null}
     {/* Sibling of the status region (not nested): two live regions inside each other are announced unreliably. */}
