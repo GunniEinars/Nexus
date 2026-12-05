@@ -766,3 +766,12 @@ audit hygiene).
 - **Rollout constraint:** a v4 API refuses command submission for a project whose store is still v3 ("start the
   supervisor"). After promotion, each project's supervisor must be restarted (it migrates) before the desktop sends
   commands to it.
+
+## D54 — Harness attribution by executable file name, never by path (found while reviewing R2A)
+
+`profiles.harness_id` (D46) and `orch.worker_provider` matched "claude"/"kilo" anywhere in the command line. A
+checkout under `...\Temp\claude\...` therefore made the stub worker look like Claude Code: the unsupported-profile
+test passed for a value that should have been refused. The dcc-auto principal correctly paused dispatch on the
+resulting test failures while merging R2A. Both now use the executable's file name; for an interpreter (`python`,
+`node`, …) they use the script's file name. Directory names never affect attribution. The test covers paths
+containing both words.

@@ -137,3 +137,15 @@ def test_set_execution_command_validates_stores_and_resets(make_env, monkeypatch
     cmd(e, "set_execution", {"role": "principal", "control": "reasoning_effort"}, cid="c-exec-def1")   # back to default
     e.drive(lambda: st.Store(e.state / "dcc.sqlite3", "p-prof").get_command("c-exec-def1")["state"] == "succeeded")
     assert orch.principal_execution(orch.config())[0] == []
+
+
+def test_harness_is_identified_by_file_name_never_by_directory():
+    """D54 (found while reviewing R2A): paths such as ...\Temp\claude\... or ...\kilo-cache\... must not change
+    attribution; the executable's (or interpreted script's) file name decides."""
+    assert profiles.harness_id([r"C:\Users\x\.local\bin\claude.exe"]) == "claude-code"
+    assert profiles.harness_id([r"C:\x\kilocode.kilo-code-7.8.40-win32-x64\bin\kilo.exe"]) == "kilo"
+    assert profiles.harness_id(["claude"]) == "claude-code" and profiles.harness_id(["kilo"]) == "kilo"
+    assert profiles.harness_id([r"C:\Temp\claude\scratch\python.exe", r"C:\Temp\claude\repo\tests\stubs\stub_worker.py"]) is None
+    assert profiles.harness_id([r"C:\kilo\tools\python.exe", r"D:\kilo-runs\stub_architect.py"]) is None
+    assert profiles.harness_id([r"C:\Temp\claude\w.exe"]) is None
+    assert profiles.harness_id([]) is None

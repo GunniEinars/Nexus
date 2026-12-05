@@ -390,9 +390,10 @@ def principal_execution(cfg: dict) -> tuple[list[str], list[dict]]:
 
 
 def worker_provider() -> str:
+    """Provider attribution from the worker executable's file name (never from its directory, D54)."""
     _need()
-    exe = " ".join(S.worker_command).lower()
-    return "kilo" if "kilo" in exe else "stub"
+    import profiles
+    return "kilo" if profiles.harness_id(S.worker_command) == "kilo" else "stub"
 
 
 def registry_events(old: dict, new: dict) -> list[dict]:

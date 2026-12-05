@@ -28,12 +28,22 @@ class Unsupported(ValueError):
     """A requested execution value the harness/model does not declare. The run must not start with it."""
 
 
+INTERPRETERS = {"python", "python3", "py", "pythonw", "node", "cmd", "powershell", "pwsh"}
+
+
 def harness_id(command: list[str] | tuple[str, ...]) -> str | None:
-    """Identify the harness from its executable (the same rule the supervisor uses for provider attribution)."""
-    exe = " ".join(str(c) for c in command).lower()
-    if "claude" in exe:
+    """Identify the harness from the executable's FILE NAME (for an interpreter, the script's file name) — never from
+    directory names: a checkout path containing "claude" or "kilo" must not change attribution (found 2026-12-05)."""
+    from pathlib import PureWindowsPath
+    parts = [str(c) for c in command if str(c).strip()]
+    if not parts:
+        return None
+    name = PureWindowsPath(parts[0]).stem.lower()
+    if name in INTERPRETERS and len(parts) > 1:
+        name = PureWindowsPath(parts[1]).stem.lower()
+    if name == "claude" or name.startswith("claude-") or name.startswith("claude."):
         return "claude-code"
-    if "kilo" in exe:
+    if name == "kilo" or name.startswith("kilo-") or name.startswith("kilocode"):
         return "kilo"
     return None
 
