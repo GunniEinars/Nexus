@@ -310,3 +310,25 @@ describe("ConnectionsView", () => {
     await waitFor(() => expect(bridge.hostCalls).toBe(2));
   });
 });
+
+describe("ConnectionsView local models (D64)", () => {
+  it("lists discovered models with fit and this host's qualification", async () => {
+    const profile = baseProfile({ local_models: [{
+  runtime: "lmstudio", model: "pub/coder", worker_model: "lmstudio/pub/coder", display: "Coder", params: "26B",
+  architecture: "x", quantization: "Q4_K_M", size_bytes: 18e9, vision: true, tool_use: true, max_context: 131072,
+  loaded: false, memory_estimate_gb: 20.7, fits_now: false, facts_source: "lms ls --json",
+  qualification: { status: "untested" },
+}, {
+  runtime: "ollama", model: "qwen3:4b", worker_model: "ollama/qwen3:4b", display: "qwen3:4b", params: "4.0B",
+  architecture: "qwen3", quantization: "Q4_K_M", size_bytes: 2.5e9, vision: false, tool_use: true, max_context: null,
+  loaded: false, memory_estimate_gb: 5, fits_now: true, facts_source: "manifest",
+  qualification: { status: "not_qualified", evidence: "EVIDENCE 2026-12-05" },
+}] as HostProfile["local_models"] });
+    render(<ConnectionsView bridge={makeBridge(hostInfo(profile))} />);
+    const card = await screen.findByRole("region", { name: "Local models" });
+    expect(within(card).getByText("lmstudio/pub/coder")).toBeTruthy();
+    expect(within(card).getByText("does not fit in free RAM now")).toBeTruthy();
+    expect(within(card).getByText("not qualified")).toBeTruthy();
+    expect(within(card).getByText("untested")).toBeTruthy();
+  });
+});

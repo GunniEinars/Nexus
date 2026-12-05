@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, RotateCcw } from "lucide-react";
 import type { Bridge } from "../api/bridge";
-import type { CommandKind, CommandRecord, ExecutionInfo, Snapshot } from "../api/types";
+import type { CommandKind, CommandRecord, ExecutionInfo, LocalModel, Snapshot } from "../api/types";
 import { isLocalWorkerModel, validateModelId, type Role } from "../connections/model";
 import "./TeamBuilder.css";
 
@@ -98,6 +98,13 @@ export function TeamBuilder({ bridge, projectId, submit }: {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [modelInput, setModelInput] = useState<Record<Role, string>>({ principal: "", worker: "" });
+  // D64: models discovered on this computer (qualified first); suggestions only, free text stays possible.
+  const [localModels, setLocalModels] = useState<LocalModel[]>([]);
+  useEffect(() => {
+    let alive = true;
+    bridge.host().then((h) => { if (alive) setLocalModels(h.profile?.local_models ?? []); }, () => undefined);
+    return () => { alive = false; };
+  }, [bridge]);
   const [effortSelection, setEffortSelection] = useState<Record<Role, string>>({ principal: "", worker: "" });
   const [capacityInput, setCapacityInput] = useState({ max_workers: "", local_max_workers: "" });
   const [capacityDirty, setCapacityDirty] = useState({ max_workers: false, local_max_workers: false });
@@ -411,6 +418,7 @@ export function TeamBuilder({ bridge, projectId, submit }: {
                   <span>{ROLE_LABEL[role]} model</span>
                   <input
                     type="text"
+                    list={role === "worker" ? "tb-local-models" : undefined}
                     aria-label={`${ROLE_LABEL[role]} model`}
                     spellCheck={false}
                     autoComplete="off"
@@ -419,7 +427,27 @@ export function TeamBuilder({ bridge, projectId, submit }: {
                   />
                 </label>
                 {state.shownError && <p className="tb-field-error">{state.shownError}</p>}
+                {role === "worker" && localModels.length > 0 && (
+                  <datalist id="tb-local-models">
+                    {localModels.map((m) => (
+                      <option key={m.worker_model} value={m.worker_model}
+                              label={`${m.display} — ${m.qualification?.status === "qualified" ? "qualified on this computer"
+                                : m.qualification?.status === "not_qualified" ? "not qualified on this computer" : "untested"}`} />
+                    ))}
+                  </datalist>
+                )}
                 {role === "worker" && localHint && <p className="tb-local-hint">{LOCAL_HINT}</p>}
+                {role === "worker" && (() => {
+                  const known = localModels.find((m) => m.worker_model === modelInput.worker.trim());
+                  if (!known) return null;
+                  const st = known.qualification?.status ?? "untested";
+                  return <p className="tb-local-hint" role="status">
+                    {st === "qualified" ? "Qualified as a coding worker on this computer."
+                      : st === "not_qualified" ? `Not qualified on this computer${known.qualification?.evidence ? ` (${known.qualification.evidence})` : ""}.`
+                      : "Not yet qualified on this computer; dispatch still requires its runtime to serve it."}
+                    {known.fits_now === false ? " It does not fit in the RAM free now." : ""}
+                  </p>;
+                })()}
                 <div className="tb-actions">
                   <button
                     type="button"

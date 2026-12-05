@@ -259,6 +259,68 @@ function RuntimesCard({ profile }: { profile: HostProfile }) {
   );
 }
 
+const QUAL_TONE: Record<string, string> = { qualified: "emerald", not_qualified: "rose", untested: "slate" };
+const QUAL_LABEL: Record<string, string> = { qualified: "qualified", not_qualified: "not qualified", untested: "untested" };
+
+/** D64: every model the local runtimes have on this computer, with fit and this host's qualification. */
+function LocalModelsCard({ profile }: { profile: HostProfile }) {
+  const models = profile.local_models ?? [];
+  return (
+    <section className="card cv-card" aria-label="Local models">
+      <div className="card-head">
+        <div>
+          <h2 className="card-title">Local models</h2>
+          <div className="card-sub">Discovered from the runtimes on this computer. A worker model is recommended only once it is
+            qualified here; NEXUS never loads a model on its own.</div>
+        </div>
+        <span className="count-chip tone-slate">{models.length} found</span>
+      </div>
+      {models.length === 0 ? <p className="cv-note">No local models found (or discovery has not run yet).</p> : (
+        <div className="cv-table-wrap">
+          <table className="cv-table">
+            <thead>
+              <tr>
+                <th scope="col">Model</th>
+                <th scope="col">Size</th>
+                <th scope="col">Memory</th>
+                <th scope="col">Tools</th>
+                <th scope="col">Vision</th>
+                <th scope="col">Context</th>
+                <th scope="col">Qualification</th>
+              </tr>
+            </thead>
+            <tbody>
+              {models.map((m) => {
+                const status = m.qualification?.status ?? "untested";
+                return (
+                  <tr key={m.worker_model}>
+                    <th scope="row" className="cv-row-name">
+                      <Mono title={m.facts_source}>{m.worker_model}</Mono>
+                      {m.loaded && <span className="state-chip tone-violet" style={{ marginLeft: 6 }}>loaded</span>}
+                    </th>
+                    <td>{[m.params, m.quantization].filter(Boolean).join(" · ") || <span className="unknown">unknown</span>}</td>
+                    <td>
+                      {m.memory_estimate_gb !== null ? `~${m.memory_estimate_gb} GB` : <span className="unknown">unknown</span>}
+                      {m.fits_now === false && <div className="cv-service-error">does not fit in free RAM now</div>}
+                    </td>
+                    <td>{m.tool_use ? "yes" : "no"}</td>
+                    <td>{m.vision ? "yes" : "no"}</td>
+                    <td className="num">{m.max_context ? m.max_context.toLocaleString("en-US") : <span className="unknown">unknown</span>}</td>
+                    <td>
+                      <span className={`state-chip tone-${QUAL_TONE[status] ?? "slate"}`}
+                            title={m.qualification?.evidence ?? ""}>{QUAL_LABEL[status] ?? status}</span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ToolsCard({ profile }: { profile: HostProfile }) {
   const rows = toolRows(profile);
   return (
@@ -426,6 +488,7 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
       <ComputerCard host={host} />
       <HarnessesCard profile={profile} />
       <RuntimesCard profile={profile} />
+      <LocalModelsCard profile={profile} />
       <ToolsCard profile={profile} />
       {profile.notes.length > 0 && <NotesCard notes={profile.notes} />}
     </div>

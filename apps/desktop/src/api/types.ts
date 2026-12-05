@@ -131,6 +131,27 @@ export interface HostTool {
   service?: { reachable: boolean; status?: number; version?: string; models_listed?: number; error?: string };
 }
 
+/** A model a local runtime has on this computer (D64: discovered, never a hardcoded list). */
+export interface LocalModel {
+  runtime: "lmstudio" | "ollama" | string;
+  model: string;
+  worker_model: string;          // the id for Team Builder / set_model, e.g. "lmstudio/<key>" or "ollama/<name>"
+  display: string;
+  params: string | null;
+  architecture: string | null;
+  quantization: string | null;
+  size_bytes: number | null;
+  vision: boolean;
+  tool_use: boolean;             // trained/templated for tool calling (a capability, not a qualification)
+  max_context: number | null;
+  loaded: boolean;
+  memory_estimate_gb: number | null;   // an estimate (weights + KV allowance), never a measurement
+  fits_now: boolean | null;
+  qualification: { status: "qualified" | "not_qualified" | "untested"; evidence?: string; recorded_utc?: string;
+                   details?: Record<string, unknown> };
+  facts_source: string;
+}
+
 export interface HostProfile {
   host_id: string;
   name: string | null;
@@ -140,6 +161,7 @@ export interface HostProfile {
   hardware: { os: string; machine: string; logical_cpus: number | null; ram_gb?: number; ram_available_gb?: number;
               gpus?: { name: string; adapter_ram_gb: number | null }[] | null; gpu_note?: string };
   tools: Record<string, HostTool>;
+  local_models?: LocalModel[];
   notes: string[];
 }
 

@@ -330,3 +330,28 @@ describe("App integration", () => {
     expect(await screen.findByLabelText("Principal model")).toBeTruthy();
   });
 });
+
+describe("TeamBuilder discovered local models (D64)", () => {
+  it("suggests discovered models and states this host's qualification for the typed one", async () => {
+    const host = { identity: null, stale_hint: "", profile: { host_id: "h-1", name: null, discovered_utc: "", python: "", data_root: "",
+      hardware: { os: "", machine: "", logical_cpus: 1 }, tools: {}, notes: [],
+      local_models: [{
+  runtime: "lmstudio", model: "pub/coder", worker_model: "lmstudio/pub/coder", display: "Coder", params: "26B",
+  architecture: "x", quantization: "Q4_K_M", size_bytes: 18e9, vision: true, tool_use: true, max_context: 131072,
+  loaded: false, memory_estimate_gb: 20.7, fits_now: false, facts_source: "lms ls --json",
+  qualification: { status: "untested" },
+}, {
+  runtime: "ollama", model: "qwen3:4b", worker_model: "ollama/qwen3:4b", display: "qwen3:4b", params: "4.0B",
+  architecture: "qwen3", quantization: "Q4_K_M", size_bytes: 2.5e9, vision: false, tool_use: true, max_context: null,
+  loaded: false, memory_estimate_gb: 5, fits_now: true, facts_source: "manifest",
+  qualification: { status: "not_qualified", evidence: "EVIDENCE 2026-12-05" },
+}] } } as never;
+    const { container } = renderTeam(makeBridge({ host }));
+    await loaded();
+    await waitFor(() => expect(container.querySelectorAll("#tb-local-models option").length).toBe(2));
+    fireEvent.change(screen.getByLabelText("Worker model"), { target: { value: "ollama/qwen3:4b" } });
+    expect(await screen.findByText(/Not qualified on this computer \(EVIDENCE 2026-12-05\)/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Worker model"), { target: { value: "lmstudio/pub/coder" } });
+    expect(await screen.findByText(/Not yet qualified on this computer.*does not fit in the RAM free now/)).toBeTruthy();
+  });
+});
