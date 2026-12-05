@@ -42,6 +42,24 @@ export function assertProjectId(id: string): string {
 }
 
 /** Tauri implementation: `api_get` (GET /v1/... only) and the `api_subscribe` stream bridge. */
+export const CONVERSATION_PAGE = 1000;
+const CONVERSATION_MAX_PAGES = 50;
+
+/** Follow conversation pages to the newest item; delivery states come from the last page (they are not paged). */
+export async function collectConversation(page: (after: number) => Promise<ConversationPage>, after: number,
+                                          pageSize = CONVERSATION_PAGE): Promise<ConversationPage> {
+  let cursor = after;
+  const items: ConversationPage["items"] = [];
+  let last: ConversationPage = { items: [], next_after: after, messages: [] };
+  for (let i = 0; i < CONVERSATION_MAX_PAGES; i++) {
+    last = await page(cursor);
+    items.push(...last.items);
+    if (last.items.length < pageSize || last.next_after <= cursor) break;
+    cursor = last.next_after;
+  }
+  return { items, next_after: items.length ? items[items.length - 1].seq : after, messages: last.messages };
+}
+
 export class TauriBridge implements Bridge {
   private async get<T>(path: string): Promise<T> {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -99,8 +117,11 @@ export class TauriBridge implements Bridge {
     return invoke<string>("dcc_project", { action, args });
   }
 
-  conversation(projectId: string, after: number): Promise<ConversationPage> {
-    return this.get<ConversationPage>(`/v1/projects/${assertProjectId(projectId)}/conversation?after=${after}&limit=1000`);
+  /** All conversation items after `after`, newest included: the API pages by 1000, so follow `next_after` until a
+   *  short page (bounded). Found in Mission 04 W2 review: a long history hid every message after the first page. */
+  async conversation(projectId: string, after: number): Promise<ConversationPage> {
+    return collectConversation((a) => this.get<ConversationPage>(
+      `/v1/projects/${assertProjectId(projectId)}/conversation?after=${a}&limit=${CONVERSATION_PAGE}`), after);
   }
 
   async content(projectId: string, seq: number): Promise<EventContent | null> {
