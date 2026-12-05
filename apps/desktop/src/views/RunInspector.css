@@ -109,3 +109,7 @@
 }
 :root[data-motion="reduce"] .ri-tab { transition: none; }
 @media (prefers-reduced-motion: reduce) { .ri-tab { transition: none; } }
+
+/* The run timeline has no avatar column: rail | text | time (the shared .feed-item grid has 4 columns;
+   found in the 1920x1080 native pass — text fell into the 22 px avatar column). */
+.feed-item.ri-entry { grid-template-columns: 14px minmax(0, 1fr) auto; }
