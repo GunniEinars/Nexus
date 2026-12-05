@@ -20,7 +20,8 @@ export type MobileErrorKind =
   | "disabled"
   | "http"
   | "network"
-  | "host_mismatch";
+  | "host_mismatch"
+  | "host_changed";
 
 export interface MobileErrorOptions {
   status?: number;
@@ -33,6 +34,9 @@ export class MobileError extends Error {
   readonly kind: MobileErrorKind;
   readonly status?: number;
   readonly pending?: boolean;
+  /** Only for `host_changed`: stores the verified new pairing, replacing the old host. Call only on the owner's
+   *  explicit choice ("forget the old host"). */
+  accept?: () => Promise<PairResult>;
 
   constructor(kind: MobileErrorKind, message: string, options: MobileErrorOptions = {}) {
     super(message);
@@ -78,6 +82,8 @@ interface PairResponse {
   projects?: string[];
   host?: { host_id?: string; name?: string | null };
   host_proof?: string;
+  host_key?: { alg?: string; public_raw?: string; key_id?: string };
+  host_key_signature?: string;
 }
 
 const HOST_ID_RE = /^h-[0-9a-f]{20}$/;
@@ -158,6 +164,35 @@ export async function responseSignature(key: CryptoKey | Uint8Array | ArrayBuffe
   return hmacBase64Url(signingKey, `nexus-response/1\n${hostId}\n${nonce}\n${status}\n${toHex(new Uint8Array(digest))}`);
 }
 
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  return toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource)));
+}
+
+function fromBase64Url(value: string): Uint8Array {
+  const b64 = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** hostkey.key_id: "hk-" + first 20 hex characters of SHA-256 over the raw public key. */
+export async function hostKeyId(publicRawB64: string): Promise<string> {
+  return `hk-${(await sha256Hex(fromBase64Url(publicRawB64))).slice(0, 20)}`;
+}
+
+/** Verify an ES256 (P-256, SHA-256, r||s) signature by the host's identity key over `message`. */
+export async function verifyHostSignature(publicRawB64: string, message: string, signatureB64: string): Promise<boolean> {
+  try {
+    const key = await crypto.subtle.importKey("raw", fromBase64Url(publicRawB64) as BufferSource,
+                                              { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key,
+                                      fromBase64Url(signatureB64) as BufferSource, encoder.encode(message) as BufferSource);
+  } catch {
+    return false;
+  }
+}
+
 function sameString(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -208,15 +243,45 @@ export class MobileClient {
         || !sameString(data.host_proof, await hostProof(secret, hostId, data.device_id))) {
       throw new MobileError("host_mismatch", "The host could not prove its identity; pairing was not stored.");
     }
+    // D59 stage 2: the host's identity key, bound to this pairing by its signature; the device pins it.
+    const hk = data.host_key;
+    if (!hk || hk.alg !== "ES256" || typeof hk.public_raw !== "string" || typeof hk.key_id !== "string"
+        || hk.key_id !== await hostKeyId(hk.public_raw) || typeof data.host_key_signature !== "string"
+        || !await verifyHostSignature(hk.public_raw,
+          `nexus-host-key/1\n${hostId}\n${data.device_id}\n${data.host_proof}\n${hk.key_id}`, data.host_key_signature)) {
+      throw new MobileError("host_mismatch", "The host's identity key could not be verified; pairing was not stored.");
+    }
     const key = await importDeviceKey(data.device_key);
     const credential: Credential = {
       deviceId: data.device_id,
       hostId,
       hostName: data.host?.name ?? null,
+      hostKey: { keyId: hk.key_id, publicRaw: hk.public_raw },
       key,
       projects: data.projects ?? [],
       status: "pending",
     };
+    const result: PairResult = {
+      deviceId: data.device_id,
+      hostId,
+      hostName: credential.hostName ?? null,
+      confirmationCode: data.confirmation_code,
+      projects: credential.projects,
+      status: "pending",
+    };
+    let previous: Credential | null = null;
+    try {
+      previous = await this.storage.load();
+    } catch {
+      previous = null;
+    }
+    if (previous?.hostKey && previous.hostKey.keyId !== hk.key_id) {
+      // A different identity at this address: reinstalled or replaced host. Never silently re-pinned.
+      const error = new MobileError("host_changed",
+        `This address now presents a different NEXUS host identity (${hk.key_id}, previously ${previous.hostKey.keyId}).`);
+      error.accept = async () => { await this.storage.save(credential); return result; };
+      throw error;
+    }
     await this.storage.save(credential);
     return {
       deviceId: data.device_id,
@@ -271,10 +336,27 @@ export class MobileClient {
     throw new MobileError("network", "network request failed");
   }
 
+  /** D59 stage 2: ask the host to prove possession of the pinned identity key for a fresh request. */
+  async verifyHostKey(): Promise<boolean> {
+    const credential = await this.credential();
+    if (!credential.hostKey) return false;
+    const result = await this.signedFetch(credential, "GET", "/r/v1/host", new Uint8Array(0));
+    if ("networkError" in result) throw new MobileError("network", "network request failed");
+    if (!result.response.ok) throw await this.errorFor(result.response, credential);
+    const body = await this.verifiedBody(result, credential) as { host_key?: { key_id?: string }; key_check?: string };
+    const ok = body.host_key?.key_id === credential.hostKey.keyId && typeof body.key_check === "string"
+      && await verifyHostSignature(credential.hostKey.publicRaw,
+        `nexus-host-key-check/1\n${credential.hostId}\n${result.nonce}`, body.key_check);
+    if (!ok) throw new MobileError("host_mismatch", HOST_MISMATCH);
+    return true;
+  }
+
   /** Poll for confirmation: true on 200, false on the gateway's 401 for a still-pending device. */
   async checkConfirmed(): Promise<boolean> {
     try {
       await this.get<unknown>("/r/v1/projects");
+      // D59 stage 2: on confirmation, the host also proves the pinned identity key for a fresh request.
+      if ((await this.storage.load())?.hostKey) await this.verifyHostKey();
       return true;
     } catch (error) {
       if (error instanceof MobileError && error.kind === "unauthorized" && error.pending === true) return false;

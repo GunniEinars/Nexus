@@ -16,6 +16,8 @@ export interface Credential {
   /** The host this device paired with (D59), proven at pairing; every response must come from it. */
   hostId: string;
   hostName?: string | null;
+  /** The host's pinned ES256 identity key (D59 stage 2): raw uncompressed P-256 point, base64url. */
+  hostKey?: { keyId: string; publicRaw: string };
   key: CryptoKey;
   projects: string[];
   status: CredentialStatus;

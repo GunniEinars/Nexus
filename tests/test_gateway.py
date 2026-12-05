@@ -268,3 +268,27 @@ def test_manifest_carries_a_per_host_install_identity(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_host_identity_key_is_pinned_at_pairing_and_provable_on_demand(remote):
+    """D59 stage 2: the pairing reply carries the host's ES256 key and a signature binding it to this pairing;
+    GET /r/v1/host proves possession of the same key for a fresh nonce. A wrong key or message never verifies."""
+    import hostkey
+    srv, state, root = remote
+    state.set_enabled(True)
+    p = state.start_pairing("Owner phone", ["alpha"])
+    code, red, *_ = Device(srv).call("POST", "/r/v1/pair", {"pairing_secret": p["pairing_secret"]})
+    hk, hid = red["host_key"], red["host"]["host_id"]
+    assert code == 200 and hk["alg"] == "ES256" and hk["key_id"] == hostkey.key_id(hostkey._unb64(hk["public_raw"]))
+    msg = hostkey.pairing_message(hid, red["device_id"], red["host_proof"], hk["key_id"])
+    assert hostkey.verify(hk["public_raw"], msg, red["host_key_signature"])                     # legitimate
+    assert not hostkey.verify(hk["public_raw"], msg + b"x", red["host_key_signature"])
+    state.confirm_device(red["device_id"], p["confirmation_code"])
+    d = Device(srv, red["device_id"], red["device_key"])
+    code, body, nonce, _ = d.call("GET", "/r/v1/host")
+    assert body["host_key"] == hk                                                               # same pinned key
+    check = "\n".join(["nexus-host-key-check/1", hid, nonce]).encode()
+    assert hostkey.verify(hk["public_raw"], check, body["key_check"])
+    other = hostkey.ensure(root / "elsewhere")                                                 # another host's key
+    assert other["key_id"] != hk["key_id"] and not hostkey.verify(other["public_raw"], check, body["key_check"])
+    assert "private" not in json.dumps(body) and "private" not in json.dumps(red)              # never leaves the host

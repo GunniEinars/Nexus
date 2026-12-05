@@ -16,6 +16,9 @@ export function pairErrorText(error: unknown): string {
     if (error.kind === "disabled") return "Remote access is disabled on the workstation.";
     if (error.kind === "network") return "Cannot reach the workstation. Check the connection and try again.";
     if (error.kind === "host_mismatch") return "This server could not prove it issued the pairing secret. Nothing was stored.";
+    if (error.kind === "host_changed") {
+      return `${error.message} If you reinstalled NEXUS on that computer, forget the old host and use this one; otherwise do not.`;
+    }
     if (error.kind === "unauthorized") {
       return error.pending ? "Waiting for confirmation." : "This device is no longer paired. Pair again.";
     }
@@ -114,6 +117,13 @@ export function PairScreen({ client, initialSecret, persistent = true, onPaired 
                 <p role="alert" className="mt-error mt-error-forbidden" style={{ marginTop: "var(--s-4)" }}>
                   {pairErrorText(error)}
                 </p>
+              )}
+              {error instanceof MobileError && error.kind === "host_changed" && error.accept && (
+                <button type="button" className="mt-btn" style={{ marginTop: "var(--s-3)" }}
+                        onClick={() => { const accept = (error as MobileError).accept; if (!accept) return;
+                          void accept().then((paired) => { setError(null); setResult(paired); }, (e) => setError(e)); }}>
+                  Forget the old host and use this one
+                </button>
               )}
               {!persistent && <p role="status" className="mt-warning" style={{ marginTop: "var(--s-4)" }}>{NOT_PERSISTENT}</p>}
             </section>

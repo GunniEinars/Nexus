@@ -152,3 +152,26 @@ Mandates DEC2 §2 and HOST ("local model qualification; LM Studio and Ollama int
 - **Not in v1:**
   - editing the host resource policy from the UI (needs a host-level write path);
   - a usage view of tokens and cost, which waits until runs report tokens consistently.
+
+### D59 §5 stage 2 — host identity key (implemented 2026-12-05)
+
+- **Key.** Each host has an ES256 (P-256) identity key generated with Windows CNG through ctypes (`hostkey.py`; no
+  new dependency, POL1/POL2). The private key blob is stored only DPAPI-protected (user scope) in `host.json`. The
+  public key is published as a raw uncompressed point, with `key_id = "hk-" + sha256[:20]`. Signatures are IEEE P1363
+  (r‖s), which is what WebCrypto verifies natively; there is no library on the phone either.
+- **Pairing.** The reply adds `host_key` and `host_key_signature` over
+  `nexus-host-key/1
+host
+device
+host_proof
+key_id`. This binds the key to the proof that this host issued the
+  one-time secret. The phone verifies the key id and the signature, then pins the key.
+- **Changed identity.** If a later pairing at the same origin presents a different key, the phone refuses it
+  (`host_changed`) and stores nothing. Because the secret is single-use, the verified new pairing travels with the
+  error and is saved only through an explicit "Forget the old host and use this one".
+- **On demand.** `GET /r/v1/host` adds `key_check`, a signature over a fresh request nonce. The phone checks it on
+  confirmation (`verifyHostKey`).
+- **Tests.** Gateway 12 (legitimate verification, tampered message, foreign key, private material never sent) and
+  mobile 95, including a cross-language vector: a CNG signature verified by WebCrypto.
+- **Still open (real devices):** P-256 verify in iOS WebKit is a long-standing WebCrypto feature, but it has not yet
+  been observed on the owner's phone.

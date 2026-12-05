@@ -69,7 +69,7 @@ owner/IT approvals (admin rights, tailnet plan), so its approval-free local part
 |---|---|---|
 | H1 | Data-driven discovery, host identity, host profile (`dcc host discover`) | Done (stage 1) |
 | H2 | Desktop: host panel (identity, discovered tools/runtimes, resource policy editor); first-run discovery on a new computer | Next |
-| H3 | Multi-host: one app per host origin, host proof, signed responses (stage 1 done, D59 §5); stage 2 asymmetric host identity key + pinning | Stage 2 next |
+| H3 | Multi-host: one app per host origin, host proof, signed responses (stage 1 done, D59 §5); stage 2 asymmetric host identity key + pinning | Stage 2 done (ES256 host key pinned by the phone) |
 | H4 | Mobile host list, host switcher, connection status per host | After H3 and R3 |
 
 ## Phase G — persistent goals (mandate GOALS, D53)

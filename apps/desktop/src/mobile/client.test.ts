@@ -4,8 +4,10 @@
 // IndexedDB object-store round trip is covered by an explicit `it.skip` below instead.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  hostKeyId,
   hostProof,
   MobileClient,
+  verifyHostSignature,
   MobileError,
   responseSignature,
   signRequest,
@@ -36,6 +38,34 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function b64u(bytes: ArrayBuffer | Uint8Array): string {
+  const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let s = "";
+  for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** A host identity key like hostkey.py's (ES256, raw public point, P1363 signatures). */
+async function makeHostKey() {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicRaw = b64u(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const keyId = await hostKeyId(publicRaw);
+  const sign = async (message: string) =>
+    b64u(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(message)));
+  return { publicRaw, keyId, sign };
+}
+
+async function pairReply(secret: string, hk: Awaited<ReturnType<typeof makeHostKey>>, overrides: Record<string, unknown> = {}) {
+  const proof = await hostProof(secret, HOST_ID, DEVICE_ID);
+  return {
+    device_id: DEVICE_ID, device_key: KEY_B64, confirmation_code: "123456", status: "pending", projects: ["alpha"],
+    host: { host_id: HOST_ID, name: "Personal PC" }, host_proof: proof,
+    host_key: { alg: "ES256", public_raw: hk.publicRaw, key_id: hk.keyId },
+    host_key_signature: await hk.sign(`nexus-host-key/1\n${HOST_ID}\n${DEVICE_ID}\n${proof}\n${hk.keyId}`),
+    ...overrides,
+  };
 }
 
 /** Unsigned on purpose (a test of what an impersonating or replaced host would send). */
@@ -336,18 +366,8 @@ describe("MobileClient error mapping", () => {
 describe("MobileClient.pair", () => {
   it("posts the secret unsigned, stores a pending credential and returns the confirmation code", async () => {
     const storage = new MemoryCredentialStore();
-    const proof = await hostProof("one-time-secret", HOST_ID, DEVICE_ID);
-    const { fn, calls } = recorder(() =>
-      json({
-        device_id: DEVICE_ID,
-        device_key: KEY_B64,
-        confirmation_code: "123456",
-        status: "pending",
-        projects: ["alpha"],
-        host: { host_id: HOST_ID, name: "Personal PC" },
-        host_proof: proof,
-      }),
-    );
+    const reply = await pairReply("one-time-secret", await makeHostKey());
+    const { fn, calls } = recorder(() => json(reply));
     const result = await client(storage, fn).pair("one-time-secret");
 
     expect(calls).toHaveLength(1);
@@ -393,6 +413,58 @@ describe("host identity (D59)", () => {
     const body = new TextEncoder().encode('{"ok": true}');
     expect(await responseSignature(await importDeviceKey(KEY_B64), HOST_ID, "A".repeat(32), 200, body))
       .toBe("J9tuKdy4PDNxfRuZ-XQEyzjrSl5dtxO31DU0ftE-EI4");
+  });
+
+  it("verifies a host identity signature made by hostkey.py (Windows CNG) — cross-language vector", async () => {
+    const v = { public_raw: "BMZHUcYDIohv-xOyV_roaaKLQ6CugDzCwxjNZJQLr91g1Fmjayq9A96kA4ygK45zvkOq1acsuSslbEhdMFTtoh8",
+                key_id: "hk-8e13c0ef0fc28fef4e48",
+                signature: "O78l_tNDpqXgq2h-hD2jhv91HgDNMTDo5qdI-g7eNaLixtZ71noGl60KFK9kwBga9MuFoVW4M8CVKBBEzeo0sQ" };
+    const msg = `nexus-host-key/1\n${HOST_ID}\n${DEVICE_ID}\nvK4-aJMUZw1NPd4u1t1jDeZ3dt90HI6e8CQ6ROtd4ME\n${v.key_id}`;
+    expect(await hostKeyId(v.public_raw)).toBe(v.key_id);
+    expect(await verifyHostSignature(v.public_raw, msg, v.signature)).toBe(true);
+    expect(await verifyHostSignature(v.public_raw, msg + "x", v.signature)).toBe(false);
+  });
+
+  it("pins the host key and refuses a different one unless the owner forgets the old host", async () => {
+    const storage = new MemoryCredentialStore();
+    const first = await makeHostKey();
+    await client(storage, recorder(async () => json(await pairReply("s1", first))).fn).pair("s1");
+    expect((await storage.load())?.hostKey?.keyId).toBe(first.keyId);
+    const second = await makeHostKey();                                            // reinstalled or replaced host
+    const error = await client(storage, recorder(async () => json(await pairReply("s2", second))).fn)
+      .pair("s2").catch((e: unknown) => e) as MobileError;
+    expect(error).toMatchObject({ kind: "host_changed" });
+    expect((await storage.load())?.hostKey?.keyId).toBe(first.keyId);             // nothing replaced silently
+    await error.accept?.();                                                        // the owner's explicit choice
+    expect((await storage.load())?.hostKey?.keyId).toBe(second.keyId);
+  });
+
+  it("refuses a pairing whose host key signature or key id does not verify", async () => {
+    const hk = await makeHostKey();
+    const other = await makeHostKey();
+    for (const override of [{ host_key_signature: await other.sign("anything") },
+                            { host_key: { alg: "ES256", public_raw: other.publicRaw, key_id: hk.keyId } },
+                            { host_key: undefined }]) {
+      const storage = new MemoryCredentialStore();
+      const reply = await pairReply("s", hk, override);
+      const e = await client(storage, recorder(() => json(reply)).fn).pair("s").catch((x: unknown) => x);
+      expect(e).toMatchObject({ kind: "host_mismatch" });
+      expect(await storage.load()).toBeNull();
+    }
+  });
+
+  it("verifyHostKey checks a fresh proof of the pinned key", async () => {
+    const hk = await makeHostKey();
+    const storage = await credentialStore();
+    const c = (await storage.load()) as Credential;
+    await storage.save({ ...c, hostKey: { keyId: hk.keyId, publicRaw: hk.publicRaw } });
+    const good = recorder(async (call) => json({ host_id: HOST_ID, host_key: { key_id: hk.keyId },
+      key_check: await hk.sign(`nexus-host-key-check/1\n${HOST_ID}\n${header(call.init, "X-Nexus-Nonce")}`) }));
+    await expect(client(storage, good.fn).verifyHostKey()).resolves.toBe(true);
+    const impostor = await makeHostKey();
+    const bad = recorder(async (call) => json({ host_id: HOST_ID, host_key: { key_id: hk.keyId },
+      key_check: await impostor.sign(`nexus-host-key-check/1\n${HOST_ID}\n${header(call.init, "X-Nexus-Nonce")}`) }));
+    await expect(client(storage, bad.fn).verifyHostKey()).rejects.toMatchObject({ kind: "host_mismatch" });
   });
 
   it("refuses to store a pairing when the host cannot prove it issued the secret", async () => {

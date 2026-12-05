@@ -238,10 +238,15 @@ class RemoteState:
         self.audit(event="pairing_redeemed", device=device_id, pairing=match)
         import host
         ident = host.identity(self.dir.parent)  # D59: the device records which host it paired with
+        import hostkey
+        proof = host_proof(pair_secret, ident["host_id"], device_id)
+        hk = hostkey.ensure(self.dir.parent)  # D59 stage 2: the identity key the device pins
         return {"device_id": device_id, "device_key": _b64(device_secret), "confirmation_code": confirm,
                 "status": "pending", "projects": p["projects"],
                 "host": {"host_id": ident["host_id"], "name": ident.get("name")},
-                "host_proof": host_proof(pair_secret, ident["host_id"], device_id)}
+                "host_proof": proof, "host_key": hk,
+                "host_key_signature": hostkey.sign(self.dir.parent, hostkey.pairing_message(
+                    ident["host_id"], device_id, proof, hk["key_id"]))}
 
     def verify(self, device_id: str, method: str, path: str, ts: str, nonce: str, signature: str, body: bytes) -> dict:
         """Returns the active device record or raises PermissionError (never says which check failed to the client)."""
@@ -409,8 +414,14 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and rest == ["host"]:
             import host
             ident = host.identity(self.remote.dir.parent)
+            import hostkey
+            hk = hostkey.ensure(self.remote.dir.parent)
+            nonce = self.headers.get("X-Nexus-Nonce", "")
             return 200, {"host_id": ident["host_id"], "name": ident.get("name"), "gateway": "nexus-remote/1",
-                         "device": {"id": dev["device_id"], "name": dev.get("name")}}
+                         "device": {"id": dev["device_id"], "name": dev.get("name")}, "host_key": hk,
+                         # D59 stage 2: proof of the pinned key, bound to this request's nonce
+                         "key_check": hostkey.sign(self.remote.dir.parent, "\n".join(
+                             ["nexus-host-key-check/1", ident["host_id"], nonce]).encode())}
         if method == "GET" and rest == ["projects"]:
             import host
             ident = host.identity(self.remote.dir.parent, create=False)
