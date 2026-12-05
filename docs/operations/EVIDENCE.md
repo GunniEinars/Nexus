@@ -478,3 +478,26 @@ un-20261205T082852`.
   | 30,000 ms | 1 request, reply received, exit 0 |
 
   Probe: scratchpad `kilo_timeout_probe.py`; no provider contacted.
+
+## Local coding-agent qualification: Qwen3.5-4B Q4_K_M in LM Studio (LAI §7/§9), 2026-12-05 — run 1 (default Kilo agent)
+
+- **Model:** the one authorized download, `lmstudio-community/Qwen3.5-4B-GGUF` / `Qwen3.5-4B-Q4_K_M.gguf`,
+  2,707,513,696 B. sha256 `25082a7d…1418c` matches Hugging Face. The upstream `Qwen/Qwen3.5-4B` is Apache-2.0. LM
+  Studio also fetched the 0.6 GB mmproj.
+- **Runtime:** LM Studio 0.4.30, CPU llama.cpp 2.86.0, our own instance `nexus-qual-150651`, 32k context.
+- **Harness:** Kilo 7.8.40, default agent, request timeout 60 min (D65).
+- **Probe:** `qualify_local_model.py`; run directory `%TEMP%\nexus-qualmodel\run-20261205T150651`.
+
+| Measure | Result |
+|---|---|
+| Load | 4.9 s (3.15 GiB) |
+| Calibration (1,936-token prompt) | time to first token 44.3 s, so prefill **43.7 tok/s**; generation **9.7 tok/s** (LM Studio stats) |
+| Kilo first step | **21,054 input tokens**; first usage event about 16 min after dispatch (mostly prefill) |
+| Later steps | 29 steps, about 30–60 s each, context growing 21.0k → 28.6k; the prompt cache was reused, so no full re-prefill per turn |
+| Task 1 (investigate a planted bug in `mean`, fix it, add `mul` + test, run the tests, commit, hand back) | **PASS**: WORKER_DONE after 1,982 s; 3 files changed (+28/−2); bug fixed; `mul` added; independent re-run `7 passed`; 33 tool calls |
+| Task 2 (correction) | **Not evaluated:** a probe bug (`--continue-prompt` needs a file and the probe passed text), so the runner failed in 8 s before the model was involved. Fixed in the probe and re-tested in run 2 |
+| Task 3 (cancel a running worker) | **PASS**: requested → CANCELLED in 5 s through the owned Job Object |
+| Provenance | only the `lmstudio` provider enabled; observed model `lmstudio/nexus-qual-150651`; no cloud model observed |
+
+- **Interpretation:** a small local model on this CPU completed a real agentic bug fix with tests through the
+  supervisor. It is slow: about 33 min for a small task, half of it the first-prompt prefill.
