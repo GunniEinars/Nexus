@@ -658,6 +658,7 @@ def main(argv: list[str] | None = None) -> int:
     rp2 = rmx.add_parser("confirm"); rp2.add_argument("device"); rp2.add_argument("code")
     rp3 = rmx.add_parser("revoke"); rp3.add_argument("device")
     rp4 = rmx.add_parser("serve"); rp4.add_argument("--port", type=int, default=0); rp4.add_argument("--max-seconds", type=float, default=None)
+    rp4.add_argument("--static", default=None, help="directory of the built mobile web app (served at /app/)")
     apx = sub.add_parser("api").add_subparsers(dest="op", required=True)
     a1 = apx.add_parser("serve"); a1.add_argument("--port", type=int, default=0)
     a1.add_argument("--origin", action="append", default=[], help="extra allowed Origin (e.g. a dev server)")
@@ -727,7 +728,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(rs.revoke(ns.device)))
         else:
             refuse_inside_worker("serve the remote gateway")
-            srv = gateway.GatewayServer(data_root(), ns.port)
+            srv = gateway.GatewayServer(data_root(), ns.port, static_dir=Path(ns.static) if ns.static else None)
             print(f"NEXUS remote gateway on http://127.0.0.1:{srv.server_address[1]} (loopback only; enabled="
                   f"{rs.load().get('enabled', False)})", flush=True)
             end = time.time() + ns.max_seconds if ns.max_seconds else None

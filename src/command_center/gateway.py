@@ -271,11 +271,43 @@ class Handler(BaseHTTPRequestHandler):
         allowed = {"127.0.0.1", "localhost"} | set(getattr(self.server, "extra_hosts", ()))
         return host in allowed
 
+    STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                    ".css": "text/css; charset=utf-8", ".json": "application/json", ".webmanifest": "application/manifest+json",
+                    ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2"}
+    CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+           "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+
+    def _static(self, rel: str) -> None:
+        """The mobile web app's static files (no data, no auth). Only files inside the configured directory."""
+        root = getattr(self.server, "static_dir", None)
+        if root is None:
+            return self._send(404, {"error": "no mobile app configured"})
+        rel = rel or "index.html"
+        target = (root / rel).resolve()
+        if root not in target.parents and target != root or not target.is_file() or target.suffix not in self.STATIC_TYPES:
+            target = root / "index.html"  # client-side routes fall back to the app shell
+            if not target.is_file():
+                return self._send(404, {"error": "not found"})
+        data = target.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", self.STATIC_TYPES[target.suffix])
+        self.send_header("Content-Security-Policy", self.CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def _handle(self, method: str) -> None:
         if not self._host_ok():
             return self._send(421, {"error": "unexpected host"})
         url = urlparse(self.path)
         parts = [p for p in url.path.split("/") if p]
+        if method == "GET" and (not parts or parts[0] == "app"):
+            if not self.remote.load().get("enabled"):
+                return self._send(503, {"error": "remote access is disabled on the workstation"})
+            return self._static("/".join(parts[1:]) if parts else "")
         length = int(self.headers.get("Content-Length") or 0)
         if length > 64_000:
             return self._send(413, {"error": "body too large"})
@@ -373,8 +405,9 @@ class Handler(BaseHTTPRequestHandler):
 class GatewayServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, data_root: Path, port: int = 0, extra_hosts: tuple[str, ...] = ()):
+    def __init__(self, data_root: Path, port: int = 0, extra_hosts: tuple[str, ...] = (), static_dir: Path | None = None):
         import api
         handler = type("BoundRemote", (Handler,), {"backend": api.Backend(data_root), "remote": RemoteState(data_root)})
         super().__init__(("127.0.0.1", port), handler)  # loopback only; a private network path is an owner decision (R3)
         self.extra_hosts = tuple(extra_hosts)
+        self.static_dir = Path(static_dir).resolve() if static_dir else None

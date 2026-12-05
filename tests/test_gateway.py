@@ -165,3 +165,35 @@ def test_owner_cli_pairs_confirms_and_revokes(remote, capsys):
     capsys.readouterr()
     assert dcc.main(["remote", "status"]) in (None, 0)
     assert json.loads(capsys.readouterr().out)["pending_pairings"] == 1
+
+
+def test_static_app_is_served_with_csp_and_never_escapes_its_directory(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    app = tmp_path / "app"
+    (app / "assets").mkdir(parents=True)
+    (app / "index.html").write_text("<!doctype html><title>NEXUS</title>", encoding="utf-8")
+    (app / "assets" / "main.js").write_text("console.log(1)", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("do not serve", encoding="utf-8")
+    srv = gw.GatewayServer(root, 0, static_dir=app)
+    th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+    th.start()
+    try:
+        def get(path):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+            c.request("GET", path, headers={"Host": f"127.0.0.1:{srv.server_address[1]}"})
+            r = c.getresponse()
+            body = r.read()
+            c.close()
+            return r.status, r.getheader("Content-Security-Policy"), body
+        assert get("/app/")[0] == 503                                            # disabled: nothing, not even the app
+        gw.RemoteState(root).set_enabled(True)
+        code, csp, body = get("/app/")
+        assert code == 200 and b"NEXUS" in body and "default-src 'self'" in csp and "connect-src 'self'" in csp
+        assert get("/app/assets/main.js")[2] == b"console.log(1)"
+        for evil in ("/app/../secret.txt", "/app/%2e%2e/secret.txt", "/app/..%5csecret.txt", "/app/assets/../../secret.txt"):
+            assert b"do not serve" not in get(evil)[2], evil                     # falls back to the app shell
+        assert b"NEXUS" in get("/app/projects/alpha")[2]                          # client-side route -> shell
+    finally:
+        srv.shutdown()
+        srv.server_close()
