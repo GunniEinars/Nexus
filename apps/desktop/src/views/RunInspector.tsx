@@ -7,6 +7,7 @@ import { type ActivityEntry, groupActivity } from "../activity/describe";
 import { agentIdentity } from "../design/agents";
 import { AgentMark, Empty, Mono, Timestamp, Unknown } from "../design/primitives";
 import { DiffView } from "../review/DiffView";
+import { FileBrowser } from "../review/FileBrowser";
 import "./RunInspector.css";
 
 const UNKNOWN = "unknown";
@@ -130,7 +131,7 @@ function runStatus(run: RunView): { label: string; tone: string } {
   return { label: `Ended · exit ${run.exit_code}`, tone: "rose" };
 }
 
-type TabId = "timeline" | "tools" | "usage" | "raw" | "changes";
+type TabId = "timeline" | "tools" | "usage" | "raw" | "changes" | "files";
 
 /** Embedded without a command channel: notes can be drafted but not sent. */
 const unavailableSubmit = (_kind: CommandKind, _args?: Record<string, unknown>): void => undefined;
@@ -269,14 +270,16 @@ export function RunInspector(props: {
     { id: "usage", label: "Usage", count: usageRows.length },
     { id: "raw", label: "Raw events", count: events?.length },
     { id: "changes", label: "Changes" },
+    ...(run.task_id ? [{ id: "files" as const, label: "Files" }] : []),
   ];
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     const i = tabs.findIndex((t) => t.id === tab);
-    // The Changes tab was appended; the pre-existing wrap (Timeline ← Raw events) stays intact for the
-    // established keyboard contract. ArrowRight from Raw events still reaches Changes.
+    // The established contract is kept by id: ArrowLeft on Timeline reaches Raw events, and ArrowRight from Raw
+    // events reaches Changes. Files is appended after Changes, so ArrowRight from Changes reaches Files and
+    // ArrowRight from the last tab wraps to Timeline. A wrap target by index would move when Files is added.
     const next = e.key === "ArrowLeft" && i === 0
-      ? tabs[tabs.length - 2]
+      ? tabs.find((t) => t.id === "raw") ?? tabs[0]
       : tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
     setTab(next.id);
     const el = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${next.id}"]`);
@@ -545,6 +548,19 @@ export function RunInspector(props: {
                 ) : (
                   <p className="ri-side-empty">This run has no task</p>
                 )}
+              </div>
+            </section>
+          )}
+
+          {tab === "files" && run.task_id && (
+            <section aria-label="Files" className="card ri-panel" role="tabpanel" id="ri-panel-files"
+                     aria-labelledby="ri-tab-files">
+              <div className="card-head"><div>
+                <h3 className="card-title">Files</h3>
+                <div className="card-sub">Committed files of this task&apos;s branch, or of its base before the task. Worktree changes are not shown.</div>
+              </div></div>
+              <div className="ri-files">
+                <FileBrowser bridge={bridge} projectId={projectId} taskId={run.task_id} />
               </div>
             </section>
           )}
