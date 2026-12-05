@@ -63,6 +63,16 @@ owner/IT approvals (admin rights, tailnet plan), so its approval-free local part
 | R5 | Passkey step-up for expenditure/security/destructive actions; full **B12 acceptance** on real iPhone/Android from a separate network. | Owner participation. |
 | R6h | **Independent host lifecycle**: qualify locked workstation, desktop closed, IDE closed, client disconnects; document sleep/hibernate/reboot; recovery. | Startup entries and power settings only with owner approval. |
 
+## Phase G — persistent goals (mandate GOALS, D53)
+
+| ID | Work | Notes |
+|---|---|---|
+| G1 | Store v4 goal tree + criteria + dependencies; `goal_create/edit/pause/resume/cancel/prioritize` commands; read API; tasks/missions linked | Extends D35/D36; single writer unchanged |
+| G2 | Evidence gate: criteria satisfied only by supervisor-verified facts (MERGED + ancestry, allow-listed verify command in a Job Object, artifacts, owner review) | Never a claim; stale when the base moves |
+| G3 | Continuation trigger with progress, failure-signature, NEEDS_FIX-cap, cooldown and limit guards; `blocked` with reason | No prompting without progress; no competing loop |
+| G4 | Principal workspace Chat / Plan / Goal modes; goal inspector; mobile goal control; completion and blocker notifications | Uses R1/R2 for mobile |
+| G5 | Codex adapter with native goals (owner billing authorization required) | Native continuation inside one run only |
+
 ## Phase U — universal harnesses and models
 
 | ID | Work | Approval |

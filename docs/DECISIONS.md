@@ -713,3 +713,35 @@ The network path (R3: Tailscale or equivalent; admin and plan decisions) stays o
 it. Tests: `tests/test_gateway.py` (positive path plus disabled, pending, wrong code, reused and expired secret,
 forged signature, replay, stale clock, wrong key, wrong host, scope, tiers, command-id/issuer spoofing, revocation,
 audit hygiene).
+
+## D53 — NEXUS Goals: a goal tree over the existing lifecycle (mandate GOALS; research docs/research/goals/)
+
+**Decision: Option B.** No second orchestrator.
+- **Data model.** Schema v4 adds:
+  - `goals`: hierarchy project → mission → worker → task, with outcome, scope, constraints, iteration policy,
+    blocked-stop condition, responsible agent, limits and version.
+  - `goal_criteria`, `goal_dependencies`, `goal_continuations`.
+  - Tasks carry `goal_id`; `events.mission_id` is finally populated.
+- **Continuation.**
+  - Missions no longer stop silently: a `goal_continue` trigger wakes the principal through the existing lease and
+    tick, only when nothing is in flight, no other trigger is pending, a cooldown has passed, limits remain and
+    there is store evidence of progress since the last continuation.
+  - A goal goes `blocked`, and the owner is notified, after 3 continuations without progress, on repeated failure
+    signatures or repeated task specs, or when the NEEDS_FIX cycles exceed their cap.
+- **Completion** is decided by the supervisor from evidence, never from a claim:
+  - task MERGED plus ancestry on the base;
+  - allow-listed verification commands run in a Job Object;
+  - artifact hashes;
+  - owner review where required.
+
+  Evidence goes stale when the base moves. A native Codex "complete" counts as a worker claim (WORKER_DONE) only.
+- **Limits.** Continuations, activations, worker runs, tokens, wall hours and deadline are measured from store
+  events. At a limit, continuation and dispatch stop and running work is not cancelled. Only the owner raises a
+  limit.
+- **Never.** Goals never change effort, model, provider or billing (REC §2, GL8).
+- **Codex adapter (later, needs billing authorization).** Codex's native goal owns turn continuation inside one
+  NEXUS run. NEXUS keeps cross-run continuation, criteria, limits and completion.
+- **Delivery in slices.**
+  - B-1: store v4, goal commands and API, evidence gate for MERGED criteria.
+  - B-2: the continuation trigger and its guards.
+  - B-3: desktop/mobile Goal mode, plus notifications through the attention model.
