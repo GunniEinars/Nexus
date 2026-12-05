@@ -1,10 +1,12 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
-  GoalsInfo, ProjectSummary, Snapshot, TaskDiff, VisualCapture, VisualImage } from "./types";
+  GoalsInfo, HostInfo, ProjectSummary, Snapshot, TaskDiff, VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
+/** Launcher actions (Tauri dcc_control). host_discover re-runs read-only discovery of this computer (D59). */
+export type ControlAction = "supervisor_start" | "supervisor_stop" | "api_start" | "host_discover";
 
 export interface StreamStatus {
   state: "connecting" | "live" | "reconnecting" | "closed";
@@ -23,7 +25,9 @@ export interface Bridge {
   commands(projectId: string, limit?: number): Promise<CommandRecord[]>;
   conversation(projectId: string, after: number): Promise<ConversationPage>;
   /** Supervisor/API lifecycle through the DCC launcher (promoted runtime); resolves with the launcher's output. */
-  control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string): Promise<string>;
+  control(action: ControlAction, projectId?: string): Promise<string>;
+  /** This computer's identity and last discovered profile (harnesses, local runtimes, hardware). Read-only. */
+  host(): Promise<HostInfo>;
   /** Execution options per role (manifests), overrides and last applied configuration (D50). Read-only. */
   execution(projectId: string): Promise<ExecutionInfo>;
   /** Unified diff of a task branch against its base (D41). A missing task resolves to null. Read-only, untrusted. */
@@ -115,7 +119,11 @@ export class TauriBridge implements Bridge {
     return (await this.get<{ commands: CommandRecord[] }>(`/v1/projects/${assertProjectId(projectId)}/commands?limit=${limit}`)).commands;
   }
 
-  async control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string): Promise<string> {
+  host(): Promise<HostInfo> {
+    return this.get<HostInfo>("/v1/host");
+  }
+
+  async control(action: ControlAction, projectId?: string): Promise<string> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<string>("dcc_control", { action, projectId: projectId ?? null });
   }
@@ -227,7 +235,7 @@ export class FakeBridge implements Bridge {
                              commands?: CommandRecord[]; conversation?: Record<string, ConversationPage>;
                              execution?: Record<string, ExecutionInfo>; diffs?: Record<string, TaskDiff>;
                              visual?: Record<string, VisualCapture[]>; images?: Record<string, VisualImage>;
-                             goals?: Record<string, GoalsInfo> }) {}
+                             goals?: Record<string, GoalsInfo>; host?: HostInfo }) {}
 
   submitted: { projectId: string; kind: CommandKind; args: Record<string, unknown>; commandId: string }[] = [];
 
@@ -237,7 +245,10 @@ export class FakeBridge implements Bridge {
              note: "accepted into the inbox; the supervisor executes it" };
   }
   controls: { action: string; projectId?: string }[] = [];
-  async control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string) {
+  async host(): Promise<HostInfo> {
+    return this.data.host ?? { identity: null, profile: null, stale_hint: "not discovered yet" };
+  }
+  async control(action: ControlAction, projectId?: string) {
     this.controls.push({ action, projectId });
     return `${action} ok`;
   }

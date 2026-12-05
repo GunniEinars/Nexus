@@ -273,3 +273,39 @@ def test_plan_mode_is_a_valid_owner_message_and_reaches_the_prompt_as_plan_only(
     text = composed.read_text(encoding="utf-8")
     assert ids == ["M-1"] and "### M-1 (plan)" in text and "Plan the W4 previews" in text
     assert "do not add, dispatch or modify tasks" in text
+
+
+def test_team_builder_models_stay_on_authorized_routes_and_capacity_is_bounded(make_env):
+    """D62 (D14, D26): the legitimate changes succeed and take effect; a billed or cross-route model is refused."""
+    import commands
+    e = make_env(extra=SQLITE)
+    assert commands.validate("set_capacity", {}) and commands.validate("set_capacity", {"max_workers": 40})
+    assert commands.validate("set_model", {"role": "admin", "model": "x"})
+    for cid, args in (("c-m-1", {"role": "worker", "model": "ollama/qwen3:4b"}),
+                      ("c-m-2", {"role": "worker", "model": "deepseek/deepseek-flash"}),
+                      ("c-m-3", {"role": "principal", "model": "sonnet"}),
+                      ("c-m-4", {"role": "worker", "model": "openrouter/anthropic/claude-x"}),
+                      ("c-m-5", {"role": "principal", "model": "deepseek/deepseek-flash"})):
+        cmd(e, "set_model", args, cid=cid)
+    cmd(e, "set_capacity", {"max_workers": 2, "local_max_workers": 0}, cid="c-cap-1")
+    ids = ["c-m-1", "c-m-2", "c-m-3", "c-m-4", "c-m-5", "c-cap-1"]
+
+    def all_done():
+        s = store_of(e)
+        try:
+            return all((s.get_command(i) or {}).get("state") in ("succeeded", "rejected", "failed") for i in ids)
+        finally:
+            s.close()
+    e.drive(all_done)
+    s = store_of(e)
+    try:
+        r = {i: s.get_command(i) for i in ids}
+    finally:
+        s.close()
+    assert [r[c]["state"] for c in ("c-m-1", "c-m-2", "c-m-3", "c-cap-1")] == ["succeeded"] * 4
+    assert "no cloud fallback" in r["c-m-1"]["result"]["local"]
+    assert r["c-m-4"]["state"] == "rejected" and "billing authorization" in r["c-m-4"]["result"]["error"]
+    assert r["c-m-5"]["state"] == "rejected" and "subscription route" in r["c-m-5"]["result"]["error"]
+    cfg = orch.config()
+    assert cfg["model"] == "deepseek/deepseek-flash" and cfg["architect_model"] == "sonnet"
+    assert cfg["max_workers"] == 2 and cfg["local_max_workers"] == 0

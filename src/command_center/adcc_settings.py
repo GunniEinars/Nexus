@@ -55,6 +55,9 @@ DEFAULT_RUNTIME = {
     "housekeeping_every_ticks": 10,          # original: every 10th tick (first tick included)
     "janitor": {},                           # janitor thresholds (min_age_s, idle_window_s, idle_cpu_s)
     "execution": {},
+    # D62 (D14): providers a worker model may use without a new billing authorization. Owner-editable; adding a
+    # billed provider here IS the owner's authorization. Local providers never bill.
+    "allowed_worker_providers": ["deepseek", "ollama", "lmstudio"],
     "local_max_workers": 1,                  # D61: concurrent workers on a local model (ollama/..., lmstudio/...)
     "local_min_free_ram_gb": 4,              # D61: do not start a local worker below this much free RAM
     "local_context": 32768,                  # D61: context Kilo is told (client-side; the server decides what it serves)

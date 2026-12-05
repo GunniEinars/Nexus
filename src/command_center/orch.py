@@ -1076,6 +1076,59 @@ def execute_visual_command(cmd: dict, tasks: dict) -> tuple[str, dict]:
     return "succeeded", {"capture": rec["capture_id"], "decision": a["decision"]}
 
 
+PRINCIPAL_MODEL_RE = re.compile(r"^(opus|sonnet|haiku|claude-[a-z0-9.-]{3,60})$")
+
+
+def execute_team_command(cmd: dict) -> tuple[str, dict]:
+    """D62 Team Builder. set_model: the principal stays on the Claude subscription route (Claude model aliases/ids
+    only; D25/D14); a worker model must use a provider in `allowed_worker_providers` (local providers never bill) and
+    is validated against the harness manifest. set_capacity: worker caps. Never changes effort (REC §2 defaults hold;
+    effort is set_execution) and applies to work dispatched from now on."""
+    import localroute
+    import profiles
+    kind, a = cmd["kind"], cmd["args"]
+    cfg = config()
+    data = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+    if kind == "set_model":
+        role, model = a["role"], a["model"]
+        if role == "principal":
+            if not PRINCIPAL_MODEL_RE.match(model):
+                return "rejected", {"error": "the principal runs on the Claude subscription route: use a Claude model "
+                                             "alias (opus, sonnet, haiku) or a claude-* id"}
+            key, command = "architect_model", S.architect_command
+        else:
+            prov = model.split("/", 1)[0] if "/" in model else ""
+            allowed = list(cfg.get("allowed_worker_providers") or [])
+            if prov not in allowed:
+                return "rejected", {"error": f"provider {prov or '(none)'!r} is not an authorized worker route "
+                                             f"(allowed: {', '.join(allowed)}); adding one needs the owner's billing "
+                                             "authorization (D14)"}
+            key, command = "model", S.worker_command
+        try:  # the current effort override must remain valid for the new model (never translated, D46)
+            role_ex = (cfg.get("execution") or {}).get(role) or {}
+            if role_ex.get("reasoning_effort"):
+                profiles.apply(profiles.harness_id(command), model, {"reasoning_effort": {
+                    "value": role_ex["reasoning_effort"], "level": "project", "origin": "owner"}})
+        except profiles.Unsupported as exc:
+            return "rejected", {"error": f"{exc}; reset the effort to Model default first"}
+        previous = cfg.get(key)
+        data[key] = model
+        write_json_atomic(CONFIG, data)
+        out = {"role": role, "model": model, "previous": previous,
+               "applies": "from the next principal activation" if role == "principal"
+               else "to tasks dispatched from now on (running work keeps its model)"}
+        if role == "worker" and localroute.is_local(model):
+            out["local"] = "dispatch waits until the local runtime serves this model (D61); no cloud fallback"
+        return "succeeded", out
+    changed = {}
+    for k in ("max_workers", "local_max_workers"):
+        if k in a:
+            changed[k] = {"from": cfg.get(k), "to": a[k]}
+            data[k] = a[k]
+    write_json_atomic(CONFIG, data)
+    return "succeeded", {"changed": changed, "applies": "from the next scheduling tick; running work is unaffected"}
+
+
 def execute_goal_command(cmd: dict) -> tuple[str, dict]:
     """Owner goal commands (D53). Runs inside the supervisor tick (single writer); never completes a goal."""
     import store as st_mod

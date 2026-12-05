@@ -26,6 +26,9 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "new_principal_session": {"reason": (str, False)},
     # D50: project-level execution override per role; no "value" = Model default (the harness's own default)
     "set_execution": {"role": (str, True), "control": (str, True), "value": (str, False)},
+    # D62 Team Builder: a role's model (authorized routes only) and the team's capacity
+    "set_model": {"role": (str, True), "model": (str, True)},
+    "set_capacity": {"max_workers": (int, False), "local_max_workers": (int, False)},
     # D53 goals (G1). Completion is never a command: the supervisor's evidence gate decides it.
     "goal_create": {"goal_id": (str, True), "title": (str, True), "outcome": (str, True), "level": (str, True),
                     "parent": (str, False), "priority": (int, False), "criteria": (list, True),
@@ -143,6 +146,18 @@ def validate(kind: str, args: dict) -> list[str]:
             errs.append("control must be 'reasoning_effort'")
         if "value" in args and not re.fullmatch(r"[a-z0-9_-]{1,32}", args["value"]):
             errs.append("value must be a provider token")
+    if kind == "set_model":
+        if args["role"] not in ("principal", "worker"):
+            errs.append("role must be 'principal' or 'worker'")
+        if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", args["model"]):
+            errs.append("model must be a provider model id")
+    if kind == "set_capacity":
+        if not args:
+            errs.append("set max_workers and/or local_max_workers")
+        if "max_workers" in args and not 1 <= args["max_workers"] <= 16:
+            errs.append("max_workers must be 1..16")
+        if "local_max_workers" in args and not 0 <= args["local_max_workers"] <= 4:
+            errs.append("local_max_workers must be 0..4")
     if kind.startswith("goal_"):
         gid = args.get("goal_id") or args.get("goal")
         if not isinstance(gid, str) or not GOAL_ID_RE.match(gid):
@@ -272,6 +287,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         applies = "from the next principal activation (the session is preserved)" if role == "principal"             else "to tasks dispatched from now on (running work keeps its frozen configuration)"
         return "succeeded", {"role": role, "control": control, "value": value or "model default",
                              "previous": previous or "model default", "applies": applies}
+    if kind in ("set_model", "set_capacity"):
+        return orch.execute_team_command(cmd)
     if kind.startswith("goal_"):
         return orch.execute_goal_command(cmd)
     if kind.startswith("visual_"):

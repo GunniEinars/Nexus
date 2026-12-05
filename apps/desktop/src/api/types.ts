@@ -113,6 +113,44 @@ export interface EventContent {
 }
 
 // ---- Task diff (D41). Everything here is untrusted display data; the patch is a unified diff cut at 400 kB.
+// ---------------------------------------------------------------- this host: connections (D59, UN6)
+export interface HostToolCandidate {
+  path: string;
+  auto_select: boolean;       // false = a script shim, reported only (never launched automatically)
+  note?: string;
+  version?: string | null;    // first meaningful line of `--version`; null when it could not be read
+}
+
+export interface HostTool {
+  role: "harness" | "local_runtime" | "tool";
+  found: HostToolCandidate[];
+  selected: string | null;    // the executable NEXUS would use; null = not found (or shims only)
+  harness?: string;           // adapter id for harnesses (claude-code, kilo, codex, ...)
+  adapter_manifest?: boolean; // false = NEXUS cannot drive this harness yet
+  endpoint?: string;          // loopback endpoint probed for local runtimes
+  service?: { reachable: boolean; status?: number; version?: string; models_listed?: number; error?: string };
+}
+
+export interface HostProfile {
+  host_id: string;
+  name: string | null;
+  discovered_utc: string;
+  python: string;
+  data_root: string;
+  hardware: { os: string; machine: string; logical_cpus: number | null; ram_gb?: number; ram_available_gb?: number;
+              gpus?: { name: string; adapter_ram_gb: number | null }[] | null; gpu_note?: string };
+  tools: Record<string, HostTool>;
+  notes: string[];
+}
+
+export interface HostInfo {
+  identity: { host_id: string; name: string | null; created_utc: string;
+              resources: { max_parallel_workers: number | null;
+                           local_inference: { max_ram_gb: number | null; max_vram_gb: number | null; allowed: boolean } } } | null;
+  profile: HostProfile | null;   // the last `dcc host discover`; may be stale (see discovered_utc)
+  stale_hint: string;
+}
+
 // ---------------------------------------------------------------- persistent goals (D53, G4)
 export type GoalLevel = "project" | "mission" | "worker" | "task";
 export type GoalState = "active" | "paused" | "blocked" | "complete" | "cancelled";
@@ -228,7 +266,8 @@ export type CommandKind =
   | "pause" | "resume" | "drain" | "stop" | "emergency_stop" | "set_priority" | "set_task_state"
   | "cancel_task" | "cancel_principal" | "owner_message" | "approve" | "new_principal_session" | "set_execution"
   | "visual_capture" | "visual_feedback" | "visual_review"
-  | "goal_create" | "goal_pause" | "goal_resume" | "goal_cancel" | "goal_edit" | "goal_review";
+  | "goal_create" | "goal_pause" | "goal_resume" | "goal_cancel" | "goal_edit" | "goal_review"
+  | "set_model" | "set_capacity";
 
 /** owner_message modes: chat (`message`), plan only, no dispatch (`plan`, D60), plan and execute (`mission`). */
 export type OwnerMessageMode = "message" | "plan" | "mission";

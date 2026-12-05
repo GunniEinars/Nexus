@@ -45,7 +45,8 @@ TIERS = {
     "emergency": {"emergency_stop", "pause", "drain", "stop", "cancel_task", "cancel_principal"},
     "standard": {"resume", "owner_message", "set_priority", "set_task_state", "set_execution",
                  "goal_pause", "goal_resume", "goal_review"},
-    "restricted": {"approve", "new_principal_session", "goal_create", "goal_edit", "goal_cancel"},
+    "restricted": {"approve", "new_principal_session", "goal_create", "goal_edit", "goal_cancel",
+                   "set_model", "set_capacity"},
 }
 
 

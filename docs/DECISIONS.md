@@ -130,3 +130,25 @@ Mandates DEC2 §2 and HOST ("local model qualification; LM Studio and Ollama int
 - **Context honesty.** `limit.context` (default 32768) is what Kilo is told. Ollama's served context is decided by
   the server (`OLLAMA_CONTEXT_LENGTH`; the default is 4k below 24 GiB VRAM), so it is recorded as configured, not
   confirmed. Running a real local qualification needs the server started with an adequate context.
+
+
+## D62 — Team Builder (W5) and Connections (UN6): authorized-route model choice, capacity, host view
+
+- **`set_model {role, model}`** (owner command; restricted remotely).
+  - The principal stays on the Claude subscription route: Claude aliases or `claude-*` ids only (D25).
+  - A worker model must use a provider in `allowed_worker_providers`, which defaults to deepseek, ollama and
+    lmstudio. Local providers never bill. Adding a billed provider to that list is itself the owner's billing
+    authorization (D14).
+  - An existing effort override must stay valid for the new model; it is never translated (D46).
+  - Effort is not changed, so the REC §2 defaults hold.
+  - The new model applies to work dispatched from now on. A local worker model still waits for its verified route
+    (D61).
+- **`set_capacity {max_workers 1..16, local_max_workers 0..4}`** (restricted remotely).
+- **`GET /v1/host`** returns identity plus the last discovered profile. The desktop's "Rediscover" runs
+  `dcc host discover` through the launcher (Tauri `dcc_control host_discover`): read-only probes.
+- **Contract (principal-owned):** `HostInfo`/`HostProfile`/`HostTool`, `Bridge.host`, `ControlAction`
+  (+`host_discover`), and the `set_model`/`set_capacity` kinds.
+- **Delegated:** the Connections and Team Builder views (mission W5).
+- **Not in v1:**
+  - editing the host resource policy from the UI (needs a host-level write path);
+  - a usage view of tokens and cost, which waits until runs report tokens consistently.
