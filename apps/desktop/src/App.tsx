@@ -5,6 +5,7 @@ import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
 import { HealthBar } from "./components/HealthBar";
 import { CommandLog, CommandToasts, OwnerControls, useCommands } from "./components/OwnerControls";
+import { GoalNotifications } from "./goals/GoalNotifications";
 import { Empty, Mono, StatusBadge, Timestamp } from "./design/primitives";
 import { stateVisual } from "./design/states";
 import { PRODUCT } from "./brand/brand";
@@ -263,7 +264,7 @@ export function App({ bridge }: { bridge: Bridge }) {
         </main>
       </div>
 
-      <div className="toasts"><CommandToasts tracked={tracked} /></div>
+      <div className="toasts"><CommandToasts tracked={tracked} /><GoalNotifications events={project.events} onOpen={() => setSection("principal")} /></div>
 
       <Drawer open={opsOpen} onClose={() => setOpsOpen(false)} title="Operations"
               subtitle={<><span className={`dot tone-${status.tone}`} aria-hidden /> {status.label} — {status.detail}</>}>
