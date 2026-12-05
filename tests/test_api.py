@@ -196,3 +196,27 @@ def test_task_diff_and_spec_are_read_only_and_bounded(served, tmp_path):
     assert code == 200 and spec["text"] == "Implement the feature."
     assert get(srv, "/v1/projects/proj/tasks/..%2F..%2Fx/diff")[0] in (400, 404)
     assert get(srv, "/v1/projects/proj/tasks/NOPE/diff")[0] == 404
+
+
+def test_execution_endpoint_reports_manifest_options_and_overrides(served):
+    """D50: options come from the capability manifests; null = Model default; overrides carry their origin."""
+    srv, s, state = served
+    install = state.parent / "command_center.json"
+    cfg = json.loads(install.read_text(encoding="utf-8"))
+    cfg["architect_command"], cfg["worker_command"] = ["C:/x/claude.exe"], ["C:/x/kilo.exe"]
+    cfg["runtime"].update({"architect_model": "opus", "model": "deepseek/deepseek-flash"})
+    install.write_text(json.dumps(cfg), encoding="utf-8")
+    code, body, _ = get(srv, "/v1/projects/proj/execution")
+    assert code == 200
+    p, w = body["roles"]["principal"], body["roles"]["worker"]
+    assert p["harness"] == "claude-code" and p["reasoning_effort"]["options"] == ["low", "medium", "high", "xhigh", "max"]
+    assert p["reasoning_effort"]["current"] is None and "medium" in p["reasoning_effort"]["model_default"]
+    assert p["reasoning_effort"]["confirmation"] == "none"
+    assert w["harness"] == "kilo" and w["reasoning_effort"]["options"] == ["low", "medium", "high"]
+    assert "high" in w["reasoning_effort"]["model_default"] and w["reasoning_effort"]["warnings"]["medium"]
+    (state / "config.json").write_text(json.dumps({"execution": {"principal": {"reasoning_effort": "xhigh"}}}), encoding="utf-8")
+    code, body, _ = get(srv, "/v1/projects/proj/execution")
+    assert body["roles"]["principal"]["reasoning_effort"]["current"] == {"value": "xhigh", "level": "project", "origin": "proj"} \
+        or body["roles"]["principal"]["reasoning_effort"]["current"]["value"] == "xhigh"
+    assert body["roles"]["worker"]["reasoning_effort"]["current"] is None                       # roles stay separate
+    assert get(srv, "/v1/projects/nope/execution")[0] == 404

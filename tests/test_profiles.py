@@ -112,3 +112,28 @@ def test_supervisor_records_applied_configuration_on_run_ended(make_env):
         assert ended and ended[0]["payload"]["execution"][0]["applied"]["state"] == "not_set"
     finally:
         s.close()
+
+
+def test_set_execution_command_validates_stores_and_resets(make_env, monkeypatch):
+    """D50: the owner command refuses undeclared values, stores declared ones as project overrides, and an omitted
+    value returns to Model default. Applied at the next dispatch/activation; nothing running is changed."""
+    from test_authority_commands import cmd
+    e = make_env(extra=SQLITE)
+    monkeypatch.setattr(orch.S, "architect_command", ["C:/x/claude.exe"])   # validation only; nothing is launched
+    cmd(e, "set_execution", {"role": "principal", "control": "reasoning_effort", "value": "ultra"}, cid="c-exec-bad1")
+    cmd(e, "set_execution", {"role": "principal", "control": "reasoning_effort", "value": "xhigh"}, cid="c-exec-ok01")
+    e.drive(lambda: all(c["state"] in ("succeeded", "rejected", "failed")
+                        for c in st.Store(e.state / "dcc.sqlite3", "p-prof").commands()))
+    s = st.Store(e.state / "dcc.sqlite3", "p-prof")
+    try:
+        by = {c["command_id"]: c for c in s.commands()}
+    finally:
+        s.close()
+    assert by["c-exec-bad1"]["state"] == "rejected" and "supported: low, medium, high, xhigh, max" in by["c-exec-bad1"]["result"]["error"]
+    assert by["c-exec-ok01"]["state"] == "succeeded" and "next principal activation" in by["c-exec-ok01"]["result"]["applies"]
+    assert json.loads((e.state / "config.json").read_text(encoding="utf-8"))["execution"]["principal"] == {"reasoning_effort": "xhigh"}
+    argv, recs = orch.principal_execution(orch.config())
+    assert argv == ["--effort", "xhigh"] and recs[0]["requested_from"].startswith("project:")
+    cmd(e, "set_execution", {"role": "principal", "control": "reasoning_effort"}, cid="c-exec-def1")   # back to default
+    e.drive(lambda: st.Store(e.state / "dcc.sqlite3", "p-prof").get_command("c-exec-def1")["state"] == "succeeded")
+    assert orch.principal_execution(orch.config())[0] == []

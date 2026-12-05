@@ -19,6 +19,7 @@ Endpoints (JSON unless noted):
   GET /v1/projects/{id}/stream?after=SEQ        text/event-stream: replay after SEQ, then live
   GET /v1/projects/{id}/commands[?limit=N] | /commands/{command_id}
   GET /v1/projects/{id}/conversation?after=SEQ  owner messages and principal activity (text inline, untrusted)
+  GET /v1/projects/{id}/execution               execution options/overrides per role (D50)
   POST /v1/projects/{id}/commands               {"command_id", "kind", "args"} -> 202 accepted (D36)
 
 Commands are only *accepted* here (durable inbox, idempotent by command_id); the supervisor executes them and
@@ -150,6 +151,55 @@ class Backend:
             finally:
                 db.close()
         return snap
+
+    def execution(self, pid: str) -> dict:
+        """D50: per role, the execution options the harness declares (manifest, exact tokens), the project's current
+        override and its origin, and what the last real run applied. Never claims a confirmed effective value."""
+        import profiles
+        pdir = self._pdir(pid)
+        try:
+            install = json.loads((pdir / "command_center.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            install = {}
+        runtime = dict(install.get("runtime") or {})
+        try:
+            runtime.update(json.loads((pdir / "state" / "config.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+        try:
+            global_cfg = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            global_cfg = {}
+        last = {}
+        db = self._db(pid)
+        if db:
+            try:
+                for r in db.execute("SELECT actor_role, payload_json FROM events WHERE kind='run.ended' ORDER BY seq DESC LIMIT 200"):
+                    p = json.loads(r["payload_json"] or "{}")
+                    if r["actor_role"] not in last and p.get("execution") is not None:
+                        last[r["actor_role"]] = p["execution"]
+            finally:
+                db.close()
+        roles = {}
+        for role, cmd_key, model_key in (("principal", "architect_command", "architect_model"), ("worker", "worker_command", "model")):
+            harness = profiles.harness_id(install.get(cmd_key) or [])
+            model = runtime.get(model_key)
+            manifest = profiles.load_manifest(harness) if harness else None
+            spec = ((manifest or {}).get("controls") or {}).get("reasoning_effort") or {}
+            mspec = (spec.get("models") or {}).get(model or "", {}) if "models" in spec else spec
+            resolved = profiles.resolve(profiles.layers_for(role, runtime, global_cfg)).get("reasoning_effort")
+            roles[role] = {"harness": harness, "harness_version_tested": ((manifest or {}).get("harness") or {}).get("tested_version"),
+                           "model_configured": model,
+                           "reasoning_effort": {
+                               "options": mspec.get("values") or [],
+                               "model_default": (mspec.get("default") or spec.get("default") or {}).get("meaning"),
+                               "warnings": mspec.get("warnings") or {},
+                               "current": resolved,  # None = Model default (no flag)
+                               "scope": spec.get("scope"), "change_in_session": spec.get("change_in_session"),
+                               "confirmation": (spec.get("confirmation") or {}).get("effective_value", "none")},
+                           "last_applied": last.get(role)}
+        return {"project_id": pid, "roles": roles,
+                "note": "options come from the harness capability manifests; 'current: null' means Model default"}
 
     def events(self, pid: str, after: int, limit: int, task: str | None = None, run: str | None = None) -> list[dict]:
         db = self._db(pid)
@@ -434,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, out) if out else self._send(404, {"error": "no such task or no data"})
                 if rest == ["snapshot"]:
                     return self._send(200, self.backend.snapshot(pid))
+                if rest == ["execution"]:
+                    return self._send(200, self.backend.execution(pid))
                 if rest == ["events"]:
                     after, limit = int(q.get("after", 0)), max(1, min(int(q.get("limit", 500)), 2000))
                     evs = self.backend.events(pid, after, limit, q.get("task"), q.get("run"))

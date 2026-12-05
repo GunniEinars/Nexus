@@ -641,3 +641,23 @@ from the authenticated device. The issuer is never read from a request body.
   device can claim or replay another issuer's command.
 - `command.state` audit events carry `issued_by` in the payload and as `actor_id`.
 - Payload equality stays exact (canonical JSON), which is stronger than a hash.
+
+## D50 — Owner execution controls: set_execution command and execution read endpoint (roadmap W2 backend)
+
+- **Command.** `set_execution {role: principal|worker, control: reasoning_effort, value?}` stores a project-level
+  override in `<state>/config.json` `execution.<role>`.
+  - **Validation:** a value is checked against the role's harness manifest for its configured model before anything
+    is stored. An undeclared value is `rejected` with the supported list, never translated.
+  - **Model default:** an omitted value removes the override, so no flag is passed and the harness default
+    applies. That is the owner-approved default (REC §2).
+  - **When it takes effect:** for the principal, from its next activation, with the session preserved (`--resume`
+    plus `--effort` each activation). For workers, at the next dispatch; running work keeps the configuration frozen
+    at its dispatch (D46).
+- **Endpoint.** `GET /v1/projects/{id}/execution` returns per role:
+  - the harness and its tested version, and the configured model
+  - the declared options as exact tokens, the documented model default, and per-value warnings
+  - the current override with its origin
+  - scope, mid-session rule and confirmation level
+  - the last applied record from a real `run.ended`
+
+  It never presents a confirmed effective value; neither harness reports one.

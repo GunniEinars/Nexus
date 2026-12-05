@@ -24,6 +24,8 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "owner_message": {"text": (str, True), "mode": (str, False)},
     "approve": {"scope": (str, True), "detail": (str, False)},
     "new_principal_session": {"reason": (str, False)},
+    # D50: project-level execution override per role; no "value" = Model default (the harness's own default)
+    "set_execution": {"role": (str, True), "control": (str, True), "value": (str, False)},
 }
 
 
@@ -60,6 +62,13 @@ def validate(kind: str, args: dict) -> list[str]:
             errs.append(f"text must be 1..{MAX_TEXT} characters")
         if args.get("mode", "message") not in ("message", "mission"):
             errs.append("mode must be 'message' or 'mission'")
+    if kind == "set_execution":
+        if args["role"] not in ("principal", "worker"):
+            errs.append("role must be 'principal' or 'worker'")
+        if args["control"] != "reasoning_effort":
+            errs.append("control must be 'reasoning_effort'")
+        if "value" in args and not re.fullmatch(r"[a-z0-9_-]{1,32}", args["value"]):
+            errs.append("value must be a provider token")
     for name in ("reason", "note", "detail", "scope"):
         if isinstance(args.get(name), str) and len(args[name]) > 2000:
             errs.append(f"{name} too long")
@@ -128,6 +137,33 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         previous = data.pop("architect_session", None)
         cfg_file.write_text(orch.json.dumps(data, indent=2), encoding="utf-8")
         return "succeeded", {"previous_session": previous, "next": "the next activation starts a new principal session"}
+    if kind == "set_execution":
+        import profiles
+        role, control, value = a["role"], a["control"], a.get("value")
+        cfg = orch.config()
+        command = orch.S.architect_command if role == "principal" else orch.S.worker_command
+        model = cfg.get("architect_model") if role == "principal" else cfg.get("model")
+        if value is not None:  # validated against the manifest before anything is stored; never translated
+            try:
+                profiles.apply(profiles.harness_id(command), model, {control: {"value": value, "level": "project",
+                                                                               "origin": "owner"}})
+            except profiles.Unsupported as exc:
+                return "rejected", {"error": str(exc)}
+        cfg_file = orch.CONFIG
+        data = orch.json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else {}
+        ex = data.get("execution") or {}
+        role_cfg = dict(ex.get(role) or {})
+        previous = role_cfg.get(control)
+        if value is None:
+            role_cfg.pop(control, None)
+        else:
+            role_cfg[control] = value
+        ex[role] = role_cfg
+        data["execution"] = ex
+        orch.write_json_atomic(cfg_file, data)
+        applies = "from the next principal activation (the session is preserved)" if role == "principal"             else "to tasks dispatched from now on (running work keeps its frozen configuration)"
+        return "succeeded", {"role": role, "control": control, "value": value or "model default",
+                             "previous": previous or "model default", "applies": applies}
     if kind == "approve":
         return "succeeded", {"approval_id": cmd["command_id"], "scope": a["scope"]}
     return "rejected", {"error": f"no executor for {kind}"}
