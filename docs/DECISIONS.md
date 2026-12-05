@@ -1598,3 +1598,21 @@ commit `867444aa`, MIT):
     THREAT_MODEL §6a).
   - Test: the code runs at Low, sees the task's work, the exit code passes through, and writes into the trusted repo
     are denied.
+
+## D82 — Principal broker operations (SECDEC §1/§6)
+
+- **`principal_broker_handler()`** implements the verbs `status`, `register_task`, `set_state` and `integrate`.
+  - **`register_task`** validates the id (`[A-Z][A-Z0-9-]*`), the branch (no `..`), the write scope (normalized and
+    refused if it escapes), the dependencies and the prompt size. The supervisor writes the prompt file, so no
+    agent-supplied path is used. Duplicates are refused, and plan holds apply as in D66.
+  - **`set_state`** allows only READY, HOLD, CONTINUE, ACCEPTED, REJECTED and CANCELLED. It shares
+    `set_task_state()` with the CLI, so the same running, D72 and D66 gates apply.
+  - **`integrate`** is the only way to reach MERGED. It refuses unaccepted scope violations, inspects the branch from
+    objects (`safeint.inspect`) and merges with the hardened procedure.
+  - Owner-only kinds are not brokered.
+- **Broker:** `require_low` is optional. Workers require Low integrity. The Option-B principal is Medium, so for it
+  job membership alone binds the issuer.
+- **Tests (both paths):** `tests/test_principal_broker.py`, 4 tests.
+- **Limitation (SECDEC §1):** under Option B the Medium principal can bypass this channel. It is narrow, validated
+  and audited, but not binding. It becomes binding only with the principal at Low (Mode 1). Wiring the principal's
+  launch to a broker is left until Mode 1 work resumes.

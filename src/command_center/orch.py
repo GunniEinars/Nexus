@@ -632,6 +632,98 @@ def sandbox_run(ref: str, argv: list[str], timeout_s: int = 900) -> int:
     return code
 
 
+def set_task_state(tid: str, state: str, note: str = "", continue_prompt: str | None = None,
+                   actor: str = "architect") -> None:
+    """The principal's task-state operation (CLI `orch set` and the broker verb share these rules): no change while
+    running; MERGED/ACCEPTED refused while a scope violation is unaccepted (D72); plan-held tasks are released only
+    by the owner (D66). Raises ValueError with the reason."""
+    with StateLock():
+        tasks = load_tasks()
+        if tid not in tasks:
+            raise ValueError(f"unknown task {tid}")
+        t = tasks[tid]
+        if t.get("state") == "RUNNING" and alive(t.get("runner_pid", 0), t.get("runner_start")):
+            raise ValueError(f"{tid} is running (pid {t['runner_pid']}); refusing state change")
+        if state in ("MERGED", "ACCEPTED") and t.get("scope_violation") and not t.get("scope_violation_accepted"):
+            raise ValueError(f"{tid} changed files outside its write scope ({len(t['scope_violation'])}); "
+                             "integration needs the owner's acceptance (approve scope:<task>) (D72)")
+        if t.get("plan_hold") and state in DISPATCHABLE | {"CONTINUE"}:
+            raise ValueError(f"{tid} belongs to plan {t['plan_hold']}, which awaits the owner's approval; "
+                             "only the owner can release it (approve scope plan:<message id>) (D66)")
+        if continue_prompt:
+            t["continue_prompt_file"] = continue_prompt
+        t["state"] = state
+        history(t, f"{actor} -> {state} {note}".strip())
+        save_tasks(tasks)
+
+
+PRINCIPAL_BROKER_VERBS = {"status", "register_task", "set_state", "integrate"}
+PRINCIPAL_SETTABLE = {"READY", "HOLD", "CONTINUE", "ACCEPTED", "REJECTED", "CANCELLED"}
+TASK_ID_RE = re.compile(r"^[A-Z][A-Z0-9-]{0,31}$")
+BRANCH_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,79}$")
+
+
+def principal_broker_handler(audit_actor: str = "principal-broker"):
+    """D82: the principal's narrowly scoped operations, for the capability broker. Every argument is validated; the
+    supervisor writes the files; MERGED is reachable only through `integrate`, which merges with the hardened
+    procedure after the D72 gate. Owner-only kinds are not here (the broker refuses to even configure them).
+    Under Option B the Medium principal can bypass this channel: it is narrow and audited, not binding."""
+    def handler(issuer: str, verb: str, args: dict) -> dict:
+        if verb == "status":
+            tasks = load_tasks()
+            return {"tasks": {k: {"state": v.get("state"), "branch": v.get("branch"),
+                                  "scope_violation": bool(v.get("scope_violation"))} for k, v in tasks.items()}}
+        if verb == "register_task":
+            tid, branch = str(args.get("id", "")), str(args.get("branch", ""))
+            if not TASK_ID_RE.match(tid) or not BRANCH_RE.match(branch) or ".." in branch:
+                raise ValueError("invalid task id or branch")
+            scope = args.get("write_scope") or []
+            deps = args.get("depends_on") or []
+            prompt = str(args.get("prompt", ""))
+            if not isinstance(scope, list) or not all(isinstance(x, str) for x in scope) or len(scope) > 50:
+                raise ValueError("write_scope must be a list of strings")
+            if not isinstance(deps, list) or not all(isinstance(x, str) and TASK_ID_RE.match(x) for x in deps):
+                raise ValueError("depends_on must be a list of task ids")
+            if not prompt.strip() or len(prompt) > 60_000:
+                raise ValueError("prompt text required (at most 60000 characters)")
+            import scope as scope_mod
+            norm = [scope_mod.normalize_pattern(x) for x in scope]  # raises ValueError for escaping patterns
+            if tid in load_tasks():
+                raise ValueError(f"task {tid} exists")
+            PROMPTS.mkdir(parents=True, exist_ok=True)
+            pf = PROMPTS / f"{tid}.md"
+            pf.write_text(prompt, encoding="utf-8")  # written by the supervisor; no agent-supplied path
+            add_task({"id": tid, "kind": "package", "priority": int(args.get("priority", 50)),
+                      "worktree": (S.worktree_parent / f"{S.worktree_prefix}{branch.replace('/', '-')}").as_posix(),
+                      "branch": branch, "base": S.base_branch, "prompt_file": str(pf), "depends_on": deps,
+                      "write_scope": norm, "registered_by": issuer})
+            return {"registered": tid, "state": load_tasks()[tid].get("state")}
+        if verb == "set_state":
+            tid, state = str(args.get("id", "")), str(args.get("state", ""))
+            if state not in PRINCIPAL_SETTABLE:
+                raise ValueError(f"state {state!r} is not settable through the broker (MERGED only via integrate)")
+            set_task_state(tid, state, str(args.get("note", ""))[:300], actor=audit_actor)
+            return {"task": tid, "state": state}
+        if verb == "integrate":
+            import safeint
+            tid = str(args.get("id", ""))
+            t = load_tasks().get(tid)
+            if not t:
+                raise ValueError(f"unknown task {tid}")
+            if t.get("scope_violation") and not t.get("scope_violation_accepted"):
+                raise ValueError(f"{tid} has an unaccepted scope violation (D72)")
+            if t.get("state") not in ("WORKER_DONE", "ACCEPTED", "REVIEWED"):
+                raise ValueError(f"{tid} is {t.get('state')}; integrate needs a reviewed, finished task")
+            problems = safeint.inspect(S.repo, S.base_branch, t["branch"], t.get("write_scope") or None)
+            if problems:
+                raise ValueError("integration refused: " + "; ".join(problems[:10]))
+            head = safeint.merge(S.main_checkout, t["branch"], f"Merge {tid} (principal broker, D82)")
+            set_task_state(tid, "MERGED", f"merge {head[:12]}", actor=audit_actor)
+            return {"task": tid, "merged": head}
+        raise ValueError(verb)
+    return handler
+
+
 def low_worker_env(env: dict, ad: Path) -> dict:
     """The environment of a Low worker (research/mode1-blockers.md C.3): every per-user folder points into the agent
     folder; SHELL is never inherited (Kilo would pick the owner's Git Bash, which cannot run at Low)."""
@@ -2825,24 +2917,10 @@ def main(argv: list[str] | None = None) -> None:
     elif ns.cmd == "new":
         add_task(make_task.build(ns))
     elif ns.cmd == "set":
-        with StateLock():
-            tasks = load_tasks()
-            if ns.id not in tasks:
-                raise SystemExit(f"unknown task {ns.id}")
-            t = tasks[ns.id]
-            if t.get("state") == "RUNNING" and alive(t.get("runner_pid", 0), t.get("runner_start")):
-                raise SystemExit(f"{ns.id} is running (pid {t['runner_pid']}); refusing state change")
-            if ns.state in ("MERGED", "ACCEPTED") and t.get("scope_violation") and not t.get("scope_violation_accepted"):
-                raise SystemExit(f"{ns.id} changed files outside its write scope ({len(t['scope_violation'])}); "
-                                 "integration needs the owner's acceptance (approve scope:<task>) (D72)")
-            if t.get("plan_hold") and ns.state in DISPATCHABLE | {"CONTINUE"}:
-                raise SystemExit(f"{ns.id} belongs to plan {t['plan_hold']}, which awaits the owner's approval; "
-                                 "only the owner can release it (approve scope plan:<message id>) (D66)")
-            if ns.continue_prompt:
-                t["continue_prompt_file"] = ns.continue_prompt
-            t["state"] = ns.state
-            history(t, f"architect -> {ns.state} {ns.note}".strip())
-            save_tasks(tasks)
+        try:
+            set_task_state(ns.id, ns.state, ns.note, ns.continue_prompt)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
         print(f"{ns.id} -> {ns.state}")
     elif ns.cmd == "supervise":
         supervise(ns.max_ticks)

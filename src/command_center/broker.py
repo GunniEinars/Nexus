@@ -123,10 +123,13 @@ class Broker:
     """Serves one agent run. `handler(issuer, verb, args) -> dict` implements the verbs; `verbs` is the allowed set.
     `audit(record)` receives every decision (no request bodies beyond the verb)."""
 
-    def __init__(self, job_handle, issuer: str, verbs: set[str], handler, audit=None):
+    def __init__(self, job_handle, issuer: str, verbs: set[str], handler, audit=None, require_low: bool = True):
         if OWNER_ONLY & set(verbs):
             raise ValueError(f"owner-only verbs cannot be brokered: {sorted(OWNER_ONLY & set(verbs))}")
         self.job, self.issuer, self.verbs, self.handler = job_handle, issuer, frozenset(verbs), handler
+        # Workers must be Low. The Option-B principal is Medium: job membership still binds the issuer, but the
+        # channel cannot bind a Medium caller's behaviour (it can bypass it), so the issuer is labelled accordingly.
+        self.require_low = require_low
         self.audit = audit or (lambda rec: None)
         self.name = PIPE_PREFIX + secrets.token_hex(16)
         self._stop = threading.Event()
@@ -179,7 +182,7 @@ class Broker:
             inside = wintypes.BOOL()
             if not _k.IsProcessInJob(hp, self.job, ctypes.byref(inside)) or not inside.value:
                 return False, "client is not in this run's job", pid.value
-            if integrity_rid(hp) != 0x1000:
+            if self.require_low and integrity_rid(hp) != 0x1000:
                 return False, "client is not Low integrity", pid.value
             return True, "", pid.value
         finally:
