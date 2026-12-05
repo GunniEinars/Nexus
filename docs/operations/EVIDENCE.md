@@ -578,3 +578,22 @@ un-20261205T082852`.
   - project home "Worker PH1ph1-plan-hold-model" lacks a separator;
   - the Goals card's link row ("inspect · pause · resume · review") renders as raw underlined monospace.
 - **Idle-state set:** to follow when the PH tasks finish. Owner visual acceptance remains open.
+
+## Multi-project concurrency and the global worker cap (LQC priority 6), 2026-12-05 16:59–17:14 UTC — REAL workers
+
+- **Setup:** `<data root>/config.json` `{"global_max_workers": 2}` (NEXUS's own config; kept at 2 as the
+  conservative policy for this workstation). Two real projects ran on runtime `3c729570efd1`, each with its own
+  supervisor, registry, worktrees and state:
+  - `dcc-auto`: the plan PH1–PH3;
+  - `nexus-r6-units`: new tasks R6-VOL and R6-AREA, then R6-SPEED.
+- **Sampling** (`cap_sampler.py`, every 15 s):
+  - 16:59–17:01: two r6 workers running while dcc-auto had none ready (PH1 under review);
+  - 17:08: dcc-auto PH2 and PH3 running.
+  - **Peak 2 across both projects; never above the cap.**
+- **Demand above the cap:**
+  - 17:10:07: R6-SPEED registered while PH2 and PH3 held both slots → R6-SPEED stayed READY with `global_wait` and a
+    `global_cap_wait` event, 0 attempts, for 4 minutes;
+  - 17:14:12: PH2 finished → R6-SPEED dispatched on the freed slot.
+- **Isolation:** each project's tasks, events and worktrees stayed in its own state. R6-VOL and R6-AREA were
+  reviewed by r6's own principal (ACCEPTED). dcc-auto's PH1 was merged by its principal. No cross-project task
+  appeared.
