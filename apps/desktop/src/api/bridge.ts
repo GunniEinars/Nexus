@@ -1,7 +1,7 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
-  ProjectSummary, Snapshot, TaskDiff, VisualCapture, VisualImage } from "./types";
+  GoalsInfo, ProjectSummary, Snapshot, TaskDiff, VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -31,6 +31,8 @@ export interface Bridge {
   /** Project onboarding through the DCC launcher (D42): validate writes nothing; init/archive/restore are registry
    *  operations that never move or delete repository files. Resolves with the launcher's stdout (JSON for validate/list). */
   project(action: ProjectAction, args: Record<string, string>): Promise<string>;
+  /** Goals with criteria and supervisor-measured evidence (D53). Read-only; completion is never a command. */
+  goals(projectId: string): Promise<GoalsInfo>;
   /** Visual captures and their feedback, newest first (D58). Read-only; window titles are untrusted. */
   visualCaptures(projectId: string): Promise<VisualCapture[]>;
   /** One stored PNG of a capture: the original (file omitted) or an annotated variant listed in its feedback.
@@ -140,6 +142,10 @@ export class TauriBridge implements Bridge {
     return invoke<string>("dcc_project", { action, args });
   }
 
+  goals(projectId: string): Promise<GoalsInfo> {
+    return this.get<GoalsInfo>(`/v1/projects/${assertProjectId(projectId)}/goals`);
+  }
+
   async visualCaptures(projectId: string): Promise<VisualCapture[]> {
     return (await this.get<{ captures: VisualCapture[] }>(`/v1/projects/${assertProjectId(projectId)}/visual`)).captures;
   }
@@ -220,7 +226,8 @@ export class FakeBridge implements Bridge {
                              events: Record<string, DccEvent[]>; content?: Record<string, EventContent>;
                              commands?: CommandRecord[]; conversation?: Record<string, ConversationPage>;
                              execution?: Record<string, ExecutionInfo>; diffs?: Record<string, TaskDiff>;
-                             visual?: Record<string, VisualCapture[]>; images?: Record<string, VisualImage> }) {}
+                             visual?: Record<string, VisualCapture[]>; images?: Record<string, VisualImage>;
+                             goals?: Record<string, GoalsInfo> }) {}
 
   submitted: { projectId: string; kind: CommandKind; args: Record<string, unknown>; commandId: string }[] = [];
 
@@ -241,6 +248,9 @@ export class FakeBridge implements Bridge {
   }
   async taskDiff(projectId: string, taskId: string): Promise<TaskDiff | null> {
     return this.data.diffs?.[`${projectId}:${taskId}`] ?? null;
+  }
+  async goals(projectId: string): Promise<GoalsInfo> {
+    return this.data.goals?.[projectId] ?? { goals: [], schema: "v4" };
   }
   async visualCaptures(projectId: string): Promise<VisualCapture[]> {
     return this.data.visual?.[projectId] ?? [];

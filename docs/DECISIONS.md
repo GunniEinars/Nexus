@@ -84,3 +84,26 @@ sha256(body)")`.
   each other. No relay, no account.
 - **Open (owner, real devices):** whether a phone can reach the work and personal hosts at the same time over two
   different private networks; iOS behaviour when one host's app opens the other's link.
+
+## D60 — G4: Chat, Plan and Goal modes; goal inspector; mobile goal controls; goal notifications
+
+Mandates GOALS and DEC2 §4 ("evidence-backed Goals mode … genuinely operational").
+
+- **Chat** sends `owner_message` with mode `message`: the principal answers directly.
+- **Plan** sends `owner_message` with mode `plan` (new). The principal receives an explicit plan-only instruction:
+  - it returns tasks with write scopes, dependencies, risks, verification and the goal criteria it would use;
+  - it must not add, dispatch or modify tasks or change code.
+  The owner approves with one action that sends a `mission` referencing the plan's message id.
+  Honest limit: plan-only is an instruction to the principal. The supervisor does not block a principal that
+  dispatches anyway. If that is ever observed it is a defect to report, and enforcing it (a supervisor-side hold on
+  task additions during a plan activation) is the follow-up.
+- **Goal**:
+  - `goal_create` with evidence criteria (task_merged / artifact / verify_command / owner_review); completion stays
+    with the supervisor's evidence gate (D53);
+  - then a `mission` asking the principal to work toward the goal id;
+  - continuation (G3) stays off unless the owner enables `goal_continuation`;
+  - no effort, model, provider or spending change.
+- **Contract (principal-owned):** `Goal`, `GoalCriterion`, `CriterionSpec`, `GoalsInfo`, `OwnerMessageMode`, the
+  goal command kinds, and `Bridge.goals` (Tauri + Fake). Gateway tiers are unchanged: pause/resume/review are
+  standard (confirmation required); create/edit/cancel are restricted (desktop only).
+- **Delegated:** the mode switcher, goal inspector and notifications on the desktop; goal controls on mobile.

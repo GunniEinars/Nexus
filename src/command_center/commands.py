@@ -134,8 +134,8 @@ def validate(kind: str, args: dict) -> list[str]:
     if kind == "owner_message":
         if not args["text"].strip() or len(args["text"]) > MAX_TEXT:
             errs.append(f"text must be 1..{MAX_TEXT} characters")
-        if args.get("mode", "message") not in ("message", "mission"):
-            errs.append("mode must be 'message' or 'mission'")
+        if args.get("mode", "message") not in ("message", "mission", "plan"):
+            errs.append("mode must be 'message', 'mission' or 'plan'")
     if kind == "set_execution":
         if args["role"] not in ("principal", "worker"):
             errs.append("role must be 'principal' or 'worker'")

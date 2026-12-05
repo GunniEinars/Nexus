@@ -257,3 +257,19 @@ def test_command_issuer_is_validated_bound_to_the_id_and_audited(make_env):
         assert by_cmd[("cmd-cli-0001", "succeeded")]["payload"]["issued_by"] == "cli"
     finally:
         s.close()
+
+
+def test_plan_mode_is_a_valid_owner_message_and_reaches_the_prompt_as_plan_only(tmp_path):
+    """G4 (D60): Plan mode asks for a plan without dispatch; the mode travels with the message to the principal."""
+    import commands
+    assert commands.validate("owner_message", {"text": "Plan the W4 previews", "mode": "plan"}) == []
+    assert commands.validate("owner_message", {"text": "x", "mode": "execute-now"})
+    base = tmp_path / "base.md"
+    base.write_text("base prompt\n", encoding="utf-8")
+    msg = tmp_path / "M-1.md"
+    msg.write_text("Plan the W4 previews", encoding="utf-8")
+    composed, ids = orch.compose_principal_prompt(
+        base, [{"kind": "owner_instruction", "message_id": "M-1", "path": str(msg), "mode": "plan"}], tmp_path / "out.jsonl")
+    text = composed.read_text(encoding="utf-8")
+    assert ids == ["M-1"] and "### M-1 (plan)" in text and "Plan the W4 previews" in text
+    assert "do not add, dispatch or modify tasks" in text

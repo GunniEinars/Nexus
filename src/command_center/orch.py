@@ -1785,8 +1785,10 @@ def compose_principal_prompt(base: Path, trigger_events: list[dict], out: Path) 
         return base, []
     parts = [base.read_text(encoding="utf-8"), "\n\n## Owner messages delivered in this activation\n"
              "The owner wrote the following in the DCC desktop. Treat a `mission` as an owner_instruction to plan and "
-             "execute; answer a `message` directly. Your final message is shown to the owner in the principal "
-             "workspace, so address the owner in it.\n"]
+             "execute; answer a `message` directly. A `plan` (G4, D60) asks for a plan ONLY: tasks with write scopes, "
+             "dependencies, risks, verification and the goal criteria you would use; do not add, dispatch or modify "
+             "tasks and do not change code. The owner approves a plan separately, as a mission. Your final message "
+             "is shown to the owner in the principal workspace, so address the owner in it.\n"]
     ids = []
     for e in msgs:
         try:

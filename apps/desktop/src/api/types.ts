@@ -113,6 +113,56 @@ export interface EventContent {
 }
 
 // ---- Task diff (D41). Everything here is untrusted display data; the patch is a unified diff cut at 400 kB.
+// ---------------------------------------------------------------- persistent goals (D53, G4)
+export type GoalLevel = "project" | "mission" | "worker" | "task";
+export type GoalState = "active" | "paused" | "blocked" | "complete" | "cancelled";
+export type CriterionKind = "task_merged" | "verify_command" | "artifact" | "owner_review";
+export type CriterionState = "pending" | "satisfied" | "failed" | "stale";
+
+/** Criterion specs as goal_create accepts them (commands._validate_criteria). */
+export type CriterionSpec =
+  | { kind: "task_merged"; spec: { task: string } }
+  | { kind: "verify_command"; spec: { name: string } }          // a name from the OWNER's goal_verifications allow-list
+  | { kind: "artifact"; spec: { path: string; sha256?: string } }  // relative path committed on the base branch
+  | { kind: "owner_review"; spec: { question: string } };
+
+export interface GoalCriterion {
+  criterion_id: string;
+  goal_id: string;
+  kind: CriterionKind;
+  spec: Record<string, unknown>;
+  state: CriterionState;
+  /** Supervisor-measured evidence (never an agent claim). verify_command output_tail is UNTRUSTED text. */
+  evidence: Record<string, unknown> | null;
+  evaluated_utc: string | null;
+}
+
+export interface Goal {
+  goal_id: string;
+  parent_id: string | null;
+  level: GoalLevel;
+  title: string;
+  outcome: string;
+  state: GoalState;
+  priority: number;
+  responsible: string;
+  spec: Record<string, unknown>;
+  limits: Record<string, unknown>;
+  created_by: string;
+  created_utc: string;
+  updated_utc: string;
+  completed_utc: string | null;
+  blocked_reason: string | null;
+  version: number;              // goal_edit needs the current version (optimistic concurrency)
+  criteria: GoalCriterion[];
+  depends_on: string[];
+}
+
+export interface GoalsInfo {
+  goals: Goal[];
+  schema: "v4" | "pre-v4";      // pre-v4: the project's store predates goals (no goals possible yet)
+}
+
 // ---------------------------------------------------------------- visual feedback (W3, D58)
 /** Annotation geometry is normalized to the image: 0..1 fractions of width/height, origin top-left. */
 export type VisualAnnotation =
@@ -177,7 +227,11 @@ export interface TaskDiff {
 export type CommandKind =
   | "pause" | "resume" | "drain" | "stop" | "emergency_stop" | "set_priority" | "set_task_state"
   | "cancel_task" | "cancel_principal" | "owner_message" | "approve" | "new_principal_session" | "set_execution"
-  | "visual_capture" | "visual_feedback" | "visual_review";
+  | "visual_capture" | "visual_feedback" | "visual_review"
+  | "goal_create" | "goal_pause" | "goal_resume" | "goal_cancel" | "goal_edit" | "goal_review";
+
+/** owner_message modes: chat (`message`), plan only, no dispatch (`plan`, D60), plan and execute (`mission`). */
+export type OwnerMessageMode = "message" | "plan" | "mission";
 export type CommandState = "accepted" | "executing" | "succeeded" | "failed" | "rejected";
 
 export interface CommandRecord {
