@@ -29,6 +29,7 @@ first, then `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`.
 - Never enable an advisor or another billed route (Fable usage credits, Kilo Gateway, OpenRouter) without the
   owner's explicit authorization (D14).
 - Gate commits on pytest's own exit code (never on a pipe's `tail`) — D28.
+- Never rewrite a durable doc with `open(p, "w").write(open(p).read() + ...)`: the write truncates the file before the read. Read into a variable first; `tests/test_docs_integrity.py` guards DECISIONS/EVIDENCE/MANDATES (2026-12-05 incident).
 - Every safety gate needs a test that the legitimate path passes, not only that the bad path is stopped — D26.
 - Git Bash rewrites arguments that start with `/`; pass prompts to CLIs on stdin.
 - The interpreter is the Microsoft Store Python: writes under `%LOCALAPPDATA%` are virtualized (D18).

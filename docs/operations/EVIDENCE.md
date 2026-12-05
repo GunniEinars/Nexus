@@ -1,4 +1,314 @@
+# Operational evidence index
 
+Each entry: what ran, on which exact commits/runtimes, with which real providers, and the observed result.
+"Estimated" costs are the Claude CLI's own computation under the Team subscription (not observed charges);
+Kilo costs are provider-reported per message. Raw worker transcripts (`<state>/logs/`) were not read; worker
+facts come from run records, done files, git and `kilo export` numeric fields.
+
+## Probes 2026-12-04 (provider qualification)
+
+See `PROVIDER_CAPABILITIES.md`. Kilo 7.8.40 / `deepseek/deepseek-flash`: run (21.7 s), resume, two concurrent
+runs. Claude Code 2.1.336 / `claude-opus-5-5`: headless run, resume, turn-limit interruption + recovery,
+advisor availability (`Fable 5.2`, not consulted). All on disposable repositories in the session scratchpad.
+
+## R1 — Reusable activation on a disposable repository, real providers (2026-12-04, 11:29–11:38 UTC)
+
+| Item | Value |
+|---|---|
+| DCC source / runtime | commit `5ad3ded` → snapshot `5ad3ded109a5`, promoted after its own suite (53 passed) |
+| Project | `toy-calc` (synthetic calculator, 1 commit `7e8e5d9`), registered with `dcc project init`; repeated init left the configuration unchanged |
+| Supervisor | `dcc supervisor start toy-calc` → pid 4904 (runtime `5ad3ded109a5`); auto-architect on, `--strict-mcp-config`, `acceptEdits` + explicit `--allowedTools` |
+| Worker | Kilo 7.8.40, `deepseek/deepseek-flash` (session export: provider `deepseek`, model `deepseek-flash`) |
+| Principal | headless Claude Code 2.1.336, `claude-opus-5-5`, one session `4963224b-b021-42b8-af60-fb3d2cc30673` across three activations (`--resume`) |
+| Seeded defect | T1's prompt said "no zero-divisor handling"; the hidden acceptance file (state dir, not visible to the worker) required `ValueError("division by zero")` |
+
+Timeline (supervisor events/run records):
+
+1. 11:29:26 T1 dispatched (attempt 1, worker session `ses_dbf2efb3…`); T2 held (depends on T1).
+2. 11:30:09 worker exit 0, done file `AWAITING_REVIEW`, head `721345b`; 11:30:12 `worker_done`, principal activation 1.
+3. Activation 1 (27 turns, est. 0.513): re-ran tests in a temporary review worktree (2 passed), found `divide(1, 0)`
+   raised `ZeroDivisionError` → **rejected**, wrote `T1-fix1.md` quoting acceptance #2, `set T1 CONTINUE`.
+   9 permission denials: Bash/`git -C` into the state dir and worktrees outside its cwd → fix D19.
+4. 11:31:12 T1 attempt 2 **resumed the same worker session**; 11:31:48 exit 0, head `3dee6cf`.
+5. Activation 2 (11 turns, est. 0.722): verified acceptance 1–3, merged → `98fcd87`, `set T1 MERGED`.
+6. 11:32:44 T2 dispatched only after the merge (session `ses_dbf2bf6f…`); 11:33:38 exit 0, head `dcbe24b`.
+7. Activation 3 (9 turns, est. 0.900): verified, merged → `ee46687`, `set T2 MERGED`.
+8. 11:37–11:38 **handover**: `supervisor stop` (STOP, pid 4904 exited by itself) → `supervisor start` on the newly
+   promoted runtime `f9b48f4f4f65` → pid 29352, task state intact; then stopped.
+
+Independent verification by the interactive principal: `git log --graph` shows both merges; `python -m pytest`
+on toy-calc `main` → 6 passed; `divide(1, 0)` → `ValueError: division by zero`. Worker cost (Kilo-reported,
+assistant messages): T1 session 0.008944, T2 session 0.005126. Principal: estimated 2.135 total (subscription).
+Every runner exited by itself; guard plugin load marker advanced on every worker run.
+
+Findings fed back: D19 (`--add-dir`); `orch status` does not show dependencies (principal filed an owner
+question about T2's ordering) → task S1 in R2; promotion log only kept the summary line → fixed in `f9b48f4`.
+
+## Promotion gate refusal (2026-12-04 11:35)
+
+`runtime promote 8412662c5b24` was refused: its suite reported `1 failed, 52 passed` while the toy-calc
+supervisor and a principal activation were running. The same snapshot passed 53/53 in a copy afterwards; the
+failing test was not identified because only the summary line was kept (fixed: full log under
+`runtime/promotion-logs/`). Treated as an intermittent, load-sensitive test; open item.
+
+## R2 — Self-hosted development of DCC through DCC (2026-12-04, from 11:39 UTC)
+
+| Item | Value |
+|---|---|
+| Development repository | this repository, base `main` at `f9b48f4` |
+| Runtime controlling the run | snapshot `f9b48f4f4f65` (promoted: 53 passed) — worker changes to the source cannot alter it (D16) |
+| Principal | this interactive Claude Code session (lease `interactive-principal`, pid of the session); headless auto-architect off, so one principal for the repository |
+| Workers | two concurrent Kilo/DeepSeek workers, worktrees under `%USERPROFILE%\.dcc\projects\dcc\worktrees` |
+| Tasks | S1: dependencies in `orch status` (`orch.py status()` + new `tests/test_status.py`); S2: unit tests for `child_env`/`stream_session_id` (new `tests/test_orch_helpers.py`). Non-overlapping write scopes |
+
+R2 timeline and result:
+
+1. 11:39:28/11:39:30 S1 and S2 dispatched concurrently (supervisor pid 28896, runtime `f9b48f4f4f65`).
+2. S2: worker exit 0 after 179 s, head `81c7c2c` (14 tests). Principal read the diff (scope respected) and
+   re-ran the full suite on the branch: **67 passed**. Merged `--no-ff` → `3122349` (after `pause`); merged main
+   67 passed; `set S2 MERGED`; `resume`.
+3. S1: worker head `f27db49`; principal re-ran the suite: 57 passed, but **rejected** a latent defect — a test
+   stored `runner_pid=4242` without `runner_start`, so the fixture teardown would hang/fail whenever an unrelated
+   process has pid 4242. Correction `S1-fix1.md` → attempt 2 **resumed the same worker session**
+   (`ses_dbf25c321ffeGENwMRCLyeoAtQ`), head `7e0d3fb` (`runner_start=1`). Merged → `3ec3bc0`; merged main
+   **71 passed**; `set S1 MERGED`.
+4. Deployment of the self-developed change: snapshot `3ec3bc0c0f3e`, promoted after its own suite (**71 passed**),
+   `supervisor stop dcc` (pid 28896 exited by itself) → `supervisor start dcc` → pid 26484 on `3ec3bc0c0f3e`.
+   `orch status` now prints `deps: S1(MERGED), NOPE(missing)` (probe task S3, parked, never dispatched).
+   Before promotion the same command, running the old runtime, did not — the running supervisor was not
+   altered by the integrated source change until the explicit promotion.
+5. Supervisor stopped; interactive lease released; no kilo/python process started during R1/R2 remained.
+
+## R3 — Autonomous development of DCC-01 wave 1 (headless principal + DeepSeek workers), 13:38–14:17 UTC
+
+Integration clone `~/.dcc/work/dcc-auto` (project `dcc-auto`), supervisor on runtime `49376dc57a64`. Mission
+`R3-wave1` delivered with `orch mission` (durable owner instruction); no message was relayed by the owner or the
+interactive principal afterwards.
+
+- Principal (`claude-opus-5-5`, session `92eae73a-…`, 2 activations): planned six tasks with disjoint scopes,
+  wrote specs and hidden acceptance files, dispatched them (3 concurrent DeepSeek workers).
+- Reviews: L1, W1, A1, C1 accepted and merged after reproducing tests; **N1 and N2 rejected** by the principal's own
+  adversarial probe (oversized strings made the normalizers raise), corrected in the same worker sessions,
+  re-verified, merged. Principal's own work: `normalize.py` + cross-fixture tests (`2716d2c`); 287 passed on its main.
+- Interactive principal audit before integration (merge `c50e21a`): 5,116 fuzzed events valid, no exceptions;
+  tool input/output never copied; finding: raw provider type strings in `provider.unknown` → token rule (D25).
+- Ingestion of R3's real logs after handover to `8b8ea49eef21`: 10 runs, 1,046 events, no drift; Kilo cost
+  0.2354 (provider-reported, 209 steps), Claude 5.1575 (estimated, subscription, 2 activations); only unknown type:
+  Claude `tool_progress` (37) → contract kind `tool.progress` (R4 P5).
+
+## R4 — Autonomous DCC-06 views (14:26–16:42 UTC, interrupted by two incidents)
+
+Mission `R4-views` delivered to the running supervisor (`8b8ea49eef21`). Principal planned V1–V4 (views) and P5
+(`tool_progress`) with enforced write scopes.
+- **Incident 1 (D26):** after the planning activation the post-run auth check wrote `AUTH_HOLD` although the run was
+  on the subscription route (`apiKeySource: none` in all three inits) — key mismatch inside `authroute`. Held ~2 h
+  (also spanning the owner's break, when dispatch was paused). Fixed in `870623b`; hold cleared with the evidence
+  recorded in the project's decision log; file kept as `AUTH_HOLD.cleared-D26`.
+- **Incident 2 (D28):** worker V2 left `vitest` in watch mode; the run ended only after ~2 h (exit 1). The principal
+  inspected the uncommitted files, re-ran the tests, and dispatched a correction in the same Kilo session (done
+  in 58 s).
+- Principal reviews: V1, V3, V4, P5, V2 merged (`ed389a3`, `9eb9afd`, `cd947bf`, `9851f06`, `f220fb1`); own App
+  integration `4dfcf02`/`0457d69` (WAI-ARIA tabs, health bar on every screen). It recorded that `npm`/`npx`
+  require interactive approval in its headless session and did not route around the prompts; it verified the
+  frontend with the already installed toolchain.
+- Interactive principal verification of merged R4 (`bfe20d8`): scope audit (only `styles.css` outside the listed
+  view files, part of the integration package), `tsc` clean, **53 vitest passed**, build OK, no HTML sinks,
+  328 pytest passed.
+
+## Cancellation probes (2026-12-04, bounded, nothing terminated)
+
+- Claude 2.1.336 stream-json interrupt: requested 7.10 s → `control_response` success 7.14 s → `result`
+  `error_during_execution` / `aborted_tools` 7.20 s → process exited by itself 7.96 s (code 1); tool child
+  (`ping`, 75 s) gone. (A first attempt with `sleep 75` was blocked by Claude Code itself.)
+- Kilo 7.8.40: `run --port N` refused connections on N in three runs; with listener discovery, the run's process
+  tree had no listening socket → abort not deliverable. Each run completed by itself (~89 s). One probe without
+  Python on PATH showed the Kilo privacy guard refusing shell calls (fail-closed).
+
+## Desktop smoke tests (via `native.py`: native lane, isolated data dir, verified start, graceful close)
+
+1. Release exe loaded the dev URL (missing `custom-protocol`); `native.py` still reported a verified start → fixed.
+2. App consumed `v1/projects`, snapshot, events and a stream subscription (API counters); real registry state shown.
+3. After R4 (API from the promoted runtime via the launcher): health bar (API reachable, stream live, seq 1894,
+   supervisor running, no drift, configured models labelled), all 11 R3/R4 tasks, live principal activity, Runs
+   view with observed attribution. Found D29 (alias `opus` on tailed events; ingestion time as start time).
+All three instances closed `closed`; lane released.
+
+## Stress testing (loaded parallel full suites)
+
+- Before D24: 2 failures / 12 runs (lock release race) → fixed; 1 / 12 (torn read of `supervisor.json`) → fixed.
+- D27 work: 4/4 runs of the lock/supervisor tests failed the new cancel test (ordering + `emit` id collision) →
+  fixed; 4/4 passed after.
+- D28/D30: one unnamed failure at `e1290f2` (my command chain hid it); named on the next gated run (snapshot
+  directory rename, WinError 5) → fixed. Final: **6/6 loaded runs, 331 passed each** at `84d7c61`; promotion of
+  `84d7c61ed1eb` 331 passed.
+
+## Mission 03 (2026-12-04, from 17:00 UTC)
+
+- **Schema v2 migration on real data** (`dcc-auto`, 17:56): v1 backup + pre-authority backup taken; 11 tasks imported;
+  registry == pre-migration `tasks.json`; export == registry; integrity OK; `registry_migrated` event (D35).
+- **Desktop shell** (Signal design system) built `7923ef9`; native smoke test 4 via `native.py`: Mission Control,
+  principal workspace with real history (R4 report rendered as markdown), light theme on live data.
+- **First real desktop conversation** (17:59): a message typed in the native app → command `succeeded` → delivered
+  → the real principal (`claude-opus-5-5`, session `92eae73a…`, same session as R3/R4) answered in ≈ 35 s, rendered
+  in the workspace. Finding: the same message reached three activations (trigger not acknowledged when the principal
+  made no changes) → fixed by D37 (regression test fails without the fix).
+- **R5 started from the desktop** (18:02): a 2,579-character mission submitted through the composer (verified
+  complete in the inbox), planned by the real principal into F1 (visual defects), T2 (team graph), Q3 (quality),
+  S4 (settings) with enforced scopes; three real DeepSeek workers dispatched from the SQLite authority.
+- **Owner control during R5**: Pause from the desktop → `succeeded` (`still_running: F1, Q3, T2`), dispatch held;
+  Resume from the desktop → `succeeded`.
+- **Real cancellation (D34)** of worker F1 (18:09:26): owned job terminated, Kilo pid 29884 gone, job active
+  processes 0, exit 3532, `requested → locally_terminated`, remote `unknown`; workers Q3 (16864) and T2 (25500)
+  continued; the IDE's own Kilo processes (22304, 18208) untouched; worktree preserved. The principal accepted the
+  cancellation, recorded it, and asked the owner (decision #6) whether to re-issue → D38 (cancellation wakes the
+  principal). Owner answered from the desktop (18:17, re-issue + critical-path defect).
+- **Promotion + handover during active development** (≈18:12): runtime `d17f9bd114da` (gate 342 passed); the set of
+  running worker processes was identical before and after the supervisor handover.
+- Principal review during R5: Q3 rejected for a real data defect (legacy events carry no attempt number, so run
+  outcomes would mis-attribute) and corrected in the same worker session.
+
+### R5 outcome (2026-12-04 18:02–18:35 UTC) and follow-ups
+
+- Planned and executed by the real principal (session `92eae73a…`): T2 Team graph, Q3 Quality (rejected once for
+  attempt attribution, corrected), S4 Settings, F1B (re-issue of the cancelled F1, on the owner's desktop decision,
+  plus the critical-path defect), and its own integration (`150eb97`/`6703ed4`, Alt+7..9, preferences hook).
+  Merged into `main` as `9616073` after the interactive principal's audit (scope: `apps/desktop/src`, `reports/`
+  only; no dependency changes; no HTML sinks or colour literals). Verification on merged `main`: tsc clean, vitest
+  131 passed, build OK, pytest 343 passed.
+- Native visual review of R5 (screenshots in `docs/design/screenshots/2026-12-04/`): Quality and Settings accepted;
+  **Team graph rejected** (17 single-rank nodes unreadable after fit) → fixed by the interactive principal
+  (`3d5eb05`, outstanding work by default, pruned edges, minimum zoom), re-verified natively.
+- **Schema v3 migration on real data** (`dcc-auto`, 18:48): backup `dcc-v2-…`, integrity OK. **Reprocessing**
+  (`dcc store reprocess dcc-auto`, D39): 9 of 30 real logs changed; current view 0 `provider.unknown` (the 40
+  originals kept in history), 59 `tool.progress`; 205 supersession links at normalizer v3; a second run changed 0.
+
+## R6 — independent project developed end to end through the native NEXUS app (2026-12-04, verified here)
+
+**Setup (owner actions performed by the principal through the native app, pid-tracked build `cargo-target-nexus2`):**
+- **Project:** a synthetic repository `C:\Users\goe\Build\nexus-r6-units` (no real material; root commit `647c75d`).
+- **Registered with the onboarding wizard** (Projects → Register; D42):
+  - The validate step showed all 5 checks green.
+  - Registered as `nexus-r6-units` / "Units (R6 sample)".
+  - Models were prefilled from configuration: `deepseek/deepseek-flash` workers, `opus` principal, 3 workers.
+  - Registration used promoted runtime `437ba30176da` (349 passed, 2 skipped repository-only checks).
+  - The first promotion attempt `83df69a604e7` was correctly rejected by the test gate. Those two tests now skip only inside runtime snapshots.
+- **Autonomy settings:** copied from the R5 project, as configuration only — allowed tools, `--max-turns 150`, `acceptEdits`, 40 activations/day, `auto_architect: true`. New registrations deliberately start with automatic activation off.
+- **Supervisor:** started from the project card. Pid 4756, child of the desktop app. The D25 launch-env repair was applied (`${PATH}` was unexpanded).
+- **Mission:** sent from the Principal workspace in Mission mode (pasted text; 4 tasks with a dependency).
+
+**Run (observed models from provider events):**
+
+| Task | Worker run | Duration | Merge commit | Corrections |
+|---|---|---|---|---|
+| R6-MASS | R6-MASS-1 `deepseek/deepseek-flash` | 23:35:41–23:39:44 | `a6ae0f4` 23:41:07 | 0 |
+| R6-TEMP | R6-TEMP-1 | 23:35:43–23:41:08 | `155cd8b` 23:41:46 | 0 |
+| R6-LEN | R6-LEN-1 | 23:35:40–23:41:54 | `e074a2b` 23:42:14 | 0 |
+| R6-CLI (depends on all three) | R6-CLI-1 | 23:42:41–23:45:43 | `81ad855` 23:46:17 | 0 |
+
+- **Principal:**
+  - 3 activations (`claude-opus-5-5`), all in one new project-specific session `3b0de2a0…` (dcc-auto's is `92eae73a…`).
+  - It planned the tasks, dispatched them, reviewed each handback and merged them.
+  - The three independent modules ran in parallel; R6-CLI was dispatched only after all three merged.
+- **Mission duration:** 13 minutes from delivery (23:33) to the last merge (23:46).
+- **Independent verification by the principal session (this conversation)** on the R6 repository's `main`:
+  - clean tree; `python -m pytest -q` → **526 passed**
+  - CLI: `python -m units 5 km mi` → `3.10686`; `100 C F` → `212`; `3 kg lb` → `6.61387`
+  - mixed quantities and below-absolute-zero inputs → exit 2 with a message
+  - standard library only; README has a Usage section
+
+**Isolation negative controls (with positive controls, D26):**
+- **Event stores:**
+  - R6 store: 526 events, all `project_id = nexus-r6-units`.
+  - dcc-auto store: 3,475 events, all `dcc-auto`.
+  - No task-id overlap.
+  - API `dcc-auto/events?task=R6-CLI` → empty.
+- **API task endpoints:**
+  - Own task diff/spec → 200. The diff is empty because the branch is merged; the spec is 7,547 characters.
+  - Cross-project `nexus-r6-units/tasks/A1/diff`, `dcc-auto/tasks/R6-CLI/{diff,spec}` → 404.
+  - `../` traversal → 404; unknown project → 404.
+- **Worktrees:** per project (`projects/nexus-r6-units/worktrees/wt-r6`). Principal sessions are distinct.
+- **Desktop:** switching back to dcc-auto shows R5's own mission, counts and team.
+
+**Defects found by R6 and fixed** (commits `08d986d`, `4610510`, `c42d3b2`; the desktop now has 199 tests):
+1. Avatar initials took punctuation ("U(").
+2. Finished-command toasts never expired.
+3. **Owner-command tracking was not project-scoped.** After a project switch, another project's command was shown and its status was polled against the wrong project. Display only; no command was misrouted.
+4. Stale project views rendered under the API-offline card.
+5. **No test receipts:** 0 `test.result` events for 4 tested worker runs. The worker done-file template never asked for the structured `tests` field (D41).
+6. **API process running an old runtime:**
+   - The local API (started 19:24 from runtime `3d5eb05`, snapshotted before the D41 commit) served no diff/spec endpoints.
+   - It was restarted through `dcc api stop` (a STOP file; the process exited itself in 2 s) and the app's "Start local API" button.
+   - Follow-up: the desktop should show which runtime the API runs and when a newer one is promoted.
+
+**Open from R6:**
+- **Principal run records are incomplete:** the `runs` rows for principal activations have no `ended_utc`/`exit_code` (worker runs do). To investigate.
+- **Registration doesn't set autonomy:** the wizard does not yet offer the principal's autonomy settings (allowed tools, turns, auto-activation); they were set in configuration.
+- **Supervisor stopped afterwards:** the R6 supervisor was stopped gracefully after the mission (`dcc supervisor stop`).
+
+## Kilo native cancellation qualification over ACP (2026-12-05, real provider, owner-authorized REC §4, verified here)
+
+- **Harness:** `kilo.exe acp` (Kilo 7.8.40, ACP protocol 1).
+  - Declared capabilities: `loadSession`, sessions close/fork/list/resume, MCP http/sse, image and embedded-context
+    prompts.
+  - Spawned **inside a NEXUS-owned Job Object** (ownedjob.py, D34) on an isolated clone of the synthetic R6
+    repository.
+  - Probe: `docs/operations/probes/kilo_acp_cancel_probe.py`.
+- **Route check before any prompt:**
+  - The session's model option was `deepseek/deepseek-flash` (authorized direct route). The probe aborts on any other
+    model.
+  - Effort option `effort` (category `thought_level`): values `low / high / max`, **current `low`**.
+  - The probe set `high` (the owner default for workers) and the agent reported `high`. No other route or billing
+    was used.
+
+| Pass | Cancel trigger | Cancel → turn end | stopReason | Session afterwards | Process end | Worktree |
+|---|---|---|---|---|---|---|
+| 1 | first `agent_thought_chunk` | 293 ms | `cancelled` | follow-up prompt → `end_turn` | exited by itself, exit 0, 0 processes left in the job | clean |
+| 2 | first `tool_call` (agent inspecting the repo) | 425 ms | `cancelled` | follow-up → `end_turn` | exited by itself, exit 0 | clean, no partial files |
+| 3 | new process, `session/load` of pass 2's session | — | — | history replayed (7 updates); model `deepseek/deepseek-flash`, effort `high` retained; a new prompt correctly restated the cancelled request → `end_turn` | exited by itself, exit 0 | clean |
+
+- **Local vs remote:**
+  - `stopReason: cancelled` is Kilo's (the harness's) statement that the turn ended.
+  - Whether DeepSeek stopped generating and billing for an in-flight request is **not confirmed**: neither Kilo nor
+    DeepSeek reports it. Usage updates arrived before the cancel took effect.
+- **Fallback:** the Job Object fallback (terminate after 30 s without exit) was never needed in 4 process runs.
+- **Spend:** 5 short prompts in total on the direct DeepSeek Flash route.
+
+## NEXUS Mobile path — local qualification against the real supervisor (2026-12-05, verified here)
+
+- **Scope.** Loopback only. A Python device client signs requests exactly like the PWA (vectors shared with
+  `gateway.sign`).
+- **Not this:** this is **not** the mandate's B12 acceptance (a real phone, on a separate network, with the owner).
+  That requires the owner-approved private network path (R3).
+- **What ran.**
+  - Runtime `e2a5fcfd2dc8`, promoted after its suite passed (377 passed, 2 skipped). It contains goals G1–G3,
+    gateway R1, mobile app R2, and D54/D55.
+  - The dcc-auto supervisor was restarted onto it: store migrated v3 → v4, with an automatic backup
+    `dcc-v3-20261205T022239.sqlite3`.
+  - Gateway: `dcc remote serve --static apps/desktop/dist-mobile` (R2C build).
+  - Probe: `docs/operations/probes/qualify_mobile_gateway.py`.
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Remote access disabled by default | 503 ✔ |
+| 2 | Mobile app shell served at `/app/` with CSP `default-src 'self'` | 200 ✔ |
+| 3 | Pairing redeemed; device `pending`; device and workstation confirmation codes match | ✔ |
+| 4 | Pending (unconfirmed) device refused | 401 ✔ |
+| 5 | Confirmed device sees only its paired project | ✔ |
+| 6 | Snapshot through the gateway (22 tasks) | ✔ |
+| 7 | Execution defaults visible remotely (principal: Model default) | ✔ |
+| 8 | Emergency-tier `pause` accepted without extra friction | 202 ✔ |
+| 9 | **Real supervisor executed the device's pause**, `issued_by=device:dev-d63de2da4a`, PAUSE file present | ✔ |
+| 10 | Standard-tier `resume` without confirmation refused | 428 ✔ |
+| 11 | Confirmed `resume` executed by the supervisor; PAUSE file removed | ✔ |
+| 12 | Restricted `new_principal_session` refused remotely | 403 ✔ |
+| 13 | Revoked device refused | 401 ✔ |
+| 14 | Remote access disabled again at the end | 503 ✔ |
+
+Result: **14/14.** Remote access was left disabled.
+
+The rendered mobile UI on real iOS/Android devices, Web Push and separate-network access remain open (R3–R5, B12).
+They are blocked on the owner's network decision: a private network path needs admin rights on this workstation,
+and possibly a business plan.
 
 ## W3 native capture qualification (D58), 2026-12-05 — repository code, isolated scratch project
 

@@ -1,0 +1,316 @@
+# Operational qualification audit, 2026-12-05
+
+> **Update (same day, by the NEXUS principal):** the truncation found during this audit (EVIDENCE.md in dab9575, DECISIONS.md in 3490522; caused by a faulty doc-patch pattern) has been repaired. Both files were restored from git with every later addition kept, and `tests/test_docs_integrity.py` now guards them. Rows marked † therefore again cite evidence present in the current EVIDENCE.md.
+
+
+Serves owner mandate LAI §12 "Operational qualification" (requirement LA10), including its closing instruction:
+"Identify which requirements are genuinely complete and which still require operational evidence. Do not repeatedly
+implement new features while leaving previous operational acceptance requirements unresolved."
+
+Sources: `docs/product/REQUIREMENTS.md`, `docs/acceptance/ACCEPTANCE_MATRIX.md`, `docs/operations/EVIDENCE.md`
+(the current file and its git history, see below), `docs/product/MANDATES.md`, `docs/DECISIONS.md` (the current file
+and its git history), the M04 and LAI mandates, `docs/CURRENT_STATE.md`, `docs/plan/NEXUS_ROADMAP.md`,
+`docs/operations/IDE_CLOSED_QUALIFICATION.md`. Repository HEAD at audit time: `1e1dbb0`. Nothing was run for this
+audit; no provider, app or worker log was touched.
+
+## Classes
+
+| Class | Meaning |
+|---|---|
+| **COMPLETE-QUALIFIED** | A real run with real providers, devices or apps is recorded in EVIDENCE.md. |
+| **IMPLEMENTED-NEEDS-EVIDENCE** | Code and tests exist (status I/S), but no operational run is recorded. The missing run is named. |
+| **PARTIAL** | Part is qualified or implemented; the missing part is named. |
+| **NOT-STARTED** | No product code; at most research or design. |
+| **OWNER-ACTION** | Blocked on the owner; the action is named. |
+
+A status is never raised above what EVIDENCE.md records. Screenshots, unit tests, FakeBridge tests and statuses in
+REQUIREMENTS.md that have no EVIDENCE.md entry do not count as qualification.
+
+## Finding 0: evidence and decision records were truncated (must be fixed first)
+
+**EVIDENCE.md lost most of its content.**
+- Commit `dab9575` ("W3 backend (D58) …", 2026-12-05) changed `docs/operations/EVIDENCE.md` by +21/−305 lines. Its
+  commit message mentions no evidence removal.
+- The file it left contains only the W3 capture section. Later commits appended the other 2026-12-05 sections.
+- Removed from the current file, and present only at `957980d` (the parent of `dab9575`):
+  - the index header;
+  - provider probes; R1; the promotion gate refusal; R2; R3; R4;
+  - cancellation probes; desktop smoke tests; stress testing;
+  - Mission 03 and the R5 outcome;
+  - **R6**;
+  - **Kilo ACP cancellation qualification**;
+  - **NEXUS Mobile 14/14**.
+- REQUIREMENTS.md and the acceptance matrix still cite these entries ("R1–R6 (EVIDENCE)", "EVIDENCE 2026-12-05").
+
+**DECISIONS.md lost D1–D58.**
+- Commit `3490522` (HOST mandate, D59 stage 1) changed `docs/DECISIONS.md` by +48/−907 lines.
+- The current file starts at D59.
+- D1–D58 survive only at `ebd9cb1` (the parent of `3490522`). They include D40 multi-project, D44 principal run
+  end, D48 ACP, D52 gateway and D54 attribution.
+
+**How this audit treats them.** The removed evidence was recorded in EVIDENCE.md with exact commits, sessions and
+results, so this audit still counts it. Every such citation is marked **†**, meaning "record present only in git
+history (`git show 957980d:docs/operations/EVIDENCE.md`)". Until both files are restored, a fresh session reading
+the current files cannot verify any † item. Restoring them is next-evidence item 1 below. It is a documentation
+repair; no new run is needed.
+
+## Area 1: Mission 04 remaining requirements
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| M04 §2, UX4 | Principal workspace: conversation, continuation, markdown, new session, interrupt | PARTIAL | Real desktop conversation with exact session continuation is recorded: "First real desktop conversation (17:59)… same session as R3/R4" (Mission 03†). Real in-band interrupt: A0-8 (CLI, probe). **Missing:** an interrupt sent from the UI to a real principal; a genuinely new session started from the UI against a real principal; long-conversation rendering on real history; recovery after desktop or supervisor interruption. |
+| M04 §2 | Real incremental streaming | IMPLEMENTED-NEEDS-EVIDENCE | A04 "live event stream" (PART, REAL data). **Missing:** a recorded run showing incremental principal output in the workspace. |
+| M04 §3, UX2/UX3 | Mission Control and live team from real events | COMPLETE-QUALIFIED† | R6†: "Desktop: switching back to dcc-auto shows R5's own mission, counts and team"; screenshots `r6-12-team-live.png`, `r6-13-mc-live.png`. |
+| M04 §4, A11 | Per-task cancellation in the UI | IMPLEMENTED-NEEDS-EVIDENCE | Real owned-job cancellation is qualified (Mission 03†: "Real cancellation (D34) of worker F1"), but A11 still says "per-task cancel button in the UI missing". **Missing:** a cancel issued from the UI to a real worker, recorded. |
+| M04 §4, D41 | Recorded test results (worker `test.result` receipts) | IMPLEMENTED-NEEDS-EVIDENCE | R6† defect 5: "0 `test.result` events for 4 tested worker runs". Fixed by D41 (history). **Missing:** a real worker run that produces `test.result` events. |
+| M04 §4, UX8 | Command palette, shortcuts | IMPLEMENTED-NEEDS-EVIDENCE | Palette I (D42), Ctrl+, (D63). **Missing:** a native keyboard pass recorded (V08 PART). |
+| M04 §4, UX8 | 1280×800 and 1920×1080 passes | PARTIAL | Screenshots exist for Mission Control, Runs and Principal (`2026-12-05/*-1280x800.png`, `*-1920x1080.png`). No EVIDENCE entry. **Missing:** the remaining views. |
+| M04 §4, D51 | Contrast measurement | IMPLEMENTED-NEEDS-EVIDENCE | S: a measured token gate in vitest. **Missing:** a measurement on natively rendered pixels. |
+| M04 §4, V06 | High-DPI rendering | OWNER-ACTION | Matrix V06: "OPEN, owner monitors". **Action:** the owner provides a high-DPI display session, or approves a scaling-setting change for the test. |
+| M04 §4, V10/V11 | Long event and conversation histories (soak) | NOT-STARTED | Matrix: "no soak yet"; A17 OPEN. |
+| M04 §4, V07 | Empty, error and disconnected states | PARTIAL | Implemented; matrix: "disconnected screenshot not yet taken". |
+| M04 §5, OP5/UX6 | Register and validate an independent project from the desktop | COMPLETE-QUALIFIED† | R6†: "Registered with the onboarding wizard… validate step showed all 5 checks green". |
+| M04 §5, OP5 | Archive / restore (registry only) | IMPLEMENTED-NEEDS-EVIDENCE | D40 (history) and tests. **Missing:** a real archive and restore of a registered project from the app, with the repository verified untouched. |
+| M04 §5 | Wizard sets the principal's autonomy settings | PARTIAL | R6† open item: "Registration doesn't set autonomy". Not recorded as fixed. |
+| M04 §6, UN6 | Provider readiness and authentication | PARTIAL | W5 native check 8/8 (EVIDENCE "W5 Connections / Team Builder…", 2026-12-05) shows harnesses, runtimes and models. UN6: "authentication, readiness and qualification still P". |
+| M04 §6, D29 | Configured vs observed model identifiers | COMPLETE-QUALIFIED† | Desktop smoke test 3†: "Runs view with observed attribution". A0-3 is at alias level ("concrete version not exposed"). |
+| M04 §7 | DCC-08 items | see Areas 3–5 | — |
+| M04 §8 | R6 | see Area 2 | — |
+| M04 §9, UX9 | Owner visual acceptance | see Area 15 | — |
+| M04 §10, OP8 | Security and reliability review | see Area 9 | — |
+| M04 §11, OP1 | Autonomous development operation | see Area 8 | — |
+
+## Area 2: R6 independent project qualification
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| M04 §8 steps 1–12, OP5, UX6 | Independent project through the native app: register, validate, project principal session, real mission, planning, parallel DeepSeek workers, review, merge, inspection, switch back, separation | COMPLETE-QUALIFIED† | R6† (2026-12-04): `nexus-r6-units`; 4 tasks, 3 in parallel; merges `a6ae0f4`, `155cd8b`, `e074a2b`, `81ad855`; principal session `3b0de2a0…` distinct from dcc-auto `92eae73a…`; "526 passed"; isolation negative controls with positive controls. |
+| M04 §8 "Review and correct deficient implementations" | Correction cycle inside R6 | PARTIAL | R6†: "Corrections 0" on all four tasks. The correction loop is qualified elsewhere (R1, R2, R3, R5†), not in an independent project through the app. |
+| D44 | Principal activation run records end (`ended_utc`, `exit_code`) | IMPLEMENTED-NEEDS-EVIDENCE | R6† open item; fix D44 (history). **Missing:** a real principal activation whose run row has an end, recorded. |
+| — | R6 record in the current EVIDENCE.md | — | Removed by `dab9575` (Finding 0). Must be restored. |
+
+## Area 3: Operation with Trae/IDE completely closed
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| OP6, A03 (IDE-closed part), M04 §7 | A real mission continues with no `Trae.exe`; the desktop reconstructs the state | OWNER-ACTION | Procedure ready: `docs/operations/IDE_CLOSED_QUALIFICATION.md`. **Action:** the owner runs it (close Trae completely for 10–15 minutes during a bounded mission), then asks for the audit. |
+| A07 | UI closed while development continues | IMPLEMENTED-NEEDS-EVIDENCE | Matrix A07 OPEN. The supervisor is detached, and R6† ran a supervisor that was a child of the desktop app. **Missing:** a recorded run that closes the NEXUS desktop app (not the IDE) mid-mission and reopens it with the state restored. This needs no owner action. |
+| UN1 | IDE independence of supervisor and workers | PARTIAL | R5/R6† ran from the desktop. The Kilo binary on this host is still found in the Trae extension folder. D59 discovery also searches other editors and `PATH`. Not qualified with Trae closed. |
+
+## Area 4: Supervisor recovery
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| OP7, A0-15 | Test-gated promotion and supervisor handover | COMPLETE-QUALIFIED† | R1†/R2† handovers; "Promotion gate refusal (2026-12-04 11:35)"†; Mission 03†: "the set of running worker processes was identical before and after the supervisor handover". |
+| A0-15 rollback | Promote an older snapshot | IMPLEMENTED-NEEDS-EVIDENCE | Matrix: "Rollback… not yet exercised for real". **Missing:** one real rollback promotion and restart. |
+| OP2 / state integrity | Migrations and integrity on real data across a restart | COMPLETE-QUALIFIED† | Mission 03†: v2 and v3 migrations, "integrity OK"; Mobile 14/14†: "store migrated v3 → v4, with an automatic backup". |
+| M04 §7 | Recovery of interrupted workers after an unexpected supervisor exit | IMPLEMENTED-NEEDS-EVIDENCE | A08 SYNTH ("stale locks, dead runners"). **Missing:** a controlled supervisor kill (through its owned mechanism) during a real worker run, then a restart showing the run adopted or cleanly failed, with no duplicate dispatch. |
+| M04 §7 | Recovery of interrupted principal sessions (process loss) | PARTIAL | A0-8: in-band interrupt and resume REAL; "process loss not tested". |
+| M04 §7 | Recovery of durable commands across a restart | IMPLEMENTED-NEEDS-EVIDENCE | D35/D36 inbox and idempotency, tested with stubs. **Missing:** a real restart with a command pending in the inbox, showing it executed exactly once. |
+| M04 §7, OP3 | Worker timeout and stall handling | IMPLEMENTED-NEEDS-EVIDENCE | D34 limits. The R4† watch-mode incident predates them. **Missing:** a real run where the wall-clock or stall limit fires. |
+| OP3 | Owned cancellation | COMPLETE-QUALIFIED† | Mission 03†: "owned job terminated… IDE's own Kilo processes untouched". The D61 run (current EVIDENCE) also cancelled through the owned Job Object. |
+| A08, A12 | Crash-injection suite; native process lifecycle | NOT-STARTED | Matrix: "no crash-injection suite"; A12 "native lifecycle never exercised". |
+| OP9, R6h | Locked workstation, sleep and reboot | OWNER-ACTION | Roadmap R6h: "Startup entries and power settings only with owner approval". **Action:** the owner approves a lock/sleep test window. |
+
+## Area 5: API recovery
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| — | Restart a stale local API onto the promoted runtime | COMPLETE-QUALIFIED | EVIDENCE "W3 UI native end-to-end", 2026-12-05: "The local API was a stale runtime… The API was restarted through its STOP file". Also R6† defect 6. |
+| — | The desktop shows which runtime the API runs, and that a newer one was promoted | NOT-STARTED | R6† follow-up. The deploy procedure now restarts the API by hand (CLAUDE.md). No API-runtime field was found in `api.py` (it reports the supervisor's runtime only). |
+| V07 | API unreachable, then recovered, while the desktop is open | IMPLEMENTED-NEEDS-EVIDENCE | "API-unreachable flow implemented; disconnected screenshot not yet taken". **Missing:** a recorded native run: stop the API → disconnected state → "Start local API" → state restored. |
+
+## Area 6: Project isolation
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| OP5, A13 | Data separation (stores, API, worktrees, sessions) | COMPLETE-QUALIFIED† | R6†: "R6 store: 526 events, all `project_id = nexus-r6-units`… dcc-auto store: 3,475 events… Cross-project… → 404; `../` traversal → 404". |
+| A13 | Hostile-path tests | PARTIAL | Matrix: "hostile-path tests partial". |
+| D40 | Several projects with active development at the same time | IMPLEMENTED-NEEDS-EVIDENCE | R6† does not record the dcc-auto supervisor running concurrently. **Missing:** two supervisors with real workers at the same time. |
+| D40 | Global worker cap across projects | IMPLEMENTED-NEEDS-EVIDENCE | Slot files and `global_cap_wait`, with unit tests. **Missing:** a real two-project run with `global_max_workers` set, showing `global_cap_wait` and slot reclaim. |
+| R6 defect 3 | Project-scoped owner-command tracking | IMPLEMENTED-NEEDS-EVIDENCE | Fixed (`08d986d`/`4610510`/`c42d3b2`, unit tests). **Missing:** a native project switch with a command in flight. |
+
+## Area 7: Provider and model attribution
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| A0-3, A0-6 | Observed model and session per run (cloud) | COMPLETE-QUALIFIED† | Probes†: `deepseek/deepseek-flash` (alias level), `claude-opus-5-5`; R6† "observed models from provider events". |
+| D61 | Observed model for a local route, with no cloud model | COMPLETE-QUALIFIED | EVIDENCE "Local-model worker qualification (D61)": "Observed model in normalized events is the local one… no cloud model observed". The run itself did not qualify. |
+| D54 | Harness attribution by executable file name | IMPLEMENTED-NEEDS-EVIDENCE | D54 (history), stub tests. **Missing:** a real Kilo and a real Claude run after D54, with `harness_id` checked in the run record. |
+| DEF1, EP3 | Principal runs with no `--effort` flag; requested/applied/confirmed per run | IMPLEMENTED-NEEDS-EVIDENCE | REQUIREMENTS DEF1: "Q pending a real-run record showing no flag". **Missing:** one real principal activation whose `execution` record shows `applied: none`. |
+| EP7 | Applied effort reaches the harness | PARTIAL | ACP†: effort `high` was set and reported by Kilo ("the agent reported `high`"). Not recorded for `kilo run` or Claude. |
+| EP6 | Usage reporting (tokens, cost, estimates labelled) | NOT-STARTED | P. Costs appear in R1/R3† as provider-reported or estimated, but there is no product view. |
+| — | Remote stop and billing after a cancel | PARTIAL | ACP†: "Whether DeepSeek stopped generating and billing… is not confirmed". The providers do not report it. |
+
+## Area 8: Real multi-agent engineering operations
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| OP1, A0-16 | Principal-led autonomy with parallel DeepSeek workers in worktrees | COMPLETE-QUALIFIED† | R3† ("3 concurrent DeepSeek workers"), R4†, R5†, R6†. |
+| A05 | Review loop: rejection, correction in the same worker session, merge | COMPLETE-QUALIFIED† | R1† (seeded defect), R2† (S1 rejected), R3† (N1/N2 rejected), R5† (Q3 rejected). |
+| A05 (UI) | Review loop driven from the UI (W1 diff notes as corrections) | IMPLEMENTED-NEEDS-EVIDENCE | Matrix A05: "Not yet from a UI". W1 is merged; its diff inspector has native render screenshots. **Missing:** line notes sent from the UI → the principal → a worker correction → merge. |
+| A06 | 4 concurrent workers with overlap blocking | PARTIAL | "3 concurrent real workers (R3/R4)… 4-worker run not done". |
+| A0-17 | Write-scope overlap blocked | PARTIAL | SYNTH plus "enforced in R4"†. No overlap refusal is recorded with a real conflicting pair. |
+| — | Delegated missions W1, R2, W3, G4, W5 run by the dcc-auto team (2026-12-05) | IMPLEMENTED-NEEDS-EVIDENCE | Merges are listed in MANDATES (e.g. "merged 97b5388 G4A…"). **Missing:** EVIDENCE entries for these real runs: tasks, sessions, corrections, independent verification. |
+
+## Area 9: Independent security review and architecture qualification
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| OP8, M04 §10, A14 | Security and reliability review with independent reviewers and adversarial tests (all 19 M04 §10 topics) | NOT-STARTED | REQUIREMENTS OP8: P. A14 PART: "privacy guard unit tests; no injection/IPC tests". No review report exists in `docs/`. |
+| MB2 (partial) | Gateway refusals against the real supervisor | COMPLETE-QUALIFIED | EVIDENCE "Mobile path re-qualification…", 17/17: pending, revoked and restricted refused; signed responses. This covers the gateway only. |
+| — | Independent architecture qualification | NOT-STARTED | No independent reviewer pass is recorded. |
+
+## Area 10: Cross-workstation portability (HOST, D59)
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| C11, HO1 | No workstation-specific code; configurable hosts | PARTIAL | D59 audit: "No user name, organisation or absolute path in product code". The desktop host configuration UI (H2) is P. |
+| HO2, A19 | Discovery and configuration on another Windows computer | OWNER-ACTION | I, S (`dcc host discover`). **Action:** the owner runs discovery and a bounded stub smoke test on a second computer (personal computer). Nothing may be synchronized (C12). |
+| HO3 | Network-provider independence | IMPLEMENTED-NEEDS-EVIDENCE | By design (loopback port plus Host allow-list). **Missing:** any real network front (blocked by HO5/R3). |
+| HO4 | Host identity, proof, ES256 pinning | PARTIAL | Loopback qualified, 17/17 (EVIDENCE 2026-12-05). Real device: P. Two hosts: not done. |
+| HO5 | Full remote mobile qualification on the personal computer | OWNER-ACTION | **Action:** the owner provides the personal computer session and network. |
+
+## Area 11: Persistent Goals and Plan mode (including D66)
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| LA12, D66 | Supervisor-enforced Plan approval | IMPLEMENTED-NEEDS-EVIDENCE | D66 tests cover the legitimate path. The G4 native check "sends nothing". **Missing:** a real Plan-mode message to the dcc-auto principal, showing `plan_hold_opened`, tasks registered HOLD, principal release refused, owner "Approve plan" → `plan_hold_released` → dispatch. This needs the runtime with D66 promoted first. |
+| GL2, GL5 | Goals over the lifecycle; completion only on objective evidence | IMPLEMENTED-NEEDS-EVIDENCE | I, S (D53, history). **Missing:** a real goal completed by the real team, with the evidence gate observed (merge plus ancestry or verify command). |
+| GL4 | Safe continuation (opt-in) | IMPLEMENTED-NEEDS-EVIDENCE | I, S. **Missing:** a bounded real run with `goal_continuation` on, showing one activation per continuation and the no-progress block. |
+| GL6 | Chat/Plan/Goal UI, Goals panel, notifications | PARTIAL | EVIDENCE "G4 native visual check", 6/6 (render only; "No goals yet"). Budgets are not surfaced. No goal was created end to end. |
+| GL3 | Full goal hierarchy | NOT-STARTED | P. |
+| GL7 | Goals survive compaction, client closure and recovery | NOT-STARTED | P. |
+| GL8 | Goals never change effort, provider or spend | IMPLEMENTED-NEEDS-EVIDENCE | I by construction. Would be confirmed by the GL2 run's execution records. |
+| GL9 | Native Codex Goals | OWNER-ACTION | Depends on U3. **Action:** Codex login through an existing ChatGPT entitlement (DEC2 §3); no billed API. |
+
+## Area 12: Universal Connections
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| UN2 (Claude Code, Kilo) | Qualified harnesses | COMPLETE-QUALIFIED† | Probes k1–k3 and c1–c3† (PROVIDER_CAPABILITIES); R1–R6†. |
+| OP4 | Kilo ACP in-band cancel and `session/load` | COMPLETE-QUALIFIED† | ACP†: "293 ms… 425 ms… `session/load`… history replayed". |
+| U1 | ACP worker adapter in the product | NOT-STARTED | No ACP client in `src/command_center` (only the probe `kilo_acp_cancel_probe.py`). |
+| U3 | Codex, Antigravity | NOT-STARTED | DEC2 §3: investigate existing-entitlement authentication. Discovery lists `codex` if present. No adapter. An owner login may follow. |
+| UN5 | IDE integrations (discover editors; open project, file or diff) | NOT-STARTED | P. |
+| UN6 | Connections workspace | PARTIAL | Native 8/8 (EVIDENCE 2026-12-05, W5). Authentication, readiness and qualification: P. |
+| UN3, LA6 | Local coding-agent qualification | PARTIAL | Route verified, not qualified (D61 EVIDENCE). Root cause: Kilo's 5-minute timeout (EVIDENCE "LAI checks"). **Missing:** a re-run with `options.timeout` (D65) or a lighter harness. Not a release gate on this host (LAI §15). |
+| UN4, U5 | Bionic external control | OWNER-ACTION | Identity still to be confirmed by the owner (MANDATES). D65: "none is documented". |
+
+## Area 13: Engineering workspace
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| WS1 | Inline diffs and line notes | IMPLEMENTED-NEEDS-EVIDENCE | Native render screenshot `nexus-diff-inspector-integrated-1920x1080.png`; no EVIDENCE entry. **Missing:** an end-to-end run, as in A05 (UI). |
+| WS2 | Native capture, annotation, feedback to the principal | COMPLETE-QUALIFIED | EVIDENCE "W3 native capture qualification", 7/7, and "W3 UI native end-to-end", 9/9 ("delivered to the dcc-auto principal"). |
+| WS2 (rest) | Import of external screenshots; before/after; task linking acceptance | PARTIAL | REQUIREMENTS: "import of external screenshots P". No before/after run is recorded. |
+| WS3 | Visual regression | NOT-STARTED | P (V2). |
+| WS4 | Per-task application previews | NOT-STARTED | P (W4). |
+| WS5 | Integrated terminal | NOT-STARTED | Deferred in the roadmap. LAI §12 lists it again. |
+| WS5 | File and worktree inspection | PARTIAL | Task diff and spec endpoints (D41). R6† shows "Own task diff/spec → 200". No file or worktree browser. |
+| WS5 | Conversation checkpoints | NOT-STARTED | P. |
+| A0-7 | Persistent principal sessions (exact continuation) | COMPLETE-QUALIFIED† | A0-7; session `92eae73a…` carried across R3, R4 and R5†. |
+| WS6 | Element inspection (CDP, UI Automation) | NOT-STARTED | P (V1). |
+
+## Area 14: NEXUS Mobile
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| MB2 | Gateway, pairing, tiers, revocation, audit (loopback, real supervisor) | COMPLETE-QUALIFIED | EVIDENCE 2026-12-05: 17/17, plus 14/14†. |
+| MB1 | Device keys, replay protection | IMPLEMENTED-NEEDS-EVIDENCE | D52 single-use nonces and a 60 s window, with unit tests. REQUIREMENTS still lists these as P, which is out of date. **Missing:** a replay and stale-clock refusal added to the real-supervisor probe. |
+| MB3 | Mobile PWA rendered | IMPLEMENTED-NEEDS-EVIDENCE | I, S. No mobile screenshot exists. **Missing:** a loopback render of `/app/` in a desktop browser at phone size, labelled as such. Needs no owner. The real-device part is MB5. |
+| MB4 (R3) | Private network path | OWNER-ACTION | Owner decision DEC2 (Tailscale Personal). On this workstation it needs admin and organisational authorization; otherwise use the personal computer. |
+| MB4 (R4) | Push notifications | OWNER-ACTION | Not implemented. **Action:** approve outbound push and the preview policy (roadmap R4). |
+| MB4 (R5) | Passkey step-up; remote approvals (restricted tier) | NOT-STARTED | Restricted commands are refused remotely by design until R5. D66: "a plan cannot be approved from a phone in v1". |
+| MB5, B12 | End-to-end on real devices from a separate network | OWNER-ACTION | **Action:** the owner provides a phone, the network and the session (personal computer allowed). |
+| G4D | Mobile goal controls; desktop goal notifications | IMPLEMENTED-NEEDS-EVIDENCE | Unit and FakeBridge only (MANDATES G4 row). |
+
+## Area 15: Visual acceptance (owner)
+
+| Req | Requirement | Class | Evidence / what is missing |
+|---|---|---|---|
+| UX9, A20 | Owner visual acceptance of Signal 2 / NEXUS | OWNER-ACTION | **Action:** the owner reviews the screenshot pack and accepts it or returns findings. |
+| LA11, V14 | Current screenshot checkpoint of all listed views, active and idle | PARTIAL | 2026-12-05 screenshots exist for: Plan, Goal, Goals panel, Connections, Team Builder, Visual feedback, diff inspector, Mission Control at 1280×800, effort control. **Missing:** Projects, Settings, Quality at the NEXUS checkpoint; the mobile interface; Mission Control active state at this checkpoint. |
+High-DPI (V06) is counted once, in Area 1.
+
+## Counts
+
+| Class | Rows |
+|---|---|
+| COMPLETE-QUALIFIED | 19 (14 marked †, record in git history only) |
+| IMPLEMENTED-NEEDS-EVIDENCE | 29 |
+| PARTIAL | 21 |
+| NOT-STARTED | 17 |
+| OWNER-ACTION | 11 |
+| **Total** | 97 |
+
+Only 5 COMPLETE-QUALIFIED rows rest on the current EVIDENCE.md alone: API restart, the D61 local-route attribution,
+gateway refusals and MB2, and WS2.
+
+Documentation lag, noted rather than counted: REQUIREMENTS.md still shows LA1, LA3, LA4, LA5, LA7 and LA12 as P,
+although D65 and D66 implemented them and EVIDENCE "LAI checks" records LA1 (LM Studio 0.4.30 verified; watcher
+ended, no process left). MB1's replay protection is also listed as P although D52 implemented it.
+
+## 1. Operational evidence to produce next on this workstation (no owner action needed)
+
+1. **Restore the records.** Bring the sections removed by `dab9575` back into EVIDENCE.md from `957980d`, and D1–D58
+   back into DECISIONS.md from `ebd9cb1`, keeping every later entry. Documentation only; it turns all † items back
+   into verifiable records.
+2. **D66 Plan approval end to end.** Promote the runtime with D66 and restart the supervisor and API. Send one
+   bounded Plan-mode message to dcc-auto from the desktop. Record `plan_hold_opened`, HOLD tasks, the principal's
+   refused release and the owner's "Approve plan" → `plan_hold_released` → dispatch.
+3. **A real goal to completion.** One bounded goal with a `task_merged` or `verify_command` criterion, completed by
+   the real team, with the evidence gate observed. Record the execution records too: no effort flag (DEF1) and
+   Kilo/Claude `harness_id` (D54).
+4. **Supervisor and command recovery.** During a real worker run: stop the supervisor abruptly through its owned
+   mechanism, with an owner command pending in the inbox. Restart, then record worker adoption or a clean failure,
+   no duplicate dispatch, and the command executed exactly once. Also do one real rollback promotion.
+5. **Desktop closed and reopened mid-mission (A07).** Close the NEXUS app, not the IDE. Also record the
+   API-unreachable → "Start local API" → restored flow (V07).
+6. **Multi-project concurrency and the global cap.** Run dcc-auto and `nexus-r6-units` supervisors at the same time
+   with `global_max_workers` set below their combined demand. Record `global_cap_wait`, slot reclaim and isolation
+   re-checked. Include a project switch with a command in flight.
+7. **Review loop from the UI (A05/WS1).** Send diff line notes from the UI as a correction, followed through to the
+   worker's correction and the merge. Include worker `test.result` receipts (D41), a principal run with an end
+   recorded (D44), and a per-task cancel from the UI.
+8. **Record the delegated-mission runs.** Add EVIDENCE entries for W1, R2, W3, G4 and W5: tasks, sessions,
+   corrections, independent verification. Then a 4-worker run (A06).
+9. **Mobile loopback render.** Render `/app/` in a desktop browser at phone size (labelled "not a device"), and add
+   replay and stale-clock refusals to `qualify_mobile_gateway.py`.
+10. **LA11 screenshot checkpoint.** Projects, Settings and Quality; Mission Control active; mobile (loopback).
+11. **Independent security and architecture review (OP8).** Use independent reviewers and adversarial tests over the
+    M04 §10 list. Write a report with findings, fixes and regression tests.
+12. **Local route re-run with D65's `options.timeout`.** Optional: bounded, and not a release gate (LAI §12, §15).
+
+## 2. Owner actions outstanding
+
+- Run the Trae-closed procedure, `docs/operations/IDE_CLOSED_QUALIFICATION.md` (OP6, A03).
+- Visual acceptance of the NEXUS / Signal 2 screenshot pack (UX9, A20).
+- High-DPI display session (V06).
+- Approve a lock/sleep/reboot test window (OP9, R6h).
+- Second Windows computer: run `dcc host discover` and a stub smoke test there (HO2, A19). Remote mobile
+  qualification on the personal computer (HO5).
+- Private network path for mobile (R3); outbound Web Push approval and preview policy (R4); real phone, B12 from a
+  separate network (MB5).
+- Codex login (ChatGPT entitlement) and Antigravity login (Google account), if adapter work needs them (U3, GL9).
+  No billed API.
+- Confirm Bionic's identity and whether it has any external control interface (UN4, U5).
+- Standing: Fable, Gateway and paid benchmarks stay unauthorized (C3); no installer or distribution (C1).
+
+## 3. Not started
+
+- U1 ACP worker adapter.
+- U3 Codex and Antigravity adapters.
+- UN5 IDE integrations.
+- WS3 visual regression.
+- WS4 per-task previews.
+- WS5 integrated terminal and conversation checkpoints.
+- WS6 element inspection.
+- GL3 goal hierarchy.
+- GL7 goal durability across compaction and recovery.
+- EP6 usage reporting.
+- MB4/R5 passkey step-up (remote approvals).
+- OP8 independent security review, and independent architecture qualification.
+- A08 crash-injection suite; A12 native process lifecycle.
+- V10/V11 soak (long histories).
+- API-runtime / stale-API indication in the desktop.
