@@ -49,6 +49,8 @@ def req(method, path, body=None, dev=None, key=None):
     return r.status, (json.loads(data) if data and "json" in ct else data), r.getheader("Content-Security-Policy")
 
 
+if os.path.exists(os.path.expanduser(os.path.join("~", ".dcc", "projects", "dcc-auto", "state", "PAUSE"))):
+    sys.exit("dcc-auto is paused (by its principal or the owner); this probe pauses and resumes it, so it would override that pause. Run it when the project is not paused.")
 serve = subprocess.Popen([PY, LAUNCHER, "remote", "serve", "--port", str(PORT), "--static", STATIC, "--max-seconds", "240"],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 time.sleep(3)

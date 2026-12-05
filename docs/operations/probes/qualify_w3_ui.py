@@ -3,7 +3,7 @@ that project's native lane with a loopback DevTools port, drive the Visual feedb
 close the instance gracefully and release the lane. Only the lane lock, native.py launch/close and the project's
 own command inbox are used; the running supervisor executes the commands (no in-process ticks).
 
-Usage: python qualify_w3_ui.py [PROJECT] [OUT_DIR]"""
+Usage: python qualify_w3_ui.py [PROJECT] [OUT_DIR] [DRIVER.mjs]   (default driver: w3_ui_drive.mjs)"""
 import json
 import os
 import subprocess
@@ -22,6 +22,7 @@ import orch  # noqa: E402
 import native  # noqa: E402
 
 orch.configure(os.environ["ADCC_CONFIG"])
+DRIVER = sys.argv[3] if len(sys.argv) > 3 else "w3_ui_drive.mjs"
 PKG, CDP = "QUALW3UI", 9339
 exe = str(REPO / "apps" / "desktop" / "src-tauri" / "target" / "release" / "dcc-desktop.exe")
 try:
@@ -36,7 +37,7 @@ try:
     else:
         time.sleep(8)
         OUT.mkdir(parents=True, exist_ok=True)
-        rc = subprocess.run(["node", str(Path(__file__).with_name("w3_ui_drive.mjs")), str(CDP), str(OUT)]).returncode
+        rc = subprocess.run(["node", str(Path(__file__).with_name(DRIVER)), str(CDP), str(OUT)]).returncode
 finally:
     print("close:", native.close(PKG))
     try:

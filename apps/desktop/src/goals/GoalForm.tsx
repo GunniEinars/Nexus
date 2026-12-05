@@ -215,7 +215,8 @@ export function GoalForm(props: {
         </ol>
       )}
 
-      {errors.length > 0 && (
+      {/* A pristine form is not an error (native check): Submit is simply disabled until the draft is valid. */}
+      {!(title === "" && outcome === "" && rows.length === 0) && errors.length > 0 && (
         <ul className="gf-errors" aria-label="Goal form errors">
           {errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}
         </ul>

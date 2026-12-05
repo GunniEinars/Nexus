@@ -34,7 +34,7 @@ describe("GoalForm", () => {
     renderForm();
     const submit = screen.getByRole("button", { name: "Create goal" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    expect(screen.getByText(/a goal needs at least one criterion/)).toBeTruthy();
+    expect(screen.queryByText(/a goal needs at least one criterion/)).toBeNull();   // pristine: no error list (native check)
 
     fillBasics();
     addCriterion();
@@ -145,7 +145,7 @@ describe("GoalForm", () => {
       criteria: [{ kind: "artifact", spec: { path: "dist/a.bin" } }],
     });
     await waitFor(() => expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe(""));
-    expect(screen.getByText(/a goal needs at least one criterion/)).toBeTruthy();
+    expect(screen.queryByText(/a goal needs at least one criterion/)).toBeNull();   // pristine: no error list (native check)
     expect(screen.queryByLabelText("Criterion 1 kind")).toBeNull();
   });
 

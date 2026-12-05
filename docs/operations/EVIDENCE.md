@@ -88,3 +88,21 @@ un-20261205T082852`.
      a non-empty draft; test updated.
   3. **First driver attempts** drew outside the viewport and clicked a disabled button; the driver now scrolls into
      view and treats a disabled button as a failure.
+
+## G4 native visual check (D60), 2026-12-05 — real desktop build, real dcc-auto supervisor and API
+
+- **Probe:** `qualify_w3_ui.py dcc-auto <out> g4_ui_drive.mjs`. It sends nothing, so the principal is not activated.
+- **Steps:**
+  1. Principal workspace opens.
+  2. The mode switcher shows Chat / Plan / Goal.
+  3. Plan mode states that the principal "does not start work until you approve".
+  4. Goal mode shows the goal form.
+  5. The Goals panel loads from the real API ("No goals yet").
+- **Result: 6/6** on the second build.
+- **Found by the first run (fixed):**
+  1. The empty goal form opened with red validation errors. Errors are now shown only once the draft is not pristine;
+     2 tests updated.
+  2. A large blank gap below Outcome: `.gf-field`'s row flex-basis (220px) applied to the field in the form's column.
+     Fixed with `.gf > .gf-field { flex: none; }`.
+  3. The probe looked for a criterion row that only exists after "Add criterion"; it now checks the title field.
+- **Screenshots:** `docs/design/screenshots/2026-12-05/nexus-g4-{plan-mode,goal-form,goals-panel}.png`.
