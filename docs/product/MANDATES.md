@@ -85,5 +85,6 @@ are kept for traceability under `docs/plan/missions/`.
 | W5 | Connections workspace and Team Builder (tasks W5A/W5B/W5C on dcc-auto) | UN6, EP5 (first slice); contract D62 by the principal | 2026-12-05 12:36Z | [text](../plan/missions/2026-12-05-W5-connections-team-builder.md) | Complete on dcc-auto (merged 78e3af8 W5A, f76735c W5B, a0a0a97 W5C; unit/FakeBridge-tested, no native run against a live supervisor yet) |
 | W6 | File and worktree inspection (Files tab, before/after) and mobile polish from the visual checkpoint (tasks W6A/W6B on dcc-auto) | LQC priority 8 (WS5); contract D70 by the principal | 2026-12-05 | [text](../plan/missions/2026-12-05-W6-file-inspection-mobile-polish.md) | Delivered (M-20261205T172837826
 | T6 | Gateway and local API hardening (tasks T6A/T6B/T6C on dcc-auto) | SEC/ISO track T6 (G6b, G6c, G6d, G7, G10a, G10d) | 2026-12-05 | Delivered and integrated (T6A/T6B/T6C merged in dcc-auto, principal-reviewed, merged to canonical; pytest 487, vitest 593) |
+| T7 | Operability follow-ups (T7A mobile re-pair notice mounted, T7B API runtime revision, T7C desktop stale-API warning) | STATUS2 follow-ups | 2026-12-05 | [text](../plan/missions/2026-12-05-T7-operability-followups.md) | Delivered (M-20261205T203608823) |
 M-20261205T182050139) |
 M-20261205T172837826) |
