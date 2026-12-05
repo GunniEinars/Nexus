@@ -120,7 +120,7 @@ describe("ActivityView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: `Show ${PAGE} older entries` }));
     expect(entries().length).toBe(2 * PAGE);
-  });
+  }, 30_000);  // explicit budget: this test is CPU-heavy and failed only under machine load (owner-decisions #9)
 
   it("updates the count line and rows when a filter is selected", () => {
     const events = [

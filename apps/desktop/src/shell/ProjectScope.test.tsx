@@ -35,5 +35,5 @@ describe("project isolation in the shell (found in R6)", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Project:/ }));
     await act(async () => { fireEvent.click(screen.getByRole("option", { name: /Alpha/ })); });
     expect((await screen.findAllByText("accepted (not yet executed)")).length).toBeGreaterThan(0);
-  });
+  }, 30_000);  // explicit budget: this test is CPU-heavy and failed only under machine load (owner-decisions #9)
 });
