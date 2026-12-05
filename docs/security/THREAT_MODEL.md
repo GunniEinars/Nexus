@@ -73,6 +73,18 @@ instruction, is recorded as cooperative.
     restricted token;
   - a **separate identity**: another account, or a VM/sandbox (these usually need administrator or IT).
 
+## 6a. Security profiles as implemented (D78, owner mandate SECDEC)
+
+| Profile | Name in config | Status on this host | What is enforced | What stays cooperative |
+|---|---|---|---|---|
+| Mode 0, trusted development | `mode0` (default) | Available | Owned jobs, provider check at dispatch, launch and activation, loopback validation; labelled state is unreadable to Low processes (D75) | Everything an agent does at Medium: every agent can act with owner authority |
+| Restricted workers with a trusted Medium principal | `restricted-workers` (alias `mode1-preview`) | Available, qualified with real workers (Q2–Q4) | Workers at Low: they cannot read or write supervisor state, the token, keys or the trusted worktree. Their work returns only through safe integration. Their supervisor capabilities come only through the authenticated broker | **The principal** (Claude Code at Medium) remains a trusted component. It can read the API token and authoritative state, and its compliance with owner-only boundaries is cooperative. **N1 stays open against it.** Workers are not isolated from each other, and their provider credential is readable by every Low process |
+| Mode 1, fully restricted | `mode1` | **Not available** (requesting it refuses dispatch) | Target: the principal at Low as well, owner authority only through the broker | — |
+| Mode 2, hardened | `mode2` | **Not available** (requesting it refuses dispatch) | Target: a separate identity or VM, isolated and brokered credentials, network control | — |
+
+A requested profile is never silently replaced by a weaker one: an unavailable or unknown profile refuses dispatch with
+the reason.
+
 ## 6. Deployment security modes (target)
 
 - **Mode 0, cooperative (today).** Owner-supervised development. Agents can, in principle, act with owner authority.

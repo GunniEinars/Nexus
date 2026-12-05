@@ -402,20 +402,35 @@ def worker_route_refusal(model: str, cfg: dict) -> str | None:
     return None
 
 
-SECURITY_PROFILES = ("mode0", "mode1-preview")
+RESTRICTED_WORKERS = "restricted-workers"
+SECURITY_PROFILES = ("mode0", RESTRICTED_WORKERS)  # implemented on this host (D73/D74/D78)
+PROFILE_ALIASES = {"mode1-preview": RESTRICTED_WORKERS}
+PROFILES_NOT_AVAILABLE = {
+    "mode1": "fully restricted Mode 1 needs the principal at Low integrity with brokered owner authority; not yet "
+             "implemented (SECDEC: the principal stays at Medium on this workstation)",
+    "mode2": "hardened Mode 2 needs a separate execution identity or a VM; not provisioned on this host",
+}
 
 
 def security_profile(cfg: dict) -> str:
-    """D73: the host's security profile (owner authority; never from state config). An unknown value raises: a
-    profile is never silently replaced by a weaker one."""
+    """D73/D78: the host's security profile (owner authority; never from state config).
+    - `mode0`: trusted development; every agent control is cooperative.
+    - `restricted-workers` (alias `mode1-preview`): workers at Low integrity with safe integration and the broker;
+      the principal is a TRUSTED Medium-integrity component whose owner-only compliance stays cooperative. Not Mode 1.
+    - `mode1`, `mode2`: known but not available here; requesting them refuses dispatch. A requested profile is never
+      silently replaced by a weaker one, and an unknown value is refused too."""
     prof = str(cfg.get("security_profile") or "mode0")
+    prof = PROFILE_ALIASES.get(prof, prof)
+    if prof in PROFILES_NOT_AVAILABLE:
+        raise RuntimeError(f"security_profile {prof!r} requested but not available: {PROFILES_NOT_AVAILABLE[prof]}; "
+                           "not dispatched (no silent downgrade, D78)")
     if prof not in SECURITY_PROFILES:
         raise RuntimeError(f"unknown security_profile {prof!r} (known: {', '.join(SECURITY_PROFILES)}); not dispatched")
     return prof
 
 
 def agents_root(cfg: dict) -> Path:
-    """mode1-preview: Low-writable agent folders, outside the data root and outside %LOCALAPPDATA% (D18)."""
+    """restricted-workers: Low-writable agent folders, outside the data root and outside %LOCALAPPDATA% (D18)."""
     return Path(cfg.get("agents_root") or (Path.home() / ".nexus-agents")) / project_id()
 
 
@@ -436,16 +451,16 @@ def owner_msys_dlls(cfg: dict) -> list[str]:
 
 
 def mode1_refusal(cfg: dict) -> str | None:
-    """mode1-preview runs WORKERS at Low integrity. A harness not yet qualified for it is refused, never run weaker."""
+    """restricted-workers runs WORKERS at Low integrity. A harness not yet qualified for it is refused, never run weaker."""
     import profiles
     if profiles.harness_id(S.worker_command) == "claude-code":
-        return ("the Claude Code worker harness is not yet supported under security_profile mode1-preview; "
+        return ("the Claude Code worker harness is not yet supported under security_profile restricted-workers; "
                 "not dispatched (no silent downgrade, D73)")
     return None
 
 
 def ensure_agent_clone(task: dict, cfg: dict) -> Path:
-    """mode1-preview: the agent's own clone in a Low-labelled folder. Built at Medium in a staging folder no agent can
+    """restricted-workers: the agent's own clone in a Low-labelled folder. Built at Medium in a staging folder no agent can
     write (fresh, trusted), then moved into place and relabelled Low. A retry or correction keeps the existing clone."""
     import shutil
     import lowil
@@ -490,7 +505,7 @@ LOW_BASH_DENY = ("winget *", "*winget install*", "choco *", "msiexec*", "*msiexe
 
 
 def mode1_kilo_config(model: str) -> dict:
-    """mode1-preview: the NEXUS-owned Kilo config written into the agent's XDG config folder before every launch (the
+    """restricted-workers: the NEXUS-owned Kilo config written into the agent's XDG config folder before every launch (the
     agent no longer sees the owner's global Kilo config). Only the task model's provider is enabled; installers and
     elevation are denied; no MCP servers. Low can rewrite this file during the run, so it is a convenience, not a
     boundary: provider routes are enforced at dispatch (D72/T3)."""
@@ -508,7 +523,7 @@ def mode1_kilo_config(model: str) -> dict:
 
 
 def mode1_prompt(text: str, task: dict, ad: Path) -> str:
-    """mode1-preview: the rendered prompt names the supervisor-side worktree and done file; point the Low agent at its
+    """restricted-workers: the rendered prompt names the supervisor-side worktree and done file; point the Low agent at its
     own clone and done file instead (it can read, but not write, the trusted paths)."""
     tid = task["id"]
     pairs = [(task["worktree"], ad / "repo"), (str(DONE / f"{tid}.json"), ad / "done.json")]
@@ -517,7 +532,7 @@ def mode1_prompt(text: str, task: dict, ad: Path) -> str:
             text = text.replace(o, Path(new).as_posix())
     client = (Path(__file__).resolve().parent / "broker.ps1").as_posix()
     return text + (
-        "\n\n## Restricted run (NEXUS mode1-preview)\n\nYou run at Low integrity: the supervisor's files are neither "
+        "\n\n## Restricted run (NEXUS restricted-workers profile)\n\nYou run at Low integrity: the supervisor's files are neither "
         "readable nor writable for you, so its command line does not work here. Use the broker (it knows your task):\n"
         "Call it from your PowerShell shell directly (not through python or cmd: the broker only answers processes "
         "of your own run):\n"
@@ -600,7 +615,7 @@ def agent_python_shims(ad: Path) -> Path | None:
 
 
 def agent_integrate(t: dict) -> list[str]:
-    """mode1-preview, at WORKER_DONE: bring the agent's committed work in through the safe integration procedure
+    """restricted-workers, at WORKER_DONE: bring the agent's committed work in through the safe integration procedure
     (fetch via a Low upload-pack, object-only inspection). The trusted worktree is fast-forwarded only when the change
     is clean; problems become a scope violation (owner acceptance needed, D72)."""
     import safeint
@@ -1133,7 +1148,7 @@ def launch(task: dict, cfg: dict) -> None:
         raise GlobalCapReached()
     try:
         ensure_worktree(task)
-        if security_profile(cfg) == "mode1-preview":  # D73: workers at Low in their own clone
+        if security_profile(cfg) == RESTRICTED_WORKERS:  # D73: workers at Low in their own clone
             task["agent_dir"] = str(ensure_agent_clone(task, cfg))
             (Path(task["agent_dir"]) / "done.json").unlink(missing_ok=True)
         else:
@@ -1226,15 +1241,15 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     tasks = load_tasks()
     task = tasks[tid]
     text = Path(prompt_file).read_text(encoding="utf-8")
-    if security_profile(cfg) == "mode1-preview":
+    if security_profile(cfg) == RESTRICTED_WORKERS:
         text = mode1_prompt(text, task, agents_root(cfg) / tid)
     marker = GUARD_LOADED
     guard_before = marker.stat().st_mtime if marker and marker.exists() else 0
-    ad = None  # mode1-preview (D73): decided from OWNER config here, never from the (possibly not yet saved) task
-    if security_profile(cfg) == "mode1-preview":
+    ad = None  # restricted-workers (D73): decided from OWNER config here, never from the (possibly not yet saved) task
+    if security_profile(cfg) == RESTRICTED_WORKERS:
         ad = agents_root(cfg) / tid
         if not (ad / "repo").is_dir():
-            raise RuntimeError(f"mode1-preview: agent clone {ad / 'repo'} missing; refusing to run weaker (D73)")
+            raise RuntimeError(f"restricted-workers: agent clone {ad / 'repo'} missing; refusing to run weaker (D73)")
     workdir = str(ad / "repo") if ad else task["worktree"]
     args = [*S.worker_command, "run", "--format", "json", "--dir", workdir, "-m",
             task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
@@ -1284,7 +1299,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                                 lambda r: audit_log.append(r) if len(audit_log) < 200 else None).start()
             env["ADCC_BROKER_PIPE"] = brk.name
             env["ADCC_BROKER_CLIENT"] = str(Path(__file__).resolve().parent / "broker.ps1")
-            rec["security_profile"] = "mode1-preview"
+            rec["security_profile"] = RESTRICTED_WORKERS
             rec["msys_guarded"] = guard.names
             proc = job.spawn_low([lowil.resolve_exe(args[0]), *args[1:]], cwd=workdir, env=env, stdout=out)
         else:
@@ -1853,7 +1868,7 @@ def tick(cfg: dict) -> None:
                 t["session_id"] = rec["session_id"]
             done_file = DONE / f"{tid}.json"
             m1_problems = None
-            if t.get("agent_dir"):  # mode1-preview: untrusted done file in the agent folder; safe integration
+            if t.get("agent_dir"):  # restricted-workers: untrusted done file in the agent folder; safe integration
                 done = read_agent_done(Path(t["agent_dir"]) / "done.json")
                 if done is not None:
                     write_json_atomic(done_file, done)

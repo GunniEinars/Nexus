@@ -1498,3 +1498,24 @@ commit `867444aa`, MIT):
   - The real Kilo/DeepSeek worker at Low on labelled-state runtime `a67831f97f9a` completed the task: exit 0,
     session `ses_db7f62e5affembXfnRltxWheco`, commit `84d9f52` integrated with no scope violation.
   - It reported pytest 9 passed, running tests without the heavy lane after the broker refused it.
+
+## D78 — Security profile names; Option B (trusted Medium principal) per owner mandate SECDEC
+
+- **Names.**
+  - `mode0`: trusted development (default).
+  - `restricted-workers`: restricted workers with a trusted Medium-integrity principal. The former name
+    `mode1-preview` is kept as an alias.
+  - `mode1`: fully restricted. Known, **not available**: requesting it refuses dispatch with the reason.
+  - `mode2`: hardened. Known, **not available**, same behaviour.
+  - Unknown values are refused. No silent downgrade.
+- **Option B (SECDEC §1).** On this workstation the principal stays at Medium with the existing authorized Claude
+  account. Untrusted execution (agent-written code, tests, builds) is routed to Low-integrity processes. The
+  principal gets narrowly scoped broker operations.
+  - **Limitation:** the Medium principal is a trusted component. It can read the API token and authoritative state,
+    and its compliance with owner-only boundaries is cooperative.
+  - **N1 stays open against Medium agents.**
+  - The configuration is never presented as Mode 1.
+  - Documented in THREAT_MODEL §6a.
+- **Credentials (SECDEC §4).** No new DeepSeek key. The existing direct route is kept. The DeepSeek key in a Low
+  worker's environment, and any credential given to Low agents, is readable by every Low process. There is no
+  individual credential isolation. Brokered provider access is future work (Mode 2 research).

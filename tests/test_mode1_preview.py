@@ -38,7 +38,7 @@ def test_worker_runs_at_low_in_its_clone_and_work_is_integrated(make_env, tmp_pa
     assert ad.parent == tmp_path / "agents" / orch.project_id()
     assert "LW" in lowil.label_of(ad / "repo")
     rec = json.loads(Path(t["run_record"]).read_text(encoding="utf-8"))
-    assert rec["security_profile"] == "mode1-preview" and len(rec["msys_guarded"]) == 2
+    assert rec["security_profile"] == "restricted-workers" and len(rec["msys_guarded"]) == 2
     assert not t.get("scope_violation")
     done = json.loads((orch.DONE / "M1.json").read_text(encoding="utf-8"))
     assert done["integrity"] == "Low"                                          # the worker really ran at Low
@@ -176,3 +176,18 @@ def test_low_worker_uses_its_runs_broker(make_env, tmp_path):
     assert rec["agent_reports"][0]["note"] == "hello"
     assert sum(1 for r in rec["broker_audit"] if r["decision"] == "served") == 4
     assert orch.heavy_state() == "free"
+
+
+@pytest.mark.parametrize("prof", ["mode1", "mode2"])
+def test_unavailable_profiles_are_refused_not_downgraded(make_env, tmp_path, prof):
+    """D78: Mode 1 and Mode 2 are known profiles that this host cannot provide; requesting them refuses dispatch."""
+    e = m1_env(make_env, tmp_path, security_profile=prof)
+    e.add(e.task("P1", "done"))
+    e.drive(lambda: e.state_of("P1") == "DISPATCH_FAILED")
+    assert "not available" in json.dumps(e.tasks()["P1"].get("history"))
+
+
+def test_profile_names_and_alias():
+    assert orch.security_profile({}) == "mode0"
+    assert orch.security_profile({"security_profile": "restricted-workers"}) == "restricted-workers"
+    assert orch.security_profile({"security_profile": "mode1-preview"}) == "restricted-workers"
