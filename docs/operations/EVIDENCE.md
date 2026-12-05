@@ -523,3 +523,39 @@ un-20261205T082852`.
   - Qwen3.5-4B with the standard Kilo agent is recorded per host as a **candidate**: coding and cancellation passed;
     correction qualification is incomplete.
   - The comparison is closed. No further lengthy local benchmarking on this workstation, which stays cloud-first.
+
+## Operational qualifications, 2026-12-05 (LQC priorities 1–4) — REAL dcc-auto supervisor, runtime `3c729570efd1`
+
+**1. Runtime promoted:** `3c729570efd1` (408 passed during promotion). Supervisor and API restarted on it.
+
+**2. Plan mode end to end (D66), real Opus principal and DeepSeek workers.**
+- 16:44:54: Plan-mode message (`plan-e2e-1`; feature: show pending plans in the desktop) → `plan_holds.json` holds
+  `MSG-20261205T164454234`.
+- The principal planned and registered PH1 (model), PH2 (Mission Control banner) and PH3 (Plan-view markers). The
+  supervisor registered **all three as HOLD** with `plan_hold=MSG-20261205T164454234`, 0 attempts. History:
+  "held: plan … is awaiting the owner's approval (D66)". Nothing was dispatched.
+- The owner step ran in the real desktop build (`approve_plan_drive.mjs`): the principal's answer offered **Approve
+  plan**; clicking it sent `approve plan:<id>` plus the execution mission, and the app showed "Approval sent".
+- Result: `plan_holds.json` empty; PH1–PH3 released; **PH1 dispatched to a DeepSeek worker at 16:52:29**, with PH2
+  and PH3 READY behind it.
+- Screenshots: `nexus-plan-e2e-{1-before,2-after}-approval.png`.
+
+**3. API recovery (native, `api_recovery_drive.mjs`): 5/5.**
+- The app is connected.
+- `dcc api stop` → the app shows "The NEXUS local API is not reachable" after 4 s.
+- The app's **Start local API** button relaunches it through the launcher; projects load again 5 s later.
+- Live status returns ("Principal working").
+- The relaunched API (started 16:46:09) keeps serving after the app closes.
+- Screenshots: `nexus-api-recovery-{1-offline,2-recovered}.png`.
+
+**4. Supervisor recovery with active work and a pending command.**
+- The supervisor was terminated abruptly twice; the second time with identity verified against
+  `supervisor-launch.json`: pid, runtime in the command line, `supervise`.
+- PH1's worker (runner pid 19464, its own Job Object) **kept running**.
+- During the outage, `set_priority PH3 70` (`recovery-cmd-2`) was **accepted, not executed**: priority stayed 50
+  after 25 s.
+- `dcc supervisor start` → new supervisor pid 32180 on the same runtime. The command was **executed**: succeeded,
+  50 → 70.
+- PH1 was **re-adopted, not re-dispatched** (still RUNNING, attempts 1).
+- The first attempt submitted no command because PowerShell 5.1 strips JSON quotes for native programs; it was
+  repeated from Bash.
