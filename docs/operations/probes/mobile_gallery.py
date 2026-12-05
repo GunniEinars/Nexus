@@ -55,6 +55,8 @@ try:
                              f"http://127.0.0.1:{PORT}/app/pair#{pairing['pairing_secret']}"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     cdp_page()
+    drive = subprocess.Popen(["node", str(Path(__file__).with_name("mobile_gallery_drive.mjs")), str(CDP), str(OUT), PROJECT,
+                              str(PORT)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     # pairing: wait for the device to appear pending, confirm it with the shown code
     for _ in range(40):
         devs = json.loads(dcc("remote", "status"))["devices"]
@@ -66,9 +68,8 @@ try:
     if not dev:
         raise SystemExit("device did not pair")
     print(dcc("remote", "confirm", dev, pairing["confirmation_code"]).strip())
-    r = subprocess.run(["node", str(Path(__file__).with_name("mobile_gallery_drive.mjs")), str(CDP), str(OUT), PROJECT,
-                        str(PORT)], capture_output=True, text=True, timeout=300)
-    print(r.stdout.strip(), r.stderr.strip()[-500:])
+    out, err = drive.communicate(timeout=300)
+    print(out.strip(), err.strip()[-500:])
 finally:
     if dev:
         print("revoke:", dcc("remote", "revoke", dev).strip())

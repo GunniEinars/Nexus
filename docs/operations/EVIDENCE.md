@@ -559,3 +559,22 @@ un-20261205T082852`.
 - PH1 was **re-adopted, not re-dispatched** (still RUNNING, attempts 1).
 - The first attempt submitted no command because PowerShell 5.1 strips JSON quotes for native programs; it was
   repeated from Bash.
+
+## Visual checkpoint, active state (LQC priority 5 / LAI §13), 2026-12-05 ~17:00 UTC
+
+- **When:** captured during the real Plan-mode run, so it shows active states (PH1 building on DeepSeek; principal
+  idle until handback).
+- **Desktop** (`gallery_drive.mjs`, real build, real dcc-auto supervisor and API): 14 screens in
+  `docs/design/screenshots/2026-12-05/checkpoint-active/`:
+  - Mission Control, Team, Activity, Plan, Runs & review, Visual feedback, Quality, Projects, Connections,
+    Team Builder, Settings;
+  - Principal in Chat, Plan and Goal modes.
+- **Mobile** (`mobile_gallery.py`: headless Edge at 390×844, real loopback gateway, real pairing confirmed on the
+  workstation CLI, then revoked; remote access disabled again): pairing, confirmation code, projects, project home
+  (live mission, PH1 worker), conversation, controls, goals.
+  - Real Edge WebCrypto verified the host proof and the ES256 host key at pairing: the first real-browser check of
+    D59 stage 2.
+- **Mobile defects noted (open):**
+  - project home "Worker PH1ph1-plan-hold-model" lacks a separator;
+  - the Goals card's link row ("inspect · pause · resume · review") renders as raw underlined monospace.
+- **Idle-state set:** to follow when the PH tasks finish. Owner visual acceptance remains open.

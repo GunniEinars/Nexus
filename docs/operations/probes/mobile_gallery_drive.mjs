@@ -22,6 +22,15 @@ await send("Page.enable");
 await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
 await sleep(2000);
 await shot("pairing");
+// the owner taps Pair (the secret is prefilled from the link fragment)
+for (let i = 0; i < 30; i++) {
+  const ok = await evaluate(`(() => { const b = [...document.querySelectorAll("button")].find((e) => e.textContent.trim() === "Pair");
+    if (!b || b.disabled) return false; b.click(); return true; })()`);
+  if (ok) break;
+  await sleep(500);
+}
+await sleep(2500);
+await shot("pairing-code");
 // the app polls checkConfirmed every 3 s after the workstation confirms
 for (let i = 0; i < 40 && (await evaluate("location.pathname")) === "/app/pair"; i++) await sleep(1000);
 await sleep(2000);
