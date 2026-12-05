@@ -119,11 +119,12 @@ def _audit_record_lines(data: bytes) -> list[bytes]:
     return out
 
 
-def _read_last_line(path: Path) -> bytes | None:
-    """Return the exact bytes of the file's last record (no terminator), reading from the end in chunks.
+def _read_last_line(path: Path) -> tuple[bytes, bool] | None:
+    """Return ``(exact bytes of the last record, terminated)``, reading from the end in chunks.
 
-    ``None`` means the file is missing or empty (no previous record). A trailing partial line without a terminator
-    is returned as-is, so a crash mid-write is hashed as the previous line.
+    ``None`` means the file is missing or empty (no previous record). ``terminated`` is False for a trailing partial
+    line without a line ending (a crash mid-write): its bytes are returned as-is so they can be hashed as the previous
+    line, and the caller appends a newline first so the new record stays on its own line.
     """
     try:
         f = open(path, "rb")
@@ -134,16 +135,15 @@ def _read_last_line(path: Path) -> bytes | None:
         size = f.tell()
         if size == 0:
             return None
-        end = size
         f.seek(size - 1)
-        if f.read(1) == b"\n":
-            end = size - 1
-            if end > 0:
-                f.seek(end - 1)
-                if f.read(1) == b"\r":
-                    end -= 1
+        terminated = f.read(1) == b"\n"
+        end = size - 1 if terminated else size
+        if terminated and end > 0:
+            f.seek(end - 1)
+            if f.read(1) == b"\r":
+                end -= 1
         if end == 0:
-            return b""  # the file holds only line terminators: the previous record is an empty line
+            return b"", True  # the file holds only line terminators: the previous record is an empty line
         pos, tail = end, b""
         while pos > 0:
             start = max(0, pos - 4096)
@@ -151,10 +151,10 @@ def _read_last_line(path: Path) -> bytes | None:
             block = f.read(pos - start)
             idx = block.rfind(b"\n")
             if idx != -1:
-                return block[idx + 1:] + tail
+                return block[idx + 1:] + tail, terminated
             tail = block + tail
             pos = start
-        return tail
+        return tail, terminated
 
 
 def _lock_audit_file(f) -> bool:
@@ -460,19 +460,24 @@ class RemoteState:
         must not take ``self.lock``: see ``__init__``) and, best effort, across processes by an advisory lock on
         ``<remote>/audit.lock``. If that lock cannot be taken within ``AUDIT_LOCK_TIMEOUT_S`` the line is appended
         anyway (a decision is never dropped); a concurrent append may then fork the chain, which ``verify_audit``
-        reports. A trailing partial line from a crash is hashed as-is as the previous line.
+        reports. A trailing partial line from a crash is hashed as-is as the previous line, after which the append
+        writes the missing newline so the new record stays its own line.
         """
         self.dir.mkdir(parents=True, exist_ok=True)
         record = {"utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **rec}
         with self._audit_lock:
             with self._audit_os_lock():
                 last = _read_last_line(self.audit_file)
+                prefix = b""
                 if last is None:
                     prev, seq = _ZERO_HASH, 1
                 else:
-                    prev, seq = hashlib.sha256(last).hexdigest(), 1
+                    previous, terminated = last
+                    prev, seq = hashlib.sha256(previous).hexdigest(), 1
+                    if not terminated:
+                        prefix = b"\n"  # terminate a crash-partial line so the new record stays its own line
                     try:
-                        prior = json.loads(last.decode("utf-8"))
+                        prior = json.loads(previous.decode("utf-8"))
                     except (UnicodeDecodeError, ValueError):
                         prior = None
                     if isinstance(prior, dict):
@@ -481,7 +486,7 @@ class RemoteState:
                             seq = previous_seq + 1
                 record["seq"] = seq
                 record["prev"] = prev
-                line = json.dumps(record).encode("utf-8") + b"\n"
+                line = prefix + json.dumps(record).encode("utf-8") + b"\n"
                 with open(self.audit_file, "ab") as f:
                     f.write(line)
 

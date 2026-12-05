@@ -675,6 +675,22 @@ def test_g6g_legacy_crlf_prefix_is_accepted_and_chained_after(tmp_path):
     assert rs.verify_audit() == {"ok": True, "records": 2, "first_bad": None, "legacy": 2}
 
 
+def test_g6g_partial_trailing_line_is_terminated_and_hashed_as_previous(tmp_path):
+    """G6g: a crash-partial last line (no terminator) is hashed as-is; the next append terminates it so the new
+    record stays on its own line and the chain verifies."""
+    root = tmp_path / "data"
+    (root / "remote").mkdir(parents=True)
+    partial = b'{"utc":"2026-01-03T00:00:00Z","event":"crash-partial"}'
+    (root / "remote" / "audit.jsonl").write_bytes(partial)
+    rs = gw.RemoteState(root)
+    rs.audit(event="after")
+    raw = [line for line in _audit_bytes(root).split(b"\n") if line]
+    assert len(raw) == 2 and raw[0] == partial                # partial line is terminated, new record is its own line
+    assert json.loads(raw[1])["seq"] == 1
+    assert json.loads(raw[1])["prev"] == hashlib.sha256(partial).hexdigest()
+    assert rs.verify_audit() == {"ok": True, "records": 1, "first_bad": None, "legacy": 1}
+
+
 def test_g6g_concurrent_appends_from_two_states_keep_a_contiguous_chain(tmp_path):
     """G6g: N threads through one RemoteState plus a second RemoteState on the same root produce one chain whose
     seqs are contiguous (prev/seq read from the file at append time under a dedicated lock)."""
