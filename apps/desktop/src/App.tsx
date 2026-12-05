@@ -239,7 +239,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                   </ul>
                   <div className="run-detail">
                     {runId ? (() => { const run = snap.runs.find((r) => r.run_id === runId);
-                      return run ? <RunInspector key={run.run_id} bridge={bridge} projectId={selected} run={run} /> : null; })()
+                      return run ? <RunInspector key={run.run_id} bridge={bridge} projectId={selected} run={run} submit={submit} /> : null; })()
                       : <Empty title="Select a run" detail="Every worker run and principal activation, with observed model and session." />}
                   </div>
                 </div>

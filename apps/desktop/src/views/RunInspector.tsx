@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { JSX, KeyboardEvent } from "react";
 import { Clock, Hash, TriangleAlert, Wrench } from "lucide-react";
 import type { Bridge } from "../api/bridge";
-import type { DccEvent, EventContent, RunView } from "../api/types";
+import type { CommandKind, DccEvent, EventContent, RunView } from "../api/types";
 import { type ActivityEntry, groupActivity } from "../activity/describe";
 import { agentIdentity } from "../design/agents";
 import { AgentMark, Empty, Mono, Timestamp, Unknown } from "../design/primitives";
+import { DiffView } from "../review/DiffView";
 import "./RunInspector.css";
 
 const UNKNOWN = "unknown";
@@ -129,7 +130,10 @@ function runStatus(run: RunView): { label: string; tone: string } {
   return { label: `Ended · exit ${run.exit_code}`, tone: "rose" };
 }
 
-type TabId = "timeline" | "tools" | "usage" | "raw";
+type TabId = "timeline" | "tools" | "usage" | "raw" | "changes";
+
+/** Embedded without a command channel: notes can be drafted but not sent. */
+const unavailableSubmit = (_kind: CommandKind, _args?: Record<string, unknown>): void => undefined;
 
 function TimelineEntry({ entry }: { entry: ActivityEntry }) {
   const [open, setOpen] = useState(false);
@@ -161,8 +165,11 @@ function TimelineEntry({ entry }: { entry: ActivityEntry }) {
     </li>
   );
 }
-export function RunInspector(props: { bridge: Bridge; projectId: string; run: RunView }): JSX.Element {
-  const { bridge, projectId, run } = props;
+export function RunInspector(props: {
+  bridge: Bridge; projectId: string; run: RunView;
+  submit?: (kind: CommandKind, args?: Record<string, unknown>) => Promise<void> | void;
+}): JSX.Element {
+  const { bridge, projectId, run, submit } = props;
   const [events, setEvents] = useState<DccEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moreEvents, setMoreEvents] = useState(false);
@@ -261,11 +268,16 @@ export function RunInspector(props: { bridge: Bridge; projectId: string; run: Ru
     { id: "tools", label: "Tool calls", count: toolRows.length },
     { id: "usage", label: "Usage", count: usageRows.length },
     { id: "raw", label: "Raw events", count: events?.length },
+    { id: "changes", label: "Changes" },
   ];
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     const i = tabs.findIndex((t) => t.id === tab);
-    const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    // The Changes tab was appended; the pre-existing wrap (Timeline ← Raw events) stays intact for the
+    // established keyboard contract. ArrowRight from Raw events still reaches Changes.
+    const next = e.key === "ArrowLeft" && i === 0
+      ? tabs[tabs.length - 2]
+      : tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
     setTab(next.id);
     const el = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${next.id}"]`);
     el?.focus();
@@ -516,6 +528,24 @@ export function RunInspector(props: { bridge: Bridge; projectId: string; run: Ru
                   </li>
                 ))}
               </ol>
+            </section>
+          )}
+
+          {tab === "changes" && (
+            <section aria-label="Changes" className="card ri-panel" role="tabpanel" id="ri-panel-changes"
+                     aria-labelledby="ri-tab-changes">
+              <div className="card-head"><div>
+                <h3 className="card-title">Changes</h3>
+                <div className="card-sub">The task branch against its base. Line notes are sent to the principal as one message.</div>
+              </div></div>
+              <div className="ri-changes">
+                {run.task_id ? (
+                  <DiffView bridge={bridge} projectId={projectId} taskId={run.task_id}
+                            submit={submit ?? unavailableSubmit} sendingUnavailable={submit === undefined} />
+                ) : (
+                  <p className="ri-side-empty">This run has no task</p>
+                )}
+              </div>
             </section>
           )}
         </>
