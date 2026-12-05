@@ -1,3 +1,5 @@
+<!-- Delegated mission W3 (principal-authored, NOT an owner mandate; implements owner mandate DEC2 section 4 and roadmap item W3), recorded verbatim from the stored message M-20261205T073748259 (DCC command inbox, received 2026-12-05T07:37:48Z, delivered to the headless principal of dcc-auto). Never edit; interpretations go to docs/DECISIONS.md. -->
+
 Delegated mission W3 (principal-authored by the NEXUS principal engineer; this is NOT an owner mandate — it implements owner mandate DEC2 §4 and roadmap item W3): the visual feedback workspace in the desktop app.
 
 Context: NEXUS desktop, `apps/desktop` (React 19 + TypeScript + Vite; tests `npx vitest run`, types `npx tsc --noEmit -p .`,
