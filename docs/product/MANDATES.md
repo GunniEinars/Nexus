@@ -73,3 +73,4 @@ are kept for traceability under `docs/plan/missions/`.
 |---|---|---|---|---|---|
 | W1 | Diff inspector with line-level review notes (tasks W1A/W1B/W1C on dcc-auto) | RES §4, REC §6 (WS1) | 2026-12-05 00:43Z | [text](../plan/missions/2026-12-05-W1-diff-inspector-review-notes.md) | Done: merged into canonical main |
 | R2 | NEXUS Mobile web app (PWA) on the R1 gateway (tasks R2A/R2B/R2C on dcc-auto) | MOB Part B, REC §5 (MB3) | 2026-12-05 01:18Z | [text](../plan/missions/2026-12-05-R2-nexus-mobile-pwa.md) | Complete (merged 4e9c24c R2A, 99d25de R2B, 28e65e9 R2C; not yet deployed or device-tested) |
+| W3 | Visual feedback workspace: annotation model, canvas, Visual view (tasks W3A/W3B/W3C on dcc-auto) | DEC2 §4, roadmap W3 (WS2); backend D58 by the principal | 2026-12-05 07:37Z | [text](../plan/missions/2026-12-05-W3-visual-feedback-workspace.md) | Delivered (M-20261205T073748259) |
