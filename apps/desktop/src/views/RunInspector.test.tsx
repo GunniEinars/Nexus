@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunInspector, toolTimeline } from "./RunInspector";
 import { FakeBridge } from "../api/bridge";
-import type { CommandKind, DccEvent, EventContent, RunView, TaskDiff } from "../api/types";
+import type { CommandKind, DccEvent, EventContent, RunView, TaskDiff, TaskTree } from "../api/types";
 // Vite inlines the component source as a string; tsconfig lists only vitest globals, so no vite/client types.
 // @ts-ignore
 import runInspectorSource from "./RunInspector.tsx?raw";
@@ -316,5 +316,66 @@ describe("RunInspector Changes tab", () => {
     render(<RunInspector bridge={bridgeWith([])} projectId={PROJECT} run={{ ...run, task_id: null }} />);
     fireEvent.click(await screen.findByRole("tab", { name: /^Changes/ }));
     expect(screen.getByText("This run has no task")).toBeTruthy();
+  });
+});
+
+describe("RunInspector Files tab", () => {
+  const filesTree: TaskTree = {
+    task: "T1",
+    ref: "branch",
+    ref_name: "w6a-file-browser",
+    path: "",
+    entries: [{ name: "src", path: "src", type: "dir", size: null }],
+    truncated: false,
+    note: "Only committed content of the task branch is shown; uncommitted worktree changes are not shown.",
+  };
+
+  function filesBridge(): FakeBridge {
+    return new FakeBridge({
+      projects: [], snapshots: {}, events: { [PROJECT]: [] },
+      trees: { [`${PROJECT}:T1:branch:`]: filesTree },
+    });
+  }
+
+  it("shows a Files tab directly after Changes for a run with a task_id", async () => {
+    render(<RunInspector bridge={filesBridge()} projectId={PROJECT} run={run} />);
+    const labels = (await screen.findAllByRole("tab")).map((el) => el.textContent ?? "");
+    expect(labels.map((label) => label.replace(/\d+$/, ""))).toEqual([
+      "Timeline", "Tool calls", "Usage", "Raw events", "Changes", "Files",
+    ]);
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Files/ }));
+    const panel = screen.getByLabelText("Files");
+    expect(await within(panel).findByText(/Only committed content of the task branch/)).toBeTruthy();
+    expect(await within(panel).findByRole("button", { name: "src" })).toBeTruthy();
+  });
+
+  it("has no Files tab for a principal run without a task_id", async () => {
+    const principal: RunView = { ...run, task_id: null, role: "principal" };
+    render(<RunInspector bridge={filesBridge()} projectId={PROJECT} run={principal} />);
+    await screen.findByRole("tab", { name: /^Timeline/ });
+    expect(screen.queryByRole("tab", { name: /^Files/ })).toBeNull();
+    // The existing tabs are untouched.
+    expect(screen.getByRole("tab", { name: /^Changes/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^Raw events/ })).toBeTruthy();
+  });
+
+  it("moves ArrowRight from Changes to Files and wraps from Files to Timeline", async () => {
+    render(<RunInspector bridge={filesBridge()} projectId={PROJECT} run={run} />);
+    const changes = await screen.findByRole("tab", { name: /^Changes/ });
+    fireEvent.click(changes);
+    fireEvent.keyDown(changes, { key: "ArrowRight" });
+    const files = screen.getByRole("tab", { name: /^Files/ });
+    expect(files.getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.keyDown(files, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: /^Timeline/ }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("keeps the established wrap: ArrowLeft on Timeline still reaches Raw events", async () => {
+    render(<RunInspector bridge={filesBridge()} projectId={PROJECT} run={run} />);
+    const timeline = await screen.findByRole("tab", { name: /^Timeline/ });
+    fireEvent.keyDown(timeline, { key: "ArrowLeft" });
+    expect(screen.getByRole("tab", { name: /^Raw events/ }).getAttribute("aria-selected")).toBe("true");
   });
 });

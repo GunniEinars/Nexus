@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DccEvent, Snapshot, TaskView } from "../api/types";
 import { MobileError, type CommandReceipt } from "./client";
@@ -30,10 +30,13 @@ const event = (seq: number, kind: string, extra: Partial<DccEvent> = {}): DccEve
 
 const receipt: CommandReceipt = { command_id: "c1", state: "accepted", duplicate: false, supervisor_running: true, note: "" };
 
-function setup(events: DccEvent[] = [event(4, "task.transition", { task_id: "T3", payload: { to_state: "MERGED" } })]) {
+function setup(
+  events: DccEvent[] = [event(4, "task.transition", { task_id: "T3", payload: { to_state: "MERGED" } })],
+  snap: Snapshot = snapshot,
+) {
   const command = vi.fn(async (_pid: string, _kind: string, _args: Record<string, unknown>, _opts?: { confirmed?: boolean }) => receipt);
   const get = vi.fn(async (path: string) => {
-    if (path.endsWith("/snapshot")) return snapshot;
+    if (path.endsWith("/snapshot")) return snap;
     if (path.includes("/events")) return { events };
     if (path.includes("/conversation")) {
       const mission = events.find((e) => e.kind === "owner.instruction");
@@ -72,6 +75,65 @@ describe("ProjectHome", () => {
     expect(screen.getByText("deepseek/flash")).toBeTruthy();
     expect(screen.getByText(/T2 failed/)).toBeTruthy();
     expect(screen.getByText("T3")).toBeTruthy();
+  });
+
+  it("shows a running worker's branch on its own muted monospace line", async () => {
+    const { client } = setup();
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+    await screen.findByText("Recent integrations");
+
+    const id = screen.getByText("Worker T1");
+    const branch = screen.getByText("branch-T1");
+
+    // The branch is its own element, not text appended inside the id element.
+    expect(branch).not.toBe(id);
+    expect(id.contains(branch)).toBe(false);
+    expect(branch.contains(id)).toBe(false);
+    expect(id.parentElement).toBe(branch.parentElement);
+    expect(id.textContent).toBe("Worker T1");
+
+    // Block-level secondary line, muted and monospace (Signal 2 tokens, existing mono font token).
+    expect(branch.tagName).toBe("SPAN");
+    expect(branch.className).toContain("mt-row-sub");
+    expect(branch.className).toContain("mt-muted");
+    expect(branch.className).toContain("mt-mono");
+  });
+
+  it("says branch unknown when a running worker has no branch", async () => {
+    const noBranch: Snapshot = { ...snapshot, tasks: [{ ...task("T9", "RUNNING"), branch: null }] };
+    const { client } = setup([], noBranch);
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+    await screen.findByText("Recent integrations");
+
+    const id = screen.getByText("Worker T9");
+    const branch = screen.getByText("branch unknown");
+    expect(id.contains(branch)).toBe(false);
+    expect(branch.contains(id)).toBe(false);
+    expect(branch.className).toContain("mt-row-sub");
+    expect(branch.className).toContain("mt-muted");
+    expect(branch.className).toContain("mt-mono");
+  });
+
+  it("renders the Goals card as one link with a title, description and chevron", async () => {
+    const { client } = setup();
+    const { container } = render(<ProjectHome client={client} projectId="p / 1" projectName="Project One" />);
+    await screen.findByText("Recent integrations");
+
+    const href = `/app/p/${encodeURIComponent("p / 1")}/goals`;
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+
+    const link = screen.getByRole("link", { name: /Goals/ });
+    expect(link.getAttribute("href")).toBe(href);
+    expect(link.className).toContain("mt-card");
+    expect(within(link).getByText("Goals")).toBeTruthy();
+    expect(within(link).getByText("Inspect, pause, resume and review goals")).toBeTruthy();
+
+    const chevron = link.querySelector("svg");
+    expect(chevron).not.toBeNull();
+    expect(chevron?.getAttribute("aria-hidden")).toBe("true");
+
+    // The old raw link line is gone.
+    expect(screen.queryByText("inspect · pause · resume · review")).toBeNull();
   });
 
   it("sends exactly one emergency_stop after a one-second hold", async () => {

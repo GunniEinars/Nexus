@@ -331,8 +331,22 @@
 .mt-row:last-child { border-bottom: 0; }
 .mt-row-main { min-width: 0; flex: 1; }
 .mt-row-title { color: var(--fg); font-weight: 550; }
-.mt-row-sub { color: var(--fg-muted); font-size: var(--t-small); }
+.mt-row-sub { display: block; color: var(--fg-muted); font-size: var(--t-small); }
 .mt-row-tail { color: var(--fg-muted); font-size: var(--t-small); white-space: nowrap; }
+
+/* The Goals card is one link styled exactly like the other home cards. */
+.mt-goal-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: var(--mt-touch);
+  color: var(--fg);
+  text-decoration: none;
+}
+.mt-goal-card:hover { background: var(--bg-hover); }
+.mt-goal-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mt-goal-card .mt-card-title { display: block; }
 
 /* ---------------------------------------------------------------------------------------------- conversation */
 

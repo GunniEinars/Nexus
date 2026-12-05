@@ -2,7 +2,7 @@
 // shown rather than guessed. The emergency stop is reachable in one tap here: press and hold for one second (B9),
 // with a visible progress fill and no extra dialog, then exactly one `emergency_stop` command.
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, GitMerge, Users } from "lucide-react";
+import { AlertTriangle, ChevronRight, GitMerge, Users } from "lucide-react";
 import type { ConversationPage, DccEvent, Snapshot, TaskView } from "../api/types";
 import { stateVisual } from "../design/states";
 import { operationalStatus } from "../shell/status";
@@ -179,9 +179,12 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
               </div>
             </section>
 
-            <a className="mt-project" href={`/app/p/${encodeURIComponent(projectId)}/goals`}>
-              <span className="mt-project-name">Goals</span>
-              <span className="mt-project-id">inspect · pause · resume · review</span>
+            <a className="mt-card mt-goal-card mt-touch" href={`/app/p/${encodeURIComponent(projectId)}/goals`}>
+              <span className="mt-row-main">
+                <span className="mt-card-title">Goals</span>
+                <span className="mt-row-sub">Inspect, pause, resume and review goals</span>
+              </span>
+              <ChevronRight size={18} aria-hidden />
             </a>
 
             <section className="mt-card" aria-label="Workers now">
@@ -198,7 +201,7 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
                       <span className="mt-dot mt-tone-blue" aria-hidden />
                       <span className="mt-row-main">
                         <span className="mt-row-title">Worker {task.id}</span>
-                        <span className="mt-row-sub">{task.branch ?? "branch unknown"}</span>
+                        <span className="mt-row-sub mt-mono mt-muted">{task.branch ?? "branch unknown"}</span>
                       </span>
                       <span className="mt-row-tail mt-mono">{modelFor(task)}</span>
                     </li>
