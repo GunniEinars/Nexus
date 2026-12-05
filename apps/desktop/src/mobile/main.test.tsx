@@ -1,12 +1,15 @@
 // Shell/router tests (mission R2, task R2-C). The bootstrap never runs under vitest (`import.meta.env.MODE`), so the
 // exported matcher and `MobileApp` can be exercised with controlled history and a fake client/store.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionInfo, ExecutionRole, ProjectSummary, Snapshot, TaskDiff } from "../api/types";
 import { MobileError } from "./client";
 import type { MobileClientLike } from "./shared";
 import type { Credential, CredentialStore } from "./storage";
 import { MobileApp, matchRoute, takePairFragment } from "./main";
+
+// G7/T7A: the exact owner-facing language rendered by `NeedsRepairNotice` (client.ts NEEDS_REPAIR_MESSAGE).
+const NEEDS_REPAIR_TEXT = "This device is no longer accepted by the workstation — pair again";
 
 const supervisor = { running: true, pid: 1, last_tick: "t", paused: false, stop_requested: false, runtime: "r" };
 
@@ -80,7 +83,7 @@ function storeWith(value: Credential | null): CredentialStore {
   };
 }
 
-function makeClient() {
+function makeClient(options: { needsRepair?: boolean | (() => Promise<boolean>) } = {}) {
   const get = vi.fn(async (path: string): Promise<unknown> => {
     if (path === "/r/v1/projects") return { projects: [project] };
     if (path.startsWith("/r/v1/projects/alpha/snapshot")) return snapshot;
@@ -97,6 +100,11 @@ function makeClient() {
     command: vi.fn(async () => ({ command_id: "c1", state: "accepted" })),
     checkConfirmed: vi.fn(async () => true),
   };
+  // Only clients that can report the persisted flag get the method, so the absent-method path stays reachable.
+  if (options.needsRepair !== undefined) {
+    const value = options.needsRepair;
+    client.needsRepair = vi.fn(async () => (typeof value === "function" ? value() : value));
+  }
   return { client, get };
 }
 
@@ -231,6 +239,71 @@ describe("MobileApp", () => {
     window.dispatchEvent(new PopStateEvent("popstate"));
     expect(await screen.findByText("Branch")).toBeTruthy();
     expect(window.location.pathname).toBe("/app/p/alpha/diff/T1");
+  });
+
+  it("shows the persisted re-pair notice on a project route", async () => {
+    window.history.replaceState(null, "", "/app/p/alpha");
+    const { client } = makeClient({ needsRepair: true });
+    render(<MobileApp client={client} store={storeWith(credential)} />);
+
+    expect(await screen.findByText(NEEDS_REPAIR_TEXT)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Re-pair" })).toBeTruthy();
+  });
+
+  it("does not show the notice when the flag is clear (D26 legitimate path)", async () => {
+    const { client } = makeClient({ needsRepair: false });
+    render(<MobileApp client={client} store={storeWith(credential)} />);
+
+    expect(await screen.findByRole("button", { name: /Alpha/ })).toBeTruthy();
+    expect(client.needsRepair).toHaveBeenCalled();
+    expect(screen.queryByText(NEEDS_REPAIR_TEXT)).toBeNull();
+  });
+
+  it("does not show the notice when the client has no needsRepair method", async () => {
+    const { client } = makeClient();
+    render(<MobileApp client={client} store={storeWith(credential)} />);
+
+    expect(await screen.findByRole("button", { name: /Alpha/ })).toBeTruthy();
+    expect(screen.queryByText(NEEDS_REPAIR_TEXT)).toBeNull();
+  });
+
+  it("navigates to the pair route from the notice's Re-pair button", async () => {
+    window.history.replaceState(null, "", "/app/p/alpha");
+    const { client } = makeClient({ needsRepair: true });
+    render(<MobileApp client={client} store={storeWith(credential)} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Re-pair" }));
+
+    expect(window.location.pathname).toBe("/app/pair");
+    expect(await screen.findByText("Pair this device")).toBeTruthy();
+    expect(screen.queryByText(NEEDS_REPAIR_TEXT)).toBeNull();
+  });
+
+  it("does not show the notice on the pair route", async () => {
+    window.history.replaceState(null, "", "/app/pair");
+    const { client } = makeClient({ needsRepair: true });
+    render(<MobileApp client={client} store={storeWith(credential)} />);
+
+    expect(await screen.findByText("Pair this device")).toBeTruthy();
+    expect(screen.queryByText(NEEDS_REPAIR_TEXT)).toBeNull();
+    expect(client.needsRepair).not.toHaveBeenCalled();
+  });
+
+  it("re-reads the flag on the next route so a cleared notice does not linger", async () => {
+    window.history.replaceState(null, "", "/app/p/alpha");
+    let flagged = true;
+    const { client } = makeClient({ needsRepair: () => Promise.resolve(flagged) });
+    render(<MobileApp client={client} store={storeWith(credential)} />);
+    expect(await screen.findByText(NEEDS_REPAIR_TEXT)).toBeTruthy();
+    expect(await screen.findByText("Workers now")).toBeTruthy();
+
+    flagged = false; // what the client persists after a successful re-pairing clears the flag
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(NEEDS_REPAIR_TEXT)).toBeNull();
+      expect(client.needsRepair).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("returns to pairing when a signed request reports a revoked device", async () => {
