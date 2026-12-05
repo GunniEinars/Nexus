@@ -14,13 +14,18 @@ network path to it (R3) is an owner/workstation decision and is out of scope her
 * **Commands** go into the authoritative inbox as `device:<id>` (D49) and are tiered:
   emergency (stop work) → allowed with a valid device; standard → needs explicit client confirmation (`confirmed`);
   restricted (expenditure, sessions, security) → refused remotely until passkey step-up exists (R5).
-* **Audit.** Every decision is appended to `<data root>/remote/audit.jsonl` (no secrets, no message text).
+* **Audit.** Every decision is appended to `<data root>/remote/audit.jsonl` (no secrets, no message text). Records are
+  hash-chained (`seq`, `prev`); `verify_audit()` detects partial edits, deletions, reordering and mid-file truncation.
+* **Device sessions.** Confirmation sets `expires_utc` (default 30 days, owner override `device_days`); an expired
+  device gets the same undisclosed 401 as an unknown one and the owner renews it.
 
 Device secrets are stored encrypted with Windows DPAPI (current user), so a copied state file is useless elsewhere.
 """
 from __future__ import annotations
 
 import base64
+import calendar
+import contextlib
 import ctypes
 import hashlib
 import hmac
@@ -47,6 +52,14 @@ EMERGENCY_RATE_PER_MIN = 20
 UNAUTH_RATE_PER_MIN = 30
 UNAUTH_TABLE_MAX = 4096
 DEVICE_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{3,63}")
+# G6e: a device pairing is a session, not a permanent credential. The owner can override the lifetime in the remote
+# state (`device_days`, an int in 1..365); anything else falls back to this default.
+REMOTE_DEVICE_DAYS = 30
+# G6g: cross-process serialisation of audit appends is best effort and bounded, so a stuck writer cannot block a
+# decision (an audit line is never dropped). If the advisory lock cannot be taken the chain may fork; verify_audit
+# reports that fork.
+AUDIT_LOCK_TIMEOUT_S = 2.0
+_ZERO_HASH = "0" * 64
 
 TIERS = {
     "emergency": {"emergency_stop", "pause", "drain", "stop", "cancel_task", "cancel_principal"},
@@ -59,6 +72,170 @@ TIERS = {
 
 def tier_of(kind: str) -> str | None:
     return next((t for t, kinds in TIERS.items() if kind in kinds), None)
+
+
+# ------------------------------------------------------------------------------------------------ device sessions
+def _device_days(state: dict) -> int:
+    """G6e: the owner-set device-session lifetime; anything that is not an int in 1..365 means the default."""
+    days = state.get("device_days")
+    if isinstance(days, int) and not isinstance(days, bool) and 1 <= days <= 365:
+        return days
+    return REMOTE_DEVICE_DAYS
+
+
+def _utc(epoch: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def _parse_utc(value) -> float | None:
+    """Parse the gateway's UTC format to an epoch, or None when it is absent or malformed (fail closed)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return float(calendar.timegm(time.strptime(value, "%Y-%m-%dT%H:%M:%SZ")))
+    except (ValueError, OverflowError):
+        return None
+
+
+# ------------------------------------------------------------------------------------------------ G6g audit chain
+def _audit_record_lines(data: bytes) -> list[bytes]:
+    """Split audit bytes into records, preserving each record's exact bytes without its line terminator.
+
+    A record ends at ``b"\\n"``; one trailing ``b"\\r"`` (legacy text-mode Windows writes) is removed so old and new
+    lines hash consistently. A trailing partial line (a crash mid-write) has no terminator and is returned as-is.
+    """
+    if not data:
+        return []
+    terminated = data.endswith(b"\n")
+    parts = data.split(b"\n")
+    if terminated:
+        parts.pop()
+    out: list[bytes] = []
+    for i, part in enumerate(parts):
+        followed_by_newline = terminated or i < len(parts) - 1
+        if followed_by_newline and part.endswith(b"\r"):
+            part = part[:-1]
+        out.append(part)
+    return out
+
+
+def _read_last_line(path: Path) -> tuple[bytes, bool] | None:
+    """Return ``(exact bytes of the last record, terminated)``, reading from the end in chunks.
+
+    ``None`` means the file is missing or empty (no previous record). ``terminated`` is False for a trailing partial
+    line without a line ending (a crash mid-write): its bytes are returned as-is so they can be hashed as the previous
+    line, and the caller appends a newline first so the new record stays on its own line.
+    """
+    try:
+        f = open(path, "rb")
+    except OSError:
+        return None
+    with f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        if size == 0:
+            return None
+        f.seek(size - 1)
+        terminated = f.read(1) == b"\n"
+        end = size - 1 if terminated else size
+        if terminated and end > 0:
+            f.seek(end - 1)
+            if f.read(1) == b"\r":
+                end -= 1
+        if end == 0:
+            return b"", True  # the file holds only line terminators: the previous record is an empty line
+        pos, tail = end, b""
+        while pos > 0:
+            start = max(0, pos - 4096)
+            f.seek(start)
+            block = f.read(pos - start)
+            idx = block.rfind(b"\n")
+            if idx != -1:
+                return block[idx + 1:] + tail, terminated
+            tail = block + tail
+            pos = start
+        return tail, terminated
+
+
+def _lock_audit_file(f) -> bool:
+    """Try once to take the cross-process advisory lock; True when held. Stdlib only."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock_audit_file(f) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def verify_audit(path) -> dict:
+    """G6g: verify the audit hash chain at ``path`` without raising on content.
+
+    Returns ``{"ok": bool, "records": n, "first_bad": seq | None, "legacy": n}``. Leading unchained lines are accepted
+    as a legacy prefix and counted; ``records`` counts chained lines that verified before the first failure, and
+    ``first_bad`` is the expected seq at that position (editing record k fails at k+1; deleting or reordering it fails
+    at k).
+
+    **Honest limits.** The chain detects partial edits, deletions, reordering and truncation in the middle of the file.
+    It does **not** detect truncation of the tail, nor a complete rewrite by a writer with the same identity: such a
+    writer can recompute every ``prev`` and ``seq``. Anchoring the head somewhere the writer cannot reach is future
+    work.
+    """
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        data = b""
+    lines = _audit_record_lines(data)
+    if not lines:
+        return {"ok": True, "records": 0, "first_bad": None, "legacy": 0}
+    idx, legacy, prev_bytes = 0, 0, None
+    while idx < len(lines):  # a leading prefix of lines that carry no seq is accepted, not verifiable
+        try:
+            obj = json.loads(lines[idx].decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            obj = None
+        if isinstance(obj, dict) and "seq" in obj:
+            break
+        legacy += 1
+        prev_bytes = lines[idx]
+        idx += 1
+    expected, records = 1, 0
+    while idx < len(lines):
+        raw = lines[idx]
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            obj = None
+        if not isinstance(obj, dict):
+            return {"ok": False, "records": records, "first_bad": expected, "legacy": legacy}
+        seq = obj.get("seq")
+        if not isinstance(seq, int) or isinstance(seq, bool) or seq != expected:
+            return {"ok": False, "records": records, "first_bad": expected, "legacy": legacy}
+        want = hashlib.sha256(prev_bytes).hexdigest() if prev_bytes is not None else _ZERO_HASH
+        if obj.get("prev") != want:
+            return {"ok": False, "records": records, "first_bad": expected, "legacy": legacy}
+        records += 1
+        prev_bytes = raw
+        expected += 1
+        idx += 1
+    return {"ok": True, "records": records, "first_bad": None, "legacy": legacy}
 
 
 class UnauthenticatedLimiter:
@@ -184,6 +361,9 @@ class RemoteState:
         self.file = self.dir / "state.json"
         self.audit_file = self.dir / "audit.jsonl"
         self.lock = threading.Lock()
+        # G6g: audit appends use their own lock. `audit` can be reached from `_read_nonces` while `self.lock` is
+        # held (`_drop_nonces`), and `self.lock` is not reentrant, so the audit path must never take it.
+        self._audit_lock = threading.Lock()
         # G6c: single-use nonces are persisted next to state.json so a replay captured before a restart is still
         # refused afterwards. If the file is unreadable the replay history is unknown: fail closed for one clock
         # window (see verify) instead of silently accepting a possible replay.
@@ -272,10 +452,76 @@ class RemoteState:
         raise RuntimeError("remote state could not be saved")
 
     def audit(self, **rec) -> None:
+        """Append one hash-chained record (G6g).
+
+        ``seq`` and ``prev`` are computed from the actual last line of the file at append time, never from a cached
+        value, because two processes write this file (the gateway and the owner CLI). The append is binary, one
+        ``write`` per record with a single ``b"\\n"`` terminator, and is serialised in-process by ``_audit_lock`` (it
+        must not take ``self.lock``: see ``__init__``) and, best effort, across processes by an advisory lock on
+        ``<remote>/audit.lock``. If that lock cannot be taken within ``AUDIT_LOCK_TIMEOUT_S`` the line is appended
+        anyway (a decision is never dropped); a concurrent append may then fork the chain, which ``verify_audit``
+        reports. A trailing partial line from a crash is hashed as-is as the previous line, after which the append
+        writes the missing newline so the new record stays its own line.
+        """
         self.dir.mkdir(parents=True, exist_ok=True)
-        rec = {"utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **rec}
-        with open(self.audit_file, "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec) + "\n")
+        record = {"utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **rec}
+        with self._audit_lock:
+            with self._audit_os_lock():
+                last = _read_last_line(self.audit_file)
+                prefix = b""
+                if last is None:
+                    prev, seq = _ZERO_HASH, 1
+                else:
+                    previous, terminated = last
+                    prev, seq = hashlib.sha256(previous).hexdigest(), 1
+                    if not terminated:
+                        prefix = b"\n"  # terminate a crash-partial line so the new record stays its own line
+                    try:
+                        prior = json.loads(previous.decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError):
+                        prior = None
+                    if isinstance(prior, dict):
+                        previous_seq = prior.get("seq")
+                        if isinstance(previous_seq, int) and not isinstance(previous_seq, bool):
+                            seq = previous_seq + 1
+                record["seq"] = seq
+                record["prev"] = prev
+                line = prefix + json.dumps(record).encode("utf-8") + b"\n"
+                with open(self.audit_file, "ab") as f:
+                    f.write(line)
+
+    @contextlib.contextmanager
+    def _audit_os_lock(self):
+        """Best-effort cross-process advisory lock with a bounded wait (stdlib only)."""
+        try:
+            f = open(self.dir / "audit.lock", "a+b")
+        except OSError:
+            yield False  # cannot even open the lock file: append anyway
+            return
+        acquired = False
+        try:
+            if os.name == "nt":
+                f.seek(0, os.SEEK_END)
+                if f.tell() == 0:
+                    f.write(b"\0")  # msvcrt locks a byte range; a lock file needs at least one byte
+                    f.flush()
+            deadline = time.monotonic() + AUDIT_LOCK_TIMEOUT_S
+            while True:
+                if _lock_audit_file(f):
+                    acquired = True
+                    break
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.02)
+            yield acquired
+        finally:
+            if acquired:
+                _unlock_audit_file(f)
+            f.close()
+
+    def verify_audit(self) -> dict:
+        """G6g: verify this state's audit chain (see the module-level ``verify_audit``)."""
+        return verify_audit(self.audit_file)
 
     # -- owner side (desktop / CLI) -------------------------------------------------------------------------
     def set_enabled(self, on: bool) -> dict:
@@ -315,11 +561,26 @@ class RemoteState:
                 raise ValueError("no pending device with that id")
             if not hmac.compare_digest(d["confirmation_code"], code):
                 raise ValueError("confirmation code does not match")
+            now = time.time()
             d["status"] = "active"
-            d["confirmed_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            d["confirmed_utc"] = _utc(now)
+            d["expires_utc"] = _utc(now + _device_days(st) * 86400)  # G6e: a session, renewed by re-confirm/renew
             self.save(st)
         self.audit(event="device_confirmed", device=device_id)
         return {"device_id": device_id, "status": "active"}
+
+    def renew(self, device_id: str) -> dict:
+        """G6e: owner-side renewal. Only an active device can be renewed (also when it has already expired)."""
+        with self.lock:
+            st = self.load()
+            d = st["devices"].get(device_id)
+            if not d or d.get("status") != "active":
+                raise ValueError("no active device with that id")
+            expires = _utc(time.time() + _device_days(st) * 86400)
+            d["expires_utc"] = expires
+            self.save(st)
+        self.audit(event="device_renewed", device=device_id)
+        return {"device_id": device_id, "status": "active", "expires_utc": expires}
 
     def revoke(self, device_id: str) -> dict:
         with self.lock:
@@ -348,7 +609,8 @@ class RemoteState:
                     pass  # state.json already refuses the device; a stale nonce file cannot authenticate it
 
     def devices(self) -> list[dict]:
-        return [{"device_id": k, **{x: v[x] for x in ("name", "projects", "status", "created_utc", "last_seen_utc") if x in v}}
+        fields = ("name", "projects", "status", "created_utc", "confirmed_utc", "last_seen_utc", "expires_utc")
+        return [{"device_id": k, **{x: v[x] for x in fields if x in v}}
                 for k, v in self.load()["devices"].items()]
 
     # -- device side ----------------------------------------------------------------------------------------
@@ -383,6 +645,29 @@ class RemoteState:
                 "host_key_signature": hostkey.sign(self.dir.parent, hostkey.pairing_message(
                     ident["host_id"], device_id, proof, hk["key_id"]))}
 
+    def _lazy_expiry(self, device_id: str) -> float | None:
+        """G6e: give a pre-expiry active device record an ``expires_utc`` without ever locking it out immediately.
+
+        The owner may have confirmed the device just under the default lifetime ago, so confirmation + days is used
+        when it is still in the future; otherwise the device starts a fresh default period from now. Persisted with a
+        fresh load under ``self.lock``, because the gateway and the owner CLI can both write state.
+        """
+        with self.lock:
+            fresh = self.load()
+            d = fresh["devices"].get(device_id)
+            if not d or d.get("status") != "active" or not d.get("secret_dpapi"):
+                raise PermissionError("device")
+            if d.get("expires_utc") is not None:  # another writer set it first
+                return _parse_utc(d["expires_utc"])
+            now, days = time.time(), _device_days(fresh)
+            confirmed = _parse_utc(d.get("confirmed_utc"))
+            candidate = confirmed + days * 86400 if confirmed is not None else None
+            expiry = candidate if candidate is not None and candidate > now else now + days * 86400
+            d["expires_utc"] = _utc(expiry)
+            self.save(fresh)
+        self.audit(event="device_expiry_set", device=device_id, legacy=True)
+        return expiry
+
     def verify(self, device_id: str, method: str, path: str, ts: str, nonce: str, signature: str, body: bytes,
                budget: str = "general") -> dict:
         """Returns the active device record or raises PermissionError (never says which check failed to the client).
@@ -408,6 +693,16 @@ class RemoteState:
         secret = unprotect(_unb64(d["secret_dpapi"]))
         if not hmac.compare_digest(sign(secret, method, path, ts_ms, nonce, body), signature or ""):
             raise PermissionError("signature")
+        # G6e: check the session expiry only AFTER the signature succeeds. A forged request carrying a known device id
+        # therefore cannot fill the audit with `device_expired` lines. The refusal is the same "device" reason as an
+        # unknown id, so the client receives exactly the same undisclosed 401 body.
+        raw_expiry = d.get("expires_utc")
+        expires = _parse_utc(raw_expiry)
+        if raw_expiry is None:  # legacy record from before expiry existed: set it lazily, then let the request proceed
+            expires = self._lazy_expiry(device_id)
+        if expires is None or expires <= time.time():  # a malformed present expiry fails closed
+            self.audit(event="device_expired", device=device_id)
+            raise PermissionError("device")
         with self.lock:
             now = time.time()
             seen = self._nonces.setdefault(device_id, {})
