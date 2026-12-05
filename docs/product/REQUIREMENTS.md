@@ -62,7 +62,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | UX5 | Engineering intelligence (Quality), human-readable Activity, categorized Settings, Plan, Run inspector | I | D42 |
 | UX6 | Projects onboarding wizard | Q (R6) | D42, R6 |
 | UX7 | NEXUS brand: wordmark, symbol, 7-size ICO, splash, About, window title | I, Q (native) | D43 |
-| UX8 | Command palette, shortcuts, accessibility, contrast measurement, 1280×800 and 1920×1080 passes | Palette: I. Contrast: S (measured gate, D51). Resolution passes: P | M04, D51 |
+| UX8 | Command palette, shortcuts, accessibility, contrast measurement, 1280×800 and 1920×1080 passes | Palette: I. Contrast: S (measured gate, D51). 1280×800 and 1920×1080 passes done for Mission Control, Runs & review, Principal; defects found and fixed (timeline grid, conversation paging) | M04, D51 |
 | UX9 | Owner visual acceptance of Signal 2 | P (owner) | VR |
 
 ### Execution profiles and reasoning effort (MOB Part A, REC §2–3)
@@ -95,7 +95,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 
 | ID | Requirement | Status |
 |---|---|---|
-| WS1 | Inline git diffs per task/turn with line-level review comments sent as corrections | I, S (delegated mission W1, merged; 259 desktop tests); native review pending |
+| WS1 | Inline git diffs per task/turn with line-level review comments sent as corrections | I, S, native render verified at 1920×1080 incl. integrated tasks (D55; screenshots 2026-12-05) |
 | WS1a | W1-A: `TaskDiff` type, `Bridge.taskDiff` (Tauri + Fake), pure never-throwing unified-diff parser with line numbers | I, S (merged) |
 | WS1b | W1-B: review-note model and one deterministic, length-capped Markdown message for the principal | I, S (merged) |
 | WS1c | W1-C: DiffView (Signal 2 tokens, untrusted patch as text only), inline notes, single owner_message send; RunInspector Changes tab | I, S (merged) |
