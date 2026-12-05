@@ -1292,3 +1292,32 @@ Recorded in docs/architecture/TEAM_CONFIGURATIONS.md.
   are delegated (mission W6).
 - Tests: tree listing, file text and binary handling, a base-ref miss, four escape attempts, and a ref injection
   refused.
+
+## D71 — Lightweight harness: Pi adapter deferred; one bounded probe only with the owner's approval (LA13)
+
+From the source study (docs/research/harnesses/lightweight-harness-source-study.md; Pi `earendil-works/pi` v1.8.0,
+commit `867444aa`, MIT):
+- **Pi's first prompt is about 1.3–1.6k tokens.** That is an estimate from source; Kilo is 21,054 standard and 6,631
+  lean. Its prefix is cache-stable.
+- **It suits a supervisor on Windows:** JSONL events, in-band abort, process-tree kill, session resume, and a
+  relocatable configuration.
+- **Its default prompt carries no testing, verifying or finishing discipline,** which is the D69 failure mode. NEXUS
+  would have to supply a short worker prompt that restores it.
+- **Gotchas that need adapter work:**
+  - JSON mode exits 0 on errors or aborts, so the outcome must be read from `stopReason`;
+  - no turn limit;
+  - a 300 s HTTP idle default, the same pattern as D65;
+  - compaction reserves 16k tokens, too much for 32k-context models;
+  - no fallback for models without tool calls;
+  - `models.json` can run commands, so NEXUS must write it itself.
+- **No permission layer.** The denies would move into a NEXUS-owned extension (a `tool_call` hook) with D26 tests,
+  alongside the Job Object, worktree and post-run diff checks.
+- mini-swe-agent: patterns worth borrowing, unsuitable on Windows. No third harness was worth studying.
+
+**Decision:** no adapter now.
+- The next step is ONE bounded probe: the pinned Pi release binary with its SHA256SUMS verified, a NEXUS-owned config
+  and guard, Qwen3.5-4B, and the D69 task.
+- The probe installs third-party software, so it runs **only with the owner's explicit approval** (C2/POL2).
+- Build the adapter if the probe passes coding and correction, or when a GPU host with a context-limited model is in
+  use. Drop it if the probe fails like lean Kilo did and no GPU host is planned.
+- Kilo and Claude Code stay the qualified integrations.

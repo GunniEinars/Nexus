@@ -123,7 +123,7 @@ teams; hardware limits never become product restrictions.
 | LA10 | Operational qualification audit: which requirements are complete and which still need operational evidence (Mission 04, R6, Trae closed, supervisor and API recovery, isolation, attribution, multi-agent operation, security review, portability) | Done (docs/acceptance/OPERATIONAL_AUDIT_2026-12-05.md; evidence gaps listed) |
 | LA11 | Visual checkpoint: native screenshots of Mission Control, Principal Chat/Plan/Goal, Connections, Team Builder, Visual feedback, Quality, Projects, Settings, mobile; active and idle states | P |
 | LA12 | Supervisor-enforced Plan approval (no task additions or dispatch before approval) | I, S (D66: plan holds; tasks held; principal cannot release; owner approve plan:<id>); real end-to-end run: P |
-| LA13 | Lightweight coding harness research (Pi and other open-source harnesses): source architecture, loop, tool schemas, prompt construction, context management, model compatibility, permissions, cancellation, Windows; value across modest and powerful hosts; not release-blocking; existing Kilo/Claude Code not replaced unnecessarily (LQC) | P |
+| LA13 | Lightweight coding harness research (Pi and other open-source harnesses): source architecture, loop, tool schemas, prompt construction, context management, model compatibility, permissions, cancellation, Windows; value across modest and powerful hosts; not release-blocking; existing Kilo/Claude Code not replaced unnecessarily (LQC) | Research done (D71: source study of Pi + mini-swe-agent); adapter deferred; one bounded Pi probe pending the owner's approval to install pinned third-party software |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 
