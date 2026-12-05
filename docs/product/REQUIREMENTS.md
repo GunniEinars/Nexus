@@ -101,7 +101,28 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | LM2 | Per-model facts: variant, quantization, context, tool calling, image input, reasoning configuration, resource use; shared files between Bionic and LM Studio; no duplicate downloads | I (discovery facts + memory estimate; Inkling: Q4_K_M 17.5 GB, sha256 matches HF, one shared file for Bionic and LM Studio); measured CPU/RAM under load: P (qualification) |
 | LM3 | Controlled qualification in a scratch project: repository investigation, file modification, tool execution, test execution, correction, cancellation, handback; comparison with Qwen3 4B | Harness I (qualify_local_model.py); Qwen3 4B not qualified (D61); Inkling run waiting for owner idle + RAM (watcher) |
 | LM4 | Qualified models selectable in Connections and Team Builder; never interrupt the owner's Bionic use or unload a model in use; no silent cloud fallback | I, native check: discovered models with qualification in Connections and suggested in Team Builder; LM Studio gate never cold-loads; harness uses its own instance and yields to the owner |
-| LM5 | Inkling 2 Mini (thinkingmachines/Inkling-2-Mini) as a qualification candidate, repository authenticity verified (POL2) | Authenticity verified (genuine Thinking Machines Lab, Apache 2.0); qualification pending (owner using the model; RAM) |
+| LM5 | Inkling 2 Mini (thinkingmachines/Inkling-2-Mini) as a qualification candidate, repository authenticity verified (POL2) | Superseded by LAI §1: the owner deleted the model as too resource-intensive for this workstation (not a coding failure; research and compatibility evidence retained; do not re-download here) |
+
+### Scalable local AI (LAI; supersedes INK's pending qualification)
+
+Committed product position (LAI §15): powerful local AI is a committed NEXUS capability. Local model performance on
+this workstation is not a release gate; this workstation is cloud-first; stronger hosts may run hybrid or fully local
+teams; hardware limits never become product restrictions.
+
+| ID | Requirement | Status |
+|---|---|---|
+| LA1 | Verify the installed LM Studio version and capabilities; cancel the Inkling watcher and verify no processes remain | P |
+| LA2 | Runtimes distinct from harnesses: LM Studio, Ollama, direct llama.cpp, Bionic (only where an external agent-control interface exists), future runtimes; harness research (Kilo plus lighter alternatives where justified) | P |
+| LA3 | Hardware discovery: CPU identity and capabilities, RAM total and available, GPUs, VRAM total and available, supported backends (CPU, CUDA, ROCm/Vulkan as verified), loaded models, concurrency, utilisation where observable; never claim an unverified backend | P |
+| LA4 | Host-specific resource policies; no product-wide one-local-worker constant; conservative here, qualified concurrency on stronger hosts; responsiveness protection | P |
+| LA5 | Model states: installed, available, loadable, runtime-compatible, tool-compatible, resource-constrained, untested, qualification failed, qualified; qualification keyed by model + quantization + runtime + harness + execution profile + host; a resource-constrained model is never globally rejected | P |
+| LA6 | Optional: limited research, one authorized download (≈7 GB or less), and a bounded real qualification of one promising CPU-friendly coding model (load time, prompt and generation speed, memory, tool reliability, completion time, responsiveness); conclude honestly | P |
+| LA7 | Root-cause the previous Qwen3 4B result (model, tools, harness, runtime, context, resources, timeout, configuration or infrastructure) and improve the architecture accordingly | P |
+| LA8 | Cloud-first, hybrid and local-first team configurations with per-agent execution profiles; the principal need not stay Claude once another harness and model are qualified; the default stays Claude + DeepSeek; no brand hardcoded | P |
+| LA9 | Local inference ownership and safety: explicit ownership, no interference with owner sessions, no unauthorized unload or duplicate load, reliable cleanup, endpoint discovery, safe cancellation, network boundaries, no cloud fallback, visible reasons; a waiting qualification never blocks other work | I partial (D64 safeguards) |
+| LA10 | Operational qualification audit: which requirements are complete and which still need operational evidence (Mission 04, R6, Trae closed, supervisor and API recovery, isolation, attribution, multi-agent operation, security review, portability) | P |
+| LA11 | Visual checkpoint: native screenshots of Mission Control, Principal Chat/Plan/Goal, Connections, Team Builder, Visual feedback, Quality, Projects, Settings, mobile; active and idle states | P |
+| LA12 | Supervisor-enforced Plan approval (no task additions or dispatch before approval) | P |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 
