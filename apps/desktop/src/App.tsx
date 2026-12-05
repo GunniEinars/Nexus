@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
-  Pause, PanelLeft, Play, Power, RotateCcw, Settings, Square, Users, Waves } from "lucide-react";
+  Pause, PanelLeft, Play, Power, RotateCcw, ScanEye, Settings, Square, Users, Waves } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
 import { HealthBar } from "./components/HealthBar";
@@ -25,6 +25,7 @@ import { QualityView } from "./views/QualityView";
 import { RunInspector } from "./views/RunInspector";
 import { SettingsView } from "./views/SettingsView";
 import { TeamView } from "./views/TeamView";
+import { VisualView } from "./views/VisualView";
 import "./shell/layout.css";
 import "./shell/signal2.css";
 
@@ -41,6 +42,7 @@ export const SECTIONS = [
   { id: "activity", label: "Activity", icon: Activity, group: "Operate", subtitle: "Everything that happened, in plain language" },
   { id: "plan", label: "Plan", icon: Network, group: "Engineer", subtitle: "Tasks, dependencies and the critical path" },
   { id: "runs", label: "Runs & review", icon: Bot, group: "Engineer", subtitle: "Every worker run and principal activation, with evidence" },
+  { id: "visual", label: "Visual feedback", icon: ScanEye, group: "Engineer", subtitle: "Capture the running build, annotate, send to the principal" },
   { id: "quality", label: "Quality", icon: ChartColumn, group: "Engineer", subtitle: "Tests, reviews and integration evidence" },
   { id: "projects", label: "Projects", icon: FolderKanban, group: "Workspace", subtitle: "Registered projects and onboarding" },
   { id: "settings", label: "Settings", icon: Settings, group: "Workspace", subtitle: "Appearance, models, policies and shortcuts" },
@@ -247,6 +249,7 @@ export function App({ bridge }: { bridge: Bridge }) {
               {section === "activity" && <div className="page-body"><ActivityView events={project.events} /></div>}
               {section === "team" && <TeamView snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
                                                onOpenRun={(id) => { setRunId(id); setSection("runs"); }} />}
+              {section === "visual" && <VisualView bridge={bridge} projectId={selected} snapshot={snap} submit={submit} />}
               {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
             </>
           )}
