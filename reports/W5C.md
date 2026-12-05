@@ -58,8 +58,8 @@ substitute icon was needed.
 - `node node_modules/typescript/bin/tsc --noEmit -p .` — clean, exit 0.
 - `node node_modules/vitest/vitest.mjs run src/views/TeamBuilder.test.tsx` — **11 passed**, 0 failed,
   0 skipped, exit 0.
-- `node node_modules/vitest/vitest.mjs run` — final green run: **47 test files passed**, **517 passed**,
-  **1 skipped**, 0 failed, exit 0. (Start 13:26:32; duration 18.29 s.)
+- `node node_modules/vitest/vitest.mjs run` — final-head green run: **47 test files passed**,
+  **517 passed**, **1 skipped**, 0 failed, exit 0. (Start 13:28:22; duration 15.69 s, on head `6c81241`.)
 - `node node_modules/vitest/vitest.mjs run --maxWorkers=1` — **47 files passed, 517 passed, 1 skipped**,
   exit 0, used as corroboration while the workstation was busy.
 
