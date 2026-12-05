@@ -175,12 +175,12 @@ describe("R5 sections: Team, Quality, Settings", () => {
     for (const name of ["Team", "Quality", "Settings"]) expect(within(rail).getByRole("button", { name })).toBeTruthy();
     fireEvent.keyDown(window, { key: "3", altKey: true });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Team");
-    fireEvent.keyDown(window, { key: "7", altKey: true });
+    fireEvent.keyDown(window, { key: "8", altKey: true });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Quality");
     fireEvent.keyDown(window, { key: "9", altKey: true });
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Settings");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Projects");
     fireEvent.keyDown(window, { key: "0", altKey: true });                // no tenth section: stays put
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Settings");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Projects");
   });
 
   it("Team: opening a task's latest run switches to Runs & review with that run selected", async () => {
@@ -199,7 +199,7 @@ describe("R5 sections: Team, Quality, Settings", () => {
     const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created"), merged] } });
     render(<App bridge={b} />);
     await screen.findByText("Needs attention");
-    fireEvent.keyDown(window, { key: "7", altKey: true });
+    fireEvent.keyDown(window, { key: "8", altKey: true });
     expect(await screen.findByText(/Source: 1 task\.transition event \(to MERGED\), seq 2/)).toBeTruthy();
     expect(screen.getByText("No corrections after review in the retained events")).toBeTruthy();
     expect(screen.getByRole("main").textContent).not.toContain("%");
@@ -208,7 +208,7 @@ describe("R5 sections: Team, Quality, Settings", () => {
   it("Settings: theme and reduced motion apply to the document and persist; shortcuts come from the App", async () => {
     render(<App bridge={bridgeWith()} />);
     await screen.findByText("Needs attention");
-    fireEvent.keyDown(window, { key: "9", altKey: true });
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("button", { name: "Settings" }));
     fireEvent.click(screen.getByRole("radio", { name: "Light" }));
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(localStorage.getItem("dcc-theme")).toBe("light");

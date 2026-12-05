@@ -1,0 +1,104 @@
+/* Visual feedback workspace (W3C, D58). Signal 2 tokens only; class names are prefixed vv-. */
+
+.vv { display: flex; flex-direction: column; gap: var(--s-5); padding: var(--s-2) var(--s-7) var(--s-7); min-width: 0; }
+.vv-muted { margin: 0; color: var(--fg-muted); font-size: var(--t-small); }
+.vv-section-title { margin: 0 0 var(--s-2); font-size: var(--t-heading); color: var(--fg-strong); }
+
+/* ---------- capture form ---------- */
+.vv-capture { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-4) var(--s-5); border-radius: var(--r-xl);
+              border: 1px solid var(--line); background: var(--grad-hero), var(--bg-panel); box-shadow: var(--shadow-card); }
+.vv-capture-title { margin: 0; font-size: var(--t-title); color: var(--fg-strong); letter-spacing: -0.015em; }
+.vv-capture-hint { margin: 4px 0 0; color: var(--fg-muted); font-size: var(--t-small); max-width: 720px; }
+.vv-capture-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--s-3); }
+.vv-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.vv-field-grow { flex: 1; min-width: 220px; }
+.vv-field-label { display: flex; align-items: baseline; gap: var(--s-2); font-size: var(--t-micro); text-transform: uppercase;
+                 letter-spacing: 0.08em; color: var(--fg-faint); font-weight: 600; }
+.vv-field select, .vv-field input[type="text"], .vv-field textarea { width: 100%; min-width: 0; padding: var(--s-1) var(--s-2);
+  border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg-sunken); color: var(--fg); font-size: var(--t-small); }
+.vv-field textarea { resize: vertical; }
+.vv-field select:focus-visible, .vv-field input:focus-visible, .vv-field textarea:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: -1px; }
+.vv-counter { margin-left: auto; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--fg-faint); }
+.vv-notice { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--blue-soft);
+             color: var(--fg-strong); font-size: var(--t-small); }
+
+/* ---------- gallery ---------- */
+.vv-gallery { display: flex; flex-direction: column; gap: var(--s-3); }
+.vv-gallery-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.vv-gallery-title { margin: 0; font-size: var(--t-heading); color: var(--fg-strong); }
+.vv-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+           gap: var(--s-3); }
+.vv-card { display: flex; flex-direction: column; gap: var(--s-2); width: 100%; height: 100%; padding: var(--s-3); text-align: left;
+           border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--grad-card), var(--bg-panel);
+           color: var(--fg); font: inherit; cursor: pointer; box-shadow: var(--shadow-card); }
+.vv-card:hover { border-color: var(--line-strong); background: var(--bg-hover); }
+.vv-card.is-selected { border-color: var(--blue); box-shadow: var(--glow-blue); }
+.vv-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.vv-card-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.vv-card-title { color: var(--fg-strong); font-weight: 600; overflow-wrap: anywhere; }
+.vv-card-label { color: var(--fg-muted); font-size: var(--t-small); overflow-wrap: anywhere; }
+.vv-card-meta { display: flex; flex-wrap: wrap; gap: 2px var(--s-2); color: var(--fg-muted); font-size: var(--t-small); }
+.vv-card-meta time { font-variant-numeric: tabular-nums; }
+.vv-card-meta .mono { font-size: var(--t-micro); }
+.vv-review { align-self: flex-start; }
+
+.vv-thumb { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--r-md);
+            border: 1px solid var(--line); background: var(--bg-sunken); }
+.vv-thumb-loading { background: linear-gradient(90deg, var(--bg-sunken), var(--bg-raised), var(--bg-sunken)); }
+.vv-thumb-missing { display: grid; place-items: center; color: var(--fg-faint); font-size: var(--t-small); }
+
+/* ---------- detail ---------- */
+.vv-detail { display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-radius: var(--r-xl);
+             border: 1px solid var(--line); background: var(--grad-card), var(--bg-panel); box-shadow: var(--shadow-card); }
+.vv-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); }
+.vv-detail-title { margin: 0; font-size: var(--t-title); color: var(--fg-strong); letter-spacing: -0.015em; overflow-wrap: anywhere; }
+.vv-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px var(--s-4); margin: 0; font-size: var(--t-small); }
+.vv-facts dt { color: var(--fg-faint); }
+.vv-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
+.vv-canvas-block { display: flex; flex-direction: column; gap: var(--s-2); }
+
+.vv-toolbar { display: inline-flex; flex-wrap: wrap; gap: var(--s-1); padding: 3px; border: 1px solid var(--line);
+              border-radius: var(--r-md); background: var(--bg-raised); align-self: flex-start; }
+.vv-tool { height: 28px; padding: 0 var(--s-3); border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;
+           color: var(--fg-muted); font: inherit; font-size: var(--t-small); font-weight: 550; cursor: pointer; }
+.vv-tool:hover { color: var(--fg-strong); background: var(--bg-hover); }
+.vv-tool[aria-pressed="true"] { background: var(--blue-soft); color: var(--blue); border-color: transparent; }
+
+.vv-draft { display: flex; flex-direction: column; gap: var(--s-3); }
+.vv-errors { list-style: none; margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--rose-soft);
+             color: var(--fg-strong); font-size: var(--t-small); display: flex; flex-direction: column; gap: 2px; }
+.vv-sent { margin: 0; color: var(--emerald); font-size: var(--t-small); }
+.vv-send { align-self: flex-start; }
+
+/* ---------- compare ---------- */
+.vv-compare { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--line);
+              border-radius: var(--r-lg); background: var(--bg-raised); }
+.vv-compare-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-2); font-size: var(--t-small); }
+.vv-before-label { color: var(--fg-muted); }
+.vv-after-label { color: var(--fg-strong); }
+.vv-compare-frame { position: relative; width: 100%; overflow: hidden; border-radius: var(--r-md); border: 1px solid var(--line);
+                    background: var(--bg-sunken); }
+.vv-compare-img { display: block; width: 100%; height: auto; }
+.vv-compare-before { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.vv-split input[type="range"] { width: 100%; }
+
+/* ---------- review and past feedback ---------- */
+.vv-review, .vv-past { display: flex; flex-direction: column; gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.vv-note-text { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--bg-sunken);
+                color: var(--fg); font-size: var(--t-small); white-space: pre-wrap; overflow-wrap: anywhere; }
+.vv-review-actions { display: flex; gap: var(--s-2); }
+.vv-feedback-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.vv-feedback-item { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-3); padding: var(--s-3);
+                    border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-raised); }
+.vv-feedback-thumb { aspect-ratio: 4 / 3; }
+.vv-feedback-body { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+.vv-feedback-meta { display: flex; flex-wrap: wrap; gap: 2px var(--s-2); color: var(--fg-muted); font-size: var(--t-small); }
+.vv-feedback-meta .mono { font-size: var(--t-micro); overflow-wrap: anywhere; }
+.vv-feedback-note { margin: 0; color: var(--fg); font-size: var(--t-small); white-space: pre-wrap; overflow-wrap: anywhere; }
+.vv-readonly-toggle { align-self: flex-start; }
+
+@media (max-width: 900px) {
+  .vv-feedback-item { grid-template-columns: minmax(0, 1fr); }
+  .vv-feedback-thumb { max-width: 320px; }
+}
