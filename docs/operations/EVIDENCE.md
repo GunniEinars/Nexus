@@ -106,3 +106,17 @@ un-20261205T082852`.
      Fixed with `.gf > .gf-field { flex: none; }`.
   3. The probe looked for a criterion row that only exists after "Add criterion"; it now checks the title field.
 - **Screenshots:** `docs/design/screenshots/2026-12-05/nexus-g4-{plan-mode,goal-form,goals-panel}.png`.
+
+## Mobile path re-qualification with host identity (D59 stage 1+2), 2026-12-05 — REAL dcc-auto supervisor
+
+- **Probe:** `docs/operations/probes/qualify_mobile_gateway.py`, runtime `996ef127c07e`, loopback only.
+- **Pause guard:** the probe refuses to run while the project is paused, so it never overrides the principal's or
+  the owner's pause.
+- **Result: 17/17.** The 14 checks from the first qualification pass, plus three new ones:
+  - the host proof and the ES256 host key verify at pairing (host `h-59cf983437b84237e0dd`, key
+    `hk-88a51317391b77f4064f`, created on this host by the first real pairing);
+  - an authenticated response is signed by the paired host for that request;
+  - `GET /r/v1/host` proves the pinned key for a fresh nonce.
+- The device's pause and the confirmed resume were executed by the real supervisor. Remote access was left disabled.
+- **Still open:** rendering on a real phone over a private network (R3–R5, B12), which may run on the owner's
+  personal computer (HOST).
