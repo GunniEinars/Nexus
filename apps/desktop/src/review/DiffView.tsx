@@ -269,6 +269,12 @@ export function DiffView(props: {
         )}
       </header>
 
+      {diff.integrated && (
+        <p role="status" className="dv-integrated">
+          Integrated in <span className="mono">{diff.integrated.merge}</span> — showing the changes that merge brought
+          in{diff.integrated.subject ? ` (“${diff.integrated.subject}”)` : ""}.
+        </p>
+      )}
       {diff.truncated && <p role="status" className="dv-truncated">{TRUNCATED_NOTE}</p>}
 
       {!hasChanges ? (

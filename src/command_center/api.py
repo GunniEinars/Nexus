@@ -355,19 +355,34 @@ class Backend:
             r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, encoding="utf-8",
                                errors="replace", timeout=30, creationflags=0x08000000)
             return r.stdout if r.returncode == 0 else ""
+        def numstat(*rng: str) -> list[dict]:
+            out = []
+            for line in git("diff", "--numstat", "--no-color", *rng, "--").splitlines():
+                parts = line.split("\t")
+                if len(parts) == 3:
+                    out.append({"path": parts[2], "additions": None if parts[0] == "-" else int(parts[0]),
+                                "deletions": None if parts[1] == "-" else int(parts[1])})
+            return out
+
+        def log(rng: str) -> list[dict]:
+            return [dict(zip(("sha", "subject"), l.split(" ", 1))) for l in
+                    git("log", "--no-color", "--format=%h %s", rng, "--").splitlines() if " " in l]
+
         rng = f"{base}...{branch}"
-        files = []
-        for line in git("diff", "--numstat", "--no-color", rng, "--").splitlines():
-            parts = line.split("\t")
-            if len(parts) == 3:
-                files.append({"path": parts[2], "additions": None if parts[0] == "-" else int(parts[0]),
-                              "deletions": None if parts[1] == "-" else int(parts[1])})
-        patch = git("diff", "--no-color", "--no-ext-diff", rng, "--")
+        files, patch, commits, integrated = numstat(rng), git("diff", "--no-color", "--no-ext-diff", rng, "--"), \
+            log(f"{base}..{branch}"), None
+        if not files and not commits:
+            # Already integrated: show what the merge that brought the branch in changed (D55), clearly labelled.
+            merges = git("rev-list", "--merges", "--ancestry-path", "--reverse", f"{branch}..{base}").split()
+            merge = next((m for m in merges if re.fullmatch(r"[0-9a-f]{40}", m)), None)
+            if merge:
+                files = numstat(f"{merge}^1", merge)
+                patch = git("diff", "--no-color", "--no-ext-diff", f"{merge}^1", merge, "--")
+                commits = log(f"{merge}^1..{merge}^2")
+                integrated = {"merge": merge[:12], "subject": git("log", "-1", "--format=%s", merge).strip()}
         limit = 400_000
-        commits = [dict(zip(("sha", "subject"), l.split(" ", 1))) for l in
-                   git("log", "--no-color", "--format=%h %s", f"{base}..{branch}", "--").splitlines() if " " in l]
         return {"task": tid, "base": base, "branch": branch, "files": files, "commits": commits[:200],
-                "patch": patch[:limit], "truncated": len(patch) > limit, "trust": "untrusted"}
+                "patch": patch[:limit], "truncated": len(patch) > limit, "trust": "untrusted", "integrated": integrated}
 
     def task_spec(self, pid: str, tid: str) -> dict | None:
         t = self.task_record(pid, tid)

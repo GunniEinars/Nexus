@@ -253,3 +253,19 @@ describe("DiffView", () => {
     expect(await screen.findByText("Binary file — no text diff")).toBeTruthy();
   });
 });
+
+describe("integrated tasks (D55)", () => {
+  it("labels a merged task's diff as integrated", async () => {
+    const { render, screen } = await import("@testing-library/react");
+    const { FakeBridge } = await import("../api/bridge");
+    const { DiffView } = await import("./DiffView");
+    const patch = "diff --git a/f.txt b/f.txt\nnew file mode 100644\n--- /dev/null\n+++ b/f.txt\n@@ -0,0 +1 @@\n+hello\n";
+    const b = new FakeBridge({ projects: [], snapshots: {}, events: {} });
+    (b.data as unknown as { diffs: Record<string, unknown> }).diffs = { "p1:T1": { task: "T1", base: "main", branch: "t1",
+      files: [{ path: "f.txt", additions: 1, deletions: 0 }], commits: [{ sha: "abc1234", subject: "T1: f" }], patch,
+      truncated: false, trust: "untrusted", integrated: { merge: "0123456789ab", subject: "Merge T1" } } };
+    render(<DiffView bridge={b} projectId="p1" taskId="T1" submit={() => undefined} />);
+    expect(await screen.findByText(/Integrated in/)).toBeTruthy();
+    expect(screen.getByText("0123456789ab")).toBeTruthy();
+  });
+});

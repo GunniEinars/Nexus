@@ -775,3 +775,12 @@ test passed for a value that should have been refused. The dcc-auto principal co
 resulting test failures while merging R2A. Both now use the executable's file name; for an interpreter (`python`,
 `node`, …) they use the script's file name. Directory names never affect attribution. The test covers paths
 containing both words.
+
+## D55 — Integrated tasks stay reviewable (found in the W1 native pass)
+
+The W1 diff inspector showed "No changes against base" for every merged task, which is correct for
+`base...branch`, but it made integrated work unreviewable afterwards. When that range is empty,
+`GET /tasks/{task}/diff` now locates the merge commit that brought the branch in
+(`rev-list --merges --ancestry-path --reverse branch..base`). It returns that merge's diff (`merge^1..merge`) and the
+branch commits it brought in, with `integrated: {merge, subject}`. The view labels the diff "Integrated in <merge>".
+Refs still come from the registry only, and the merge id is checked as a 40-hex sha before use.

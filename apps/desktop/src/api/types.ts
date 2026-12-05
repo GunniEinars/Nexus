@@ -122,6 +122,8 @@ export interface TaskDiff {
   patch: string;
   truncated: boolean;
   trust: "untrusted";
+  /** D55: set when the branch is already integrated; the diff then shows what that merge commit brought in. */
+  integrated?: { merge: string; subject: string } | null;
 }
 
 // ---- Owner commands (D35, D36). "accepted" means stored in the inbox, never "executed".

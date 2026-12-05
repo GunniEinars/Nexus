@@ -196,6 +196,13 @@ def test_task_diff_and_spec_are_read_only_and_bounded(served, tmp_path):
     assert code == 200 and spec["text"] == "Implement the feature."
     assert get(srv, "/v1/projects/proj/tasks/..%2F..%2Fx/diff")[0] in (400, 404)
     assert get(srv, "/v1/projects/proj/tasks/NOPE/diff")[0] == 404
+    assert d["integrated"] is None
+    # D55: once integrated, the task's changes stay reviewable — the merge's own diff, labelled as integrated
+    sp.run(g + ["merge", "-q", "--no-ff", "-m", "Merge T1: feature", "t1"], check=True)
+    code, d2, _ = get(srv, "/v1/projects/proj/tasks/T1/diff")
+    assert code == 200 and d2["integrated"] and d2["integrated"]["subject"] == "Merge T1: feature"
+    assert d2["files"] == [{"path": "feature.txt", "additions": 1, "deletions": 0}] and "+hello" in d2["patch"]
+    assert d2["commits"][0]["subject"] == "T1: feature"
 
 
 def test_execution_endpoint_reports_manifest_options_and_overrides(served):
