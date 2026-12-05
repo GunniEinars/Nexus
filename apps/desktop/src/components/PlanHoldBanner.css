@@ -1,0 +1,95 @@
+/* Plan-hold banner (D66). Signal 2 tokens only; `ph-` class prefix; amber/attention tone. */
+.ph-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  margin: 0 0 var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid color-mix(in srgb, var(--amber) 38%, var(--line));
+  border-left: 3px solid var(--amber);
+  border-radius: var(--r-lg);
+  background: var(--amber-soft);
+  color: var(--fg-strong);
+}
+
+.ph-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  border-radius: var(--r-md);
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+}
+
+.ph-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.ph-title {
+  font-size: var(--t-heading);
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  color: var(--fg-strong);
+}
+
+.ph-meta,
+.ph-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2);
+  font-size: var(--t-small);
+  color: var(--fg-muted);
+}
+
+.ph-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.ph-meta .mono,
+.ph-list .mono {
+  color: var(--fg-strong);
+}
+
+.ph-sep {
+  color: var(--fg-faint);
+}
+
+.ph-held {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.ph-opened {
+  color: var(--fg-muted);
+}
+
+.ph-copy {
+  margin: 0;
+  font-size: var(--t-small);
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.ph-window-note {
+  margin: 0;
+  font-size: var(--t-small);
+  color: var(--amber);
+}
+
+.ph-open {
+  flex: none;
+  align-self: center;
+}
