@@ -36,7 +36,37 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "goal_edit": {"goal": (str, True), "version": (int, True), "title": (str, False), "outcome": (str, False),
                   "priority": (int, False), "limits": (dict, False)},
     "goal_review": {"goal": (str, True), "criterion": (str, True), "decision": (str, True), "note": (str, False)},
+    # D58 visual feedback (W3): capture only windows of instances this project's native lane launched
+    "visual_capture": {"instance": (str, False), "task": (str, False), "label": (str, False)},
+    "visual_feedback": {"capture": (str, True), "annotations": (list, True), "note": (str, False),
+                        "task": (str, False), "compare_to": (str, False)},
+    "visual_review": {"capture": (str, True), "decision": (str, True), "note": (str, False)},
 }
+CAPTURE_RE = re.compile(r"^V-\d{8}T\d{6}-[0-9a-f]{4}$")
+MAX_ANNOTATIONS = 30
+
+
+def _validate_annotations(anns) -> list[str]:
+    if not 1 <= len(anns) <= MAX_ANNOTATIONS:
+        return [f"1..{MAX_ANNOTATIONS} annotations"]
+    errs = []
+    need = {"box": ("x", "y", "w", "h"), "arrow": ("x", "y", "x2", "y2"), "note": ("x", "y")}
+    for i, a in enumerate(anns, 1):
+        if not isinstance(a, dict) or a.get("kind") not in need:
+            errs.append(f"annotation {i}: kind must be box, arrow or note")
+            continue
+        extra = set(a) - set(need[a["kind"]]) - {"kind", "text"}
+        if extra:
+            errs.append(f"annotation {i}: unexpected {sorted(extra)}")
+        for k in need[a["kind"]]:
+            v = a.get(k)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
+                errs.append(f"annotation {i}: {k} must be a number 0..1 (fraction of the image)")
+        if a["kind"] == "box" and not errs and (a["x"] + a["w"] > 1.0001 or a["y"] + a["h"] > 1.0001):
+            errs.append(f"annotation {i}: box extends outside the image")
+        if not isinstance(a.get("text", ""), str) or len(a.get("text", "")) > 1000:
+            errs.append(f"annotation {i}: text must be a string of at most 1000 characters")
+    return errs
 
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 LIMIT_KEYS = {"max_continuations", "max_activations", "max_worker_runs", "max_tokens", "max_wall_hours", "deadline_utc",
@@ -132,6 +162,21 @@ def validate(kind: str, args: dict) -> list[str]:
                 errs.append(f"unknown limits {sorted(bad)}")
         if kind == "goal_review" and args["decision"] not in ("accept", "reject"):
             errs.append("decision must be accept or reject")
+    if kind.startswith("visual_"):
+        for k in ("capture", "compare_to"):
+            if k in args and not CAPTURE_RE.match(args[k]):
+                errs.append(f"invalid {k} id")
+        if "instance" in args and not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", args["instance"]):
+            errs.append("invalid instance")
+        if len(args.get("label", "")) > 200:
+            errs.append("label too long")
+        if kind == "visual_feedback":
+            errs += _validate_annotations(args["annotations"])
+            if len(args.get("note", "")) > 4000:
+                errs.append("note must be at most 4000 characters")
+        if kind == "visual_review" and args["decision"] not in ("accept", "reject"):
+            errs.append("decision must be accept or reject")
+        return errs
     for name in ("reason", "note", "detail", "scope"):
         if isinstance(args.get(name), str) and len(args[name]) > 2000:
             errs.append(f"{name} too long")
@@ -229,6 +274,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
                              "previous": previous or "model default", "applies": applies}
     if kind.startswith("goal_"):
         return orch.execute_goal_command(cmd)
+    if kind.startswith("visual_"):
+        return orch.execute_visual_command(cmd, tasks)
     if kind == "approve":
         return "succeeded", {"approval_id": cmd["command_id"], "scope": a["scope"]}
     return "rejected", {"error": f"no executor for {kind}"}

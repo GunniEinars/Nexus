@@ -21,6 +21,8 @@ Endpoints (JSON unless noted):
   GET /v1/projects/{id}/conversation?after=SEQ  owner messages and principal activity (text inline, untrusted)
   GET /v1/projects/{id}/execution               execution options/overrides per role (D50)
   GET /v1/projects/{id}/goals                   goals, criteria and evidence (D53)
+  GET /v1/projects/{id}/visual                  visual captures and feedback metadata, newest first (D58)
+  GET /v1/projects/{id}/visual/{capture}/image?file=NAME   one stored PNG as a data URL (original or annotated)
   POST /v1/projects/{id}/commands               {"command_id", "kind", "args"} -> 202 accepted (D36)
 
 Commands are only *accepted* here (durable inbox, idempotent by command_id); the supervisor executes them and
@@ -334,6 +336,28 @@ class Backend:
         finally:
             db.close()
 
+    def visual(self, pid: str) -> dict:
+        import capture
+        return {"captures": capture.list_meta(self._pdir(pid) / "state"), "trust": "window titles untrusted"}
+
+    def visual_image(self, pid: str, cap: str, name: str | None) -> dict | None:
+        """One stored PNG of a capture (the original, or an annotated variant listed in its metadata)."""
+        import base64
+        import capture
+        state = self._pdir(pid) / "state"
+        rec = capture.load_meta(state, cap)
+        if rec is None:
+            return None
+        allowed = {f"{cap}.png"} | {f["annotated"] for f in rec.get("feedback") or []}
+        name = name or f"{cap}.png"
+        if name not in allowed:
+            return None
+        p = state / "visual" / name
+        if not p.exists() or p.stat().st_size > 24_000_000:
+            return None
+        return {"capture_id": cap, "file": name, "width": rec["width"], "height": rec["height"],
+                "data_url": "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")}
+
     def task_record(self, pid: str, tid: str) -> dict | None:
         snap_tasks = {t["id"]: t for t in self.snapshot(pid)["tasks"]}
         return snap_tasks.get(tid)
@@ -531,6 +555,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, self.backend.execution(pid))
                 if rest == ["goals"]:
                     return self._send(200, self.backend.goals(pid))
+                if rest == ["visual"]:
+                    return self._send(200, self.backend.visual(pid))
+                if len(rest) == 3 and rest[0] == "visual" and rest[2] == "image":
+                    img = self.backend.visual_image(pid, rest[1], q.get("file"))
+                    return self._send(200, img) if img else self._send(404, {"error": "no such capture image"})
                 if rest == ["events"]:
                     after, limit = int(q.get("after", 0)), max(1, min(int(q.get("limit", 500)), 2000))
                     evs = self.backend.events(pid, after, limit, q.get("task"), q.get("run"))

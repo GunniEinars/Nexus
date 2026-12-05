@@ -56,6 +56,9 @@ KINDS: dict[str, tuple[str, ...]] = {
     "message.delivery": ("message_id", "state"),           # additive (D35): owner message queued/delivered/answered
     "goal.state": ("goal_id", "state"),                    # additive (D53): goal lifecycle
     "goal.criterion": ("goal_id", "criterion_id", "state"),  # additive (D53): evidence-gated criterion result
+    "visual.captured": ("capture_id",),                    # additive (D58): native window capture stored
+    "visual.feedback": ("capture_id", "message_id"),       # additive (D58): annotated feedback sent to the principal
+    "visual.review": ("capture_id", "decision"),           # additive (D58): owner visual acceptance
     # errors, cancellation, resources, infrastructure
     "error.provider": ("category",), "error.supervisor": ("category",),
     "cancel.state": ("state",),

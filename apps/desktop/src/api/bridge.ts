@@ -1,7 +1,7 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
-  ProjectSummary, Snapshot, TaskDiff } from "./types";
+  ProjectSummary, Snapshot, TaskDiff, VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -31,6 +31,11 @@ export interface Bridge {
   /** Project onboarding through the DCC launcher (D42): validate writes nothing; init/archive/restore are registry
    *  operations that never move or delete repository files. Resolves with the launcher's stdout (JSON for validate/list). */
   project(action: ProjectAction, args: Record<string, string>): Promise<string>;
+  /** Visual captures and their feedback, newest first (D58). Read-only; window titles are untrusted. */
+  visualCaptures(projectId: string): Promise<VisualCapture[]>;
+  /** One stored PNG of a capture: the original (file omitted) or an annotated variant listed in its feedback.
+   *  Unknown capture or file resolves to null. */
+  visualImage(projectId: string, captureId: string, file?: string): Promise<VisualImage | null>;
   /** Live events with seq > after, in order, without duplicates; resumes from the last delivered seq. */
   subscribe(projectId: string, after: number, onEvent: (e: DccEvent) => void,
             onStatus: (s: StreamStatus) => void): Unsubscribe;
@@ -38,6 +43,8 @@ export interface Bridge {
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const TASK_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+export const CAPTURE_ID_RE = /^V-\d{8}T\d{6}-[0-9a-f]{4}$/;
+const CAPTURE_FILE_RE = /^V-\d{8}T\d{6}-[0-9a-f]{4}(\.fb\d{1,4})?\.png$/;
 
 export function assertProjectId(id: string): string {
   if (!ID_RE.test(id)) throw new Error(`invalid project id: ${id}`);
@@ -133,6 +140,24 @@ export class TauriBridge implements Bridge {
     return invoke<string>("dcc_project", { action, args });
   }
 
+  async visualCaptures(projectId: string): Promise<VisualCapture[]> {
+    return (await this.get<{ captures: VisualCapture[] }>(`/v1/projects/${assertProjectId(projectId)}/visual`)).captures;
+  }
+
+  async visualImage(projectId: string, captureId: string, file?: string): Promise<VisualImage | null> {
+    if (!CAPTURE_ID_RE.test(captureId) || (file !== undefined && !CAPTURE_FILE_RE.test(file))) {
+      throw new Error(`invalid capture reference: ${captureId} ${file ?? ""}`);
+    }
+    const q = file ? `?file=${encodeURIComponent(file)}` : "";
+    try {
+      return await this.get<VisualImage>(`/v1/projects/${assertProjectId(projectId)}/visual/${captureId}/image${q}`);
+    } catch (err) {
+      const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      if (message.startsWith("HTTP 404:")) return null;
+      throw err;
+    }
+  }
+
   /** All conversation items after `after`, newest included: the API pages by 1000, so follow `next_after` until a
    *  short page (bounded). Found in Mission 04 W2 review: a long history hid every message after the first page. */
   async conversation(projectId: string, after: number): Promise<ConversationPage> {
@@ -194,7 +219,8 @@ export class FakeBridge implements Bridge {
   constructor(public data: { projects: ProjectSummary[]; snapshots: Record<string, Snapshot>;
                              events: Record<string, DccEvent[]>; content?: Record<string, EventContent>;
                              commands?: CommandRecord[]; conversation?: Record<string, ConversationPage>;
-                             execution?: Record<string, ExecutionInfo>; diffs?: Record<string, TaskDiff> }) {}
+                             execution?: Record<string, ExecutionInfo>; diffs?: Record<string, TaskDiff>;
+                             visual?: Record<string, VisualCapture[]>; images?: Record<string, VisualImage> }) {}
 
   submitted: { projectId: string; kind: CommandKind; args: Record<string, unknown>; commandId: string }[] = [];
 
@@ -215,6 +241,13 @@ export class FakeBridge implements Bridge {
   }
   async taskDiff(projectId: string, taskId: string): Promise<TaskDiff | null> {
     return this.data.diffs?.[`${projectId}:${taskId}`] ?? null;
+  }
+  async visualCaptures(projectId: string): Promise<VisualCapture[]> {
+    return this.data.visual?.[projectId] ?? [];
+  }
+  /** Images are keyed "<project>:<file>" where file is "<capture>.png" or an annotated "<capture>.fbN.png". */
+  async visualImage(projectId: string, captureId: string, file?: string): Promise<VisualImage | null> {
+    return this.data.images?.[`${projectId}:${file ?? `${captureId}.png`}`] ?? null;
   }
   projectCalls: { action: ProjectAction; args: Record<string, string> }[] = [];
   projectResults: Partial<Record<ProjectAction, string>> = {};

@@ -867,3 +867,43 @@ How this is applied in practice:
 - New dependencies require a provenance entry with the verified upstream, the revision and the licence.
 - Research briefs require exact revisions and verified-source/claim labels, as since RESEARCH_BRIEF.md.
 - Owner action lists separate free paths from billed ones.
+
+## D58 — Native visual feedback, W3 (capture scope, image store, structured feedback to the principal)
+
+Mandates DEC2 §4 ("native Windows visual feedback workflow … genuinely operational") and REF/RES (W3 in the roadmap).
+
+- **Capture scope.** The rule lives in `capture.scoped_windows`, not in the callers. A window can be captured only if:
+  - it is a visible top-level window of an allowed app class (`native.app_window_classes`);
+  - it belongs to a process in the PID tree of a live instance launched by this project's native lane
+    (`<state>/native/*.json`, pid and process start time both matching, D34).
+  Never the desktop, another application, a window found by title, or a closed instance. Captures run in the
+  supervisor, the single writer (D35), through the owner command `visual_capture {instance?, task?, label?}`.
+- **Grab.** `PrintWindow(PW_RENDERFULLCONTENT)` with a thread-only per-monitor-v2 DPI context, so pixels are
+  physical. The image is cropped to the DWM extended frame. Minimized windows and blank results (locked workstation,
+  secure desktop) are refused, and nothing is stored. Stdlib PNG only; no new dependency (POL1/POL2).
+- **Store.** `<state>/visual/<V-id>.png` and `.json` metadata:
+  - package, instance pid, task, size, sha256 and label;
+  - the window title, labelled untrusted;
+  - the source revision, only when attributable: the HEAD of the launching task's worktree, otherwise `null`. The
+    native qualification showed that using the main checkout's HEAD would be a guess.
+  Bounded by `visual_max_mb` (default 2048). The local API reads it: `GET /visual` and
+  `GET /visual/{id}/image?file=`, which serves only the original and the annotated files recorded in that capture's
+  metadata, as a data URL.
+- **Feedback.** `visual_feedback {capture, annotations[1..30], note?, task?, compare_to?}`:
+  - annotations are box, arrow or note, normalized 0..1, with text up to 1000 characters; anything else is refused;
+  - the supervisor renders a numbered annotated PNG next to the original, which is never modified;
+  - it delivers one structured owner message through the normal path (D35/D36) containing the image paths, the
+    provenance, a before image when `compare_to` is given, a numbered list in original-pixel coordinates, and the
+    statement that this is pixels only with no element identity claimed.
+  The principal opens the PNGs with its file tool; the state directory is already one of its `--add-dir` entries
+  (D19).
+- **Acceptance.** `visual_review {capture, decision accept|reject, note?}` is recorded on the capture, with the
+  event `visual.review`. New event kinds: `visual.captured`, `visual.feedback`, `visual.review` (additive).
+- **Not in v1.**
+  - Importing screenshots from outside NEXUS: needs a file the owner picks in the desktop app; planned as a Tauri
+    command that copies only that file.
+  - The gateway/mobile route for images (R2 follow-up). Visual commands stay off the remote tiers until then.
+  - Element inspection (WS6/V1).
+- **Split.** Owned by the principal: capture, scope, store, API, commands, and the frontend contract
+  (`VisualCapture`, `VisualImage`, `VisualAnnotation`, `Bridge.visualCaptures` / `visualImage`). Delegated to
+  DeepSeek workers: the annotation canvas and the visual workspace.

@@ -113,6 +113,53 @@ export interface EventContent {
 }
 
 // ---- Task diff (D41). Everything here is untrusted display data; the patch is a unified diff cut at 400 kB.
+// ---------------------------------------------------------------- visual feedback (W3, D58)
+/** Annotation geometry is normalized to the image: 0..1 fractions of width/height, origin top-left. */
+export type VisualAnnotation =
+  | { kind: "box"; x: number; y: number; w: number; h: number; text?: string }
+  | { kind: "arrow"; x: number; y: number; x2: number; y2: number; text?: string }
+  | { kind: "note"; x: number; y: number; text?: string };
+
+export interface VisualFeedbackRecord {
+  n: number;
+  annotated: string;          // file name of the rendered annotated PNG (fetch with Bridge.visualImage)
+  sha256: string;
+  message_id: string;         // the owner message delivered to the principal
+  annotations: VisualAnnotation[];
+  note: string | null;
+  task: string | null;
+  compare_to: string | null;
+  command_id: string;
+  created_utc: string;
+}
+
+export interface VisualCapture {
+  capture_id: string;         // V-YYYYMMDDTHHMMSS-xxxx
+  created_utc: string;
+  source: "native_capture" | string;
+  project?: string;
+  package?: string | null;    // the native-lane package that launched the instance (often a task id)
+  instance_pid?: number | null;
+  task?: string | null;
+  source_revision?: string | null;  // null = unknown (not attributable); never guessed
+  window_title?: string;      // UNTRUSTED text from the captured application: render as text only
+  label?: string | null;
+  width: number;
+  height: number;
+  sha256: string;
+  bytes: number;
+  feedback: VisualFeedbackRecord[];
+  review: { decision: "accept" | "reject"; note: string | null; at: string; command_id: string } | null;
+}
+
+export interface VisualImage {
+  capture_id: string;
+  file: string;
+  width: number;
+  height: number;
+  data_url: string;           // data:image/png;base64,... (CSP allows img-src data:)
+}
+
 export interface TaskDiff {
   task: string;
   base: string;
@@ -129,7 +176,8 @@ export interface TaskDiff {
 // ---- Owner commands (D35, D36). "accepted" means stored in the inbox, never "executed".
 export type CommandKind =
   | "pause" | "resume" | "drain" | "stop" | "emergency_stop" | "set_priority" | "set_task_state"
-  | "cancel_task" | "cancel_principal" | "owner_message" | "approve" | "new_principal_session" | "set_execution";
+  | "cancel_task" | "cancel_principal" | "owner_message" | "approve" | "new_principal_session" | "set_execution"
+  | "visual_capture" | "visual_feedback" | "visual_review";
 export type CommandState = "accepted" | "executing" | "succeeded" | "failed" | "rejected";
 
 export interface CommandRecord {

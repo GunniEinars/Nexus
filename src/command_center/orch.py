@@ -978,6 +978,92 @@ def _criterion_event(goal_id: str, criterion_id: str, state: str, evidence: dict
                provenance="supervisor_measured", correlation_id=goal_id)
 
 
+def _visual_event(kind: str, payload: dict, command_id: str) -> dict:
+    return _ev(kind, payload, source="supervisor", actor_role="supervisor", provenance="supervisor_measured",
+               correlation_id=command_id)
+
+
+def _task_revision(tasks: dict, package: str | None) -> str | None:
+    """Source revision of the build an instance runs, only where it is attributable: the HEAD of the worktree of the
+    task that launched it. Otherwise None ("unknown") — a main-checkout HEAD would be a guess about how the binary
+    was built (found in the native qualification, D58)."""
+    t = tasks.get(package or "")
+    if not (t and t.get("worktree") and Path(t["worktree"]).exists()):
+        return None
+    r = subprocess.run(["git", "-C", str(t["worktree"]), "rev-parse", "--short=12", "HEAD"], capture_output=True,
+                       text=True, creationflags=0x08000000)
+    return r.stdout.strip() or None
+
+
+def execute_visual_command(cmd: dict, tasks: dict) -> tuple[str, dict]:
+    """D58 visual feedback (W3). Capture is scoped to windows of live instances this project's native lane launched;
+    feedback is owner-authored and reaches the principal through the normal owner-message path."""
+    import capture
+    kind, a, cid = cmd["kind"], cmd["args"], cmd["command_id"]
+    if a.get("task") and a["task"] not in tasks:
+        return "rejected", {"error": f"unknown task {a['task']}"}
+    if kind == "visual_capture":
+        cfg = config()
+        if capture.usage_mb(STATE) > cfg.get("visual_max_mb", 2048):
+            return "rejected", {"error": f"visual store exceeds visual_max_mb ({cfg.get('visual_max_mb', 2048)} MB)"}
+        import native
+        recs = [r for _, r in native.records()]
+        found = capture.scoped_windows(recs, alive, native.descendants, native.windows_of, native.window_class,
+                                       set(S.native.get("app_window_classes") or []), a.get("instance"))
+        if not found:
+            return "rejected", {"error": "no capturable window: only live instances launched by this project's native "
+                                         "lane (native.py launch) can be captured",
+                                "instances": [f"{r.get('package')}-{r.get('pid')}" for r in recs if not r.get("closed")]}
+        made, refused = [], []
+        for rec, hwnd, owner_pid in found[:8]:
+            try:
+                w, h, rgb, title = capture.grab(hwnd)
+            except capture.CaptureError as exc:
+                refused.append({"instance": f"{rec['package']}-{rec['pid']}", "error": str(exc)})
+                continue
+            meta = capture.store(STATE, w, h, rgb, {
+                "source": "native_capture", "project": project_id(), "package": rec.get("package"),
+                "instance_pid": rec.get("pid"), "window_pid": owner_pid, "window_title": title[:300],
+                "task": a.get("task") or (rec.get("package") if rec.get("package") in tasks else None),
+                "source_revision": _task_revision(tasks, rec.get("package")), "label": a.get("label"),
+                "command_id": cid, "trust": "owner_capture; window title untrusted"})
+            record(lambda m=meta: [_visual_event("visual.captured", {k: m[k] for k in (
+                "capture_id", "package", "instance_pid", "task", "source_revision", "width", "height", "sha256")}, cid)])
+            made.append(meta["capture_id"])
+        if not made:
+            return "failed", {"error": "every capture was refused", "refused": refused}
+        return "succeeded", {"captures": made, "refused": refused}
+    rec = capture.load_meta(STATE, a["capture"])
+    if rec is None:
+        return "rejected", {"error": f"unknown capture {a['capture']}"}
+    if kind == "visual_feedback":
+        before = None
+        if a.get("compare_to"):
+            before = capture.load_meta(STATE, a["compare_to"])
+            if before is None:
+                return "rejected", {"error": f"unknown capture {a['compare_to']}"}
+        name, digest = capture.annotate(STATE, rec, a["annotations"])
+        text = capture.feedback_text(STATE, rec, name, a["annotations"], a.get("note"), a.get("task"), before)
+        mid = deliver_owner_text(text, "message", cid)
+        rec["feedback"] = (rec.get("feedback") or []) + [{
+            "n": len(rec.get("feedback") or []) + 1, "annotated": name, "sha256": digest, "message_id": mid,
+            "annotations": a["annotations"], "note": a.get("note"), "task": a.get("task"),
+            "compare_to": a.get("compare_to"), "command_id": cid, "created_utc": now()}]
+        if a.get("task") and not rec.get("task"):
+            rec["task"] = a["task"]
+        capture.write_meta(STATE, rec)
+        record(lambda: [_visual_event("visual.feedback", {"capture_id": rec["capture_id"], "message_id": mid,
+                                                          "annotated": name, "annotations": len(a["annotations"]),
+                                                          "task": a.get("task") or rec.get("task")}, cid)])
+        return "succeeded", {"capture": rec["capture_id"], "annotated": name, "message_id": mid,
+                             "delivery": "queued for the principal"}
+    rec["review"] = {"decision": a["decision"], "note": a.get("note"), "at": now(), "command_id": cid}
+    capture.write_meta(STATE, rec)
+    record(lambda: [_visual_event("visual.review", {"capture_id": rec["capture_id"], "decision": a["decision"],
+                                                    "task": rec.get("task")}, cid)])
+    return "succeeded", {"capture": rec["capture_id"], "decision": a["decision"]}
+
+
 def execute_goal_command(cmd: dict) -> tuple[str, dict]:
     """Owner goal commands (D53). Runs inside the supervisor tick (single writer); never completes a goal."""
     import store as st_mod
