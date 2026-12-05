@@ -87,7 +87,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 |---|---|---|
 | UN1 | IDE independence: development runs without any IDE session | Q for supervisor/workers (R5/R6 ran from the desktop); the Kilo binary path still lives in the Trae extension folder |
 | UN2 | Harness adapters: Claude Code and Kilo (qualified); ACP; OpenCode; Codex; Antigravity | Claude Code/Kilo: Q. Others: P (U1, U3) |
-| UN3 | Local inference: LM Studio, Ollama; real coding-agent qualification, not text completion; no silent cloud fallback | P (U2) |
+| UN3 | Local inference: LM Studio, Ollama; real coding-agent qualification, not text completion; no silent cloud fallback | I, S (D61: route check, owned Kilo config, no fallback, resource guard). Real run 2026-12-05: route verified, but qwen3 4B on this CPU-only workstation did not hand back in 25 min — NOT qualified (EVIDENCE) |
 | UN4 | Bionic: research its external-control interfaces; document the limitation if there is none | P (identity to be confirmed) |
 | UN5 | IDE integrations: discover installed editors (Trae, Antigravity, VS Code, Cursor, Windsurf, JetBrains, Visual Studio, custom); open project/worktree/file/diff | P |
 | UN6 | Connections workspace: installation, version, authentication, models, readiness, qualification | P |

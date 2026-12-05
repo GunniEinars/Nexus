@@ -21,6 +21,7 @@ Endpoints (JSON unless noted):
   GET /v1/projects/{id}/conversation?after=SEQ  owner messages and principal activity (text inline, untrusted)
   GET /v1/projects/{id}/execution               execution options/overrides per role (D50)
   GET /v1/projects/{id}/goals                   goals, criteria and evidence (D53)
+  GET /v1/host                                  this host's identity and last discovered profile (D59; read-only)
   GET /v1/projects/{id}/visual                  visual captures and feedback metadata, newest first (D58)
   GET /v1/projects/{id}/visual/{capture}/image?file=NAME   one stored PNG as a data URL (original or annotated)
   POST /v1/projects/{id}/commands               {"command_id", "kind", "args"} -> 202 accepted (D36)
@@ -336,6 +337,15 @@ class Backend:
         finally:
             db.close()
 
+    def host(self) -> dict:
+        """D59: identity + the last `dcc host discover` profile (tools, runtimes, hardware). Never runs discovery."""
+        import host
+        ident = host.identity(self.root, create=False)
+        p = self.root / "host-profile.json"
+        prof = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+        return {"identity": {k: ident.get(k) for k in ("host_id", "name", "created_utc", "resources")} if ident else None,
+                "profile": prof, "stale_hint": "run `dcc host discover` to refresh" if prof else "not discovered yet"}
+
     def visual(self, pid: str) -> dict:
         import capture
         return {"captures": capture.list_meta(self._pdir(pid) / "state"), "trust": "window titles untrusted"}
@@ -545,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "host": {"host_id": ident.get("host_id"), "name": ident.get("name")}})
             if parts == ["v1", "projects"]:
                 return self._send(200, {"projects": self.backend.projects()})
+            if parts == ["v1", "host"]:
+                return self._send(200, self.backend.host())
             if len(parts) >= 4 and parts[:2] == ["v1", "projects"]:
                 pid, rest = parts[2], parts[3:]
                 if len(rest) == 3 and rest[0] == "tasks" and rest[2] in ("diff", "spec"):

@@ -128,6 +128,8 @@ fn dcc_control(action: String, project_id: Option<String>) -> Result<String, Str
             }
             vec!["supervisor".into(), action.trim_start_matches("supervisor_").into(), pid]
         }
+        // D59: rediscover this computer's tools, runtimes and hardware (read-only probes; writes host-profile.json)
+        "host_discover" => vec!["host".into(), "discover".into(), "--json".into()],
         "api_start" => {
             std::process::Command::new(&info.python)
                 .arg(&launcher)

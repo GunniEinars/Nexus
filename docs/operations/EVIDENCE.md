@@ -25,3 +25,38 @@
 - **Caveats:**
   - The build captured was the 2026-12-04 release exe, so it shows the pre-NEXUS brand.
   - Capturing while the workstation is locked is refused as blank, by design. That behaviour is not exercised here.
+
+## Local-model worker qualification (D61), 2026-12-05 — REAL Kilo run on a local model, scratch project
+
+- **Probe:** `docs/operations/probes/qualify_local_worker.py`, repository code at `d33b710`+.
+  - Ollama 0.40.16 server started as a NEXUS-owned process (owned Job Object, `OLLAMA_HOST=127.0.0.1:11434`,
+    `OLLAMA_CONTEXT_LENGTH=32768`) and stopped at the end.
+  - One Kilo 7.8.40 worker task (add `mul` and its test to the toy calculator) on
+    `ollama/qwen3:4b-instruct-2507-q4_K_M`.
+  - Principal disabled; one worker; 25-minute limit.
+  - Run directory `%TEMP%
+exus-quallocalun-20261205T082852`.
+
+| Check | Result |
+|---|---|
+| Model on disk and listed by the owned server | ✔ |
+| Worker received the NEXUS-owned Kilo config with only the local provider (`enabled_providers: ["ollama"]`) | ✔ |
+| Server reports the model loaded with the requested context (`context_length 32768`) | ✔ |
+| Observed model in normalized events is the local one (`ollama/qwen3:4b-instruct-2507-q4_K_M`); no cloud model observed | ✔ |
+| Kilo installed nothing into its cache during the run (POL2 supply-chain check) | ✔ |
+| **Worker reached a handback within 25 minutes** | **✘ — still RUNNING after 1501 s; 1 normalized event; no diff** |
+| Leftover worker cancelled through the owned Job Object (D34) | ✔ (CANCELLED) |
+| Owned Ollama server stopped | ✔ |
+
+- **Conclusion: the local route works but the run did not qualify.**
+  - What works: routing, isolation (no fallback), context and cleanup.
+  - Why it failed: on this workstation (Intel integrated graphics, inference on CPU only, `size_vram 0`, 7.6 GB
+    resident at 32k context), the 4B model is far too slow for agentic Kilo work. No coding result was produced.
+  - It is **not qualified** as a worker model here.
+- **Next:**
+  - qualify on a computer with a GPU (the owner's personal computer, HOST mandate), or with a smaller context or
+    model and a much simpler task;
+  - try LM Studio's runtime;
+  - measure tokens per second before dispatch (a route-check extension).
+- **Run 1 and run 2 failed before the worker started:** a probe setup error (no preamble; then a stale run directory)
+  — fixed in the probe. The probe now also cancels its task on timeout.

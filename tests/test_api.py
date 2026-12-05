@@ -228,3 +228,15 @@ def test_execution_endpoint_reports_manifest_options_and_overrides(served):
         or body["roles"]["principal"]["reasoning_effort"]["current"]["value"] == "xhigh"
     assert body["roles"]["worker"]["reasoning_effort"]["current"] is None                       # roles stay separate
     assert get(srv, "/v1/projects/nope/execution")[0] == 404
+
+
+def test_host_endpoint_reports_identity_and_last_profile_without_discovering(served):
+    import host
+    srv, _, state = served
+    root = state.parents[2]
+    code, body, _ = get(srv, "/v1/host")
+    assert code == 200 and body["identity"] is None and body["profile"] is None          # nothing created by a read
+    ident = host.identity(root)
+    (root / "host-profile.json").write_text(json.dumps({"host_id": ident["host_id"], "tools": {}}), encoding="utf-8")
+    code, body, _ = get(srv, "/v1/host")
+    assert body["identity"]["host_id"] == ident["host_id"] and body["profile"]["tools"] == {}
