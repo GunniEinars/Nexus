@@ -38,6 +38,7 @@ separate constraints (for example, admin rights on this Windows workstation), no
 | MOB | Supplementary mandate: reasoning effort, execution profiles, NEXUS Mobile | 2026-12-04 | [verbatim](mandates/2026-12-04-MOB-execution-profiles-and-mobile.md) | F1–F3 implemented (D46); mobile research done | D45, D46 |
 | REC | Owner decisions and canonical mandate reconciliation | 2026-12-05 00:20Z | [verbatim](mandates/2026-12-05-REC-owner-decisions-and-reconciliation.md) | Active | D47 |
 | GOALS | Persistent goals and autonomous completion engine (Codex Goals research; harness-independent NEXUS Goals) | 2026-12-05 01:10Z | [verbatim](mandates/2026-12-05-GOALS-persistent-goals-autonomous-completion.md) | Research done; design decided (D53); implementation G1–G5 | D53 |
+| DEC2 | Owner decisions: Tailscale Personal route, LM Studio Bionic, Codex/Antigravity via existing entitlements, W3/G2b/G4 priority | 2026-12-05 07:00Z | [verbatim](mandates/2026-12-05-DEC2-owner-decisions-mobile-bionic-codex-antigravity.md) | Active | D56 |
 | UNI | "Universal AI Engineering Platform mandate" | **original never received in this session** | Requirements as summarised by the owner in REC §6 (verbatim there) | Governing via REC §6 | D47 |
 | T3R | "T3 Code research mandate" | **original never received in this session** | Covered by RES and REC §6 (T3 Code is a research target in both) | Governing via RES and REC §6 | D47 |
 
