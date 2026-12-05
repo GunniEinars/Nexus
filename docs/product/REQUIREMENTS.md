@@ -95,10 +95,10 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 
 | ID | Requirement | Status |
 |---|---|---|
-| WS1 | Inline git diffs per task/turn with line-level review comments sent as corrections | P → in progress (mandate W1: tasks W1A, W1B, W1C; API from D41 exists) |
-| WS1a | W1-A: `TaskDiff` type, `Bridge.taskDiff` (Tauri + Fake), pure never-throwing unified-diff parser with line numbers | P (W1A) |
-| WS1b | W1-B: review-note model and one deterministic, length-capped Markdown message for the principal | P (W1B) |
-| WS1c | W1-C: DiffView (Signal 2 tokens, untrusted patch as text only), inline notes, single owner_message send; RunInspector Changes tab | P (W1C) |
+| WS1 | Inline git diffs per task/turn with line-level review comments sent as corrections | I, S (mandate W1: merged a1064bc; vitest 25 files/249 passed; native use not yet qualified) |
+| WS1a | W1-A: `TaskDiff` type, `Bridge.taskDiff` (Tauri + Fake), pure never-throwing unified-diff parser with line numbers | I, S (226aeaf) |
+| WS1b | W1-B: review-note model and one deterministic, length-capped Markdown message for the principal | I, S (34e745b) |
+| WS1c | W1-C: DiffView (Signal 2 tokens, untrusted patch as text only), inline notes, single owner_message send; RunInspector Changes tab | I, S (a1064bc) |
 | WS2 | Native application screenshot capture (NEXUS-launched windows only), attach, annotate, send to the principal, link to the task, before/after, acceptance | P (W3) |
 | WS3 | Visual regression qualification | P (V2) |
 | WS4 | Application previews (per-task ports, setup/teardown) | P (W4) |
