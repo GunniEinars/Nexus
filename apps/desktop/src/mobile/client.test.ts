@@ -1,0 +1,385 @@
+// @vitest-environment node
+// Contract tests for the NEXUS Mobile signed client (mission R2, task R2-A). Node >= 18 provides WebCrypto, so this
+// file runs in the node environment. IndexedDB is absent in Node and the spec forbids adding fake-indexeddb, so the
+// IndexedDB object-store round trip is covered by an explicit `it.skip` below instead.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  MobileClient,
+  MobileError,
+  signRequest,
+  type CommandReceipt,
+} from "./client";
+import {
+  createCredentialStore,
+  decodeBase64Url,
+  importDeviceKey,
+  MemoryCredentialStore,
+  type Credential,
+  type CredentialStore,
+} from "./storage";
+
+// bytes 0..31, exactly the key the principal verified against gateway.sign (base64url below).
+const KEY_B64 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const DEVICE_ID = "dev-0123456789";
+const TS = 1733360000000;
+
+interface RecordedCall {
+  url: string;
+  init: RequestInit;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function recorder(handler: (call: RecordedCall, index: number) => Response | Promise<Response>) {
+  const calls: RecordedCall[] = [];
+  const fn = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const call: RecordedCall = { url: String(input), init: init ?? {} };
+    calls.push(call);
+    return handler(call, calls.length - 1);
+  }) as unknown as typeof fetch;
+  return { fn, calls };
+}
+
+function sentBody(init: RequestInit): Uint8Array {
+  return init.body as Uint8Array;
+}
+
+function header(init: RequestInit, name: string): string | undefined {
+  return (init.headers as Record<string, string> | undefined)?.[name];
+}
+
+function bodyJson(init: RequestInit): Record<string, unknown> {
+  return JSON.parse(new TextDecoder().decode(sentBody(init))) as Record<string, unknown>;
+}
+
+/** Distinct, deterministic random bytes for every call (valid alphabet once base64url/hex encoded). */
+function sequenceRandom(): (n: number) => Uint8Array {
+  let counter = 0;
+  return (n: number) => {
+    counter += 1;
+    const out = new Uint8Array(n);
+    out.fill(counter & 0xff);
+    return out;
+  };
+}
+
+async function credentialStore(status: Credential["status"] = "active"): Promise<MemoryCredentialStore> {
+  const store = new MemoryCredentialStore();
+  await store.save({
+    deviceId: DEVICE_ID,
+    key: await importDeviceKey(KEY_B64),
+    projects: ["alpha"],
+    status,
+  });
+  return store;
+}
+
+function client(
+  storage: CredentialStore,
+  fetchImpl: typeof fetch,
+  now: () => number = () => TS,
+  random: (n: number) => Uint8Array = sequenceRandom(),
+): MobileClient {
+  return new MobileClient({ fetch: fetchImpl, storage, now, random });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("signRequest — gateway.sign vectors", () => {
+  it("matches the POST vector with raw key bytes", async () => {
+    const signature = await signRequest(
+      decodeBase64Url(KEY_B64),
+      "POST",
+      "/r/v1/projects/alpha/commands",
+      TS,
+      "abcdefghijklmnop",
+      '{"kind":"pause"}',
+    );
+    expect(signature).toBe("FIETXJSaeTg9qJPSc72VKK3dyRCmzNqsZA0-QevO9zk");
+  });
+
+  it("matches the GET vector with an imported (non-extractable) CryptoKey and an empty body", async () => {
+    const key = await importDeviceKey(KEY_B64);
+    expect(key.extractable).toBe(false);
+    expect(key.usages).toEqual(["sign"]);
+    const signature = await signRequest(
+      key,
+      "GET",
+      "/r/v1/projects?x=1",
+      TS,
+      "ABCDEFGHIJKLMNOP",
+      new Uint8Array(0),
+    );
+    expect(signature).toBe("dqbr1jr65smDlX2BR8GnVWELjf-_-F6-J54ljcavk9w");
+  });
+});
+
+describe("MobileClient signed requests", () => {
+  it("sets the full header set and signs exactly the path sent (GET, empty body)", async () => {
+    const storage = await credentialStore();
+    const credential = (await storage.load()) as Credential;
+    const { fn, calls } = recorder(() => json({ projects: [], device: { id: DEVICE_ID } }));
+    const path = "/r/v1/projects?x=1";
+    await client(storage, fn).get(path);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(path);
+    const init = calls[0].init;
+    expect(header(init, "X-Nexus-Device")).toBe(DEVICE_ID);
+    expect(header(init, "X-Nexus-Timestamp")).toBe(String(TS));
+    const nonce = header(init, "X-Nexus-Nonce") as string;
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    expect(sentBody(init)).toBeUndefined();
+    const expected = await signRequest(credential.key, "GET", path, TS, nonce, new Uint8Array(0));
+    expect(header(init, "X-Nexus-Signature")).toBe(expected);
+  });
+
+  it("signs exactly the bytes it sends for a command (POST)", async () => {
+    const storage = await credentialStore();
+    const credential = (await storage.load()) as Credential;
+    const { fn, calls } = recorder(() =>
+      json({ command_id: "x", state: "accepted", duplicate: false, supervisor_running: true, note: "" }, 202),
+    );
+    await client(storage, fn, () => 1_000_000).command("alpha", "pause", {});
+    const { init } = calls[0];
+    const bytes = sentBody(init);
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    expect(header(init, "Content-Type")).toBe("application/json");
+    const expected = await signRequest(
+      credential.key,
+      "POST",
+      "/r/v1/projects/alpha/commands",
+      1_000_000,
+      header(init, "X-Nexus-Nonce") as string,
+      bytes,
+    );
+    expect(header(init, "X-Nexus-Signature")).toBe(expected);
+  });
+
+  it("uses a fresh nonce for every request", async () => {
+    const storage = await credentialStore();
+    const { fn, calls } = recorder(() => json({ projects: [] }));
+    const c = client(storage, fn);
+    await c.get("/r/v1/projects");
+    await c.get("/r/v1/projects");
+    const nonces = calls.map((call) => header(call.init, "X-Nexus-Nonce") as string);
+    expect(new Set(nonces).size).toBe(2);
+    for (const nonce of nonces) {
+      expect(nonce).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+      expect(nonce).toHaveLength(32);
+    }
+  });
+
+  it("promotes a pending credential to active on a successful signed request", async () => {
+    const storage = await credentialStore("pending");
+    const { fn } = recorder(() => json({ projects: [] }));
+    await client(storage, fn).get("/r/v1/projects");
+    expect((await storage.load())?.status).toBe("active");
+  });
+});
+
+describe("MobileClient.command — idempotent retry and payload", () => {
+  it("retries a network error with the same command id and body, fresh timestamp/nonce/signature, max 3 attempts", async () => {
+    const storage = await credentialStore();
+    let clock = 1_000_000;
+    let attempts = 0;
+    const { fn, calls } = recorder(() => {
+      attempts += 1;
+      if (attempts <= 2) return Promise.reject(new TypeError("network down"));
+      return json({ command_id: "x", state: "accepted", duplicate: false, supervisor_running: true, note: "" }, 202);
+    });
+    const receipt: CommandReceipt = await client(storage, fn, () => (clock += 1000)).command("alpha", "pause", {});
+    expect(receipt.state).toBe("accepted");
+    expect(calls).toHaveLength(3);
+
+    const bodies = calls.map((call) => Array.from(sentBody(call.init)));
+    expect(bodies[1]).toEqual(bodies[0]);
+    expect(bodies[2]).toEqual(bodies[0]);
+    expect(bodyJson(calls[0].init).command_id).toBe(bodyJson(calls[2].init).command_id);
+
+    const nonces = calls.map((call) => header(call.init, "X-Nexus-Nonce") as string);
+    const signatures = calls.map((call) => header(call.init, "X-Nexus-Signature") as string);
+    const timestamps = calls.map((call) => header(call.init, "X-Nexus-Timestamp") as string);
+    expect(new Set(nonces).size).toBe(3);
+    expect(new Set(signatures).size).toBe(3);
+    expect(new Set(timestamps).size).toBe(3);
+  });
+
+  it("gives up with a network error after 3 rejected fetches", async () => {
+    const storage = await credentialStore();
+    const { fn, calls } = recorder(() => Promise.reject(new TypeError("network down")));
+    await expect(client(storage, fn).command("alpha", "pause", {})).rejects.toMatchObject({ kind: "network" });
+    expect(calls).toHaveLength(3);
+  });
+
+  it("never retries an HTTP response (500)", async () => {
+    const storage = await credentialStore();
+    const { fn, calls } = recorder(() => json({ error: "boom" }, 500));
+    await expect(client(storage, fn).command("alpha", "pause", {})).rejects.toMatchObject({
+      kind: "http",
+      status: 500,
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("builds a command id of the required format and length", async () => {
+    const storage = await credentialStore();
+    const { fn, calls } = recorder(() =>
+      json({ command_id: "x", state: "accepted", duplicate: false, supervisor_running: true, note: "" }, 202),
+    );
+    await client(storage, fn, () => 1_000_000).command("alpha", "pause", {});
+    const id = bodyJson(calls[0].init).command_id as string;
+    expect(id.startsWith(`${DEVICE_ID}-`)).toBe(true);
+    expect(id).toMatch(/^[A-Za-z0-9-]{8,80}$/);
+    expect(id.length).toBeLessThanOrEqual(80);
+  });
+
+  it("includes `confirmed` only when the caller asked for it", async () => {
+    const storage = await credentialStore();
+    const { fn, calls } = recorder(() =>
+      json({ command_id: "x", state: "accepted", duplicate: false, supervisor_running: true, note: "" }, 202),
+    );
+    const c = client(storage, fn);
+    await c.command("alpha", "pause", {});
+    await c.command("alpha", "resume", { reason: "ok" }, { confirmed: true });
+    await c.command("alpha", "resume", { reason: "ok" }, { confirmed: false });
+
+    expect(bodyJson(calls[0].init)).not.toHaveProperty("confirmed");
+    expect(bodyJson(calls[1].init).confirmed).toBe(true);
+    expect(bodyJson(calls[2].init)).not.toHaveProperty("confirmed");
+  });
+});
+
+describe("MobileClient error mapping", () => {
+  it("keeps credentials on a pending 401 and reports pending", async () => {
+    const storage = await credentialStore("pending");
+    const { fn } = recorder(() => json({ error: "not authorized" }, 401));
+    const error = await client(storage, fn).get("/r/v1/projects").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MobileError);
+    expect(error).toMatchObject({ kind: "unauthorized", pending: true, status: 401 });
+    expect(await storage.load()).not.toBeNull();
+  });
+
+  it("clears credentials on an active 401 (revoked/expired)", async () => {
+    const storage = await credentialStore("active");
+    const { fn } = recorder(() => json({ error: "not authorized" }, 401));
+    const error = await client(storage, fn).get("/r/v1/projects").catch((e: unknown) => e);
+    expect(error).toMatchObject({ kind: "unauthorized", pending: false, status: 401 });
+    expect(await storage.load()).toBeNull();
+  });
+
+  it("maps 503 to disabled with the fixed message", async () => {
+    const storage = await credentialStore();
+    const { fn } = recorder(() => json({ error: "remote access is disabled on the workstation" }, 503));
+    await expect(client(storage, fn).get("/r/v1/projects")).rejects.toMatchObject({
+      kind: "disabled",
+      message: "Remote access is disabled on the workstation",
+    });
+  });
+
+  it("maps 428 to confirmation_required", async () => {
+    const storage = await credentialStore();
+    const { fn } = recorder(() => json({ error: "confirmation required for this command" }, 428));
+    await expect(client(storage, fn).command("alpha", "resume", {})).rejects.toMatchObject({
+      kind: "confirmation_required",
+      status: 428,
+    });
+  });
+
+  it("maps 403 to forbidden and keeps the server's error text", async () => {
+    const storage = await credentialStore();
+    const { fn } = recorder(() => json({ error: "this command needs the workstation" }, 403));
+    const error = await client(storage, fn).command("alpha", "approve", {}).catch((e: unknown) => e);
+    expect(error).toMatchObject({ kind: "forbidden", status: 403 });
+    expect((error as Error).message).toBe("this command needs the workstation");
+  });
+
+  it("maps checkConfirmed: true on 200, false on a pending 401", async () => {
+    const active = await credentialStore("active");
+    const ok = recorder(() => json({ projects: [] }));
+    await expect(client(active, ok.fn).checkConfirmed()).resolves.toBe(true);
+
+    const pending = await credentialStore("pending");
+    const denied = recorder(() => json({ error: "not authorized" }, 401));
+    await expect(client(pending, denied.fn).checkConfirmed()).resolves.toBe(false);
+    expect(await pending.load()).not.toBeNull();
+  });
+});
+
+describe("MobileClient.pair", () => {
+  it("posts the secret unsigned, stores a pending credential and returns the confirmation code", async () => {
+    const storage = new MemoryCredentialStore();
+    const { fn, calls } = recorder(() =>
+      json({
+        device_id: DEVICE_ID,
+        device_key: KEY_B64,
+        confirmation_code: "123456",
+        status: "pending",
+        projects: ["alpha"],
+      }),
+    );
+    const result = await client(storage, fn).pair("one-time-secret");
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/r/v1/pair");
+    expect(header(calls[0].init, "X-Nexus-Signature")).toBeUndefined();
+    expect(header(calls[0].init, "X-Nexus-Device")).toBeUndefined();
+    expect(bodyJson(calls[0].init)).toEqual({ pairing_secret: "one-time-secret" });
+
+    expect(result).toEqual({
+      deviceId: DEVICE_ID,
+      confirmationCode: "123456",
+      projects: ["alpha"],
+      status: "pending",
+    });
+
+    const credential = (await storage.load()) as Credential;
+    expect(credential.deviceId).toBe(DEVICE_ID);
+    expect(credential.status).toBe("pending");
+    expect(credential.projects).toEqual(["alpha"]);
+    expect(credential.key).toBeInstanceOf(CryptoKey);
+    expect(credential.key.extractable).toBe(false);
+    expect(credential.key.usages).toEqual(["sign"]);
+    expect(credential).not.toHaveProperty("confirmationCode");
+  });
+
+  it("maps a 403 to the exact pairing-refused message and stores nothing", async () => {
+    const storage = new MemoryCredentialStore();
+    const { fn } = recorder(() => json({ error: "pairing refused" }, 403));
+    const error = await client(storage, fn).pair("bad").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MobileError);
+    expect(error).toMatchObject({ kind: "forbidden" });
+    expect((error as Error).message).toBe("pairing refused (secret invalid, used or expired)");
+    expect(await storage.load()).toBeNull();
+  });
+});
+
+describe("credential storage", () => {
+  it("falls back to the session-only memory store when IndexedDB is unavailable", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    const store = await createCredentialStore();
+    expect(store).toBeInstanceOf(MemoryCredentialStore);
+    expect(store.persistent).toBe(false);
+  });
+
+  it("memory store round-trips and clears a credential", async () => {
+    const store = await credentialStore("pending");
+    expect((await store.load())?.status).toBe("pending");
+    const loaded = (await store.load()) as Credential;
+    await store.save({ ...loaded, status: "active" });
+    expect((await store.load())?.status).toBe("active");
+    await store.clear();
+    expect(await store.load()).toBeNull();
+  });
+
+  // IndexedDB is not available in the node test environment and the task forbids adding fake-indexeddb, so the
+  // object-store round trip cannot run here. The browser path is exercised only in a browser/manual check.
+  it.skip("IndexedDbCredentialStore round-trips a non-extractable CryptoKey (needs browser or fake-indexeddb; none added)", () => {});
+});
