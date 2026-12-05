@@ -119,14 +119,14 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 
 | ID | Requirement | Status |
 |---|---|---|
-| GL1 | Research Codex Goals mode (lifecycle, persistent objective, continuation, budget, completion verification, interruption) and its programmatic interfaces | P (research running) |
-| GL2 | Harness-independent NEXUS Goals extending the existing supervisor, scheduler and mission/task lifecycle — no second orchestrator | P |
+| GL1 | Research Codex Goals mode (lifecycle, persistent objective, continuation, budget, completion verification, interruption) and its programmatic interfaces | Done (docs/research/goals/codex-goals.md, openai/codex@97df242) |
+| GL2 | Harness-independent NEXUS Goals extending the existing supervisor, scheduler and mission/task lifecycle — no second orchestrator | I, S (D53 G1–G3; not yet promoted) |
 | GL3 | Goal hierarchy (project objective → principal mission goal → worker goal → task objective) with outcome, measurable acceptance criteria, evidence, scope, constraints, dependencies, limits, iteration policy, completion and blocked-stop conditions, responsible agent, durable state | P |
-| GL4 | Safe event-driven continuation: no prompting without evidence of progress; detect repeated failures, circular attempts, inactivity, exhausted budgets, blockers; no duplicate or competing continuation | P |
-| GL5 | Completion only on objective evidence (tests, artifacts, review, integration), never on an agent's claim | P |
+| GL4 | Safe event-driven continuation: no prompting without evidence of progress; detect repeated failures, circular attempts, inactivity, exhausted budgets, blockers; no duplicate or competing continuation | I, S (G3, opt-in): idle-only, cooldown, limits, no-progress block, one activation per continuation. Failure-signature and NEEDS_FIX-cap guards: P |
+| GL5 | Completion only on objective evidence (tests, artifacts, review, integration), never on an agent's claim | I, S for MERGED+ancestry, artifacts, owner review; verify_command: P (G2b async runner) |
 | GL6 | Owner controls: Chat/Plan/Goal modes in the Principal workspace; create, inspect, edit, prioritize, pause, resume, cancel, completion review, progress evidence, budgets, blockers; desktop and mobile; notifications | P |
 | GL7 | Goals survive session renewal, compaction, client closure and runtime recovery; linked to, but distinct from, enduring mandates | P |
-| GL8 | Goals never raise reasoning effort, change provider or authorize expenditure (REC §2 defaults hold) | P (constraint) |
+| GL8 | Goals never raise reasoning effort, change provider or authorize expenditure (REC §2 defaults hold) | I (no goal code touches execution profiles; remote create/edit/cancel restricted) |
 | GL9 | Native Codex Goals via a qualified Codex adapter, with clear ownership between native and NEXUS continuation | P (depends on U3 and billing authorization) |
 
 ### Research (RES, REC §6)
