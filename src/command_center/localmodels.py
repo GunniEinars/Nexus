@@ -24,7 +24,8 @@ from pathlib import Path
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 # LAI §6: a resource limit is not a failure. not_qualified is kept for older records (treated as "failed").
-QUAL_STATES = ("qualified", "failed", "resource_constrained", "untested", "not_qualified")
+# "candidate": demonstrated in a controlled run but not every qualification step passed (LQC, D69).
+QUAL_STATES = ("qualified", "candidate", "failed", "resource_constrained", "untested", "not_qualified")
 
 
 def _run_json(argv: list[str], timeout: float = 30):
@@ -174,7 +175,8 @@ def model_states(m: dict) -> list[str]:
         st.append("resource_constrained")
     elif m.get("fits_now"):
         st.append("loadable")
-    st.append({"qualified": "qualified", "failed": "qualification_failed", "not_qualified": "qualification_failed",
+    st.append({"qualified": "qualified", "candidate": "qualification_partial", "failed": "qualification_failed",
+               "not_qualified": "qualification_failed",
                "resource_constrained": "untested_resource_limited"}.get(q, "untested"))
     return st
 

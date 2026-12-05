@@ -904,7 +904,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     args = [*S.worker_command, "run", "--format", "json", "--dir", task["worktree"], "-m",
             task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
     args += [str(a) for a in (task.get("execution_applied") or {}).get("argv") or []]  # D46, frozen at dispatch
-    if task.get("kilo_config") and cfg.get("local_lean_agent", True):
+    if task.get("kilo_config") and cfg.get("local_lean_agent", False):
         import localroute
         args += ["--agent", localroute.LEAN_AGENT]  # D68: explicit, so a global default_agent can never take over
     if task.get("session_id") and task.get("resume_session", True) and int(attempt) > 1:
@@ -919,7 +919,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             env["CARGO_TARGET_DIR"] = cargo_target_dir()
         if task.get("kilo_config"):  # D61: local model: NEXUS-owned Kilo config, only the local provider enabled
             env["KILO_CONFIG"] = task["kilo_config"]
-            if cfg.get("local_lean_agent", True):  # D68: lean agent + no optional plugins (the privacy guard stays)
+            if cfg.get("local_lean_agent", False):  # D68: lean agent + no optional plugins (the privacy guard stays)
                 env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"
         if S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_STATE_DIR=str(STATE),

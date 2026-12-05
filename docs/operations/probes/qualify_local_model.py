@@ -232,7 +232,8 @@ cfg = {"event_store": True, "project_id": "qual-model", "scheduler_authority": "
        "worktree_parent": "worktrees", "worktree_prefix": "wt-", "python": sys.executable,
        "worker_command": toy["worker_command"], "architect_command": toy["architect_command"],
        "runtime": {"model": RUN_MODEL, "architect_model": "opus", "max_workers": 1, "auto_architect": False,
-                   "tick_seconds": 5, "local_context": CTX, "local_min_free_ram_gb": 1, "local_allow_load": False}}
+                   "tick_seconds": 5, "local_context": CTX, "local_min_free_ram_gb": 1, "local_allow_load": False,
+                   "local_lean_agent": os.environ.get("QUAL_LEAN") == "1"}}
 (proj / "command_center.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 os.environ["ADCC_CONFIG"] = str(proj / "command_center.json")
 for k in ("ADCC_TASK_ID", "ADCC_ROLE", "DCC_TASK_ID", "DCC_ROLE"):
@@ -348,7 +349,7 @@ first_in = (usage[0]["payload"].get("input_tokens") if usage else None)
 summary["observed"] = {"events": len(evs), "tool_events": tool_events, "models": models, "steps": len(usage),
                        "first_step_input_tokens": first_in,
                        "last_step_input_tokens": usage[-1]["payload"].get("input_tokens") if usage else None,
-                       "lean_agent": bool(cfg["runtime"].get("local_lean_agent", True))}
+                       "lean_agent": bool(cfg["runtime"].get("local_lean_agent", False))}
 step("observed model is the local one; tool calls recorded", models and all(QUAL_ID in m for m in models) and tool_events > 0,
      f"models={models} tool_events={tool_events}")
 summary["failures"] = failures

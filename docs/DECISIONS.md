@@ -1256,3 +1256,25 @@ Recorded in docs/architecture/TEAM_CONFIGURATIONS.md.
 - **Alternative harness.** Pi (earendil-works/pi, MIT) is the one alternative worth an adapter, and only if the
   measured Kilo prompt stays well above about 5k tokens. It has no permission layer, so the denies would move into
   NEXUS.
+
+## D69 — Local qualification conclusion (owner mandate LQC)
+
+- **Qwen3.5-4B Q4_K_M** (LM Studio, standard Kilo agent) is recorded on this host as **candidate**. This is a new
+  qualification status, meaning "demonstrated in a controlled run, not every step passed": the coding assignment
+  and cancellation passed; correction is incomplete.
+- **The lean Kilo agent (D68) is opt-in** (`local_lean_agent: false` by default). It cut the first prompt by 69%,
+  but the small model then failed the assignment.
+- **The bounded comparison is closed.** This workstation stays cloud-first, and the defaults are unchanged.
+- **Lightweight-harness research (LA13)** joins the universal harness roadmap (U1/U3). Pi and other open-source
+  harnesses are to be studied at source level: execution loop, tool schemas, prompt construction, context
+  management, permissions, cancellation, Windows. It is not release-blocking and does not replace Kilo or Claude Code.
+- **Continuation order (LQC):**
+  1. runtime promotion;
+  2. Plan mode end to end;
+  3. supervisor recovery;
+  4. API recovery;
+  5. visual checkpoint;
+  6. multi-project concurrency and global cap;
+  7. a real goal through the evidence gate;
+  8. harness and workspace development;
+  9. security and architecture review preparation.

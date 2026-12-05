@@ -181,7 +181,7 @@ def kilo_config(model: str, cfg: dict) -> dict:
     if prov is None:
         raise ValueError(f"{model!r} is not a local model")
     ctx = int(cfg.get("local_context", 32768))
-    lean = {"default_agent": LEAN_AGENT, "agent": {LEAN_AGENT: lean_agent()}} if cfg.get("local_lean_agent", True) else {}
+    lean = {"default_agent": LEAN_AGENT, "agent": {LEAN_AGENT: lean_agent()}} if cfg.get("local_lean_agent", False) else {}
     return {
         "$schema": "https://app.kilo.ai/config.json",
         **lean,

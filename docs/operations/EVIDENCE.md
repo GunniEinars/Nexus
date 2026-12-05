@@ -501,3 +501,25 @@ un-20261205T082852`.
 
 - **Interpretation:** a small local model on this CPU completed a real agentic bug fix with tests through the
   supervisor. It is slow: about 33 min for a small task, half of it the first-prompt prefill.
+
+## Qwen3.5-4B run 2 — lean Kilo agent (D68), 2026-12-05 — comparison concluded
+
+- **Setup:** same model, runtime and probe as run 1. Run directory `%TEMP%\nexus-qualmodel\run-20261205T154658`.
+  Lean agent: short system prompt, read/edit/glob/grep/list/bash only.
+- **Calibration:** prefill 42.7 tok/s, consistent with run 1.
+
+| Measure | Run 1 (standard agent) | Run 2 (lean agent) |
+|---|---|---|
+| First-step input tokens | 21,054 | **6,631 (−69%)** |
+| First response after dispatch | about 16 min | **about 4 min** |
+| Task 1 (bug fix + `mul` + test, commit, hand back) | **PASS** in 1,982 s, 33 tool calls | **FAIL**: no handback in 2,702 s; 100 tool calls (mostly bash), no commit, bug not fixed |
+| Cancellation | PASS (5 s) | PASS (5 s) |
+| Correction | not evaluated (probe bug, fixed) | not reached |
+
+- **Cleanup:** our instance was unloaded; nothing remains loaded.
+- **Conclusion (owner-confirmed, LQC):**
+  - The lean agent cuts the prompt but the 4B model loses engineering discipline and loops on shell commands. The
+    lean agent is now opt-in (`local_lean_agent`, default off).
+  - Qwen3.5-4B with the standard Kilo agent is recorded per host as a **candidate**: coding and cancellation passed;
+    correction qualification is incomplete.
+  - The comparison is closed. No further lengthy local benchmarking on this workstation, which stays cloud-first.
