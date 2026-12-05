@@ -1,0 +1,312 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { FakeBridge } from "../api/bridge";
+import type { ControlAction } from "../api/bridge";
+import type { HostInfo, HostProfile, HostTool, HostToolCandidate } from "../api/types";
+import { ConnectionsView } from "./ConnectionsView";
+
+const GPU_NOTE = "AdapterRAM from Win32_VideoController is capped at 4 GB by the API; not a VRAM measurement";
+const SHIM_PATH = "C:/Users/owner/AppData/Roaming/npm/kilo.cmd";
+const HOSTILE = "<img src=x onerror=alert(1)>";
+
+function candidate(path: string, over: Partial<HostToolCandidate> = {}): HostToolCandidate {
+  return { path, auto_select: true, version: null, ...over };
+}
+
+function harness(over: Partial<HostTool> = {}): HostTool {
+  return { role: "harness", found: [], selected: null, ...over };
+}
+
+function baseProfile(over: Partial<HostProfile> = {}): HostProfile {
+  return {
+    host_id: "h-0123456789abcdef0123",
+    name: "Studio PC",
+    discovered_utc: "2026-12-05T11:55:00Z",
+    python: "C:/Python/python.exe",
+    data_root: "C:/Users/owner/.dcc",
+    hardware: {
+      os: "Windows-11-10.0.26100",
+      machine: "AMD64",
+      logical_cpus: 16,
+      ram_gb: 31.7,
+      ram_available_gb: 12.4,
+      gpus: [{ name: "NVIDIA RTX 4070", adapter_ram_gb: 12 }],
+      gpu_note: GPU_NOTE,
+    },
+    tools: {
+      claude: harness({
+        found: [candidate("C:/tools/claude.exe", { version: "2.1.0" })],
+        selected: "C:/tools/claude.exe",
+        harness: "claude-code",
+        adapter_manifest: true,
+      }),
+      codex: harness({
+        found: [candidate("C:/tools/codex.exe", { version: "1.2.3" })],
+        selected: "C:/tools/codex.exe",
+        adapter_manifest: false,
+      }),
+      kilo: harness({
+        found: [candidate(SHIM_PATH, { auto_select: false })],
+        selected: null,
+        harness: "kilo",
+        adapter_manifest: true,
+      }),
+      ollama: {
+        role: "local_runtime",
+        found: [candidate("C:/Ollama/ollama.exe", { version: "0.6.2" })],
+        selected: "C:/Ollama/ollama.exe",
+        endpoint: "http://127.0.0.1:11434/api/version",
+        service: { reachable: true, status: 200, version: "0.6.2", models_listed: 3 },
+      },
+      lms: {
+        role: "local_runtime",
+        found: [candidate("C:/Users/owner/.lmstudio/bin/lms.exe")],
+        selected: "C:/Users/owner/.lmstudio/bin/lms.exe",
+        endpoint: "http://127.0.0.1:1234/v1/models",
+        service: { reachable: false, error: "URLError: connection refused" },
+      },
+      // An additional local runtime reported by the profile: present in the list but not installed.
+      vllm: { role: "local_runtime", found: [], selected: null, endpoint: "http://127.0.0.1:8000/v1/models" },
+      git: {
+        role: "tool",
+        found: [candidate("C:/Program Files/Git/cmd/git.exe", { version: "git version 2.47.0" })],
+        selected: "C:/Program Files/Git/cmd/git.exe",
+      },
+    },
+    notes: ["Discovery is read-only.", "Local workers wait for their runtime."],
+    ...over,
+  };
+}
+
+function hostInfo(profile: HostProfile | null, over: Partial<HostInfo> = {}): HostInfo {
+  return {
+    identity: {
+      host_id: "h-0123456789abcdef0123",
+      name: "studio",
+      created_utc: "2026-01-01T00:00:00Z",
+      resources: {
+        max_parallel_workers: 6,
+        local_inference: { max_ram_gb: 16, max_vram_gb: 8, allowed: true },
+      },
+    },
+    profile,
+    stale_hint: profile ? "run `dcc host discover` to refresh" : "not discovered yet",
+    ...over,
+  };
+}
+
+function makeBridge(host: HostInfo): FakeBridge {
+  return new FakeBridge({ projects: [], snapshots: {}, events: {}, host });
+}
+
+/** Returns `original` the first time and `newer` after a rediscovery. */
+class RecordingBridge extends FakeBridge {
+  hostCalls = 0;
+  private releaseControl: (() => void) | null = null;
+
+  constructor(private original: HostInfo, private newer: HostInfo) {
+    super({ projects: [], snapshots: {}, events: {} });
+  }
+
+  async host(): Promise<HostInfo> {
+    this.hostCalls += 1;
+    return this.hostCalls === 1 ? this.original : this.newer;
+  }
+
+  control(action: ControlAction, projectId?: string): Promise<string> {
+    this.controls.push({ action, projectId });
+    return new Promise<string>((resolve) => { this.releaseControl = () => resolve("ok"); });
+  }
+
+  release(): void {
+    this.releaseControl?.();
+  }
+}
+
+class RejectingBridge extends FakeBridge {
+  hostCalls = 0;
+
+  constructor(private info: HostInfo) {
+    super({ projects: [], snapshots: {}, events: {} });
+  }
+
+  async host(): Promise<HostInfo> {
+    this.hostCalls += 1;
+    return this.info;
+  }
+
+  control(action: ControlAction, projectId?: string): Promise<string> {
+    this.controls.push({ action, projectId });
+    return Promise.reject(new Error("launcher refused discovery"));
+  }
+}
+
+class FailingBridge extends FakeBridge {
+  hostCalls = 0;
+
+  constructor() {
+    super({ projects: [], snapshots: {}, events: {} });
+  }
+
+  async host(): Promise<HostInfo> {
+    this.hostCalls += 1;
+    throw new Error("host unavailable");
+  }
+}
+
+afterEach(cleanup);
+
+describe("ConnectionsView", () => {
+  it("renders this computer, hardware, harnesses, runtimes, git and notes", async () => {
+    const bridge = makeBridge(hostInfo(baseProfile()));
+    render(<ConnectionsView bridge={bridge} />);
+
+    await screen.findByText("Studio PC");
+
+    // This computer: name, short and full host id, hardware, data root, resource policy.
+    expect(screen.getByText("h-012345")).toBeTruthy();
+    expect(screen.getByText("h-0123456789abcdef0123")).toBeTruthy();
+    expect(screen.getByText("Windows-11-10.0.26100")).toBeTruthy();
+    expect(screen.getByText("AMD64")).toBeTruthy();
+    expect(screen.getByText("16 logical CPUs")).toBeTruthy();
+    expect(screen.getByText("31.7 GB total, 12.4 GB free")).toBeTruthy();
+    expect(screen.getByText("NVIDIA RTX 4070 (12 GB)")).toBeTruthy();
+    expect(screen.getByText(GPU_NOTE)).toBeTruthy();
+    expect(screen.getByText("C:/Users/owner/.dcc")).toBeTruthy();
+    const maxWorkers = screen.getByText("Max parallel workers").parentElement;
+    expect(maxWorkers?.textContent).toContain("6");
+    expect(screen.getByText("allowed")).toBeTruthy();
+    expect(screen.getByText("16 GB")).toBeTruthy();
+    expect(screen.getByText("8 GB")).toBeTruthy();
+    expect(screen.getByText(/edited on the host, not here/i)).toBeTruthy();
+
+    // Harnesses: adapter, no adapter, and a shim-only harness with its note.
+    expect(screen.getAllByText("NEXUS can drive it").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("no adapter yet").length).toBeGreaterThan(0);
+    expect(screen.getByText(SHIM_PATH)).toBeTruthy();
+    expect(screen.getByText("script shim — reported only, never launched automatically")).toBeTruthy();
+
+    // Runtimes: reachable with version/models, unreachable with error, not installed and not probed.
+    expect(screen.getByText("0.6.2")).toBeTruthy();
+    expect(screen.getByText("3 models")).toBeTruthy();
+    expect(screen.getByText("reachable")).toBeTruthy();
+    expect(screen.getByText("unreachable")).toBeTruthy();
+    expect(screen.getByText("URLError: connection refused")).toBeTruthy();
+    expect(screen.getByText("not installed")).toBeTruthy();
+    expect(screen.getByText("not probed")).toBeTruthy();
+    expect(screen.getByText(
+      "NEXUS never starts local runtimes. A local worker waits until its runtime serves the model; there is no cloud fallback.",
+    )).toBeTruthy();
+
+    // Tools and notes.
+    expect(screen.getByText("git version 2.47.0")).toBeTruthy();
+    expect(screen.getByText("Discovery is read-only.")).toBeTruthy();
+    expect(screen.getByText("Local workers wait for their runtime.")).toBeTruthy();
+  });
+
+  it("shows the discovery age and a stale warning for an old profile", async () => {
+    const profile = baseProfile({ discovered_utc: "2020-01-01T00:00:00Z" });
+    render(<ConnectionsView bridge={makeBridge(hostInfo(profile))} />);
+
+    await screen.findByText("Studio PC");
+    const marker = screen.getByTestId("cv-staleness");
+    expect(marker.getAttribute("data-stale")).toBe("true");
+    expect(marker.textContent).toMatch(/discovered \d+ days ago/);
+    expect(within(marker).getByText("stale")).toBeTruthy();
+    expect(within(marker).getByText(/dcc host discover/)).toBeTruthy();
+  });
+
+  it("calls host_discover once for a double click and reloads the profile", async () => {
+    const bridge = new RecordingBridge(
+      hostInfo(baseProfile({ name: "Old name" })),
+      hostInfo(baseProfile({ name: "New name", discovered_utc: "2026-12-05T12:00:00Z" })),
+    );
+    render(<ConnectionsView bridge={bridge} />);
+    await screen.findByText("Old name");
+
+    const button = screen.getByRole("button", { name: "Rediscover" }) as HTMLButtonElement;
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    expect(bridge.controls).toHaveLength(1);
+    expect(bridge.controls[0].action).toBe("host_discover");
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toContain("Discovering…");
+
+    await act(async () => { bridge.release(); });
+    await screen.findByText("New name");
+
+    expect(bridge.controls).toHaveLength(1);
+    expect(bridge.hostCalls).toBe(2);
+    expect(screen.queryByText("Old name")).toBeNull();
+  });
+
+  it("shows a rejected discovery as an alert and keeps the previous profile", async () => {
+    const bridge = new RejectingBridge(hostInfo(baseProfile()));
+    render(<ConnectionsView bridge={bridge} />);
+    await screen.findByText("Studio PC");
+
+    fireEvent.click(screen.getByRole("button", { name: "Rediscover" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("launcher refused discovery");
+    expect(screen.getByText("Studio PC")).toBeTruthy();
+    expect(bridge.hostCalls).toBe(1);
+  });
+
+  it("shows the empty state with a Rediscover button when no profile exists", async () => {
+    const bridge = makeBridge(hostInfo(null, { identity: null }));
+    render(<ConnectionsView bridge={bridge} />);
+
+    expect(await screen.findByText("This computer has not been discovered yet")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Rediscover" });
+    fireEvent.click(button);
+    await waitFor(() => expect(bridge.controls).toHaveLength(1));
+    expect(bridge.controls[0].action).toBe("host_discover");
+  });
+
+  it("renders untrusted paths, versions and errors as text, never HTML", async () => {
+    const profile = baseProfile({
+      data_root: HOSTILE,
+      hardware: {
+        os: HOSTILE,
+        machine: HOSTILE,
+        logical_cpus: 4,
+        gpus: null,
+        gpu_note: HOSTILE,
+      },
+      tools: {
+        claude: harness({
+          found: [candidate(HOSTILE, { version: HOSTILE })],
+          selected: HOSTILE,
+          adapter_manifest: true,
+        }),
+        lms: {
+          role: "local_runtime",
+          found: [],
+          selected: HOSTILE,
+          endpoint: HOSTILE,
+          service: { reachable: false, error: HOSTILE },
+        },
+        git: { role: "tool", found: [], selected: null },
+      },
+      notes: [HOSTILE],
+    });
+    const { container } = render(<ConnectionsView bridge={makeBridge(hostInfo(profile))} />);
+
+    await screen.findByText("Studio PC");
+    expect(screen.getAllByText(HOSTILE).length).toBeGreaterThan(0);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("[onerror]")).toBeNull();
+  });
+
+  it("shows an alert and a Retry button when host() fails", async () => {
+    const bridge = new FailingBridge();
+    render(<ConnectionsView bridge={bridge} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("host unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(bridge.hostCalls).toBe(2));
+  });
+});

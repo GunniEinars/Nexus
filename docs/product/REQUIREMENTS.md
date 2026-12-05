@@ -75,7 +75,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | EP2 | Precedence global → project → preset → role → agent → mission → task → turn, with origins | I for global/project/task; P for the rest | D46 |
 | EP3 | Per-run record: requested, applied, documented default, confirmed, unknown | I (D46 records; D50 endpoint shows the documented default and last applied) | D46, D50 |
 | EP4 | Principal workspace controls: model, effort (incl. Model Default), session, pending vs effective | I (effort + session; model display only), S (vitest), native render verified | D50, commit 231b11f |
-| EP5 | Team Builder: per-agent profiles and presets | P (W5) | MOB A7 |
+| EP5 | Team Builder: per-agent profiles and presets | I partial (W5C a0a0a97: per-role model, effort, capacity and restore-defaults commands with the server outcome followed; S vitest/FakeBridge; presets and per-agent profiles still P) | MOB A7, D62 |
 | EP6 | Usage reporting: tokens, duration, cost where reported, estimates labelled | P | MOB A9 |
 | EP7 | Real qualification of applied effort (flag reaches the harness; no billing change) | P (needs real runs) | MOB A13 |
 | EP8 | Adaptive allocation, opt-in and bounded | P | MOB A8 |
@@ -90,7 +90,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | UN3 | Local inference: LM Studio, Ollama; real coding-agent qualification, not text completion; no silent cloud fallback | I, S (D61: route check, owned Kilo config, no fallback, resource guard). Real run 2026-12-05: route verified, but qwen3 4B on this CPU-only workstation did not hand back in 25 min — NOT qualified (EVIDENCE) |
 | UN4 | Bionic: research its external-control interfaces; document the limitation if there is none | P (identity to be confirmed) |
 | UN5 | IDE integrations: discover installed editors (Trae, Antigravity, VS Code, Cursor, Windsurf, JetBrains, Visual Studio, custom); open project/worktree/file/diff | P |
-| UN6 | Connections workspace: installation, version, authentication, models, readiness, qualification | P |
+| UN6 | Connections workspace: installation, version, authentication, models, readiness, qualification | I partial (W5A 78e3af8, W5B f76735c: discovered harnesses with version/adapter/shims, local runtime reachability/version/models, tools, hardware, rediscover; S vitest/FakeBridge; authentication, readiness and qualification still P) |
 | UN7 | Hybrid cloud/local teams; resource monitoring (CPU, RAM, GPU/VRAM); model load/unload; resource-aware scheduling; per-project resource policy | P |
 
 ### Local models: discovery and qualification (INK)

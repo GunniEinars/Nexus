@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
-  Pause, PanelLeft, Play, Power, RotateCcw, ScanEye, Settings, Square, Users, Waves } from "lucide-react";
+  Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, Users, UsersRound, Waves } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
 import { HealthBar } from "./components/HealthBar";
@@ -18,6 +18,7 @@ import { loadCollapsed, saveCollapsed, Sidebar } from "./shell/Sidebar";
 import { operationalStatus, principalWorking } from "./shell/status";
 import { useProject } from "./shell/useProject";
 import { ActivityView } from "./views/ActivityView";
+import { ConnectionsView } from "./views/ConnectionsView";
 import { MissionControl } from "./views/MissionControl";
 import { PlanView } from "./views/PlanView";
 import { PrincipalWorkspace } from "./views/PrincipalWorkspace";
@@ -25,6 +26,7 @@ import { ProjectsView } from "./views/ProjectsView";
 import { QualityView } from "./views/QualityView";
 import { RunInspector } from "./views/RunInspector";
 import { SettingsView } from "./views/SettingsView";
+import { TeamBuilder } from "./views/TeamBuilder";
 import { TeamView } from "./views/TeamView";
 import { VisualView } from "./views/VisualView";
 import "./shell/layout.css";
@@ -46,6 +48,8 @@ export const SECTIONS = [
   { id: "visual", label: "Visual feedback", icon: ScanEye, group: "Engineer", subtitle: "Capture the running build, annotate, send to the principal" },
   { id: "quality", label: "Quality", icon: ChartColumn, group: "Engineer", subtitle: "Tests, reviews and integration evidence" },
   { id: "projects", label: "Projects", icon: FolderKanban, group: "Workspace", subtitle: "Registered projects and onboarding" },
+  { id: "connections", label: "Connections", icon: Plug, group: "Workspace", subtitle: "Harnesses, local runtimes and this computer" },
+  { id: "teambuilder", label: "Team Builder", icon: UsersRound, group: "Workspace", subtitle: "Models, effort and capacity per role" },
   { id: "settings", label: "Settings", icon: Settings, group: "Workspace", subtitle: "Appearance, models, policies and shortcuts" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
@@ -261,6 +265,8 @@ export function App({ bridge }: { bridge: Bridge }) {
           {section === "projects" && projects && (
             <ProjectsView projects={projects} selected={selected} bridge={bridge} defaults={snap?.configured ?? null} onOpen={(id) => { openProject(id); setSection("mission"); }} />
           )}
+          {section === "connections" && <ConnectionsView bridge={bridge} />}
+          {section === "teambuilder" && selected && <TeamBuilder bridge={bridge} projectId={selected} submit={submit} />}
         </main>
       </div>
 
