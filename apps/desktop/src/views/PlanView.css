@@ -130,6 +130,26 @@
 .plan-reasons { margin: 2px 0 0; padding: var(--s-2) var(--s-2) var(--s-2) var(--s-5); border-radius: var(--r-sm); background: var(--amber-soft);
                 color: var(--fg); font-size: var(--t-small); }
 
+/* ---------- plan holds (D66): a wait for owner approval, not an ordinary HOLD ---------- */
+.pv-plan-held { --tone: var(--indigo); --tone-soft: var(--indigo-soft); }
+.plan-held-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 2px var(--tone-soft); flex: none; }
+.plan-node.pv-plan-held { border-color: color-mix(in srgb, var(--indigo) 55%, var(--line-strong)); }
+.plan-node.pv-plan-held::before { background: var(--indigo); }
+.plan-node.pv-plan-held:hover { border-color: color-mix(in srgb, var(--indigo) 72%, var(--line-strong)); }
+.plan-node.pv-plan-held .plan-node-state { color: var(--indigo); }
+.plan-legend-item.pv-plan-held { color: var(--indigo); }
+.plan-card.pv-plan-held { border-color: color-mix(in srgb, var(--indigo) 45%, var(--line)); }
+.plan-card-planheld { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.plan-held-plan { color: var(--fg-muted); font-size: var(--t-small); }
+.plan-held-plan .mono { font-size: var(--t-micro); color: var(--fg); }
+.plan-card-released, .plan-detail-released { font-size: var(--t-small); color: var(--fg-muted); }
+.plan-card-released .mono, .plan-detail-released .mono { font-size: var(--t-micro); color: var(--fg); }
+.plan-detail-planhold { display: flex; flex-direction: column; gap: 4px; padding: var(--s-3); border-radius: var(--r-md);
+                        border: 1px solid color-mix(in srgb, var(--indigo) 32%, var(--line)); background: var(--indigo-soft); }
+.plan-detail-planhold .plan-detail-label { margin-bottom: 0; color: var(--indigo); }
+.plan-held-line { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-small); font-weight: 600; color: var(--indigo); }
+.plan-detail-planhold .plan-held-plan .mono { color: var(--fg-strong); }
+
 @media (max-width: 1360px) {
   .plan-hero { grid-template-columns: 1fr; gap: var(--s-4); }
   .plan-graph-body.has-detail { grid-template-columns: minmax(0, 1fr) 288px; }
