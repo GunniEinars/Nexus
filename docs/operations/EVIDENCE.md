@@ -674,3 +674,13 @@ un-20261205T082852`.
   launcher pid 26916 serves the runtime pid 6520 on port 51800.
   - `/v1/health` (T7B, authenticated, 200): `runtime = {serving: a56b10732e8d, promoted: a56b10732e8d, stale: false}`.
 - Tests at integration: pytest 512, vitest 604 (+1 skipped), tsc clean.
+
+## T8 integration, 2026-12-05 23:05–23:20 UTC
+
+- T8A (gateway G6g/G6e) was merged in dcc-auto (`1c81a4c`) after the dcc-auto principal's review, re-reviewed by the
+  principal engineer, and integrated into canonical.
+- T8B (desktop API lifecycle) was accepted in dcc-auto but not merged there, because `cargo check` could not run in
+  the headless session. The principal engineer reproduced `cargo check` (clean, 2 min 36 s) and integrated it.
+- `cargo test` fails to link on this host: `dlltool.exe` is missing from the GNU toolchain. This is a host toolchain
+  limitation, not caused by T8B.
+- Gates at integration: pytest 550, vitest 616 (+1 skipped), tsc clean.
