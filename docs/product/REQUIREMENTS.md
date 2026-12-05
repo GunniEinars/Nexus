@@ -90,18 +90,18 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | UN3 | Local inference: LM Studio, Ollama; real coding-agent qualification, not text completion; no silent cloud fallback | I, S (D61: route check, owned Kilo config, no fallback, resource guard). Real run 2026-12-05: route verified, but qwen3 4B on this CPU-only workstation did not hand back in 25 min — NOT qualified (EVIDENCE) |
 | UN4 | Bionic: research its external-control interfaces; document the limitation if there is none | P (identity to be confirmed) |
 | UN5 | IDE integrations: discover installed editors (Trae, Antigravity, VS Code, Cursor, Windsurf, JetBrains, Visual Studio, custom); open project/worktree/file/diff | P |
-| UN6 | Connections workspace: installation, version, authentication, models, readiness, qualification | I partial (W5A 78e3af8, W5B f76735c: discovered harnesses with version/adapter/shims, local runtime reachability/version/models, tools, hardware, rediscover; S vitest/FakeBridge; authentication, readiness and qualification still P) |
+| UN6 | Connections workspace: installation, version, authentication, models, readiness, qualification | I partial (W5A 78e3af8, W5B f76735c: discovered harnesses with version/adapter/shims, local runtime reachability/version/models, tools, hardware, rediscover; S vitest/FakeBridge; authentication, readiness and qualification still P); native check 8/8 against the live API with D64 local models and the discovered LM Studio port (EVIDENCE 2026-12-05) |
 | UN7 | Hybrid cloud/local teams; resource monitoring (CPU, RAM, GPU/VRAM); model load/unload; resource-aware scheduling; per-project resource policy | P |
 
 ### Local models: discovery and qualification (INK)
 
 | ID | Requirement | Status |
 |---|---|---|
-| LM1 | Dynamic discovery of locally available models through LM Studio, Ollama and future runtimes (no hardcoded model list) | P (D64) |
-| LM2 | Per-model facts: variant, quantization, context, tool calling, image input, reasoning configuration, resource use; shared files between Bionic and LM Studio; no duplicate downloads | P (D64) |
-| LM3 | Controlled qualification in a scratch project: repository investigation, file modification, tool execution, test execution, correction, cancellation, handback; comparison with Qwen3 4B | P |
-| LM4 | Qualified models selectable in Connections and Team Builder; never interrupt the owner's Bionic use or unload a model in use; no silent cloud fallback | P |
-| LM5 | Inkling 2 Mini (thinkingmachines/Inkling-2-Mini) as a qualification candidate, repository authenticity verified (POL2) | P |
+| LM1 | Dynamic discovery of locally available models through LM Studio, Ollama and future runtimes (no hardcoded model list) | I, S, native check (D64; Connections lists 5 discovered models) |
+| LM2 | Per-model facts: variant, quantization, context, tool calling, image input, reasoning configuration, resource use; shared files between Bionic and LM Studio; no duplicate downloads | I (discovery facts + memory estimate; Inkling: Q4_K_M 17.5 GB, sha256 matches HF, one shared file for Bionic and LM Studio); measured CPU/RAM under load: P (qualification) |
+| LM3 | Controlled qualification in a scratch project: repository investigation, file modification, tool execution, test execution, correction, cancellation, handback; comparison with Qwen3 4B | Harness I (qualify_local_model.py); Qwen3 4B not qualified (D61); Inkling run waiting for owner idle + RAM (watcher) |
+| LM4 | Qualified models selectable in Connections and Team Builder; never interrupt the owner's Bionic use or unload a model in use; no silent cloud fallback | I, native check: discovered models with qualification in Connections and suggested in Team Builder; LM Studio gate never cold-loads; harness uses its own instance and yields to the owner |
+| LM5 | Inkling 2 Mini (thinkingmachines/Inkling-2-Mini) as a qualification candidate, repository authenticity verified (POL2) | Authenticity verified (genuine Thinking Machines Lab, Apache 2.0); qualification pending (owner using the model; RAM) |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 
