@@ -111,18 +111,18 @@ teams; hardware limits never become product restrictions.
 
 | ID | Requirement | Status |
 |---|---|---|
-| LA1 | Verify the installed LM Studio version and capabilities; cancel the Inkling watcher and verify no processes remain | P |
-| LA2 | Runtimes distinct from harnesses: LM Studio, Ollama, direct llama.cpp, Bionic (only where an external agent-control interface exists), future runtimes; harness research (Kilo plus lighter alternatives where justified) | P |
-| LA3 | Hardware discovery: CPU identity and capabilities, RAM total and available, GPUs, VRAM total and available, supported backends (CPU, CUDA, ROCm/Vulkan as verified), loaded models, concurrency, utilisation where observable; never claim an unverified backend | P |
-| LA4 | Host-specific resource policies; no product-wide one-local-worker constant; conservative here, qualified concurrency on stronger hosts; responsiveness protection | P |
-| LA5 | Model states: installed, available, loadable, runtime-compatible, tool-compatible, resource-constrained, untested, qualification failed, qualified; qualification keyed by model + quantization + runtime + harness + execution profile + host; a resource-constrained model is never globally rejected | P |
-| LA6 | Optional: limited research, one authorized download (≈7 GB or less), and a bounded real qualification of one promising CPU-friendly coding model (load time, prompt and generation speed, memory, tool reliability, completion time, responsiveness); conclude honestly | P |
-| LA7 | Root-cause the previous Qwen3 4B result (model, tools, harness, runtime, context, resources, timeout, configuration or infrastructure) and improve the architecture accordingly | P |
-| LA8 | Cloud-first, hybrid and local-first team configurations with per-agent execution profiles; the principal need not stay Claude once another harness and model are qualified; the default stays Claude + DeepSeek; no brand hardcoded | P |
+| LA1 | Verify the installed LM Studio version and capabilities; cancel the Inkling watcher and verify no processes remain | Done (D65: LM Studio 0.4.30, Bionic 1.2.5, CPU llama.cpp engine selected; watcher had ended, no processes remain) |
+| LA2 | Runtimes distinct from harnesses: LM Studio, Ollama, direct llama.cpp, Bionic (only where an external agent-control interface exists), future runtimes; harness research (Kilo plus lighter alternatives where justified) | I partial (D65/D68: llamacpp provider, runtime vs harness separation, lean Kilo agent; Bionic: no external agent-control interface documented; Pi as the one alternative harness, deferred) |
+| LA3 | Hardware discovery: CPU identity and capabilities, RAM total and available, GPUs, VRAM total and available, supported backends (CPU, CUDA, ROCm/Vulkan as verified), loaded models, concurrency, utilisation where observable; never claim an unverified backend | I (D65: CPU identity/features, RAM, registry GPU memory, nvidia-smi when present, installed backends labelled unverified); physical cores and live utilisation: partial |
+| LA4 | Host-specific resource policies; no product-wide one-local-worker constant; conservative here, qualified concurrency on stronger hosts; responsiveness protection | I (D65: host.json max_concurrent overrides local_max_workers; conservative default) |
+| LA5 | Model states: installed, available, loadable, runtime-compatible, tool-compatible, resource-constrained, untested, qualification failed, qualified; qualification keyed by model + quantization + runtime + harness + execution profile + host; a resource-constrained model is never globally rejected | I (D65: state flags + qualification keyed by quantization/runtime/harness/profile/host) |
+| LA6 | Optional: limited research, one authorized download (≈7 GB or less), and a bounded real qualification of one promising CPU-friendly coding model (load time, prompt and generation speed, memory, tool reliability, completion time, responsiveness); conclude honestly | In progress: Qwen3.5-4B Q4_K_M (one authorized download, sha256 verified) bounded qualification running |
+| LA7 | Root-cause the previous Qwen3 4B result (model, tools, harness, runtime, context, resources, timeout, configuration or infrastructure) and improve the architecture accordingly | Done (D65: infrastructure — Kilo 5-min request timeout vs CPU prefill of a 21k-token prompt; fixed; reclassified resource_constrained) |
+| LA8 | Cloud-first, hybrid and local-first team configurations with per-agent execution profiles; the principal need not stay Claude once another harness and model are qualified; the default stays Claude + DeepSeek; no brand hardcoded | Design done (D67, TEAM_CONFIGURATIONS.md); non-Claude principal via U1: P |
 | LA9 | Local inference ownership and safety: explicit ownership, no interference with owner sessions, no unauthorized unload or duplicate load, reliable cleanup, endpoint discovery, safe cancellation, network boundaries, no cloud fallback, visible reasons; a waiting qualification never blocks other work | I partial (D64 safeguards) |
-| LA10 | Operational qualification audit: which requirements are complete and which still need operational evidence (Mission 04, R6, Trae closed, supervisor and API recovery, isolation, attribution, multi-agent operation, security review, portability) | P |
+| LA10 | Operational qualification audit: which requirements are complete and which still need operational evidence (Mission 04, R6, Trae closed, supervisor and API recovery, isolation, attribution, multi-agent operation, security review, portability) | Done (docs/acceptance/OPERATIONAL_AUDIT_2026-12-05.md; evidence gaps listed) |
 | LA11 | Visual checkpoint: native screenshots of Mission Control, Principal Chat/Plan/Goal, Connections, Team Builder, Visual feedback, Quality, Projects, Settings, mobile; active and idle states | P |
-| LA12 | Supervisor-enforced Plan approval (no task additions or dispatch before approval) | P |
+| LA12 | Supervisor-enforced Plan approval (no task additions or dispatch before approval) | I, S (D66: plan holds; tasks held; principal cannot release; owner approve plan:<id>); real end-to-end run: P |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 
@@ -142,7 +142,7 @@ teams; hardware limits never become product restrictions.
 
 | ID | Requirement | Status |
 |---|---|---|
-| MB1 | Command provenance, device identity, idempotency with payload hash, replay protection | I (issuer bound to the command id; exact payload equality; D49). Device keys and replay window: P (R1) |
+| MB1 | Command provenance, device identity, idempotency with payload hash, replay protection | I (issuer bound to the command id; exact payload equality; D49). Device keys and replay window: I, Q (D52 R1: per-device DPAPI keys, signed requests, nonce/clock replay protection; real-supervisor 17/17) |
 | MB2 | Remote gateway (loopback, own route table, never the raw API), pairing, device auth, revocation, risk tiers, audit | Q (local loopback against the real supervisor: 14/14, then 17/17 with host proof, signed responses and the pinned ES256 host key, EVIDENCE 2026-12-05); network path: P (owner; may run on the personal computer) |
 | MB3 | Mobile PWA: projects, Mission Control, conversation, missions, approvals, controls, team, effort controls, evidence, screenshots and annotation | I, S (R2 merged: 334 desktop tests); rendered on real devices: P (needs R3) |
 | MB4 | Private network path, push notifications, passkey step-up | P (R3–R5; owner/workstation approvals listed in MANDATES) |
