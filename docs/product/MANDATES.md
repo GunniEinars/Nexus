@@ -39,7 +39,6 @@ separate constraints (for example, admin rights on this Windows workstation), no
 | REC | Owner decisions and canonical mandate reconciliation | 2026-12-05 00:20Z | [verbatim](mandates/2026-12-05-REC-owner-decisions-and-reconciliation.md) | Active | D47 |
 | GOALS | Persistent goals and autonomous completion engine (Codex Goals research; harness-independent NEXUS Goals) | 2026-12-05 01:10Z | [verbatim](mandates/2026-12-05-GOALS-persistent-goals-autonomous-completion.md) | Research started; design pending (roadmap G) | D53 (planned) |
 | UNI | "Universal AI Engineering Platform mandate" | **original never received in this session** | Requirements as summarised by the owner in REC §6 (verbatim there) | Governing via REC §6 | D47 |
-| W1 | Mission W1: diff inspector with line-level review notes in the desktop app (three worker tasks W1-A/B/C) | 2026-12-05 00:43Z | [verbatim](mandates/2026-12-05-W1-diff-inspector-review-notes.md) | In progress (tasks W1A, W1B, W1C) | D41 (contract), D50 |
 | T3R | "T3 Code research mandate" | **original never received in this session** | Covered by RES and REC §6 (T3 Code is a research target in both) | Governing via RES and REC §6 | D47 |
 
 Earlier conversational instructions (pause/continue requests, "just in case the images didn't arrive") are
@@ -61,3 +60,12 @@ held more.
 | Paid benchmarking runs; Antigravity/Codex billing routes | U3, U4 | Not authorized |
 | Fable advisor | Advisor | Disabled pending expenditure authorization |
 | Installer, push, publish, distribution | Release | Not authorized |
+
+## Delegated missions (principal-authored; not owner mandates)
+
+Missions the principal writes to delegate owner-approved work to a NEXUS-managed team. They serve owner mandates and
+are kept for traceability under `docs/plan/missions/`.
+
+| ID | Mission | Serves | Sent | Text | Status |
+|---|---|---|---|---|---|
+| W1 | Diff inspector with line-level review notes (tasks W1A/W1B/W1C on dcc-auto) | RES §4, REC §6 (WS1) | 2026-12-05 00:43Z | [text](../plan/missions/2026-12-05-W1-diff-inspector-review-notes.md) | Done: merged into canonical main |
