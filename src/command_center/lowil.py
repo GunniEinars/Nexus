@@ -245,3 +245,108 @@ def label_of(path: str | os.PathLike) -> str:
         return out
     finally:
         k.LocalFree(sd)
+
+
+# --- msys2 namespace guard (finding N5; research/mode1-blockers.md A.4) ---------------------------------------------
+# The msys2 runtime (Git Bash) keeps its shared state under \BaseNamedObjects\msys-2.0S5-<key> and
+# \Sessions\BNOLINKS\<session>\msys-2.0S5-<key>, created with OBJ_OPENIF and no mandatory label. If a Low process creates
+# them first, the owner's Medium Git Bash later joins a namespace whose shared memory Low can write. The supervisor
+# therefore creates and holds these directories at Medium (implicit Medium no-write-up label) before any Low agent runs.
+
+MSYS_SHARED_ID = "msys-2.0S5"
+CYG_SHARED_DIR_ACCESS = 0x1 | 0x2 | 0x4 | 0x8 | 0x00020000  # QUERY|TRAVERSE|CREATE_OBJECT|CREATE_SUBDIRECTORY|READ_CONTROL
+_MSYS_SDDL = "D:(A;;CCDCLCSWRC;;;WD)"  # the runtime's own DACL (Everyone => CYG_SHARED_DIR_ACCESS); no label => Medium
+
+
+def msys_key(dll_path: str) -> str:
+    """The runtime's installation key: hash_path_name(0, NT path of msys-2.0.dll), upper-cased (cygheap.cc)."""
+    p = str(dll_path)
+    if not p.startswith("\??\\"):
+        p = "\??\\" + os.path.realpath(p)
+    h = 0
+    for ch in p.upper():
+        h = (ord(ch) + (h << 6) + (h << 16) - h) & 0xFFFFFFFFFFFFFFFF
+    return "%016x" % h
+
+
+def msys_namespace_names(key: str) -> list[str]:
+    k = ctypes.WinDLL("kernel32")
+    sid = wintypes.DWORD()
+    k.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid))
+    return [f"\BaseNamedObjects\{MSYS_SHARED_ID}-{key}",
+            f"\Sessions\BNOLINKS\{sid.value}\{MSYS_SHARED_ID}-{key}"]
+
+
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT), ("Buffer", wintypes.LPWSTR)]
+
+
+class _OBJECT_ATTRIBUTES(ctypes.Structure):
+    _fields_ = [("Length", wintypes.ULONG), ("RootDirectory", wintypes.HANDLE),
+                ("ObjectName", ctypes.POINTER(_UNICODE_STRING)), ("Attributes", wintypes.ULONG),
+                ("SecurityDescriptor", ctypes.c_void_p), ("SecurityQualityOfService", ctypes.c_void_p)]
+
+
+def create_directory_object(name: str, sddl: str | None = _MSYS_SDDL, access: int = CYG_SHARED_DIR_ACCESS):
+    """NtCreateDirectoryObject with OBJ_OPENIF (as msys does). Returns (NTSTATUS, handle or None)."""
+    nt = ctypes.WinDLL("ntdll")
+    a, _k = _api()
+    sd = ctypes.c_void_p()
+    if sddl and not a.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    us = _UNICODE_STRING(len(name) * 2, len(name) * 2 + 2, name)
+    oa = _OBJECT_ATTRIBUTES(ctypes.sizeof(_OBJECT_ATTRIBUTES), None, ctypes.pointer(us), 0x40 | 0x80, sd or None, None)
+    h = wintypes.HANDLE()
+    st = nt.NtCreateDirectoryObject(ctypes.byref(h), access, ctypes.byref(oa)) & 0xFFFFFFFF
+    if sd:
+        _k.LocalFree(sd)
+    return st, (h if st < 0x80000000 else None)
+
+
+class MsysNamespaceGuard:
+    """Holds the owner's msys namespace directories open at Medium. Fails closed: raises if any cannot be held
+    (e.g. a Low process already squats it; the owner should then close Git Bash windows and retry)."""
+
+    def __init__(self, dll_paths):
+        self.handles, self.names = [], []
+        try:
+            for dll in dll_paths:
+                for name in msys_namespace_names(msys_key(dll)):
+                    st, h = create_directory_object(name)
+                    if h is None:
+                        raise PermissionError(f"cannot hold msys namespace {name}: NTSTATUS {st:#x}")
+                    if ";LW)" in label_of_handle(h):
+                        ctypes.WinDLL("kernel32").CloseHandle(h)
+                        raise PermissionError(f"msys namespace {name} is Low-labelled (squatted); refusing Mode 1")
+                    self.handles.append(h)
+                    self.names.append(name)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        k = ctypes.WinDLL("kernel32")
+        for h in self.handles:
+            k.CloseHandle(h)
+        self.handles = []
+
+
+def label_of_handle(h) -> str:
+    """The label SDDL of a kernel object handle ('' when none)."""
+    a, k = _api()
+    a.GetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    a.GetSecurityInfo.restype = wintypes.DWORD
+    sd = ctypes.c_void_p()
+    if a.GetSecurityInfo(h, 6, LABEL_SECURITY_INFORMATION, None, None, None, None, ctypes.byref(sd)) != 0:  # SE_KERNEL_OBJECT
+        return ""
+    try:
+        s = wintypes.LPWSTR()
+        if not a.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, LABEL_SECURITY_INFORMATION,
+                                                                      ctypes.byref(s), None):
+            return ""
+        out = s.value or ""
+        k.LocalFree(s)
+        return out
+    finally:
+        k.LocalFree(sd)
