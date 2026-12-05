@@ -390,9 +390,10 @@ def principal_execution(cfg: dict) -> tuple[list[str], list[dict]]:
 
 
 def worker_provider() -> str:
+    """Provider attribution from the worker executable's file name (never from its directory, D54)."""
     _need()
-    exe = " ".join(S.worker_command).lower()
-    return "kilo" if "kilo" in exe else "stub"
+    import profiles
+    return "kilo" if profiles.harness_id(S.worker_command) == "kilo" else "stub"
 
 
 def registry_events(old: dict, new: dict) -> list[dict]:
@@ -964,6 +965,101 @@ def process_commands(tasks: dict) -> None:
         emit("command_" + final, "OWNER", command_id=cid, command_kind=kind)
 
 
+# ---------------------------------------------------------------- goals (D53, G1)
+def _goal_event(goal_id: str, state: str, **extra) -> dict:
+    return _ev("goal.state", {"goal_id": goal_id, "state": state, **extra}, source="supervisor",
+               actor_role="supervisor", provenance="supervisor_measured", correlation_id=goal_id)
+
+
+def _criterion_event(goal_id: str, criterion_id: str, state: str, evidence: dict | None) -> dict:
+    return _ev("goal.criterion", {"goal_id": goal_id, "criterion_id": criterion_id, "state": state,
+                                  "evidence": evidence}, source="supervisor", actor_role="supervisor",
+               provenance="supervisor_measured", correlation_id=goal_id)
+
+
+def execute_goal_command(cmd: dict) -> tuple[str, dict]:
+    """Owner goal commands (D53). Runs inside the supervisor tick (single writer); never completes a goal."""
+    import store as st_mod
+    st = event_store()
+    a, kind, who = cmd["args"], cmd["kind"], cmd.get("issued_by") or "owner"
+    try:
+        if kind == "goal_create":
+            goal = {"goal_id": a["goal_id"], "level": a["level"], "parent_id": a.get("parent"), "title": a["title"],
+                    "outcome": a["outcome"], "priority": a.get("priority", 50), "limits": a.get("limits") or {},
+                    "responsible": a.get("responsible", "principal")}
+            g = st.create_goal(goal, a["criteria"], a.get("depends_on") or [], who,
+                               events_for=lambda row: [_goal_event(row["goal_id"], "active", created_by=who,
+                                                                   level=row["level"])])
+            return "succeeded", {"goal": g["goal_id"], "state": g["state"], "criteria": len(g["criteria"])}
+        gid = a["goal"]
+        if kind == "goal_edit":
+            fields = {k: a[k] for k in ("title", "outcome", "priority", "limits") if k in a}
+            g = st.edit_goal(gid, fields, a["version"], [_goal_event(gid, "edited", fields=sorted(fields), by=who)])
+            return "succeeded", {"goal": gid, "version": g["version"]}
+        if kind == "goal_review":
+            g = st.goal(gid)
+            c = next((x for x in (g or {}).get("criteria", []) if x["criterion_id"] == a["criterion"]), None)
+            if c is None or c["kind"] != "owner_review":
+                return "rejected", {"error": "no owner_review criterion with that id on this goal"}
+            state = "satisfied" if a["decision"] == "accept" else "failed"
+            ev = {"decision": a["decision"], "note": a.get("note"), "by": who}
+            st.set_criterion(c["criterion_id"], state, ev, [_criterion_event(gid, c["criterion_id"], state, ev)])
+            if state == "failed" and g["state"] == "complete":
+                st.set_goal_state(gid, "active", events=[_goal_event(gid, "active", reason="owner rejected review")])
+            return "succeeded", {"goal": gid, "criterion": c["criterion_id"], "state": state}
+        target = {"goal_pause": "paused", "goal_resume": "active", "goal_cancel": "cancelled"}[kind]
+        g = st.set_goal_state(gid, target, a.get("reason"), [_goal_event(gid, target, by=who, reason=a.get("reason"))])
+        return "succeeded", {"goal": gid, "state": g["state"]}
+    except st_mod.StoreError as exc:
+        return "rejected", {"error": str(exc)}
+
+
+def _branch_merged(task: dict) -> tuple[bool, str]:
+    """Evidence that a task's branch is contained in its base (git ancestry in the integration checkout)."""
+    branch, base = task.get("branch"), task.get("base") or S.base_branch
+    if not branch:
+        return False, "task has no branch"
+    r = subprocess.run(["git", "-C", str(S.main_checkout), "merge-base", "--is-ancestor", branch, base],
+                       capture_output=True, text=True, creationflags=0x08000000)
+    return r.returncode == 0, f"git merge-base --is-ancestor {branch} {base} -> exit {r.returncode}"
+
+
+def evaluate_goals(tasks: dict) -> None:
+    """D53 evidence gate, every tick: criteria are satisfied only by supervisor-verified facts; a goal completes
+    only when all its criteria are satisfied and every child goal is complete or cancelled. Never on a claim."""
+    st = event_store()
+    if st is None or st.version() < 4:
+        return
+    try:
+        active = st.goals(("active", "complete"))
+    except Exception as exc:  # noqa: BLE001 - goals must never stop scheduling
+        _store_failure(exc)
+        return
+    for g in active:
+        gid = g["goal_id"]
+        for c in g["criteria"]:
+            if c["kind"] != "task_merged":
+                continue  # owner_review: owner command only; verify_command/artifact: G2 (stay pending)
+            t = tasks.get(c["spec"]["task"])
+            ok, how = (False, "task not in the registry") if t is None else (
+                (t.get("state") == "MERGED", f"registry state {t.get('state')}"))
+            if ok:
+                ok, how = _branch_merged(t)
+            new = "satisfied" if ok else ("stale" if c["state"] == "satisfied" else c["state"])
+            if new != c["state"]:
+                ev = {"task": c["spec"]["task"], "check": how, "state_seen": (t or {}).get("state")}
+                st.set_criterion(c["criterion_id"], new, ev, [_criterion_event(gid, c["criterion_id"], new, ev)])
+        g = st.goal(gid)
+        children = [x for x in st.goals() if x["parent_id"] == gid]
+        done = all(c["state"] == "satisfied" for c in g["criteria"]) and g["criteria"] and \
+            all(ch["state"] in ("complete", "cancelled") for ch in children)
+        if g["state"] == "active" and done:
+            st.set_goal_state(gid, "complete", events=[_goal_event(gid, "complete", evidence=[
+                {"criterion": c["criterion_id"], "kind": c["kind"], "evidence": c["evidence"]} for c in g["criteria"]])])
+        elif g["state"] == "complete" and not done:
+            st.set_goal_state(gid, "active", events=[_goal_event(gid, "active", reason="evidence no longer holds")])
+
+
 def _command_event(cid: str, kind: str, state: str, issued_by: str | None = None) -> dict:
     return _ev("command.state", {"command_id": cid, "kind": kind, "state": state, "issued_by": issued_by}, source="owner",
                actor_role="owner", actor_id=issued_by, provenance="supervisor_measured", correlation_id=cid,
@@ -987,6 +1083,7 @@ def tick(cfg: dict) -> None:
         if S.event_store:
             try:
                 process_commands(tasks)
+                evaluate_goals(tasks)
             except Exception as exc:  # noqa: BLE001 - Phase A: the store never stops scheduling (D22)
                 if sqlite_authority():
                     raise

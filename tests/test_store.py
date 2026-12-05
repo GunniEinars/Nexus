@@ -111,11 +111,12 @@ def test_migration_of_nonempty_database_takes_backup(tmp_path, monkeypatch):
     s = st.Store(p, "p1")
     s.append([created("T1")])
     s.close()
-    monkeypatch.setattr(st, "SCHEMA_VERSION", 4)
-    monkeypatch.setitem(st.MIGRATIONS, 4, "CREATE TABLE extra (x INTEGER)")
+    cur, nxt = st.SCHEMA_VERSION, st.SCHEMA_VERSION + 1      # simulate the next migration, whatever is current
+    monkeypatch.setattr(st, "SCHEMA_VERSION", nxt)
+    monkeypatch.setitem(st.MIGRATIONS, nxt, "CREATE TABLE extra (x INTEGER)")
     s2 = st.Store(p, "p1")
-    assert s2.version() == 4 and s2.tasks()["T1"]["state"] == "READY"
-    backups = list((tmp_path / "backups").glob("dcc-v3-*.sqlite3"))
+    assert s2.version() == nxt and s2.tasks()["T1"]["state"] == "READY"
+    backups = list((tmp_path / "backups").glob(f"dcc-v{cur}-*.sqlite3"))
     assert len(backups) == 1
     b = sqlite3.connect(backups[0])
     assert b.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 1

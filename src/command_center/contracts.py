@@ -54,6 +54,8 @@ KINDS: dict[str, tuple[str, ...]] = {
     "owner.instruction": ("message_id",), "owner.approval": ("approval_id", "scope"),
     "command.state": ("command_id", "kind", "state"),      # additive (D35): owner command lifecycle
     "message.delivery": ("message_id", "state"),           # additive (D35): owner message queued/delivered/answered
+    "goal.state": ("goal_id", "state"),                    # additive (D53): goal lifecycle
+    "goal.criterion": ("goal_id", "criterion_id", "state"),  # additive (D53): evidence-gated criterion result
     # errors, cancellation, resources, infrastructure
     "error.provider": ("category",), "error.supervisor": ("category",),
     "cancel.state": ("state",),

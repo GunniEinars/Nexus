@@ -713,3 +713,65 @@ The network path (R3: Tailscale or equivalent; admin and plan decisions) stays o
 it. Tests: `tests/test_gateway.py` (positive path plus disabled, pending, wrong code, reused and expired secret,
 forged signature, replay, stale clock, wrong key, wrong host, scope, tiers, command-id/issuer spoofing, revocation,
 audit hygiene).
+
+## D53 — NEXUS Goals: a goal tree over the existing lifecycle (mandate GOALS; research docs/research/goals/)
+
+**Decision: Option B.** No second orchestrator.
+- **Data model.** Schema v4 adds:
+  - `goals`: hierarchy project → mission → worker → task, with outcome, scope, constraints, iteration policy,
+    blocked-stop condition, responsible agent, limits and version.
+  - `goal_criteria`, `goal_dependencies`, `goal_continuations`.
+  - Tasks carry `goal_id`; `events.mission_id` is finally populated.
+- **Continuation.**
+  - Missions no longer stop silently: a `goal_continue` trigger wakes the principal through the existing lease and
+    tick, only when nothing is in flight, no other trigger is pending, a cooldown has passed, limits remain and
+    there is store evidence of progress since the last continuation.
+  - A goal goes `blocked`, and the owner is notified, after 3 continuations without progress, on repeated failure
+    signatures or repeated task specs, or when the NEEDS_FIX cycles exceed their cap.
+- **Completion** is decided by the supervisor from evidence, never from a claim:
+  - task MERGED plus ancestry on the base;
+  - allow-listed verification commands run in a Job Object;
+  - artifact hashes;
+  - owner review where required.
+
+  Evidence goes stale when the base moves. A native Codex "complete" counts as a worker claim (WORKER_DONE) only.
+- **Limits.** Continuations, activations, worker runs, tokens, wall hours and deadline are measured from store
+  events. At a limit, continuation and dispatch stop and running work is not cancelled. Only the owner raises a
+  limit.
+- **Never.** Goals never change effort, model, provider or billing (REC §2, GL8).
+- **Codex adapter (later, needs billing authorization).** Codex's native goal owns turn continuation inside one
+  NEXUS run. NEXUS keeps cross-run continuation, criteria, limits and completion.
+- **Delivery in slices.**
+  - B-1: store v4, goal commands and API, evidence gate for MERGED criteria.
+  - B-2: the continuation trigger and its guards.
+  - B-3: desktop/mobile Goal mode, plus notifications through the attention model.
+
+### D53 G1 delivered (2026-12-05)
+
+- **Store schema v4:** `goals`, `goal_criteria`, `goal_dependencies`, `goal_continuations`, with an explicit
+  transition table (`active ⇄ paused`, `active → blocked → active`, `→ complete` only by the gate,
+  `complete → active` when evidence fails, `cancelled` final). Edits carry optimistic versions.
+- **Commands:** `goal_create` (at least one criterion is required; criterion specs validated, unknown limits
+  refused), `goal_pause|resume|cancel|edit|review`. There is no command that completes a goal.
+- **Evidence gate:** `orch.evaluate_goals`, every tick, single writer.
+  - `task_merged` requires registry MERGED **and** `git merge-base --is-ancestor` in the integration checkout.
+  - It goes `stale` when that stops holding, and the goal reopens.
+  - `owner_review` is satisfied only by the owner's review command.
+  - `verify_command` and `artifact` stay pending until G2.
+  - A parent completes only when its own criteria are satisfied and every child is complete or cancelled.
+  - Every criterion change and completion is a contract event with its evidence.
+- **Read API:** `GET /v1/projects/{id}/goals`; the gateway route matches.
+- **Remote tiers:** `goal_pause|resume|review` are *standard* (confirmed). `goal_create|edit|cancel` are
+  *restricted* until passkey step-up (R5), because they commit future work and potential expenditure.
+- **Rollout constraint:** a v4 API refuses command submission for a project whose store is still v3 ("start the
+  supervisor"). After promotion, each project's supervisor must be restarted (it migrates) before the desktop sends
+  commands to it.
+
+## D54 — Harness attribution by executable file name, never by path (found while reviewing R2A)
+
+`profiles.harness_id` (D46) and `orch.worker_provider` matched "claude"/"kilo" anywhere in the command line. A
+checkout under `...\Temp\claude\...` therefore made the stub worker look like Claude Code: the unsupported-profile
+test passed for a value that should have been refused. The dcc-auto principal correctly paused dispatch on the
+resulting test failures while merging R2A. Both now use the executable's file name; for an interpreter (`python`,
+`node`, …) they use the script's file name. Directory names never affect attribution. The test covers paths
+containing both words.
