@@ -10,6 +10,10 @@ instance, written with the URL to `<data root>/api/endpoint.json` in the user's 
 name the loopback address; an Origin header, when present, must be in the configured allow-list; no CORS
 wildcard; GET only.
 
+Limits (G10a/G10d): at most 8 concurrent SSE streams per server (429 beyond it) and at most 60
+POST `/commands` per client host per minute (429 beyond it). A 409 never echoes exception text: it carries a
+stable `error` plus an `error_id`, and the detail is logged server-side with that id.
+
 Endpoints (JSON unless noted):
   GET /v1/health
   GET /v1/projects
@@ -34,9 +38,13 @@ records the outcome. A 202 never means "executed".
 from __future__ import annotations
 
 import json
+import logging
+import math
 import os
 import re
 import secrets
+import select
+import socket
 import sqlite3
 import threading
 import time
@@ -51,6 +59,21 @@ DEFAULT_ORIGINS = ("tauri://localhost", "http://tauri.localhost", "https://tauri
 HEARTBEAT_S = 15.0
 POLL_S = 0.5
 
+# G10a: local resource limits. Both structures are bounded in memory; a control is only useful if the
+# legitimate path is still served below the limit (D26).
+MAX_STREAMS = 8                 # concurrent SSE streams per server (override on ApiServer for tests)
+MAX_COMMANDS_PER_MIN = 60       # accepted POST /commands per client host per fixed minute window
+COMMAND_WINDOW_S = 60.0
+STREAM_RETRY_AFTER_S = 5
+MAX_RATE_KEYS = 1024            # cap on distinct rate-limit buckets (loopback uses one host)
+
+# G10d: stable 409 messages. Exception text is never echoed to the client; it is logged server-side
+# with a per-occurrence id.
+ERROR_COMMAND_NOT_ACCEPTED = "command could not be accepted"
+ERROR_NO_EVENT_STORE = "project has no event store"
+
+_LOG = logging.getLogger(__name__)
+
 
 def _settings_default(key: str):
     """The product default for a runtime setting the project has not overridden (D62)."""
@@ -60,6 +83,15 @@ def _settings_default(key: str):
 
 def _utc() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _conflict_body(error: str, exc: BaseException) -> dict:
+    """A stable 409 body (G10d): the client gets a fixed message and a random id, never the exception
+    text. The detail (type + truncated message, no request headers and never the token) is logged
+    server-side with the same id so an operator can correlate it."""
+    error_id = secrets.token_hex(6)
+    _LOG.error("api 409 error_id=%s detail=%s: %s", error_id, type(exc).__name__, str(exc)[:300])
+    return {"error": error, "error_id": error_id}
 
 
 class Backend:
@@ -287,7 +319,7 @@ class Backend:
         try:
             r = s.submit_command(cid, kind, args, issued_by)
         except Exception as exc:  # noqa: BLE001
-            return 409, {"error": str(exc)[:300]}
+            return 409, _conflict_body(ERROR_COMMAND_NOT_ACCEPTED, exc)
         finally:
             s.close()
         sup = self.supervisor(pid)
@@ -529,13 +561,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # no request logging to stderr (URLs may carry ids)
         pass
 
-    def _send(self, code: int, body: dict | list) -> None:
+    def _send(self, code: int, body: dict | list, headers: dict[str, str] | None = None) -> None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         origin = self.headers.get("Origin")
         if origin and origin in self.origins:
             self.send_header("Access-Control-Allow-Origin", origin)
@@ -585,6 +619,12 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in urlparse(self.path).path.split("/") if p]
         if not (len(parts) == 4 and parts[:2] == ["v1", "projects"] and parts[3] == "commands"):
             return self._send(405, {"error": "only POST /v1/projects/{id}/commands is writable"})
+        # G10a: per-client-address limit, applied only after authentication so a missing/invalid token
+        # is still a 401 (unchanged). Keyed by the client host (not host:port): on loopback every
+        # client is 127.0.0.1, and keying by the ephemeral port would create a new bucket per connection.
+        retry_after = self.server.rate_limit_command(self.client_address[0])
+        if retry_after is not None:
+            return self._send(429, {"error": "too many commands"}, headers={"Retry-After": str(retry_after)})
         if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
             return self._send(415, {"error": "Content-Type must be application/json"})
         if not 0 < n <= 65536:
@@ -601,10 +641,10 @@ class Handler(BaseHTTPRequestHandler):
             code, out = self.backend.submit(parts[2], body)
         except KeyError:
             return self._send(404, {"error": "unknown project"})
-        except LookupError as exc:
-            return self._send(409, {"error": str(exc)})
+        except LookupError as exc:  # e.g. the project has no event store yet
+            return self._send(409, _conflict_body(ERROR_NO_EVENT_STORE, exc))
         except Exception as exc:  # noqa: BLE001 - e.g. schema too old
-            return self._send(409, {"error": str(exc)[:300]})
+            return self._send(409, _conflict_body(ERROR_COMMAND_NOT_ACCEPTED, exc))
         return self._send(code, out)
 
     def do_PUT(self):
@@ -684,18 +724,46 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._send(400, {"error": "bad parameter"})
 
+    def _client_gone(self) -> bool:
+        """True once the peer has closed the connection. Without this an idle stream would only notice
+        by writing (a heartbeat may be up to HEARTBEAT_S away), holding its slot after a disconnect."""
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+        except (OSError, ValueError):
+            return True
+        if not readable:
+            return False
+        try:
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (BlockingIOError, InterruptedError):
+            return False
+        except (OSError, ValueError):
+            return True
+
     def _stream(self, pid: str, after: int) -> None:
         self.backend._pdir(pid)  # 404 for unknown projects before switching to a stream
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        origin = self.headers.get("Origin")
-        if origin and origin in self.origins:
-            self.send_header("Access-Control-Allow-Origin", origin)
-        self.end_headers()
-        last_beat = time.time()
+        # G10a: take the slot under the lock before the 200/headers; refuse with 429 beyond the cap.
+        with self.server.lock:
+            if self.server.active_streams >= self.server.max_streams:
+                acquired = False
+            else:
+                self.server.active_streams += 1
+                acquired = True
+        if not acquired:
+            return self._send(429, {"error": "too many open streams"},
+                              headers={"Retry-After": str(STREAM_RETRY_AFTER_S)})
         try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            origin = self.headers.get("Origin")
+            if origin and origin in self.origins:
+                self.send_header("Access-Control-Allow-Origin", origin)
+            self.end_headers()
+            last_beat = time.time()
             while not self.server.stopping.is_set():
+                if self._client_gone():
+                    return
                 evs = self.backend.events(pid, after, 200)
                 for e in evs:
                     self.wfile.write(f"id: {e['seq']}\nevent: dcc\ndata: {json.dumps(e, ensure_ascii=False)}\n\n"
@@ -711,13 +779,18 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(POLL_S)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
+        finally:
+            with self.server.lock:
+                self.server.active_streams -= 1
 
 
 class ApiServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, data_root: Path, port: int = 0, token: str | None = None,
-                 origins: tuple[str, ...] = DEFAULT_ORIGINS):
+                 origins: tuple[str, ...] = DEFAULT_ORIGINS, max_streams: int = MAX_STREAMS,
+                 max_commands_per_min: int = MAX_COMMANDS_PER_MIN, command_window_s: float = COMMAND_WINDOW_S,
+                 clock=time.monotonic):
         handler = type("BoundHandler", (Handler,), {"backend": Backend(data_root),
                                                     "token": token or secrets.token_urlsafe(32),
                                                     "origins": tuple(origins)})
@@ -726,6 +799,31 @@ class ApiServer(ThreadingHTTPServer):
         self.token = handler.token
         self.lock = threading.Lock()
         self.served: dict[str, int] = {}  # authenticated requests per route (evidence that a client consumed it)
+        # G10a limits; configurable for tests. All state is bounded in memory.
+        self.max_streams = max_streams
+        self.active_streams = 0
+        self.max_commands_per_min = max_commands_per_min
+        self.command_window_s = command_window_s
+        self.clock = clock
+        self.command_windows: dict[str, list] = {}  # client host -> [window_start, count]
+
+    def rate_limit_command(self, client: str) -> int | None:
+        """G10a: one fixed window of `command_window_s` per client host. Returns the Retry-After
+        seconds when over `max_commands_per_min`, otherwise None and the request is counted. The
+        bucket map is capped at MAX_RATE_KEYS (the oldest window is evicted) so memory stays bounded."""
+        now = self.clock()
+        with self.lock:
+            if client not in self.command_windows and len(self.command_windows) >= MAX_RATE_KEYS:
+                oldest = min(self.command_windows, key=lambda k: self.command_windows[k][0])
+                del self.command_windows[oldest]
+            window = self.command_windows.get(client)
+            if window is None or now - window[0] >= self.command_window_s:
+                self.command_windows[client] = [now, 1]
+                return None
+            if window[1] >= self.max_commands_per_min:
+                return max(1, int(math.ceil(self.command_window_s - (now - window[0]))))
+            window[1] += 1
+            return None
 
     @property
     def url(self) -> str:
