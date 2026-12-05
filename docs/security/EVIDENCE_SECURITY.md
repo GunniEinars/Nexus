@@ -173,3 +173,17 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
 - Debug trace of the Mode 0 chain (packaged worker → escaped `cmd` → short-lived alias process → Store Python
   orphan): with the intermediate observable, every link was pinned as an escapee and the orphan was terminated. With a
   sub-second unobserved intermediate the orphan's parent is unknown, which is the documented residual.
+
+## 2026-12-05 — runtime service independence (SD7), qualified by simulation
+
+- `tests/test_service_independence.py`: a simulated session host (a Job Object with KILL_ON_JOB_CLOSE and
+  BREAKAWAY_OK) runs a "session shell" that starts a service exactly as NEXUS starts supervisors and runners
+  (`orch.spawn_detached`). Closing the job kills the session, **and the service survives.**
+  - Negative control (KILL_ON_JOB_CLOSE without BREAKAWAY_OK): the service dies with the session.
+- **Live observations:** the supervisors (pids 32340 and 28136) and the API launcher (26916) have exited parents. The
+  API was started with CREATE_BREAKAWAY_FROM_JOB and the breakaway succeeded, so this development session's job
+  permits breakaway. Every Store-Python process is in its package's job (N6), so "in a job" alone does not mean
+  session-bound.
+- **Not yet observed:** survival across an actual end of the development session. The application-owned start (the
+  desktop starting and restarting the API with breakaway, T8B) is awaiting integration. Supervisors do not start at
+  logon, because autostart would need a registry or Task Scheduler change that is not authorized.
