@@ -72,3 +72,29 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
   - the original bash at Low: 0xC0000022 (reproduced);
   - a `usr\bin`+`etc` copy at Low: `BASH_OK`, Low-folder write succeeded, profile write `Permission denied`;
   - `OpenProcess(VM_READ|QUERY)` from Low: Low target OPEN, Medium target DENIED (error 5).
+
+## 2026-12-05 — mode1-preview implemented and qualified with a real worker (D74)
+
+- Code:
+  - `lowil` msys guard (N5): key formula verified against the runtime's own name. Tests: squat denied, Medium join
+    still works, fail-closed on a pre-existing Low squat.
+  - `safeint`: Low `upload-pack`, object inspection, hardened merge. A planted fsmonitor payload did not run;
+    positive control: it runs under plain `git status`.
+  - `mode1-preview` in the supervisor: per-agent Low clone, owned job, C.3 environment, per-agent Kilo config,
+    untrusted done file, safe-integration return path.
+  - Commits `1300c14`, `f4ccb12`, `e71097d`, `01bbe8d`.
+- Adversarial tests (stub worker at Low, proven by its own token report `Low Mandatory Level`):
+  - writes to the trusted worktree and to supervisor state are denied;
+  - out-of-scope work is quarantined and blocks MERGED;
+  - an unknown profile is refused;
+  - the profile cannot be set from state config;
+  - 8 parallel stress runs of the suite pass.
+- Real worker (EVIDENCE.md, mode1-preview section):
+  - Kilo/DeepSeek at Low completed a synthetic task;
+  - live token check: Kilo and its shell at Low;
+  - integrated without violation; tests independently re-run at Low.
+- **Not yet Mode 1:**
+  - the principal runs at Medium;
+  - `~\.dcc` is not labelled, so a Low worker can read the state and the API token;
+  - no broker;
+  - provider credentials in the agent environment are readable by other Low processes.

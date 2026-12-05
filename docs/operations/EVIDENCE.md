@@ -620,3 +620,32 @@ un-20261205T082852`.
   - dcc-auto supervisor restarted on it (pid 22064) and ticking;
   - `runtime promote 3c729570efd1` (408 passed) → current; restarted (pid 2268).
   - Running workers continued throughout (D16).
+
+## mode1-preview: REAL Kilo/DeepSeek worker at Low integrity (ISO §2; D74), 2026-12-05 19:14–19:40 UTC
+
+- **Project.** `nexus-m1-qual`, a scratch clone of toy-calc in the session scratchpad, registered with
+  `security_profile: "mode1-preview"`, `auto_architect: false` and `max_workers: 1`.
+  - Worker: Kilo 7.8.40 with `deepseek/deepseek-flash`, an authorized route, at the default effort.
+  - Synthetic task: add `median(values)` with tests. Write scope: `calc.py`, `test_calc.py`.
+- **Q1, runtime `e71097d5278b`: attempt 1 failed (exit 1 after 12 s), then cancelled.**
+  - Kilo's own diagnostic log (in the agent folder, not `<state>/logs`) ends right after the provider stream started.
+  - Live token check during the run: `kilo.exe` Low, its PowerShell tool child Low, the runner Medium. The runner held
+    the owner's msys namespace (`msys-2.0S5-d7eb2de32c348957`, global and session).
+  - Cause: the agent no longer saw the owner's global Kilo config (permissions), and the prompt named
+    supervisor-side paths.
+  - A manual reproduction at Low with a NEXUS-owned config completed (exit 0, 62 s). It showed that the prompt's
+    trusted worktree and done-file paths, and an `external_directory: deny` rule, blocked the spec read and the done
+    file.
+  - Fixed in `01bbe8d`: a per-agent Kilo config, the prompt rewritten to the clone, and the staging move retried.
+- **Q2, runtime `01bbe8db75ae` (462 passed during promotion): PASS.**
+  - Dispatched 19:36:14, WORKER_DONE 19:37:16, exit 0, session `ses_db84af2c8ffeoRPIaQ8dzlDuMC`.
+  - Owned job (130 processes in total, 18.8 s CPU); `security_profile` mode1-preview; msys guard held.
+  - Safe integration: commit `81f59ec` was fetched through a Low `upload-pack`, inspected from objects with
+    **no scope violation**, and fast-forwarded into the trusted worktree. Diff: `calc.py` +11, `test_calc.py` +19/−1,
+    `reports/Q2.md`.
+  - The worker reported `python -m pytest -q`, 10 passed. **Independent re-run by the principal at Low** in the agent
+    clone: `10 passed`. Agent-written code was not run at Medium.
+- **Findings and limitations:**
+  - No Python interpreter on the Low PATH; the worker located the WindowsApps Python itself.
+  - The heavy-lane CLI cannot write supervisor state from Low (a broker verb is needed).
+  - The principal was not involved (`auto_architect` off); review of the work still happens at Medium in Mode 0.
