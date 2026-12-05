@@ -317,12 +317,20 @@ describe("MobileClient error mapping", () => {
     expect(await storage.load()).not.toBeNull();
   });
 
-  it("clears credentials on an active 401 (revoked/expired)", async () => {
+  it("keeps the credential and flags needs_repair on an active double 401 (G7: an impostor cannot un-pair)", async () => {
     const storage = await credentialStore("active");
-    const { fn } = recorder(() => json({ error: "not authorized" }, 401));
+    const before = await storage.load();
+    // Both 401s are unsigned: the recorder signs only successful responses, exactly like the real gateway.
+    const { fn, calls } = recorder(() => json({ error: "not authorized" }, 401));
     const error = await client(storage, fn).get("/r/v1/projects").catch((e: unknown) => e);
-    expect(error).toMatchObject({ kind: "unauthorized", pending: false, status: 401 });
-    expect(await storage.load()).toBeNull();
+    expect(error).toBeInstanceOf(MobileError);
+    expect(error).toMatchObject({ kind: "needs_repair", status: 401, pending: false });
+    expect((error as Error).message).toBe("This device is no longer accepted by the workstation — pair again");
+    expect(calls).toHaveLength(2); // the initial request plus one D63 confirmation request
+    const after = await storage.load();
+    expect(after).not.toBeNull();
+    expect(after?.deviceId).toBe(before?.deviceId); // the credential is never deleted automatically
+    expect(await client(storage, fn).needsRepair()).toBe(true);
   });
 
   it("maps 503 to disabled with the fixed message", async () => {
@@ -515,29 +523,96 @@ describe("host identity (D59)", () => {
   });
 });
 
-describe("refusals that are not revocations (D63, owner-decisions #7)", () => {
+describe("refusals that are not revocations (D63, owner-decisions #7; G7/T6B)", () => {
   it("keeps the pairing on a single transient 401 that a fresh request does not confirm", async () => {
     const storage = await credentialStore();
     const { fn, calls } = recorder((_c, i) => (i === 0 ? json({ error: "not authorized" }, 401) : json({ projects: [] })));
     await expect(client(storage, fn).get("/r/v1/projects")).rejects.toMatchObject({ kind: "http", status: 401 });
     expect(calls).toHaveLength(2);                                                // one confirming request
     expect(await storage.load()).not.toBeNull();
+    expect(await client(storage, fn).needsRepair()).toBe(false);                  // a confirmation 200 sets no flag
   });
 
-  it("clears the pairing only when the confirming request is refused again (real revocation)", async () => {
+  it("keeps the credential and sets needs_repair when the confirming request is refused again", async () => {
     const storage = await credentialStore();
-    const { fn } = recorder(() => json({ error: "not authorized" }, 401));
-    await expect(client(storage, fn).get("/r/v1/projects")).rejects.toMatchObject({ kind: "unauthorized", pending: false });
-    expect(await storage.load()).toBeNull();
+    const { fn, calls } = recorder(() => json({ error: "not authorized" }, 401));
+    await expect(client(storage, fn).get("/r/v1/projects")).rejects.toMatchObject({
+      kind: "needs_repair", pending: false,
+    });
+    expect(calls).toHaveLength(2);
+    expect(await storage.load()).not.toBeNull();                                  // never cleared automatically
+    expect(await client(storage, fn).needsRepair()).toBe(true);
   });
 
-  it("keeps the pairing on 429 and on a clock refusal", async () => {
+  it("sets no flag when the confirmation returns a clock refusal", async () => {
+    const storage = await credentialStore();
+    const { fn, calls } = recorder((_c, i) =>
+      i === 0 ? json({ error: "not authorized" }, 401) : json({ error: "clock", server_time_ms: 1 }, 401));
+    await expect(client(storage, fn).get("/r/v1/projects")).rejects.toMatchObject({ kind: "http", status: 401 });
+    expect(calls).toHaveLength(2);
+    expect(await storage.load()).not.toBeNull();
+    expect(await client(storage, fn).needsRepair()).toBe(false);
+  });
+
+  it("keeps the pairing and sets no flag on 429 and on a clock refusal", async () => {
     const storage = await credentialStore();
     await expect(client(storage, recorder(() => json({ error: "too many requests" }, 429)).fn).get("/r/v1/projects"))
       .rejects.toMatchObject({ kind: "rate_limited" });
     await expect(client(storage, recorder(() => json({ error: "clock", server_time_ms: 1 }, 401)).fn).get("/r/v1/projects"))
       .rejects.toMatchObject({ kind: "clock" });
     expect(await storage.load()).not.toBeNull();
+    expect(await client(storage, recorder(() => json({ projects: [] })).fn).needsRepair()).toBe(false);
+  });
+
+  it("persists the needs_repair flag across a new client on the same storage", async () => {
+    const storage = await credentialStore();
+    const { fn } = recorder(() => json({ error: "not authorized" }, 401));
+    await client(storage, fn).get("/r/v1/projects").catch(() => undefined);
+    const fresh = new MobileClient({ fetch: fn, storage });
+    expect(await fresh.needsRepair()).toBe(true);
+    expect(await storage.load()).not.toBeNull();
+  });
+
+  it("clears the flag on a later successful signed response without replacing the credential", async () => {
+    const storage = await credentialStore();
+    let deny = true;
+    const { fn } = recorder(() => (deny ? json({ error: "not authorized" }, 401) : json({ projects: [] })));
+    await client(storage, fn).get("/r/v1/projects").catch(() => undefined);
+    expect(await client(storage, fn).needsRepair()).toBe(true);
+    const deviceId = (await storage.load())?.deviceId;
+
+    deny = false;                                                                 // the workstation accepts it again
+    await expect(client(storage, fn).get("/r/v1/projects")).resolves.toEqual({ projects: [] });
+    expect(await client(storage, fn).needsRepair()).toBe(false);
+    expect((await storage.load())?.deviceId).toBe(deviceId);
+  });
+
+  it("replaces the credential and clears the flag only on a successful new pairing (D26)", async () => {
+    const storage = await credentialStore();
+    const denied = recorder(() => json({ error: "not authorized" }, 401));
+    await client(storage, denied.fn).get("/r/v1/projects").catch(() => undefined);
+    expect(await client(storage, denied.fn).needsRepair()).toBe(true);
+
+    const hk = await makeHostKey();
+    const reply = await pairReply("new-secret", hk);
+    const paired = await client(storage, recorder(() => json(reply)).fn).pair("new-secret");
+    expect(paired.confirmationCode).toBe("123456");
+    const stored = await storage.load();
+    expect(stored).not.toBeNull();
+    expect(stored?.hostKey?.keyId).toBe(hk.keyId);                                // the new pairing replaced it
+    expect(await client(storage, denied.fn).needsRepair()).toBe(false);           // and cleared the flag
+  });
+
+  it("keeps the old credential and the flag when a new pairing fails", async () => {
+    const storage = await credentialStore();
+    const denied = recorder(() => json({ error: "not authorized" }, 401));
+    await client(storage, denied.fn).get("/r/v1/projects").catch(() => undefined);
+    const before = await storage.load();
+
+    await expect(client(storage, recorder(() => json({ error: "pairing refused" }, 403)).fn).pair("bad"))
+      .rejects.toMatchObject({ kind: "forbidden" });
+    expect((await storage.load())?.deviceId).toBe(before?.deviceId);
+    expect(await client(storage, denied.fn).needsRepair()).toBe(true);
   });
 });
 

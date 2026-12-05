@@ -1,8 +1,8 @@
-import { cleanup } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import css from "./mobile.css?raw";
 import { MobileClient, MobileError } from "./client";
-import { describeError, firstLine, isHttpStatus, type MobileClientLike } from "./shared";
+import { describeError, ErrorNotice, firstLine, isHttpStatus, NeedsRepairNotice, type MobileClientLike } from "./shared";
 
 afterEach(cleanup);
 
@@ -18,6 +18,13 @@ describe("shared mobile building blocks", () => {
     });
     expect(describeError(new MobileError("unauthorized", "revoked", { pending: false }))).toMatchObject({
       tone: "revoked", title: "This device is no longer paired", rePair: true,
+    });
+    expect(describeError(new MobileError("needs_repair", "no longer accepted"))).toMatchObject({
+      tone: "revoked",
+      title: "This device is no longer accepted by the workstation — pair again",
+      retry: false,
+      rePair: true,
+      rePairLabel: "Re-pair",
     });
     expect(describeError(new MobileError("forbidden", "no"))).toMatchObject({
       title: "Use the workstation for this",
@@ -54,5 +61,44 @@ describe("shared mobile building blocks", () => {
     expect(css).toContain("prefers-color-scheme");
     expect(css).toContain("data-theme");
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+  });
+});
+
+describe("needs_repair notice (G7/T6B)", () => {
+  const TEXT = "This device is no longer accepted by the workstation — pair again";
+
+  it("renders the exact text and a Re-pair action that triggers the pairing navigation", () => {
+    const onPairAgain = vi.fn();
+    render(<ErrorNotice error={new MobileError("needs_repair", TEXT)} onPairAgain={onPairAgain} />);
+
+    expect(screen.getByText(TEXT)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Re-pair" }));
+    expect(onPairAgain).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the clock notice unchanged (no Re-pair action)", () => {
+    const onPairAgain = vi.fn();
+    render(<ErrorNotice error={new MobileError("clock", "clock")} onPairAgain={onPairAgain} />);
+
+    expect(screen.getByText("This phone's clock is off")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Re-pair" })).toBeNull();
+    expect(onPairAgain).not.toHaveBeenCalled();
+  });
+
+  it("keeps the rate notice unchanged (no Re-pair action)", () => {
+    render(<ErrorNotice error={new MobileError("rate_limited", "rate")} />);
+
+    expect(screen.getByText("Too many requests")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Re-pair" })).toBeNull();
+  });
+
+  it("shows the persisted flag notice on load and wires its Re-pair action", async () => {
+    const onPairAgain = vi.fn();
+    const fake = { needsRepair: async () => true };
+    render(<NeedsRepairNotice client={fake} onPairAgain={onPairAgain} />);
+
+    expect(await screen.findByText(TEXT)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Re-pair" }));
+    expect(onPairAgain).toHaveBeenCalledTimes(1);
   });
 });
