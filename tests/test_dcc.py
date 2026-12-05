@@ -134,7 +134,8 @@ def test_supervisor_lifecycle_from_snapshot(droot, tmp_path, capsys):
     cfg["architect_command"] = [sys.executable, str(STUBS / "stub_architect.py")]
     cfg["session_process_names"] = ["no-such-session-process.exe"]
     cfg["guard_loaded_marker"] = str(tmp_path / "guard.loaded")
-    cfg["runtime"].update(tick_seconds=0.3, housekeeping_every_ticks=1000000)
+    cfg["runtime"].update(tick_seconds=0.3, housekeeping_every_ticks=1000000,
+                          allowed_worker_providers=["stub"])  # owner authorizes the stub route (T3 deny-by-default)
     (pdir / "command_center.json").write_text(json.dumps(cfg), encoding="utf-8")
     prompt = pdir / "state" / "prompts" / "T1.md"
     prompt.write_text("Synthetic task.\nSTUB-MODE: done\n", encoding="utf-8")

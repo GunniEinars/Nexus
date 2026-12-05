@@ -42,7 +42,8 @@ class Env:
         git("commit", "-q", "-m", "initial", cwd=self.repo)
         rt = {"tick_seconds": 0.2, "max_workers": 3, "auto_architect": False, "fast_fail_seconds": 30,
               "max_auto_retries": 2, "retry_backoff_seconds": [0.3, 0.6], "model": "stub/model",
-              "architect_model": "stub-architect", "housekeeping_every_ticks": 1000000}
+              "architect_model": "stub-architect", "housekeeping_every_ticks": 1000000,
+              "allowed_worker_providers": ["deepseek", "ollama", "lmstudio", "llamacpp", "stub"]}
         rt.update(runtime or {})
         cfg = {
             "root": str(self.ws), "state_dir": "state", "repo": str(self.repo), "base_branch": "main",

@@ -189,3 +189,41 @@ def test_concurrent_first_host_key_creation_yields_one_key(tmp_path):
         keys = list(ex.map(lambda _: hostkey.ensure(tmp_path)["key_id"], range(8)))
     assert len(set(keys)) == 1 and hostkey.ensure(tmp_path)["key_id"] == keys[0]
     assert not (tmp_path / "host.json.lock").exists()
+
+
+def test_t3_worker_routes_deny_by_default_per_harness(make_env, monkeypatch):
+    """T3: a bare Kilo model would let Kilo choose its own (possibly billed) route; a Claude Code worker stays on Claude
+    models; a provider-named model is checked whatever the harness. Legitimate routes pass."""
+    make_env()
+    import profiles
+    cfg = {"allowed_worker_providers": ["deepseek", "ollama", "lmstudio", "llamacpp"]}
+    monkeypatch.setattr(profiles, "harness_id", lambda cmd: "kilo")
+    assert "names no provider" in orch.worker_route_refusal("deepseek-flash", cfg)
+    assert orch.worker_route_refusal("deepseek/deepseek-flash", cfg) is None
+    monkeypatch.setattr(profiles, "harness_id", lambda cmd: "claude-code")
+    assert orch.worker_route_refusal("opus", cfg) is None
+    assert orch.worker_route_refusal("claude-opus-5-5", cfg) is None
+    assert "not a Claude model" in orch.worker_route_refusal("deepseek/deepseek-flash", cfg)
+    monkeypatch.setattr(profiles, "harness_id", lambda cmd: None)
+    assert "not an authorized route" in orch.worker_route_refusal("openrouter/x", cfg)
+    assert orch.worker_route_refusal("deepseek/deepseek-flash", cfg) is None
+
+
+def test_t3_launch_rechecks_the_route_on_every_attempt(make_env):
+    """T3: launch() refuses an unauthorized model even when the dispatch check was bypassed (retry/correction path)."""
+    e = make_env()
+    cfg = orch.config()
+    t = e.task("RT", "done")
+    t["model"] = "openrouter/anthropic/claude"
+    with pytest.raises(RuntimeError, match="not an authorized route"):
+        orch.launch(t, cfg)
+
+
+def test_t3_principal_activation_requires_a_claude_model(make_env, monkeypatch):
+    """T3: at activation the principal model must be a Claude model on the Claude Code harness."""
+    make_env()
+    import profiles
+    monkeypatch.setattr(profiles, "harness_id", lambda cmd: "claude-code")
+    assert orch.principal_route_refusal({"architect_model": "opus"}) is None
+    assert orch.principal_route_refusal({"architect_model": "claude-opus-5-5"}) is None
+    assert "activation refused" in orch.principal_route_refusal({"architect_model": "deepseek/deepseek-flash"})

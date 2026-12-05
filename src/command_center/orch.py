@@ -374,12 +374,28 @@ def _ev(kind: str, payload: dict, **kw) -> dict:
 
 
 def worker_route_refusal(model: str, cfg: dict) -> str | None:
-    """D72: the provider of a Kilo worker model must be in allowed_worker_providers (D14/D62) at dispatch time."""
+    """D72/T3: deny by default. A worker model must stay on an authorized route, checked at dispatch and again in
+    launch() (every attempt: first run, retry, correction).
+    - Kilo: `provider/model` with the provider in allowed_worker_providers. A bare model is refused, because Kilo would
+      pick its own default route (possibly the billed Kilo Gateway).
+    - Claude Code as worker harness: a Claude alias or claude-* id only (subscription route; D25).
+    - Any model naming a provider is checked against the allow-list whatever the harness.
+    - An unidentified harness with a bare model (the test stubs) is not a provider route and passes."""
     import profiles
-    if profiles.harness_id(S.worker_command) != "kilo" or "/" not in (model or ""):
+    model = str(model or "")
+    harness = profiles.harness_id(S.worker_command)
+    allowed = list(cfg.get("allowed_worker_providers") or [])
+    if harness == "claude-code":
+        if not PRINCIPAL_MODEL_RE.match(model):
+            return (f"worker model {model!r} is not a Claude model; the Claude Code harness runs only on the "
+                    "subscription route (D25/T3); not dispatched")
+        return None
+    if "/" not in model:
+        if harness == "kilo":
+            return (f"worker model {model!r} names no provider; Kilo would choose its own default route, which may be "
+                    f"billed (allowed: {', '.join(allowed)}); not dispatched (D14/T3)")
         return None
     prov = model.split("/", 1)[0]
-    allowed = list(cfg.get("allowed_worker_providers") or [])
     if prov not in allowed:
         return (f"worker model {model!r} uses provider {prov!r}, which is not an authorized route "
                 f"(allowed: {', '.join(allowed)}); not dispatched (D14/D72)")
@@ -878,6 +894,9 @@ def launch(task: dict, cfg: dict) -> None:
     attempt = task.get("attempts", 0) + 1
     if str(task.get("model", cfg["model"])).startswith("<"):
         raise RuntimeError("worker model is a placeholder; set runtime.model in the configuration")
+    why_route = worker_route_refusal(task.get("model", cfg["model"]), cfg)
+    if why_route:  # T3: every attempt rechecks the route, not only the first dispatch
+        raise RuntimeError(why_route)
     route = (cfg.get("auth_route") or {}).get("kilo")
     if route and worker_provider() == "kilo":  # D25: refuse before a billed call can happen
         import authroute
@@ -1161,6 +1180,17 @@ def execute_visual_command(cmd: dict, tasks: dict) -> tuple[str, dict]:
 
 
 PRINCIPAL_MODEL_RE = re.compile(r"^(opus|sonnet|haiku|claude-[a-z0-9.-]{3,60})$")
+
+
+def principal_route_refusal(cfg: dict) -> str | None:
+    """T3: checked at every principal activation (new or resumed session). With the Claude Code harness the model
+    must be a Claude alias or claude-* id; an unidentified principal harness (test stubs) is not checked."""
+    import profiles
+    model = str(cfg.get("architect_model") or "")
+    if profiles.harness_id(S.architect_command) == "claude-code" and not PRINCIPAL_MODEL_RE.match(model):
+        return (f"principal model {model!r} is not a Claude model; the principal runs only on the subscription "
+                "route (D25/T3); activation refused")
+    return None
 
 
 def execute_team_command(cmd: dict) -> tuple[str, dict]:
@@ -1805,6 +1835,11 @@ def maybe_activate_architect(cfg: dict) -> None:
         return
     if str(cfg["architect_model"]).startswith("<"):
         raise RuntimeError("architect model is a placeholder; set runtime.architect_model in the configuration")
+    why = principal_route_refusal(cfg)
+    if why:  # T3: the principal stays on the subscription route; refused, never downgraded or substituted
+        (STATE / "AUTH_HOLD").write_text(now() + " " + why, encoding="utf-8")
+        emit("auth_route_mismatch", "ARCHITECT", phase="before_launch", reasons=why[:400])
+        return
     route = (cfg.get("auth_route") or {}).get("claude")
     if route:
         import authroute
