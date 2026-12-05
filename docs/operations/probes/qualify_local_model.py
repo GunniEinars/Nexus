@@ -307,10 +307,11 @@ if state == "WORKER_DONE" and wt:
     if not (fixed and has_mul and ok):
         failures.append("task 1 result incorrect")
     # 2. correction
+    corr = proj / "Q1-correction.md"  # --continue-prompt takes a FILE (first run passed text: probe bug, 2026-12-05)
+    corr.write_text("Correction from review: also add a test `test_mul_negative` for negative numbers in test_calc.py, "
+                    "run the tests, commit and hand back.", encoding="utf-8")
     try:
-        orch.main(["set", "Q1", "CONTINUE", "--continue-prompt",
-                   "Correction from review: also add a test `test_mul_negative` for negative numbers in test_calc.py, "
-                   "run the tests, commit and hand back."])
+        orch.main(["set", "Q1", "CONTINUE", "--continue-prompt", str(corr)])
     except SystemExit:
         pass
     state2, dur2 = drive("Q1", ("WORKER_DONE", "WORKER_FAILED", "CANCELLED"), RUN_LIMIT_S)
@@ -342,7 +343,12 @@ finally:
     s.close()
 models = sorted({str(e.get("model")) for e in evs if e.get("model")})
 tool_events = sum(1 for e in evs if e["kind"].startswith("tool."))
-summary["observed"] = {"events": len(evs), "tool_events": tool_events, "models": models}
+usage = [e for e in evs if e["kind"] == "usage.observed"]
+first_in = (usage[0]["payload"].get("input_tokens") if usage else None)
+summary["observed"] = {"events": len(evs), "tool_events": tool_events, "models": models, "steps": len(usage),
+                       "first_step_input_tokens": first_in,
+                       "last_step_input_tokens": usage[-1]["payload"].get("input_tokens") if usage else None,
+                       "lean_agent": bool(cfg["runtime"].get("local_lean_agent", True))}
 step("observed model is the local one; tool calls recorded", models and all(QUAL_ID in m for m in models) and tool_events > 0,
      f"models={models} tool_events={tool_events}")
 summary["failures"] = failures
