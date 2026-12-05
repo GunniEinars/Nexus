@@ -21,7 +21,9 @@ export type MobileErrorKind =
   | "http"
   | "network"
   | "host_mismatch"
-  | "host_changed";
+  | "host_changed"
+  | "rate_limited"
+  | "clock";
 
 export interface MobileErrorOptions {
   status?: number;
@@ -434,15 +436,26 @@ export class MobileClient {
   private async errorFor(response: Response, credential: Credential | null): Promise<MobileError> {
     const status = response.status;
     const serverMessage = await this.serverMessage(response);
+    if (status === 429) {
+      return new MobileError("rate_limited", "Too many requests; NEXUS will accept requests again shortly.", { status });
+    }
+    if (status === 401 && serverMessage === "clock") {
+      return new MobileError("clock", "This phone's clock differs too much from the workstation's; fix the time and retry.",
+                             { status });
+    }
     if (status === 401) {
       const pending = credential?.status === "pending";
-      // Pending = not confirmed yet: keep the credential so polling can recover. Active = revoked/expired: clear it.
-      if (!pending) await this.storage.clear();
-      return new MobileError(
-        "unauthorized",
-        pending ? "device is not yet confirmed on the workstation" : "device revoked or expired; pair again",
-        { status, pending },
-      );
+      if (pending) {
+        // Not confirmed yet: keep the credential so polling can recover.
+        return new MobileError("unauthorized", "device is not yet confirmed on the workstation", { status, pending });
+      }
+      // D63 (owner-decisions #7): a single 401 is not proof of revocation. Confirm with one fresh signed request
+      // before discarding the pairing; anything but another credential refusal keeps it.
+      if (credential && await this.confirmRevoked(credential)) {
+        await this.storage.clear();
+        return new MobileError("unauthorized", "device revoked or expired; pair again", { status, pending: false });
+      }
+      return new MobileError("http", "The workstation refused one request; the pairing is kept. Try again.", { status });
     }
     if (status === 403) return new MobileError("forbidden", serverMessage ?? "forbidden", { status });
     if (status === 428) return new MobileError("confirmation_required", serverMessage ?? "confirmation required", { status });
@@ -450,6 +463,13 @@ export class MobileClient {
       return new MobileError("disabled", "Remote access is disabled on the workstation", { status });
     }
     return new MobileError("http", serverMessage ?? `request failed (${status})`, { status });
+  }
+
+  /** True only when a fresh signed request is refused again for the credential itself (not clock or rate). */
+  private async confirmRevoked(credential: Credential): Promise<boolean> {
+    const again = await this.signedFetch(credential, "GET", "/r/v1/projects", new Uint8Array(0));
+    if ("networkError" in again || again.response.status !== 401) return false;
+    return (await this.serverMessage(again.response)) !== "clock";
   }
 
   /** Read the gateway's `{"error": "..."}` text once; missing or non-JSON bodies map to null. */

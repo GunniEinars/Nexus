@@ -388,6 +388,12 @@ class Handler(BaseHTTPRequestHandler):
                                      self.headers.get("X-Nexus-Nonce", ""), self.headers.get("X-Nexus-Signature", ""), body)
         except PermissionError as exc:
             self.remote.audit(event="request_refused", device=dev_id[:70], reason=str(exc), method=method, path=url.path[:120])
+            # Rate limiting and clock skew are not revocations: a phone must not discard its pairing for them
+            # (owner-decisions #7, D63). Which credential check failed is still never disclosed.
+            if str(exc) == "rate":
+                return self._send(429, {"error": "too many requests"}, {"Retry-After": "30"})
+            if str(exc) == "clock":
+                return self._send(401, {"error": "clock", "server_time_ms": int(time.time() * 1000)})
             return self._send(401, {"error": "not authorized"})
         try:
             code, out = self._route(method, rest, parse_qs(url.query), body, dev)

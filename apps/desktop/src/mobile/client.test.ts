@@ -515,6 +515,32 @@ describe("host identity (D59)", () => {
   });
 });
 
+describe("refusals that are not revocations (D63, owner-decisions #7)", () => {
+  it("keeps the pairing on a single transient 401 that a fresh request does not confirm", async () => {
+    const storage = await credentialStore();
+    const { fn, calls } = recorder((_c, i) => (i === 0 ? json({ error: "not authorized" }, 401) : json({ projects: [] })));
+    await expect(client(storage, fn).get("/r/v1/projects")).rejects.toMatchObject({ kind: "http", status: 401 });
+    expect(calls).toHaveLength(2);                                                // one confirming request
+    expect(await storage.load()).not.toBeNull();
+  });
+
+  it("clears the pairing only when the confirming request is refused again (real revocation)", async () => {
+    const storage = await credentialStore();
+    const { fn } = recorder(() => json({ error: "not authorized" }, 401));
+    await expect(client(storage, fn).get("/r/v1/projects")).rejects.toMatchObject({ kind: "unauthorized", pending: false });
+    expect(await storage.load()).toBeNull();
+  });
+
+  it("keeps the pairing on 429 and on a clock refusal", async () => {
+    const storage = await credentialStore();
+    await expect(client(storage, recorder(() => json({ error: "too many requests" }, 429)).fn).get("/r/v1/projects"))
+      .rejects.toMatchObject({ kind: "rate_limited" });
+    await expect(client(storage, recorder(() => json({ error: "clock", server_time_ms: 1 }, 401)).fn).get("/r/v1/projects"))
+      .rejects.toMatchObject({ kind: "clock" });
+    expect(await storage.load()).not.toBeNull();
+  });
+});
+
 describe("credential storage", () => {
   it("falls back to the session-only memory store when IndexedDB is unavailable", async () => {
     vi.stubGlobal("indexedDB", undefined);

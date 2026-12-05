@@ -111,7 +111,8 @@ def test_signature_replay_clock_and_host(remote):
     assert code == 200
     assert dev.call("GET", "/r/v1/projects", nonce=nonce)[0] == 401              # replayed nonce
     assert dev.call("GET", "/r/v1/projects", sig="A" * 43)[0] == 401              # forged signature
-    assert dev.call("GET", "/r/v1/projects", ts=int(time.time() * 1000) - 120_000)[0] == 401   # stale
+    code, body, *_ = dev.call("GET", "/r/v1/projects", ts=int(time.time() * 1000) - 120_000)  # stale clock
+    assert code == 401 and body["error"] == "clock" and "server_time_ms" in body   # D63: not a revocation
     other = Device(srv, dev.id, gw._b64(secrets.token_bytes(32)))
     assert other.call("GET", "/r/v1/projects")[0] == 401                          # wrong key for this device
     assert dev.call("GET", "/r/v1/projects", host="evil.example")[0] == 421
@@ -292,3 +293,18 @@ def test_host_identity_key_is_pinned_at_pairing_and_provable_on_demand(remote):
     other = hostkey.ensure(root / "elsewhere")                                                 # another host's key
     assert other["key_id"] != hk["key_id"] and not hostkey.verify(other["public_raw"], check, body["key_check"])
     assert "private" not in json.dumps(body) and "private" not in json.dumps(red)              # never leaves the host
+
+
+def test_rate_limit_is_429_not_a_revocation_and_the_device_recovers(remote, monkeypatch):
+    """D63 (owner-decisions #7): rate limiting answers 429 with Retry-After; the device stays paired and works again."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    monkeypatch.setattr(gw, "RATE_PER_MIN", 2)
+    assert [dev.call("GET", "/r/v1/projects")[0] for _ in range(2)] == [200, 200]   # legitimate path
+    code, body, *_ = dev.call("GET", "/r/v1/projects")
+    assert code == 429 and body["error"] == "too many requests" and dev.last[2].get("Retry-After") == "30"
+    assert gw.RemoteState(state.dir.parent).load()["devices"][dev.id]["status"] == "active"
+    monkeypatch.setattr(gw, "RATE_PER_MIN", 100)
+    assert dev.call("GET", "/r/v1/projects")[0] == 200

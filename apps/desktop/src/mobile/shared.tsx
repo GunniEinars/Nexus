@@ -99,6 +99,22 @@ export function describeError(error: unknown): ErrorView {
           retry: true,
           rePair: false,
         };
+      case "rate_limited":
+        return {
+          tone: "network",
+          title: "Too many requests",
+          detail: "NEXUS will accept requests again in about 30 seconds. The pairing is kept.",
+          retry: true,
+          rePair: false,
+        };
+      case "clock":
+        return {
+          tone: "error",
+          title: "This phone's clock is off",
+          detail: "Requests are signed with the time. Set the phone to automatic time and retry. The pairing is kept.",
+          retry: true,
+          rePair: false,
+        };
       case "host_mismatch":
         return {
           tone: "forbidden",

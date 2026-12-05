@@ -175,3 +175,22 @@ key_id`. This binds the key to the proof that this host issued the
   mobile 95, including a cross-language vector: a CNG signature verified by WebCrypto.
 - **Still open (real devices):** P-256 verify in iOS WebKit is a long-standing WebCrypto feature, but it has not yet
   been observed on the owner's phone.
+
+## D63 — Answers to the dcc-auto principal's open engineering questions (owner-decisions #7, #8, #9)
+
+Decided by the NEXUS principal under the owner's delegation of technical judgment (HOST mandate: "Exercise
+independent technical judgment").
+
+- **#7 — a phone must not drop its pairing over a refusal that is not a revocation.**
+  - The transient-read cause was already fixed (D56: retries, fail closed).
+  - Gateway: rate limiting now answers `429` with `Retry-After: 30`, and clock skew answers `401 {"error": "clock",
+    "server_time_ms"}`. Device, signature and replay failures stay an undisclosed `401 not authorized`.
+  - Client: `rate_limited` and `clock` keep the pairing. Any other 401 for an active device is confirmed with one
+    fresh signed request, and the pairing is cleared only if that request is also refused for the credential.
+  - Tests: gateway 13 (clock body, 429, the device stays active and recovers), mobile 98 (transient 401 kept, real
+    revocation cleared, 429 and clock kept).
+- **#8 — section shortcuts beyond nine.** Alt+1…9 stays for the first nine sections. Settings gets Ctrl+, (the
+  common convention). The shortcut list shows only shortcuts that work. Implemented after W5C merges, because W5C
+  edits App.tsx.
+- **#9 — load-sensitive desktop tests.** Approved and done by the NEXUS principal (test-only): both tests have an
+  explicit 30 s budget. One of them had slipped a failure into commit c1e0e89; fixed in 6bcacd5.
