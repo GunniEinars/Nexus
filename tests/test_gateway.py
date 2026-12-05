@@ -39,7 +39,7 @@ class Device:
     def __init__(self, srv, device_id=None, key=None):
         self.srv, self.id, self.key = srv, device_id, key
 
-    def call(self, method, path, body=None, *, ts=None, nonce=None, sig=None, host=None, device=None):
+    def call(self, method, path, body=None, *, ts=None, nonce=None, sig=None, host=None, device=None, xff=None):
         raw = json.dumps(body).encode() if body is not None else b""
         ts = ts if ts is not None else int(time.time() * 1000)
         nonce = nonce or secrets.token_urlsafe(18)
@@ -48,6 +48,8 @@ class Device:
         h = {"Host": host or f"127.0.0.1:{self.srv.server_address[1]}", "Content-Type": "application/json",
              "X-Nexus-Device": device or self.id or "", "X-Nexus-Timestamp": str(ts), "X-Nexus-Nonce": nonce,
              "X-Nexus-Signature": sig}
+        if xff is not None:
+            h["X-Forwarded-For"] = xff
         c.request(method, path, body=raw or None, headers=h)
         r = c.getresponse()
         data = r.read()
@@ -373,6 +375,58 @@ def test_g6b_authenticated_traffic_neither_consumes_nor_is_limited(remote):
     # The authenticated burst consumed nothing: an unauthenticated request still has a token (401, not 429).
     assert Device(srv).call("GET", "/r/v1/projects")[0] == 401
     pair(srv, state, ("alpha",))                                    # pairing still works for the owner (D26)
+
+
+def test_g6b_forwarded_for_keys_independent_buckets(remote):
+    """G6b: behind Tailscale Serve every request has the same loopback peer, so the last X-Forwarded-For entry
+    (the proxy-appended real peer) keys the bucket; two peers have independent buckets."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    srv.request_limiter.rate = 0.0                                 # deterministic burst
+    for _ in range(30):
+        assert Device(srv).call("GET", "/r/v1/projects", xff="100.64.0.1")[0] == 401
+    assert Device(srv).call("GET", "/r/v1/projects", xff="100.64.0.1")[0] == 429
+    assert Device(srv).call("GET", "/r/v1/projects", xff="100.64.0.2")[0] == 401   # other peer unaffected
+
+
+def test_g6b_forwarded_for_does_not_lock_out_the_owner(remote):
+    """G6b/D26: an attacker keyed by its forwarded address cannot 429 the owner's phone (different forwarded
+    address): the signed GET is 200 and the signed emergency_stop is accepted."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    srv.request_limiter.rate = 0.0
+    for _ in range(30):
+        assert Device(srv).call("GET", "/r/v1/projects", xff="100.64.9.9")[0] == 401
+    assert Device(srv).call("GET", "/r/v1/projects", xff="100.64.9.9")[0] == 429   # attacker exhausted
+    assert dev.call("GET", "/r/v1/projects", xff="100.64.0.7")[0] == 200             # owner still allowed
+    code, body, *_ = dev.call("POST", "/r/v1/projects/alpha/commands",
+                              {"command_id": f"{dev.id}-stop-f1", "kind": "emergency_stop"}, xff="100.64.0.7")
+    assert code == 202 and body["state"] == "accepted"                              # emergency stop accepted
+
+
+def test_g6b_spoofed_forwarded_first_entry_does_not_escape(remote):
+    """G6b: only the proxy-appended (last) X-Forwarded-For entry is trusted; a client-supplied first entry cannot
+    move an attacker to a fresh bucket."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    srv.request_limiter.rate = 0.0
+    for _ in range(30):
+        assert Device(srv).call("GET", "/r/v1/projects", xff="1.2.3.4, 100.64.5.5")[0] == 401
+    # A different spoofed first entry but the same last (proxy-appended) address is the same, exhausted bucket.
+    assert Device(srv).call("GET", "/r/v1/projects", xff="9.9.9.9, 100.64.5.5")[0] == 429
+
+
+def test_g6b_unparsable_forwarded_for_falls_back_to_the_direct_peer(remote):
+    """G6b: an unparsable last X-Forwarded-For entry falls back to the direct peer address (unchanged behaviour)."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    srv.request_limiter.rate = 0.0
+    for _ in range(30):
+        assert Device(srv).call("GET", "/r/v1/projects", xff="not-an-ip")[0] == 401
+    assert Device(srv).call("GET", "/r/v1/projects", xff="still-not-an-ip")[0] == 429  # same direct-peer bucket
+    assert Device(srv).call("GET", "/r/v1/projects", xff="100.64.7.7")[0] == 401       # valid entry = new bucket
 
 
 # ------------------------------------------------------------------------------------------------ G6c

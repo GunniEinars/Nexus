@@ -24,6 +24,7 @@ import base64
 import ctypes
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -459,11 +460,38 @@ class Handler(BaseHTTPRequestHandler):
     def _limiter(self) -> UnauthenticatedLimiter | None:
         return getattr(self.server, "request_limiter", None)
 
+    def _client_key(self) -> str:
+        """G6b: the bucket key (same key for ``check`` and ``charge``).
+
+        The gateway binds 127.0.0.1 and remote phones reach it through Tailscale Serve, a reverse proxy on this
+        machine, so the direct peer is *always* 127.0.0.1 for every remote device. Keying only on the direct peer
+        would put the owner's phone and every tailnet attacker in one bucket, letting junk requests lock the owner
+        out. Serve's Go reverse proxy *appends* the real peer to X-Forwarded-For, so the **last** comma-separated
+        entry is the proxy-added address; earlier entries are client-supplied and must be ignored. We trust the
+        header only when the direct peer is loopback, and only if the last entry parses as an IP address; anything
+        else falls back to the direct peer. A same-machine process could still forge the header, but such a process
+        already has stronger capabilities (it can read/write the state and the DPAPI blobs)."""
+        peer = self.client_address[0]
+        try:
+            if not ipaddress.ip_address(peer).is_loopback:
+                return peer
+        except ValueError:
+            return peer
+        forwarded = self.headers.get("X-Forwarded-For")
+        if not forwarded:
+            return peer
+        last = forwarded.split(",")[-1].strip()
+        try:
+            ipaddress.ip_address(last)
+        except ValueError:
+            return peer
+        return last
+
     def _charge_unauth(self) -> None:
         """G6b: charge the client-address bucket for a request that did not authenticate."""
         lim = self._limiter()
         if lim is not None:
-            lim.charge(self.client_address[0])
+            lim.charge(self._client_key())
 
     STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                     ".css": "text/css; charset=utf-8", ".json": "application/json", ".webmanifest": "application/manifest+json",
@@ -516,7 +544,7 @@ class Handler(BaseHTTPRequestHandler):
         # it, so a normally working paired device is never throttled by it (D26).
         lim = self._limiter()
         if lim is not None:
-            retry = lim.check(self.client_address[0])
+            retry = lim.check(self._client_key())
             if retry is not None:
                 self.remote.audit(event="unauthenticated_rate_limited")
                 return self._send(429, {"error": "too many requests"}, {"Retry-After": str(retry)})
