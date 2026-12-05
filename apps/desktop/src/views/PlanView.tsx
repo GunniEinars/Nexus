@@ -5,6 +5,7 @@ import { GitBranch, Route, X } from "lucide-react";
 import type { DccEvent, Snapshot, TaskView } from "../api/types";
 import { Empty, Mono, StateGlyph, StatusBadge, Timestamp, Unknown } from "../design/primitives";
 import { STATE_ORDER as UI_STATE_ORDER, stateVisual, type StateVisual, type UiState } from "../design/states";
+import { PLAN_HELD_LABEL, isPlanHeld, planHolds, type PlanHoldState } from "../plans/holds";
 import "./PlanView.css";
 
 /** Shown for anything DCC does not know. Never replace with a guess. */
@@ -207,8 +208,23 @@ function stateOf(byId: Map<string, TaskView>, id: string): string {
   return byId.get(id)?.state ?? "missing";
 }
 
+/** Plan message id when the derivation says this task is held for a plan approval, else null. Never guesses. */
+function planHeldId(holds: PlanHoldState, taskId: string): string | null {
+  if (!isPlanHeld(holds, taskId)) return null;
+  const messageId = holds.heldFor[taskId];
+  return messageId ? messageId : null;
+}
+
+/** Plan message id when a loaded release event returned this non-HOLD task to work, else null. */
+function planReleasedId(holds: PlanHoldState, task: TaskView): string | null {
+  if (task.state === "HOLD") return null;
+  if (!Object.prototype.hasOwnProperty.call(holds.releasedBy, task.id)) return null;
+  const messageId = holds.releasedBy[task.id];
+  return messageId ? messageId : null;
+}
+
 /** Human-readable reasons why a task is not running (empty for RUNNING and MERGED). */
-export function whyNotRunning(task: TaskView, snapshot: Snapshot, events: DccEvent[]): string[] {
+export function whyNotRunning(task: TaskView, snapshot: Snapshot, events: DccEvent[], holds?: PlanHoldState): string[] {
   if (task.state === "RUNNING" || task.state === "MERGED") return [];
 
   const tasks = snapshot.tasks.some((t) => t.id === task.id) ? snapshot.tasks : [...snapshot.tasks, task];
@@ -221,7 +237,9 @@ export function whyNotRunning(task: TaskView, snapshot: Snapshot, events: DccEve
   } else if (task.state === "ACCEPTED") {
     reasons.push("accepted, not merged");
   } else if (task.state === "PARKED" || task.state === "DISPATCH_FAILED" || task.state === "HOLD") {
-    reasons.push(`state ${task.state}`);
+    // D66: a plan hold is a wait for the owner's approval, not an ordinary blocked/failed reason (D26 keeps HOLD).
+    const heldPlan = task.state === "HOLD" ? planHeldId(holds ?? planHolds(events, snapshot.tasks), task.id) : null;
+    reasons.push(heldPlan ? `waiting for the owner to approve plan ${heldPlan}` : `state ${task.state}`);
   }
 
   for (const dep of task.depends_on) {
@@ -340,11 +358,13 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function TaskDetail({ task, snapshot, events, byId, critical, onSelect, onClose }: {
+function TaskDetail({ task, snapshot, events, byId, critical, holds, onSelect, onClose }: {
   task: TaskView; snapshot: Snapshot; events: DccEvent[]; byId: Map<string, TaskView>; critical: boolean;
-  onSelect: (id: string) => void; onClose: () => void;
+  holds: PlanHoldState; onSelect: (id: string) => void; onClose: () => void;
 }) {
-  const reasons = whyNotRunning(task, snapshot, events);
+  const reasons = whyNotRunning(task, snapshot, events, holds);
+  const heldPlanId = planHeldId(holds, task.id);
+  const releasedPlanId = planReleasedId(holds, task);
   const dependants = snapshot.tasks.filter((t) => t.depends_on.includes(task.id));
   return (
     <aside className="plan-detail" aria-label={`Task ${task.id} details`}>
@@ -358,9 +378,32 @@ function TaskDetail({ task, snapshot, events, byId, critical, onSelect, onClose 
         </button>
       </header>
       <div className="plan-detail-state">
-        <StatusBadge state={task.state} />
-        <Mono>{task.state}</Mono>
+        {heldPlanId ? (
+          <>
+            <span className="state-chip pv-plan-held" title={`Held for plan approval · plan ${heldPlanId}`}>
+              <span className="plan-held-dot" aria-hidden /> {PLAN_HELD_LABEL}
+            </span>
+            <Mono>{task.state}</Mono>
+          </>
+        ) : (
+          <>
+            <StatusBadge state={task.state} />
+            <Mono>{task.state}</Mono>
+          </>
+        )}
       </div>
+      {heldPlanId && (
+        <div className="plan-detail-planhold pv-plan-held">
+          <div className="plan-detail-label">Plan approval</div>
+          <div className="plan-held-line"><span className="plan-held-dot" aria-hidden /> {PLAN_HELD_LABEL}</div>
+          <div className="plan-held-plan">plan <Mono>{heldPlanId}</Mono></div>
+        </div>
+      )}
+      {releasedPlanId && (
+        <div className="plan-detail-released" aria-label={`released by plan ${releasedPlanId} approval`}>
+          released by plan <Mono>{releasedPlanId}</Mono> approval
+        </div>
+      )}
       {reasons.length > 0 && (
         <div className="plan-detail-why">
           <div className="plan-detail-label">Why it is not running</div>
@@ -415,8 +458,10 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
   const [scope, setScope] = useState<PlanScope>("outstanding");
   const [pathOnly, setPathOnly] = useState(false);
   const [hidden, setHidden] = useState<Set<UiState>>(new Set());
+  const [hideHeld, setHideHeld] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  const holds = useMemo(() => planHolds(events, snapshot.tasks), [events, snapshot.tasks]);
   const byId = useMemo(() => new Map(snapshot.tasks.map((t) => [t.id, t])), [snapshot.tasks]);
   const groups = new Map<string, TaskView[]>();
   for (const task of snapshot.tasks) {
@@ -432,15 +477,24 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
   const legend = useMemo(() => {
     const counts = new Map<UiState, { v: StateVisual; count: number }>();
     for (const t of scoped) {
+      if (isPlanHeld(holds, t.id)) continue; // its own "Held for plan" legend item below (D66)
       const v = stateVisual(t.state);
       const c = counts.get(v.ui);
       if (c) c.count += 1; else counts.set(v.ui, { v, count: 1 });
     }
     return UI_STATE_ORDER.filter((ui) => counts.has(ui))
       .map((ui) => ({ ui, ...(counts.get(ui) as { v: StateVisual; count: number }) }));
-  }, [scoped]);
-  const visible = useMemo(() => scoped.filter((t) => !hidden.has(stateVisual(t.state).ui) && (!pathOnly || pathSet.has(t.id))),
-    [scoped, hidden, pathOnly, pathSet]);
+  }, [scoped, holds]);
+  const heldCount = useMemo(
+    () => scoped.reduce((n, t) => n + (isPlanHeld(holds, t.id) ? 1 : 0), 0),
+    [scoped, holds],
+  );
+  const visible = useMemo(() => scoped.filter((t) => {
+    if (pathOnly && !pathSet.has(t.id)) return false;
+    // A plan hold has its own legend item, so the ordinary "Blocked" filter does not govern it.
+    if (isPlanHeld(holds, t.id)) return !hideHeld;
+    return !hidden.has(stateVisual(t.state).ui);
+  }), [scoped, hidden, hideHeld, holds, pathOnly, pathSet]);
   const tooMany = visible.length > PLAN_GRAPH_MAX;
   const graph = useMemo(() => (tooMany ? null : planGraph(visible, path, cycles)), [visible, path, cycles, tooMany]);
   const nodeById = useMemo(() => new Map((graph?.nodes ?? []).map((n) => [n.id, n])), [graph]);
@@ -520,6 +574,15 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
                 </button>
               );
             })}
+            {heldCount > 0 && (
+              <button type="button" className={`plan-legend-item pv-plan-held${hideHeld ? " is-off" : ""}`}
+                      aria-pressed={!hideHeld}
+                      title={hideHeld ? "Show held for plan approval tasks" : "Hide held for plan approval tasks"}
+                      onClick={() => setHideHeld((v) => !v)}>
+                <span className="plan-held-dot" aria-hidden /> Held for plan
+                <span className="num plan-legend-count">{heldCount}</span>
+              </button>
+            )}
             <span className="plan-legend-item plan-legend-path" aria-hidden><span className="plan-legend-line" /> critical path</span>
           </div>
         )}
@@ -544,19 +607,23 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
                 </svg>
                 {graph.nodes.map((n) => {
                   const v = stateVisual(n.task.state);
+                  const heldPlanId = planHeldId(holds, n.id);
+                  const stateLabel = heldPlanId ? PLAN_HELD_LABEL : v.label;
                   const dim = related !== null && !related.has(n.id);
                   return (
                     <button key={n.id} type="button"
-                            className={`plan-node tone-${v.tone}${n.critical ? " is-critical" : ""}${n.cycle ? " is-cycle" : ""}${selectedId === n.id ? " is-selected" : ""}${dim ? " is-dim" : ""}`}
+                            className={`plan-node tone-${v.tone}${heldPlanId ? " pv-plan-held" : ""}${n.critical ? " is-critical" : ""}${n.cycle ? " is-cycle" : ""}${selectedId === n.id ? " is-selected" : ""}${dim ? " is-dim" : ""}`}
                             style={{ left: n.x, top: n.y, width: PLAN_NODE_W, height: PLAN_NODE_H }}
                             aria-pressed={selectedId === n.id}
-                            aria-label={`Task ${n.id}, ${v.label}${n.critical ? ", on the critical path" : ""}${n.cycle ? ", on a dependency cycle" : ""}`}
+                            aria-label={`Task ${n.id}, ${stateLabel}${n.critical ? ", on the critical path" : ""}${n.cycle ? ", on a dependency cycle" : ""}`}
                             onClick={() => select(n.id)}>
                       <span className="plan-node-top">
                         <span className="plan-node-id">{n.id}</span>
                         {n.critical && <span className="plan-node-crit" title="On the critical path"><Route size={11} aria-hidden /></span>}
                       </span>
-                      <span className="plan-node-state"><StateGlyph v={v} /> {v.label}
+                      <span className="plan-node-state"
+                            title={heldPlanId ? `Held for plan approval · plan ${heldPlanId}` : undefined}>
+                        {heldPlanId ? <span className="plan-held-dot" aria-hidden /> : <StateGlyph v={v} />} {stateLabel}
                         {n.task.attempts > 1 && <span className="plan-node-att">· attempt {n.task.attempts}</span>}
                         {n.cycle && <span className="plan-node-att warn">· cycle</span>}
                       </span>
@@ -568,7 +635,7 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
           </div>
           {selected && (
             <TaskDetail task={selected} snapshot={snapshot} events={events} byId={byId} critical={pathSet.has(selected.id)}
-                        onSelect={(id) => setSelectedId(id)} onClose={() => setSelectedId(null)} />
+                        holds={holds} onSelect={(id) => setSelectedId(id)} onClose={() => setSelectedId(null)} />
           )}
         </div>
       </div>
@@ -590,9 +657,11 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
               </header>
               <ul className="plan-col-list">
                 {list.map((task) => {
-                  const reasons = whyNotRunning(task, snapshot, events);
+                  const reasons = whyNotRunning(task, snapshot, events, holds);
+                  const heldPlanId = planHeldId(holds, task.id);
+                  const releasedPlanId = planReleasedId(holds, task);
                   return (
-                    <li key={task.id} className={`plan-card${selectedId === task.id ? " is-selected" : ""}${pathSet.has(task.id) ? " is-critical" : ""}`}>
+                    <li key={task.id} className={`plan-card${heldPlanId ? " pv-plan-held" : ""}${selectedId === task.id ? " is-selected" : ""}${pathSet.has(task.id) ? " is-critical" : ""}`}>
                       <button type="button" className="plan-card-select" aria-pressed={selectedId === task.id}
                               onClick={() => select(task.id)}>
                         <strong>{task.id}</strong>
@@ -610,6 +679,19 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
                           ? <>depends on {task.depends_on.map((dep) => `${dep} (${stateOf(byId, dep)})`).join(", ")}</>
                           : <span className="muted">no dependencies</span>}
                       </div>
+                      {heldPlanId && (
+                        <div className="plan-card-planheld">
+                          <span className="state-chip pv-plan-held" title={`Held for plan approval · plan ${heldPlanId}`}>
+                            <span className="plan-held-dot" aria-hidden /> {PLAN_HELD_LABEL}
+                          </span>
+                          <span className="plan-held-plan">plan <Mono>{heldPlanId}</Mono></span>
+                        </div>
+                      )}
+                      {releasedPlanId && (
+                        <div className="plan-card-released" aria-label={`released by plan ${releasedPlanId} approval`}>
+                          released by plan <Mono>{releasedPlanId}</Mono> approval
+                        </div>
+                      )}
                       {reasons.length > 0 && (
                         <ul aria-label={`Reasons for ${task.id}`} className="plan-reasons">
                           {reasons.map((reason, index) => (
