@@ -115,15 +115,19 @@ Only `PrincipalWorkspace.test.tsx` labels/mode names changed; every behavioural 
 
 ## Commands and results (all run in this session, from `apps/desktop`)
 
-1. `node node_modules/typescript/bin/tsc --noEmit -p .` — clean, no output, exit 0 (run after every step; final run
-   on the final code head).
-2. `node node_modules/vitest/vitest.mjs run src/goals/GoalNotifications.test.tsx` — `Test Files 1 passed (1)`,
-   `Tests 7 passed (7)`, exit 0.
-3. `node node_modules/vitest/vitest.mjs run src/views/PrincipalWorkspace.test.tsx` — `Test Files 1 passed (1)`,
-   `Tests 20 passed (20)`, exit 0 (incremental runs on the way were 16 and 19 passed as tests were added).
-4. `node node_modules/vitest/vitest.mjs run` — `Test Files 44 passed (44)`,
+1. `node node_modules/typescript/bin/tsc --noEmit -p .` — clean, no output, exit 0 (run after every step; final
+   run on the final code).
+2. `node node_modules/vitest/vitest.mjs run src/goals/GoalNotifications.test.tsx` — during step (a):
+   `Test Files 1 passed (1)`, `Tests 7 passed (7)`, exit 0.
+3. `node node_modules/vitest/vitest.mjs run src/views/PrincipalWorkspace.test.tsx` — during the mode/approval/goal
+   steps: final focused run `Test Files 1 passed (1)`, `Tests 20 passed (20)`, exit 0 (incremental runs were 16 and
+   19 passed as tests were added).
+4. `node node_modules/vitest/vitest.mjs run src/goals/GoalNotifications.test.tsx src/views/PrincipalWorkspace.test.tsx`
+   with the final code — `Test Files 2 passed (2)`, `Tests 27 passed (27)`, exit 0.
+5. `node node_modules/vitest/vitest.mjs run` with the final code — `Test Files 44 passed (44)`,
    `Tests 469 passed | 1 skipped (470)`, exit 0. This includes the untouched `App.test.tsx`, the V01 colour test, the
-   contrast tests, the existing goal/model/form/inspector suites and the new G4C suites.
+   contrast tests, the existing goal/model/form/inspector suites and the new G4C suites. The only later repository
+   change is this report.
 
 No test command waited for input; no watch mode, dev server or long-running process was started.
 
