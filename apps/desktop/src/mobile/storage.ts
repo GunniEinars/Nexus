@@ -13,6 +13,9 @@ export type CredentialStatus = "pending" | "active";
 /** The credential the signed client needs. The confirmation code shown during pairing is deliberately not part of it. */
 export interface Credential {
   deviceId: string;
+  /** The host this device paired with (D59), proven at pairing; every response must come from it. */
+  hostId: string;
+  hostName?: string | null;
   key: CryptoKey;
   projects: string[];
   status: CredentialStatus;

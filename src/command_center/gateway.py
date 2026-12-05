@@ -99,6 +99,20 @@ def sign(secret: bytes, method: str, path: str, ts_ms: int, nonce: str, body: by
     return _b64(hmac.new(secret, msg, hashlib.sha256).digest())
 
 
+def host_proof(pair_secret: str, host_id: str, device_id: str) -> str:
+    """D59: proves to the redeeming device that the host which answered knows the one-time pairing secret the owner
+    displayed, and binds that host's id to the new device. The device recomputes it from the secret it scanned."""
+    msg = "\n".join(["nexus-host-proof/1", host_id, device_id]).encode()
+    return _b64(hmac.new(pair_secret.encode(), msg, hashlib.sha256).digest())
+
+
+def response_signature(secret: bytes, host_id: str, request_nonce: str, status: int, body: bytes) -> str:
+    """D59: every authenticated response is signed with the device key and bound to the request's nonce, so a
+    replaced or impersonating host (or a replayed old response) is detected by the device."""
+    msg = "\n".join(["nexus-response/1", host_id, request_nonce, str(status), hashlib.sha256(body).hexdigest()]).encode()
+    return _b64(hmac.new(secret, msg, hashlib.sha256).digest())
+
+
 # ------------------------------------------------------------------------------------------------ state
 class RemoteState:
     """`<data root>/remote/state.json` (enabled flag, devices, pending pairings) + audit log. Thread-safe."""
@@ -167,8 +181,9 @@ class RemoteState:
                                    "expires": now + PAIRING_SECONDS}
             self.save(st)
         self.audit(event="pairing_started", pairing=pid, name=name.strip(), projects=sorted(set(projects)))
+        import host
         return {"pairing_id": pid, "pairing_secret": pair_secret, "confirmation_code": confirm,
-                "expires_in_s": PAIRING_SECONDS}
+                "expires_in_s": PAIRING_SECONDS, "host_id": host.identity(self.dir.parent)["host_id"]}
 
     def confirm_device(self, device_id: str, code: str) -> dict:
         with self.lock:
@@ -224,7 +239,8 @@ class RemoteState:
         ident = host.identity(self.dir.parent)  # D59: the device records which host it paired with
         return {"device_id": device_id, "device_key": _b64(device_secret), "confirmation_code": confirm,
                 "status": "pending", "projects": p["projects"],
-                "host": {"host_id": ident["host_id"], "name": ident.get("name")}}
+                "host": {"host_id": ident["host_id"], "name": ident.get("name")},
+                "host_proof": host_proof(pair_secret, ident["host_id"], device_id)}
 
     def verify(self, device_id: str, method: str, path: str, ts: str, nonce: str, signature: str, body: bytes) -> dict:
         """Returns the active device record or raises PermissionError (never says which check failed to the client)."""
@@ -272,9 +288,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # no URL logging
         pass
 
-    def _send(self, code: int, body) -> None:
+    def _send(self, code: int, body, headers: dict | None = None) -> None:
         data = json.dumps(body).encode()
         self.send_response(code)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -305,6 +323,21 @@ class Handler(BaseHTTPRequestHandler):
             if not target.is_file():
                 return self._send(404, {"error": "not found"})
         data = target.read_bytes()
+        if target.suffix == ".webmanifest":
+            # D59: one installed app per host. A per-host manifest id lets a phone install the app of several hosts
+            # side by side (each with its own origin storage and keys); the name says which host it is.
+            import host
+            ident = host.identity(self.remote.dir.parent, create=False)
+            if ident.get("host_id"):
+                try:
+                    m = json.loads(data)
+                    m["id"] = f"/app/?host={ident['host_id']}"
+                    label = str(ident.get("name") or "")[:40]
+                    if label and label != "This computer":
+                        m["name"] = f"{m.get('name', 'NEXUS')} · {label}"
+                    data = json.dumps(m).encode()
+                except ValueError:
+                    pass
         self.send_response(200)
         self.send_header("Content-Type", self.STATIC_TYPES[target.suffix])
         self.send_header("Content-Security-Policy", self.CSP)
@@ -360,10 +393,23 @@ class Handler(BaseHTTPRequestHandler):
                           command=out.get("_kind") if isinstance(out, dict) else None)
         if isinstance(out, dict):
             out.pop("_kind", None)
-        return self._send(code, out)
+        return self._send_signed(code, out, dev, self.headers.get("X-Nexus-Nonce", ""))
+
+    def _send_signed(self, code: int, out, dev: dict, nonce: str) -> None:
+        import host
+        host_id = host.identity(self.remote.dir.parent)["host_id"]
+        data = json.dumps(out).encode()
+        secret = unprotect(_unb64(dev["secret_dpapi"]))
+        sig = response_signature(secret, host_id, nonce, code, data)
+        return self._send(code, out, {"X-Nexus-Host": host_id, "X-Nexus-Response-Signature": sig})
 
     def _route(self, method: str, rest: list[str], q: dict, body: bytes, dev: dict):
         b, allowed = self.backend, set(dev.get("projects") or [])
+        if method == "GET" and rest == ["host"]:
+            import host
+            ident = host.identity(self.remote.dir.parent)
+            return 200, {"host_id": ident["host_id"], "name": ident.get("name"), "gateway": "nexus-remote/1",
+                         "device": {"id": dev["device_id"], "name": dev.get("name")}}
         if method == "GET" and rest == ["projects"]:
             import host
             ident = host.identity(self.remote.dir.parent, create=False)

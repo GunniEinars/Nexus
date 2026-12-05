@@ -19,7 +19,8 @@ export type MobileErrorKind =
   | "confirmation_required"
   | "disabled"
   | "http"
-  | "network";
+  | "network"
+  | "host_mismatch";
 
 export interface MobileErrorOptions {
   status?: number;
@@ -54,6 +55,8 @@ export interface CommandReceipt {
 
 export interface PairResult {
   deviceId: string;
+  hostId: string;
+  hostName: string | null;
   confirmationCode: string;
   projects: string[];
   status: string;
@@ -73,7 +76,12 @@ interface PairResponse {
   confirmation_code: string;
   status?: string;
   projects?: string[];
+  host?: { host_id?: string; name?: string | null };
+  host_proof?: string;
 }
+
+const HOST_ID_RE = /^h-[0-9a-f]{20}$/;
+const HOST_MISMATCH = "This server is not the NEXUS host this app was paired with. Nothing it sent was used.";
 
 // ------------------------------------------------------------------------------------------------ encoding
 
@@ -129,6 +137,34 @@ export async function signRequest(
   return toBase64Url(new Uint8Array(signature));
 }
 
+async function hmacBase64Url(key: CryptoKey, message: string): Promise<string> {
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(message) as BufferSource);
+  return toBase64Url(new Uint8Array(signature));
+}
+
+/** gateway.host_proof: HMAC-SHA-256 keyed with the one-time pairing secret over `nexus-host-proof/1\nhost\ndevice`. */
+export async function hostProof(secret: string, hostId: string, deviceId: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret) as BufferSource, HMAC, false, ["sign"]);
+  return hmacBase64Url(key, `nexus-host-proof/1\n${hostId}\n${deviceId}`);
+}
+
+/** gateway.response_signature: device-key HMAC over `nexus-response/1\nhost\nrequest nonce\nstatus\nhex(SHA-256(body))`. */
+export async function responseSignature(key: CryptoKey | Uint8Array | ArrayBuffer, hostId: string, nonce: string,
+                                        status: number, body: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", body as BufferSource);
+  const signingKey = isCryptoKey(key)
+    ? key
+    : await crypto.subtle.importKey("raw", toBytes(key) as BufferSource, HMAC, false, ["sign"]);
+  return hmacBase64Url(signingKey, `nexus-response/1\n${hostId}\n${nonce}\n${status}\n${toHex(new Uint8Array(digest))}`);
+}
+
+function sameString(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 // ------------------------------------------------------------------------------------------------ client
 
 export class MobileClient {
@@ -166,9 +202,17 @@ export class MobileClient {
     if (!response.ok) throw await this.errorFor(response, null);
 
     const data = (await response.json()) as PairResponse;
+    // D59: only the host that issued this one-time secret can compute the proof; it binds the host id to the device.
+    const hostId = data.host?.host_id ?? "";
+    if (!HOST_ID_RE.test(hostId) || typeof data.host_proof !== "string"
+        || !sameString(data.host_proof, await hostProof(secret, hostId, data.device_id))) {
+      throw new MobileError("host_mismatch", "The host could not prove its identity; pairing was not stored.");
+    }
     const key = await importDeviceKey(data.device_key);
     const credential: Credential = {
       deviceId: data.device_id,
+      hostId,
+      hostName: data.host?.name ?? null,
       key,
       projects: data.projects ?? [],
       status: "pending",
@@ -176,6 +220,8 @@ export class MobileClient {
     await this.storage.save(credential);
     return {
       deviceId: data.device_id,
+      hostId,
+      hostName: credential.hostName ?? null,
       confirmationCode: data.confirmation_code,
       projects: credential.projects,
       status: "pending",
@@ -188,8 +234,9 @@ export class MobileClient {
     const result = await this.signedFetch(credential, "GET", pathWithQuery, new Uint8Array(0));
     if ("networkError" in result) throw new MobileError("network", "network request failed");
     if (!result.response.ok) throw await this.errorFor(result.response, credential);
+    const data = await this.verifiedBody(result, credential);
     await this.markActive(credential);
-    return (await result.response.json()) as T;
+    return data as T;
   }
 
   /**
@@ -217,8 +264,9 @@ export class MobileClient {
       // Only a rejected fetch is retried; any HTTP response (including 5xx) is final.
       if ("networkError" in result) continue;
       if (!result.response.ok) throw await this.errorFor(result.response, credential);
+      const receipt = await this.verifiedBody(result, credential);
       await this.markActive(credential);
-      return (await result.response.json()) as CommandReceipt;
+      return receipt as CommandReceipt;
     }
     throw new MobileError("network", "network request failed");
   }
@@ -243,7 +291,25 @@ export class MobileClient {
   private async credential(): Promise<Credential> {
     const credential = await this.storage.load();
     if (!credential) throw new MobileError("unauthorized", "not paired", { pending: false });
+    if (!HOST_ID_RE.test(credential.hostId ?? "")) {
+      // Paired before host identity existed (D59): it cannot verify responses, so it must pair once more.
+      await this.storage.clear();
+      throw new MobileError("unauthorized", "pair again once: this pairing predates host verification", { pending: false });
+    }
     return credential;
+  }
+
+  /** D59: a successful response is used only when it comes from the paired host and is signed for this request. */
+  private async verifiedBody(result: { response: Response; nonce: string }, credential: Credential): Promise<unknown> {
+    const { response, nonce } = result;
+    const host = response.headers.get("X-Nexus-Host") ?? "";
+    const signature = response.headers.get("X-Nexus-Response-Signature") ?? "";
+    const body = new Uint8Array(await response.arrayBuffer());
+    if (host !== credential.hostId || !signature
+        || !sameString(signature, await responseSignature(credential.key, host, nonce, response.status, body))) {
+      throw new MobileError("host_mismatch", HOST_MISMATCH, { status: response.status });
+    }
+    return JSON.parse(new TextDecoder().decode(body));
   }
 
   private newCommandId(deviceId: string, timestamp: number): string {
@@ -261,7 +327,7 @@ export class MobileClient {
     method: "GET" | "POST",
     pathWithQuery: string,
     bodyBytes: Uint8Array,
-  ): Promise<{ response: Response } | { networkError: unknown }> {
+  ): Promise<{ response: Response; nonce: string } | { networkError: unknown }> {
     const timestamp = this.now();
     const nonce = toBase64Url(this.random(NONCE_BYTES));
     const signature = await signRequest(credential.key, method, pathWithQuery, timestamp, nonce, bodyBytes);
@@ -277,7 +343,7 @@ export class MobileClient {
       init.body = bodyBytes as BodyInit;
     }
     try {
-      return { response: await this.doFetch(this.url(pathWithQuery), init) };
+      return { response: await this.doFetch(this.url(pathWithQuery), init), nonce };
     } catch (networkError) {
       return { networkError };
     }

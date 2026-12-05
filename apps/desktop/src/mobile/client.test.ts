@@ -4,8 +4,10 @@
 // IndexedDB object-store round trip is covered by an explicit `it.skip` below instead.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  hostProof,
   MobileClient,
   MobileError,
+  responseSignature,
   signRequest,
   type CommandReceipt,
 } from "./client";
@@ -21,6 +23,7 @@ import {
 // bytes 0..31, exactly the key the principal verified against gateway.sign (base64url below).
 const KEY_B64 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const DEVICE_ID = "dev-0123456789";
+const HOST_ID = "h-0123456789abcdef0123";
 const TS = 1733360000000;
 
 interface RecordedCall {
@@ -35,12 +38,28 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+/** Unsigned on purpose (a test of what an impersonating or replaced host would send). */
+const UNSIGNED = "X-Test-Unsigned";
+
+/** Like the real gateway (D59): a successful answer to a signed request carries the host id and a signature over
+ *  the request nonce, status and exact body bytes, made with the device key. */
+async function signAsHost(call: RecordedCall, res: Response, hostId = HOST_ID): Promise<Response> {
+  const nonce = header(call.init, "X-Nexus-Nonce");
+  if (!res.ok || !nonce || res.headers.get(UNSIGNED)) return res;
+  const body = new Uint8Array(await res.arrayBuffer());
+  const headers = new Headers(res.headers);
+  headers.set("X-Nexus-Host", hostId);
+  headers.set("X-Nexus-Response-Signature",
+              await responseSignature(decodeBase64Url(KEY_B64), hostId, nonce, res.status, body));
+  return new Response(body, { status: res.status, headers });
+}
+
 function recorder(handler: (call: RecordedCall, index: number) => Response | Promise<Response>) {
   const calls: RecordedCall[] = [];
   const fn = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const call: RecordedCall = { url: String(input), init: init ?? {} };
     calls.push(call);
-    return handler(call, calls.length - 1);
+    return signAsHost(call, await handler(call, calls.length - 1));
   }) as unknown as typeof fetch;
   return { fn, calls };
 }
@@ -72,6 +91,7 @@ async function credentialStore(status: Credential["status"] = "active"): Promise
   const store = new MemoryCredentialStore();
   await store.save({
     deviceId: DEVICE_ID,
+    hostId: HOST_ID,
     key: await importDeviceKey(KEY_B64),
     projects: ["alpha"],
     status,
@@ -316,6 +336,7 @@ describe("MobileClient error mapping", () => {
 describe("MobileClient.pair", () => {
   it("posts the secret unsigned, stores a pending credential and returns the confirmation code", async () => {
     const storage = new MemoryCredentialStore();
+    const proof = await hostProof("one-time-secret", HOST_ID, DEVICE_ID);
     const { fn, calls } = recorder(() =>
       json({
         device_id: DEVICE_ID,
@@ -323,6 +344,8 @@ describe("MobileClient.pair", () => {
         confirmation_code: "123456",
         status: "pending",
         projects: ["alpha"],
+        host: { host_id: HOST_ID, name: "Personal PC" },
+        host_proof: proof,
       }),
     );
     const result = await client(storage, fn).pair("one-time-secret");
@@ -335,6 +358,8 @@ describe("MobileClient.pair", () => {
 
     expect(result).toEqual({
       deviceId: DEVICE_ID,
+      hostId: HOST_ID,
+      hostName: "Personal PC",
       confirmationCode: "123456",
       projects: ["alpha"],
       status: "pending",
@@ -342,6 +367,7 @@ describe("MobileClient.pair", () => {
 
     const credential = (await storage.load()) as Credential;
     expect(credential.deviceId).toBe(DEVICE_ID);
+    expect(credential.hostId).toBe(HOST_ID);
     expect(credential.status).toBe("pending");
     expect(credential.projects).toEqual(["alpha"]);
     expect(credential.key).toBeInstanceOf(CryptoKey);
@@ -357,6 +383,62 @@ describe("MobileClient.pair", () => {
     expect(error).toBeInstanceOf(MobileError);
     expect(error).toMatchObject({ kind: "forbidden" });
     expect((error as Error).message).toBe("pairing refused (secret invalid, used or expired)");
+    expect(await storage.load()).toBeNull();
+  });
+});
+
+describe("host identity (D59)", () => {
+  it("matches the gateway's host_proof and response_signature vectors", async () => {
+    expect(await hostProof("one-time-secret", HOST_ID, DEVICE_ID)).toBe("vK4-aJMUZw1NPd4u1t1jDeZ3dt90HI6e8CQ6ROtd4ME");
+    const body = new TextEncoder().encode('{"ok": true}');
+    expect(await responseSignature(await importDeviceKey(KEY_B64), HOST_ID, "A".repeat(32), 200, body))
+      .toBe("J9tuKdy4PDNxfRuZ-XQEyzjrSl5dtxO31DU0ftE-EI4");
+  });
+
+  it("refuses to store a pairing when the host cannot prove it issued the secret", async () => {
+    for (const reply of [
+      { host: { host_id: HOST_ID }, host_proof: await hostProof("another-secret", HOST_ID, DEVICE_ID) },
+      { host: { host_id: HOST_ID } },
+      { host: { host_id: "my-laptop" }, host_proof: await hostProof("one-time-secret", "my-laptop", DEVICE_ID) },
+    ]) {
+      const storage = new MemoryCredentialStore();
+      const { fn } = recorder(() => json({ device_id: DEVICE_ID, device_key: KEY_B64, confirmation_code: "1",
+                                           projects: ["alpha"], ...reply }));
+      const error = await client(storage, fn).pair("one-time-secret").catch((e: unknown) => e);
+      expect(error).toMatchObject({ kind: "host_mismatch" });
+      expect(await storage.load()).toBeNull();
+    }
+  });
+
+  it("uses a response only when it is signed by the paired host for this request", async () => {
+    const storage = await credentialStore();
+    await expect(client(storage, recorder(() => json({ projects: [] })).fn).get("/r/v1/projects"))
+      .resolves.toEqual({ projects: [] });                                                    // legitimate path
+    const unsigned = recorder(() => new Response('{"projects": ["evil"]}', { status: 200, headers: { [UNSIGNED]: "1" } }));
+    await expect(client(storage, unsigned.fn).get("/r/v1/projects")).rejects.toMatchObject({ kind: "host_mismatch" });
+    const otherHost = recorder(() => json({ projects: [] }));
+    const fnOther = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await (otherHost.fn as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>)(input, init);
+      const h = new Headers(res.headers);
+      h.set("X-Nexus-Host", "h-ffffffffffffffffffff");                                      // replaced host
+      return new Response(await res.arrayBuffer(), { status: res.status, headers: h });
+    }) as unknown as typeof fetch;
+    await expect(client(storage, fnOther).get("/r/v1/projects")).rejects.toMatchObject({ kind: "host_mismatch" });
+    const tampered = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await (recorder(() => json({ projects: [] })).fn as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>)(input, init);
+      return new Response('{"projects": ["tampered"]}', { status: 200, headers: res.headers });  // body swapped
+    }) as unknown as typeof fetch;
+    await expect(client(storage, tampered).get("/r/v1/projects")).rejects.toMatchObject({ kind: "host_mismatch" });
+    expect(await storage.load()).not.toBeNull();                                  // an impostor cannot un-pair us
+  });
+
+  it("asks a pairing from before host verification to pair once more", async () => {
+    const storage = new MemoryCredentialStore();
+    await storage.save({ deviceId: DEVICE_ID, key: await importDeviceKey(KEY_B64), projects: ["alpha"],
+                         status: "active" } as unknown as Credential);
+    const { fn, calls } = recorder(() => json({ projects: [] }));
+    await expect(client(storage, fn).get("/r/v1/projects")).rejects.toMatchObject({ kind: "unauthorized" });
+    expect(calls).toHaveLength(0);
     expect(await storage.load()).toBeNull();
   });
 });

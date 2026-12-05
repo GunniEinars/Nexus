@@ -48,3 +48,39 @@ into the product.
    - each host authorizes its devices independently;
    - project, credential and source isolation per host;
    - no cross-host synchronization.
+
+### D59 §5 — multi-host design (decided from docs/research/mobile/multi-host-prior-art.md)
+
+- **One installed app per host origin.** The research's central finding: browser storage is per origin. Each host
+  serves NEXUS Mobile at its own origin. The served manifest gets a per-host `id` (`/app/?host=<host_id>`) and the
+  host's display name, so a phone can install the work host's app and the personal host's app side by side. Each
+  app keeps its own non-extractable device key. A single "hub" origin is rejected: it would need CORS on every
+  gateway, run into browser local-network permissions, and give one origin authority over every host's keys.
+  Implemented.
+- **Host identity, stage 1: proven possession.**
+  - Pairing returns `host_id` plus `host_proof = HMAC(pairing secret, "nexus-host-proof/1
+host
+device")`. Only
+    the host that displayed the one-time secret can compute it. Without a valid proof the phone stores nothing.
+  - Every authenticated response carries `X-Nexus-Host` and
+    `X-Nexus-Response-Signature = HMAC(device key, "nexus-response/1
+host
+request nonce
+status
+sha256(body)")`.
+    The phone uses a successful response only if it verifies: the right host, signed for this request (no replayed
+    answers), with an untouched body. A failed check never un-pairs the device, so an impostor cannot force
+    re-pairing.
+  - Pairings made before this change re-pair once.
+  - Shared Python/TypeScript test vectors pin the byte format.
+  - Implemented.
+- **Stage 2 (planned).** A per-host asymmetric identity key (DPAPI-protected) whose hash is the host id, pinned by
+  the phone, Syncthing/SSH style. A changed identity is a hard failure that requires re-pairing from that host's
+  desktop. Open: P-256 vs Ed25519 (iOS support to verify on a real device).
+- **Discovery stays manual** (QR code or typed address per host). Tailnet listing would need provider credentials
+  and break provider independence; announcement leaks host ids.
+- **Never crosses hosts:** device keys, pairing secrets, projects, source, conversations, provider credentials,
+  model and resource configuration, audit logs, push subscriptions, command state. Hosts never talk to or vouch for
+  each other. No relay, no account.
+- **Open (owner, real devices):** whether a phone can reach the work and personal hosts at the same time over two
+  different private networks; iOS behaviour when one host's app opens the other's link.

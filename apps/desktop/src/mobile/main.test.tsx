@@ -68,7 +68,8 @@ const diff: TaskDiff = {
   trust: "untrusted",
 };
 
-const credential: Credential = { deviceId: "dev1", key: {} as CryptoKey, projects: ["alpha"], status: "active" };
+const credential: Credential = { deviceId: "dev1", hostId: "h-0123456789abcdef0123", key: {} as CryptoKey,
+                                 projects: ["alpha"], status: "active" };
 
 function storeWith(value: Credential | null): CredentialStore {
   return {
@@ -90,7 +91,8 @@ function makeClient() {
     throw new Error(`unexpected path ${path}`);
   });
   const client: MobileClientLike = {
-    pair: vi.fn(async () => ({ deviceId: "dev1", confirmationCode: "123456", projects: [], status: "pending" })),
+    pair: vi.fn(async () => ({ deviceId: "dev1", hostId: "h-0123456789abcdef0123", hostName: null,
+                               confirmationCode: "123456", projects: [], status: "pending" })),
     get: get as unknown as MobileClientLike["get"],
     command: vi.fn(async () => ({ command_id: "c1", state: "accepted" })),
     checkConfirmed: vi.fn(async () => true),

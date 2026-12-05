@@ -99,6 +99,15 @@ export function describeError(error: unknown): ErrorView {
           retry: true,
           rePair: false,
         };
+      case "host_mismatch":
+        return {
+          tone: "forbidden",
+          title: "Not your NEXUS host",
+          detail: "This server could not prove it is the host this app was paired with. Nothing it sent was used. "
+            + "Check the address; if the host was reinstalled, pair again from its desktop.",
+          retry: false,
+          rePair: false,
+        };
       case "http":
         return {
           tone: "error",

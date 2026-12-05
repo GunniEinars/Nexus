@@ -52,6 +52,7 @@ class Device:
         r = c.getresponse()
         data = r.read()
         c.close()
+        self.last = (r.status, data, dict(r.getheaders()), nonce)
         return r.status, (json.loads(data) if data else None), nonce, ts
 
 
@@ -215,3 +216,55 @@ def test_tailscale_serve_host_is_accepted_only_when_configured(tmp_path, monkeyp
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+def test_host_identity_is_proven_at_pairing_and_every_response_is_signed(remote):
+    """D59 multi-host stage 1: the device can tell WHICH host answered and detect an impersonating or replaced host."""
+    srv, state, root = remote
+    state.set_enabled(True)
+    p = state.start_pairing("Owner phone", ["alpha"])
+    code, red, *_ = Device(srv).call("POST", "/r/v1/pair", {"pairing_secret": p["pairing_secret"]})
+    hid = red["host"]["host_id"]
+    assert code == 200 and hid == p["host_id"]
+    assert red["host_proof"] == gw.host_proof(p["pairing_secret"], hid, red["device_id"])         # legitimate host
+    assert red["host_proof"] != gw.host_proof("guessed-secret", hid, red["device_id"])            # impostor cannot
+    state.confirm_device(red["device_id"], p["confirmation_code"])
+    d = Device(srv, red["device_id"], red["device_key"])
+    code, body, nonce, _ = d.call("GET", "/r/v1/host")
+    status, raw, headers, _ = d.last
+    assert code == 200 and body["host_id"] == hid and headers["X-Nexus-Host"] == hid
+    key = gw._unb64(red["device_key"])
+    assert headers["X-Nexus-Response-Signature"] == gw.response_signature(key, hid, nonce, status, raw)  # verifies
+    assert headers["X-Nexus-Response-Signature"] != gw.response_signature(key, hid, "other-nonce", status, raw)  # no replay
+    assert headers["X-Nexus-Response-Signature"] != gw.response_signature(key, "h-" + "0" * 20, nonce, status, raw)
+    code, body, nonce, _ = d.call("GET", "/r/v1/projects")
+    status, raw, headers, _ = d.last
+    assert body["host"]["host_id"] == hid
+    assert headers["X-Nexus-Response-Signature"] == gw.response_signature(key, hid, nonce, status, raw)
+
+
+def test_manifest_carries_a_per_host_install_identity(tmp_path, monkeypatch):
+    import host
+    root = tmp_path / "data"
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    (app / "manifest.webmanifest").write_text(json.dumps({"name": "NEXUS", "start_url": "/app/"}), encoding="utf-8")
+    ident = host.identity(root)
+    data = json.loads((root / "host.json").read_text(encoding="utf-8"))
+    data["name"] = "Personal PC"
+    (root / "host.json").write_text(json.dumps(data), encoding="utf-8")
+    srv = gw.GatewayServer(root, 0, static_dir=app)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+    try:
+        gw.RemoteState(root).set_enabled(True)
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+        c.request("GET", "/app/manifest.webmanifest", headers={"Host": f"127.0.0.1:{srv.server_address[1]}"})
+        m = json.loads(c.getresponse().read())
+        c.close()
+        assert m["id"] == f"/app/?host={ident['host_id']}" and m["name"] == "NEXUS · Personal PC"
+        assert m["start_url"] == "/app/"
+    finally:
+        srv.shutdown()
+        srv.server_close()

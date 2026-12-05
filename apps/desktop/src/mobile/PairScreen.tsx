@@ -15,6 +15,7 @@ export function pairErrorText(error: unknown): string {
     if (error.kind === "forbidden") return "Pairing refused — the secret is invalid, used or expired.";
     if (error.kind === "disabled") return "Remote access is disabled on the workstation.";
     if (error.kind === "network") return "Cannot reach the workstation. Check the connection and try again.";
+    if (error.kind === "host_mismatch") return "This server could not prove it issued the pairing secret. Nothing was stored.";
     if (error.kind === "unauthorized") {
       return error.pending ? "Waiting for confirmation." : "This device is no longer paired. Pair again.";
     }
