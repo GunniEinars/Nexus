@@ -291,3 +291,23 @@ independent technical judgment").
 5. **Safety (D64) retained.** Explicit ownership, own instance identifier, no cold loads, discovered endpoints,
    cleanup, TTL, abort on owner activity, no cloud fallback, visible reasons. A waiting qualification never blocks
    other work: it is a separate probe, not supervisor state.
+
+## D66 — Supervisor-enforced Plan approval (LAI LA12; completes D60)
+
+D60's Plan mode was instruction-level only. It is now enforced by the supervisor:
+- A `plan` owner message opens a **plan hold** (`<state>/plan_holds.json`, event `plan_hold_opened`).
+- While any hold is open, every task added in a dispatchable state is registered **HOLD** with `plan_hold=<message
+  id>`, so it cannot be dispatched. Work dispatched earlier is unaffected.
+- The principal cannot release held tasks: `orch set <task> READY|CONTINUE` is refused for a plan-held task.
+- **Only the owner's `approve {scope: "plan:<message id>"}`** closes the hold and returns exactly that plan's held
+  tasks to READY (event `plan_hold_released`). An unknown plan is rejected.
+- The desktop's "Approve plan" now sends that approval, then the mission that tells the principal to execute.
+- `approve` stays restricted remotely, so a plan cannot be approved from a phone in v1.
+- The owner can still change a single task with `set_task_state`, which is an explicit owner override.
+- Tests:
+  - the hold is applied;
+  - the principal's release is refused;
+  - a held task is not dispatched over three ticks;
+  - an unknown approval is rejected;
+  - the owner's approval releases exactly the held task, which then dispatches and completes (the legitimate path,
+    D26).

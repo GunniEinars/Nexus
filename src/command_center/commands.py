@@ -294,5 +294,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
     if kind.startswith("visual_"):
         return orch.execute_visual_command(cmd, tasks)
     if kind == "approve":
+        if a["scope"].startswith("plan:"):  # D66: the owner's plan approval releases the held work
+            res = orch.release_plan_hold(tasks, a["scope"][5:], cmd.get("issued_by") or "owner")
+            return ("succeeded" if res.get("accepted") else "rejected"), res
         return "succeeded", {"approval_id": cmd["command_id"], "scope": a["scope"]}
     return "rejected", {"error": f"no executor for {kind}"}

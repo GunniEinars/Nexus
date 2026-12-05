@@ -135,7 +135,10 @@ describe("principal workspace (Signal 2)", () => {
     const buttons = await screen.findAllByRole("button", { name: "Approve plan" });
     expect(buttons).toHaveLength(1);
     await act(async () => { fireEvent.click(buttons[0]); });
-    expect(calls).toEqual([{ kind: "owner_message", args: { mode: "mission", text: planApprovalText("M1") } }]);
+    expect(calls).toEqual([   // D66: the approval releases the supervisor-held work, then the mission executes it
+      { kind: "approve", args: { scope: "plan:M1", detail: "plan approved in the Principal workspace" } },
+      { kind: "owner_message", args: { mode: "mission", text: planApprovalText("M1") } },
+    ]);
     expect(screen.getByText("Approval sent — accepted by NEXUS")).toBeTruthy();
   });
 

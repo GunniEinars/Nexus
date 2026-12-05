@@ -1868,7 +1868,8 @@ def compose_principal_prompt(base: Path, trigger_events: list[dict], out: Path) 
              "The owner wrote the following in the DCC desktop. Treat a `mission` as an owner_instruction to plan and "
              "execute; answer a `message` directly. A `plan` (G4, D60) asks for a plan ONLY: tasks with write scopes, "
              "dependencies, risks, verification and the goal criteria you would use; do not add, dispatch or modify "
-             "tasks and do not change code. The owner approves a plan separately, as a mission. Your final message "
+             "tasks and do not change code. Any task you add while a plan awaits approval is registered as HOLD by "
+             "the supervisor and only the owner can release it. The owner approves a plan separately. Your final message "
              "is shown to the owner in the principal workspace, so address the owner in it.\n"]
     ids = []
     for e in msgs:
@@ -2072,6 +2073,8 @@ def deliver_owner_text(text: str, mode: str = "message", command_id: str | None 
     dest.write_text(text, encoding="utf-8")
     emit("owner_instruction", "OWNER", message_id=mid, path=str(dest), chars=len(text), mode=mode,
          command_id=command_id)
+    if mode == "plan":
+        open_plan_hold(mid)  # D66: supervisor-enforced, not only an instruction to the principal
     if S.event_store:
         record(lambda: [_ev("owner.instruction", {"message_id": mid, "path": str(dest), "chars": len(text),
                                                   "mode": mode, "command_id": command_id},
@@ -2116,12 +2119,57 @@ def deliver_owner_instruction(src: Path, mid: str | None = None) -> str:
     return f"delivered owner instruction {mid}: {STATE / 'missions' / (mid + '.md')}"
 
 
+def plan_holds() -> dict:
+    """D66: open plan holds {message_id: {since, ...}}. While any is open, new tasks cannot be dispatched."""
+    p = STATE / "plan_holds.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_plan_holds(h: dict) -> None:
+    write_json_atomic(STATE / "plan_holds.json", h)
+
+
+def open_plan_hold(mid: str) -> None:
+    h = plan_holds()
+    h[mid] = {"since": now()}
+    _save_plan_holds(h)
+    emit("plan_hold_opened", "OWNER", message_id=mid)
+
+
+def release_plan_hold(tasks: dict, mid: str, by: str) -> dict:
+    """The owner's approval of plan `mid`: close the hold and make the tasks created under it dispatchable."""
+    h = plan_holds()
+    if mid not in h:
+        return {"accepted": False, "error": f"no open plan hold for {mid}", "open": sorted(h)}
+    h.pop(mid)
+    _save_plan_holds(h)
+    released = []
+    for tid, t in tasks.items():
+        if t.get("plan_hold") == mid:
+            t.pop("plan_hold", None)
+            if t.get("state") == "HOLD":
+                t["state"] = "READY"
+                released.append(tid)
+            history(t, f"plan {mid} approved by {by}")
+    emit("plan_hold_released", "OWNER", message_id=mid, released=",".join(released))
+    return {"accepted": True, "plan": mid, "released": released, "still_open": sorted(h)}
+
+
 def add_task(new: dict) -> None:
     with StateLock():
         tasks = load_tasks()
         if new["id"] in tasks:
             raise SystemExit(f"task {new['id']} exists")
         new.setdefault("state", "READY")
+        holds = plan_holds()
+        if holds and new["state"] in DISPATCHABLE:
+            # D66: a plan is awaiting the owner's approval; work added now must not run before that approval.
+            mid = sorted(holds, key=lambda k: holds[k].get("since", ""))[-1]
+            new["state"], new["plan_hold"] = "HOLD", mid
+            history(new, f"held: plan {mid} is awaiting the owner's approval (D66)")
         history(new, "added")
         tasks[new["id"]] = new
         save_tasks(tasks)
@@ -2208,6 +2256,9 @@ def main(argv: list[str] | None = None) -> None:
             t = tasks[ns.id]
             if t.get("state") == "RUNNING" and alive(t.get("runner_pid", 0), t.get("runner_start")):
                 raise SystemExit(f"{ns.id} is running (pid {t['runner_pid']}); refusing state change")
+            if t.get("plan_hold") and ns.state in DISPATCHABLE | {"CONTINUE"}:
+                raise SystemExit(f"{ns.id} belongs to plan {t['plan_hold']}, which awaits the owner's approval; "
+                                 "only the owner can release it (approve scope plan:<message id>) (D66)")
             if ns.continue_prompt:
                 t["continue_prompt_file"] = ns.continue_prompt
             t["state"] = ns.state

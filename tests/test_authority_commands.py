@@ -309,3 +309,37 @@ def test_team_builder_models_stay_on_authorized_routes_and_capacity_is_bounded(m
     cfg = orch.config()
     assert cfg["model"] == "deepseek/deepseek-flash" and cfg["architect_model"] == "sonnet"
     assert cfg["max_workers"] == 2 and cfg["local_max_workers"] == 0
+
+
+def test_plan_mode_is_enforced_by_the_supervisor_until_the_owner_approves(make_env):
+    """D66 (LAI LA12): a plan opens a hold; tasks added meanwhile are HOLD and cannot be released by the principal;
+    the owner's `approve plan:<id>` releases exactly them and they dispatch and run (legitimate path)."""
+    e = make_env(extra=SQLITE)
+
+    def settle_one(cid):
+        e.drive(lambda: (store_of(e).get_command(cid) or {}).get("state") in ("succeeded", "rejected", "failed"))
+        s = store_of(e)
+        try:
+            return s.get_command(cid)
+        finally:
+            s.close()
+
+    e.add(e.task("PRE", "done"))                                       # existing work is unaffected
+    cmd(e, "owner_message", {"text": "Plan W4 previews", "mode": "plan"}, cid="c-plan")
+    mid = settle_one("c-plan")["result"]["message_id"]
+    assert mid in orch.plan_holds()
+    e.add(e.task("P1", "done"))
+    t = e.tasks()["P1"]
+    assert t["state"] == "HOLD" and t["plan_hold"] == mid
+    r = e.cli("set", "P1", "READY")                                    # the principal cannot release it
+    assert r.returncode != 0 and "awaits the owner's approval" in r.stdout + r.stderr
+    for _ in range(3):
+        orch.tick(orch.config())
+    assert e.state_of("P1") == "HOLD"                                  # never dispatched before approval
+    cmd(e, "approve", {"scope": "plan:MSG-unknown"}, cid="c-ap-bad")
+    assert settle_one("c-ap-bad")["state"] == "rejected"
+    cmd(e, "approve", {"scope": f"plan:{mid}"}, cid="c-ap")
+    res = settle_one("c-ap")
+    assert res["state"] == "succeeded" and res["result"]["released"] == ["P1"] and not orch.plan_holds()
+    e.drive(lambda: e.state_of("P1") == "WORKER_DONE")                 # legitimate path: approved work runs
+    assert e.state_of("PRE") in ("WORKER_DONE", "MERGED", "RUNNING", "READY")

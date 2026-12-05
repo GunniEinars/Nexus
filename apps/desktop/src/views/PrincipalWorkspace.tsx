@@ -316,6 +316,9 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     if (!id || approving !== null || approvalSent.has(id)) return;
     setApproving(id); setApprovalError(null);
     try {
+      // D66: the approval command releases the work the supervisor held for this plan; the mission tells the
+      // principal to execute it.
+      await submit("approve", { scope: `plan:${id}`, detail: "plan approved in the Principal workspace" });
       await submit("owner_message", { mode: "mission", text: planApprovalText(id) });
       setApprovalSent((prev) => {
         const next = new Set(prev);
