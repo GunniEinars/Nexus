@@ -93,6 +93,16 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | UN6 | Connections workspace: installation, version, authentication, models, readiness, qualification | P |
 | UN7 | Hybrid cloud/local teams; resource monitoring (CPU, RAM, GPU/VRAM); model load/unload; resource-aware scheduling; per-project resource policy | P |
 
+### Local models: discovery and qualification (INK)
+
+| ID | Requirement | Status |
+|---|---|---|
+| LM1 | Dynamic discovery of locally available models through LM Studio, Ollama and future runtimes (no hardcoded model list) | P (D64) |
+| LM2 | Per-model facts: variant, quantization, context, tool calling, image input, reasoning configuration, resource use; shared files between Bionic and LM Studio; no duplicate downloads | P (D64) |
+| LM3 | Controlled qualification in a scratch project: repository investigation, file modification, tool execution, test execution, correction, cancellation, handback; comparison with Qwen3 4B | P |
+| LM4 | Qualified models selectable in Connections and Team Builder; never interrupt the owner's Bionic use or unload a model in use; no silent cloud fallback | P |
+| LM5 | Inkling 2 Mini (thinkingmachines/Inkling-2-Mini) as a qualification candidate, repository authenticity verified (POL2) | P |
+
 ### Integrated engineering workspace (RES §4, REC §6)
 
 | ID | Requirement | Status |
