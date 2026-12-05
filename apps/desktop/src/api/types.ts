@@ -112,6 +112,18 @@ export interface EventContent {
   trust: "untrusted";
 }
 
+// ---- Task diff (D41). Everything here is untrusted display data; the patch is a unified diff cut at 400 kB.
+export interface TaskDiff {
+  task: string;
+  base: string;
+  branch: string;
+  files: { path: string; additions: number | null; deletions: number | null }[];
+  commits: { sha: string; subject: string }[];
+  patch: string;
+  truncated: boolean;
+  trust: "untrusted";
+}
+
 // ---- Owner commands (D35, D36). "accepted" means stored in the inbox, never "executed".
 export type CommandKind =
   | "pause" | "resume" | "drain" | "stop" | "emergency_stop" | "set_priority" | "set_task_state"

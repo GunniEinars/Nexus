@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunInspector, toolTimeline } from "./RunInspector";
 import { FakeBridge } from "../api/bridge";
-import type { DccEvent, EventContent, RunView } from "../api/types";
+import type { CommandKind, DccEvent, EventContent, RunView, TaskDiff } from "../api/types";
 // Vite inlines the component source as a string; tsconfig lists only vitest globals, so no vite/client types.
 // @ts-ignore
 import runInspectorSource from "./RunInspector.tsx?raw";
@@ -256,5 +256,65 @@ describe("RunInspector Signal 2 header and timeline", () => {
     fireEvent.keyDown(first, { key: "ArrowLeft" });
     expect(screen.getByRole("tab", { name: /^Raw events/ }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByLabelText("Run events")).toBeTruthy();
+  });
+});
+
+describe("RunInspector Changes tab", () => {
+  const diff: TaskDiff = {
+    task: "T1",
+    base: "main",
+    branch: "w1c-diff-view",
+    files: [{ path: "src/a.ts", additions: 1, deletions: 1 }],
+    commits: [{ sha: "abcdef1234567890", subject: "Change a" }],
+    patch: [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+    ].join("\n") + "\n",
+    truncated: false,
+    trust: "untrusted",
+  };
+
+  function diffBridge(): FakeBridge {
+    return new FakeBridge({
+      projects: [], snapshots: {}, events: { [PROJECT]: [] },
+      diffs: { [`${PROJECT}:T1`]: diff },
+    });
+  }
+
+  it("renders the run task's diff and disables sending when no submit is available", async () => {
+    render(<RunInspector bridge={diffBridge()} projectId={PROJECT} run={run} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Changes/ }));
+
+    expect(await screen.findByRole("button", { name: "Add note to src/a.ts line 1 (old side)" })).toBeTruthy();
+    expect(screen.getByText("Sending is unavailable here.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Send 0 notes to the principal/ }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("passes submit through so notes can be sent from the Changes tab", async () => {
+    const submit = vi.fn(async (_kind: CommandKind, _args?: Record<string, unknown>) => {});
+    render(<RunInspector bridge={diffBridge()} projectId={PROJECT} run={run} submit={submit} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Changes/ }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add note to src/a.ts line 1 (new side)" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note for src/a.ts line 1" }), {
+      target: { value: "Check this." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.queryByText("Sending is unavailable here.")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Send 1 note to the principal/ }));
+    await waitFor(() =>
+      expect(submit).toHaveBeenCalledWith("owner_message", expect.objectContaining({ mode: "message" })),
+    );
+  });
+
+  it("says when the run has no task", async () => {
+    render(<RunInspector bridge={bridgeWith([])} projectId={PROJECT} run={{ ...run, task_id: null }} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Changes/ }));
+    expect(screen.getByText("This run has no task")).toBeTruthy();
   });
 });
