@@ -649,3 +649,18 @@ un-20261205T082852`.
   - No Python interpreter on the Low PATH; the worker located the WindowsApps Python itself.
   - The heavy-lane CLI cannot write supervisor state from Low (a broker verb is needed).
   - The principal was not involved (`auto_architect` off); review of the work still happens at Medium in Mode 0.
+
+## Real Low worker using the capability broker (Q4; D76/D77), 2026-12-05 21:28–21:30 UTC — PASS
+
+- **Setup:** nexus-m1-qual on runtime `143a27923e32` (496 passed during promotion): mode1-preview, D75 labels on
+  this project's state, D76 broker, D77 PowerShell client, Python shims. Kilo 7.8.40 with `deepseek/deepseek-flash`.
+  Synthetic task: add `variance`.
+- **Result:**
+  - Dispatched 21:28:25, WORKER_DONE 21:29:34, exit 0, owned job, session `ses_db7e43dcdffegU9QGFv45cTaJ9`.
+  - Commit `ba4835f` (calc.py +8, test_calc.py +15/−1, reports/Q4.md) went through safe integration with no scope
+    violation.
+- **Broker audit:** `heavy_acquire` served, `heavy_release` served, `report` served. **No refusals.** The worker's
+  note reached the run record: "Q4 variance: python -m pytest -q => 9 passed in 0.02s (exit 0), heavy lane acquired
+  and released."
+- Compared with Q3 (D77): the same task family with the Python client was refused 14 times. This confirms the
+  PowerShell client path in a real run.

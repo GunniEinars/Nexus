@@ -132,3 +132,18 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
 - **N6 (Mode 0 too):** a Medium `cmd → Store Python` grandchild was outside the owned job, and `TerminateJobObject`
   left it alive. Fixed by the escaped-descendant sweep (D77, tests).
 - The broker client for agents is now PowerShell (`broker.ps1`), served from inside the job.
+
+## Real Low worker using the capability broker (Q4; D76/D77), 2026-12-05 21:28–21:30 UTC — PASS
+
+- **Setup:** nexus-m1-qual on runtime `143a27923e32` (496 passed during promotion): mode1-preview, D75 labels on
+  this project's state, D76 broker, D77 PowerShell client, Python shims. Kilo 7.8.40 with `deepseek/deepseek-flash`.
+  Synthetic task: add `variance`.
+- **Result:**
+  - Dispatched 21:28:25, WORKER_DONE 21:29:34, exit 0, owned job, session `ses_db7e43dcdffegU9QGFv45cTaJ9`.
+  - Commit `ba4835f` (calc.py +8, test_calc.py +15/−1, reports/Q4.md) went through safe integration with no scope
+    violation.
+- **Broker audit:** `heavy_acquire` served, `heavy_release` served, `report` served. **No refusals.** The worker's
+  note reached the run record: "Q4 variance: python -m pytest -q => 9 passed in 0.02s (exit 0), heavy lane acquired
+  and released."
+- Compared with Q3 (D77): the same task family with the Python client was refused 14 times. This confirms the
+  PowerShell client path in a real run.
