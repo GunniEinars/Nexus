@@ -139,6 +139,12 @@ describe("matchRoute", () => {
     ];
     for (const path of unknown) expect(matchRoute(path)).toEqual({ name: "projects" });
   });
+
+  it("matches the goals route and still falls back from an invalid id", () => {
+    expect(matchRoute("/app/p/alpha/goals")).toEqual({ name: "goals", projectId: "alpha" });
+    expect(matchRoute("/app/p/BAD/goals")).toEqual({ name: "projects" });
+    expect(matchRoute("/app/p/alpha/goals/extra")).toEqual({ name: "projects" });
+  });
 });
 
 describe("takePairFragment", () => {
