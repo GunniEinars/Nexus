@@ -540,6 +540,98 @@ def mode1_prompt(text: str, task: dict, ad: Path) -> str:
         f"- a note for the supervisor: `& \"{client}\" report note=\"<text>\"`\n")
 
 
+def low_exec_checkout(name: str, commit: str, cfg: dict) -> Path:
+    """D81: a fresh Low-labelled clone of a trusted-repo commit for running UNTRUSTED code (verification commands,
+    the principal's sandbox runs). Built at Medium in a staging folder no agent can write, then moved and labelled
+    Low. Returns the agent folder (repo, home, tmp, xdg)."""
+    import shutil
+    import lowil
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name):
+        raise ValueError(f"unsafe exec name {name!r}")
+    root = agents_root(cfg) / "_exec"
+    ad = root / name
+    if ad.exists():
+        shutil.rmtree(ad)
+    root.mkdir(parents=True, exist_ok=True)
+    lowil.set_label(agents_root(cfg), "LW", no_write_up=True)
+    stage = STATE / "agent-staging" / f"exec-{name}"
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "clone", "-q", "--no-local", "--no-hardlinks", "--no-checkout", str(S.repo), str(stage)],
+                   check=True, capture_output=True, creationflags=0x08000000)
+    subprocess.run(["git", "-C", str(stage), "checkout", "-q", "--detach", commit], check=True, capture_output=True,
+                   creationflags=0x08000000)
+    ad.mkdir(parents=True)
+    for sub in ("home", "tmp", "xdg"):
+        (ad / sub).mkdir()
+    for i in range(50):
+        try:
+            os.replace(stage, ad / "repo")
+            break
+        except PermissionError:
+            if i == 49:
+                raise
+            time.sleep(0.1 * (1 + i // 10))
+    lowil.set_label(ad, "LW", no_write_up=True)
+    return ad
+
+
+def run_low(argv: list[str], ad: Path, cfg: dict, out, job) -> tuple:
+    """D81: start argv at Low integrity in the agent folder's clone, inside `job`, with no provider credentials and
+    the msys namespace guard held. Returns (process, guard); the caller closes the guard after the run."""
+    import lowil
+    guard = lowil.MsysNamespaceGuard(owner_msys_dlls(cfg))
+    try:
+        env, _dropped = worker_env(child_env(), "", cfg)  # no model -> no route credential
+        env = low_worker_env(env, ad)
+        proc = job.spawn_low([lowil.resolve_exe(argv[0]), *argv[1:]], cwd=str(ad / "repo"), env=env, stdout=out)
+    except BaseException:
+        guard.close()
+        raise
+    return proc, guard
+
+
+def sandbox_run(ref: str, argv: list[str], timeout_s: int = 900) -> int:
+    """D81 (owner mandate SECDEC §1, Option B): the principal runs agent-written code (tests, builds) here instead of in
+    its Medium worktree: a fresh Low clone of the task branch or ref, an owned job, no provider credentials, bounded
+    time. Prints the output tail; returns the command's exit code (124 on timeout). Under Option B the principal's
+    use of this is COOPERATIVE: a Medium principal can still run code itself (documented limitation)."""
+    import ownedjob
+    cfg = config()
+    tasks = load_tasks()
+    target = tasks[ref].get("branch") if ref in tasks else ref
+    r = subprocess.run(["git", "-C", str(S.repo), "rev-parse", "--verify", "--quiet", f"{target}^{{commit}}"],
+                       capture_output=True, text=True, creationflags=0x08000000)
+    commit = r.stdout.strip()
+    if not commit:
+        print(f"sandbox: unknown task or ref {ref!r}", file=sys.stderr)
+        return 2
+    name = f"sandbox-{re.sub(r'[^A-Za-z0-9._-]', '_', ref)[:40]}-{os.getpid()}"
+    ad = low_exec_checkout(name, commit, cfg)
+    out_path = ad / "sandbox.out"
+    job = ownedjob.OwnedJob()
+    guard = None
+    start = time.time()
+    try:
+        with open(out_path, "wb") as out:
+            proc, guard = run_low(argv, ad, cfg, out, job)
+            try:
+                code = proc.wait(timeout_s)
+            except subprocess.TimeoutExpired:
+                job.terminate()
+                code = 124
+    finally:
+        job.close()
+        if guard:
+            guard.close()
+    data = out_path.read_bytes().decode("utf-8", "replace")
+    print(data[-20000:])
+    print(f"[sandbox] commit {commit[:12]} at Low integrity, exit {code}, {round(time.time() - start, 1)} s, "
+          f"folder {ad}")
+    return code
+
+
 def low_worker_env(env: dict, ad: Path) -> dict:
     """The environment of a Low worker (research/mode1-blockers.md C.3): every per-user folder points into the agent
     folder; SHELL is never inherited (Kilo would pick the owner's Git Bash, which cannot run at Low)."""
@@ -1765,11 +1857,24 @@ def runverify(cid: str, name: str) -> None:
     flag.unlink(missing_ok=True)
     job = ownedjob.OwnedJob()
     ended_by = None
+    guard = None
+    try:
+        low = security_profile(cfg) == RESTRICTED_WORKERS
+    except RuntimeError as exc:
+        write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": None, "ended_by": str(exc)[:300]})
+        job.close()
+        return
     with open(out_file, "wb") as out:
         try:
-            proc = job.spawn(spec["argv"], cwd=str(S.main_checkout), stdout=out, stderr=subprocess.STDOUT,
-                             stdin=subprocess.DEVNULL, env=child_env())
-        except OSError as exc:
+            if low:  # D81: verification commands run agent-written code: at Low, in a fresh clone of the base head
+                head = _base_head()
+                ad = low_exec_checkout(f"verify-{re.sub(r'[^A-Za-z0-9._-]', '_', cid)[:60]}", head, cfg)
+                proc, guard = run_low(spec["argv"], ad, cfg, out, job)
+                rec["executed_at"] = {"integrity": "Low", "commit": head}
+            else:
+                proc = job.spawn(spec["argv"], cwd=str(S.main_checkout), stdout=out, stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, env=child_env())
+        except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError) as exc:
             write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": None, "ended_by": f"could not start: {exc}"})
             job.close()
             return
@@ -1790,6 +1895,8 @@ def runverify(cid: str, name: str) -> None:
                 code = proc.wait(timeout=60)
                 break
     job.close()
+    if guard:
+        guard.close()
     flag.unlink(missing_ok=True)
     data = out_file.read_bytes()
     cap = spec["max_output_kb"] * 1024
@@ -2646,6 +2753,10 @@ def main(argv: list[str] | None = None) -> None:
     co.add_argument("kind"); co.add_argument("--args", default="{}"); co.add_argument("--id", default=None)
     cw = sub.add_parser("cancel", help="request cancellation of a task's worker run")
     cw.add_argument("id"); cw.add_argument("--reason", default="owner request")
+    sb = sub.add_parser("sandbox", help="run a command at Low integrity in a fresh clone of a task branch or ref (D81)")
+    sb.add_argument("ref", help="task id or git ref/commit in the trusted repository")
+    sb.add_argument("--timeout", type=int, default=900)
+    sb.add_argument("argv", nargs="+", help="command and arguments (put them after --)")
     mi = sub.add_parser("mission", help="deliver an owner instruction (mission) to the principal")
     mi.add_argument("file"); mi.add_argument("--id", default=None)
     a = sub.add_parser("add"); a.add_argument("file")
@@ -2680,6 +2791,8 @@ def main(argv: list[str] | None = None) -> None:
         if not r["accepted"]:
             raise SystemExit(r["error"])
         print("cancel requested; the runner delivers the interrupt and records each state (cancel_state events)")
+    elif ns.cmd == "sandbox":
+        sys.exit(sandbox_run(ns.ref, ns.argv, ns.timeout))
     elif ns.cmd == "cancel":
         with StateLock():
             tasks = load_tasks()

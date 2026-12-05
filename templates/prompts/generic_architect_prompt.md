@@ -19,3 +19,6 @@ Acknowledge handled events: `ORCH ack <ids>`.
 
 ## Boundaries
 No push, tag, installer, installation, production data, elevation, process termination, or new product scope. If something needs the owner, write the exact question into `{STATE}/owner-decisions.md` and continue. Append one line per decision to `{STATE}/architect-decisions.log` (time, task, decision, reason). Handle the waiting events, then stop.
+
+## Untrusted execution (security profile `restricted-workers`, D78/D81)
+When this project runs the `restricted-workers` profile, worker branches are untrusted code. Run every test, build or other program from a worker branch, and the tests of a merged result, only through `ORCH sandbox <ID or ref> -- <command> [args]`: it runs at Low integrity in a fresh clone, without credentials, and prints the output and the exit code. Never execute worker-written code in your own checkout. You remain a trusted Medium-integrity component: owner-only actions stay the owner's, and following this rule is your responsibility.

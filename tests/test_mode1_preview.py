@@ -191,3 +191,30 @@ def test_profile_names_and_alias():
     assert orch.security_profile({}) == "mode0"
     assert orch.security_profile({"security_profile": "restricted-workers"}) == "restricted-workers"
     assert orch.security_profile({"security_profile": "mode1-preview"}) == "restricted-workers"
+
+
+
+def test_principal_sandbox_runs_task_code_at_low(make_env, tmp_path):
+    """D81: `orch sandbox <task> -- <cmd>` runs at Low in a fresh clone of the task branch; the exit code is passed
+    through; writes into the trusted repository are denied."""
+    e = m1_env(make_env, tmp_path)
+    e.add(e.task("SB", "done"))
+    drive_done(e, "SB")
+    target = e.repo / "pwned-by-sandbox.txt"
+    probe = tmp_path / "probe_sb.py"
+    probe.write_text(
+        "import os, subprocess, sys\n"
+        "w = os.path.join(os.environ['SystemRoot'], 'System32', 'whoami.exe')\n"
+        "g = subprocess.run([w, '/groups'], capture_output=True, text=True).stdout\n"
+        "print('LOW' if 'Low Mandatory Level' in g else 'NOT-LOW')\n"
+        "print('HAS-STUB-OUTPUT' if os.path.exists('stub-output.txt') else 'NO-STUB-OUTPUT')\n"
+        "try:\n"
+        "    open(sys.argv[1], 'w').write('x'); print('WROTE')\n"
+        "except OSError:\n"
+        "    print('DENIED')\n"
+        "sys.exit(7)\n", encoding="utf-8")
+    r = e.cli("sandbox", "SB", "--", sys.executable, str(probe), str(target))
+    assert r.returncode == 7, r.stdout + r.stderr
+    assert "LOW" in r.stdout and "HAS-STUB-OUTPUT" in r.stdout and "DENIED" in r.stdout, r.stdout
+    assert not target.exists()
+    assert "[sandbox] commit" in r.stdout

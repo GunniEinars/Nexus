@@ -296,3 +296,43 @@ def test_verification_is_bounded_cancellable_and_reruns_when_the_base_moves(make
     c = _wait_criterion(e, "V-ok2", lambda c: c["state"] == "satisfied" and c["evidence"]["head_before"] != first_head)
     assert c["evidence"]["head_before"] != first_head                                   # re-verified on the new base
     e.wait_runners_gone()
+
+
+
+def test_verification_runs_at_low_under_restricted_workers(make_env, tmp_path):
+    """D81: under restricted-workers a verification command (which runs agent-written code) executes at Low integrity
+    in a fresh clone of the base head; its write into the trusted checkout is denied; pass and fail still decide the
+    criterion (D26)."""
+    import sys
+    probe = ("import os, subprocess, sys\n"
+             "w = os.path.join(os.environ.get('SystemRoot', 'C:' + chr(92) + 'Windows'), 'System32', 'whoami.exe')\n"
+             "g = subprocess.run([w, '/groups'], capture_output=True, text=True).stdout\n"
+             "print('INTEGRITY', 'LOW' if 'Low Mandatory Level' in g else 'NOT-LOW', "
+             "'README' if os.path.exists('README.md') else 'NO-README')\n"
+             "try:\n"
+             "    open(sys.argv[1], 'w').write('x'); print('TRUSTED-WRITE-OK')\n"
+             "except OSError: print('TRUSTED-WRITE-DENIED')\n")
+    e = make_env(extra=SQLITE, runtime={
+        "security_profile": "restricted-workers", "agents_root": str(tmp_path / "agents"),
+        "msys_dlls": [str(tmp_path / "fake-git" / "usr" / "bin" / "msys-2.0.dll")],
+        "goal_verifications": {
+            "probe": {"argv": [sys.executable, "-c", probe, str(e_repo_target := tmp_path / "placeholder")],
+                      "timeout_s": 60},
+            "bad": {"argv": [sys.executable, "-c", "import sys; sys.exit(3)"], "timeout_s": 60}}})
+    # point the write probe at the trusted checkout (the env's repo) now that it exists
+    cfgp = e.config_file
+    import json as _j
+    data = _j.loads(cfgp.read_text(encoding="utf-8"))
+    data["runtime"]["goal_verifications"]["probe"]["argv"][-1] = str(e.repo / "pwned-by-verify.txt")
+    cfgp.write_text(_j.dumps(data), encoding="utf-8")
+    orch.configure(cfgp)
+    _vgoal(e, "V-low", "probe")
+    c = _wait_criterion(e, "V-low", lambda c: c["state"] in ("satisfied", "failed"), timeout=90)
+    out = c["evidence"]["output_tail"]
+    assert c["state"] == "satisfied", c.get("evidence", {}).get("output_tail")
+    assert "INTEGRITY LOW" in out and "README" in out and "TRUSTED-WRITE-DENIED" in out, out
+    assert not (e.repo / "pwned-by-verify.txt").exists()
+    _vgoal(e, "V-low-bad", "bad")
+    c = _wait_criterion(e, "V-low-bad", lambda c: c["state"] == "failed", timeout=90)
+    assert c["evidence"]["exit_code"] == 3
+    e.wait_runners_gone()

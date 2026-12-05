@@ -1579,3 +1579,22 @@ commit `867444aa`, MIT):
     COM or parent-pid spoofing.
 - **Structural fix (pending owner authorization):** a non-packaged interpreter (research/python-runtime.md), so that
   test runs stay in the job.
+
+## D81 — Untrusted execution at Low: verification commands and the principal sandbox (SECDEC §1/§6)
+
+- **Helpers.** `low_exec_checkout(name, commit)` builds a fresh Low-labelled clone of a trusted-repo commit (in Medium
+  staging, then moved and labelled). `run_low()` starts a command at Low in an owned job, with no provider credentials
+  (`worker_env` without a model) and with the msys guard held.
+- **Goal verification commands (enforced).** Under `restricted-workers`, the supervisor's `runverify` runs the
+  owner-approved verification command at Low in a fresh clone of the base head, never in the trusted main checkout.
+  The record states `executed_at = {integrity: Low, commit}`. This is supervisor-controlled, so it is enforced, not
+  cooperative.
+  - Test: the command runs at Low (`whoami /groups`), sees the repository, and its write into the trusted checkout is
+    denied. Pass and fail still decide the criterion.
+- **Principal sandbox (cooperative under Option B).** `orch sandbox <task|ref> [--timeout N] -- <command>` runs worker
+  code (tests, builds) at Low in a fresh clone of the task branch or ref. It prints the output tail and returns the
+  exit code (124 on timeout). The principal template instructs its use under `restricted-workers`.
+  - **Limitation:** the Medium principal can still execute code itself. Its compliance is cooperative (SECDEC §1,
+    THREAT_MODEL §6a).
+  - Test: the code runs at Low, sees the task's work, the exit code passes through, and writes into the trusted repo
+    are denied.
