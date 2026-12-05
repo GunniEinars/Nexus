@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:mobile": "vite build -c vite.mobile.config.ts",
     "test": "vitest run"
   },
   "dependencies": {

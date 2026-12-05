@@ -1,0 +1,318 @@
+// NEXUS Mobile signed client (mission R2, task R2-A). The server contract is src/command_center/gateway.py — read
+// it together with this file. WebCrypto only; no Node/browser-specific crypto library and no extra dependency.
+//
+// Every request except pairing carries X-Nexus-Device, X-Nexus-Timestamp, X-Nexus-Nonce and X-Nexus-Signature. The
+// signature covers exactly the path+query that is sent and exactly the bytes put on the wire, so the body is
+// serialised once to bytes and those same bytes are both hashed and sent.
+
+import { importDeviceKey, type Credential, type CredentialStore } from "./storage";
+
+const encoder = new TextEncoder();
+const HMAC: HmacImportParams = { name: "HMAC", hash: "SHA-256" };
+const COMMAND_ID_RE = /^[A-Za-z0-9-]{8,80}$/;
+const MAX_ATTEMPTS = 3; // initial try + up to two retries after a network error
+const NONCE_BYTES = 24; // 24 bytes -> 32 base64url characters (server accepts 16..64)
+
+export type MobileErrorKind =
+  | "unauthorized"
+  | "forbidden"
+  | "confirmation_required"
+  | "disabled"
+  | "http"
+  | "network";
+
+export interface MobileErrorOptions {
+  status?: number;
+  /** Set for `unauthorized`: true means the device is still pending on the workstation, false means revoked. */
+  pending?: boolean;
+}
+
+/** Typed failure the screens can switch on without parsing messages. */
+export class MobileError extends Error {
+  readonly kind: MobileErrorKind;
+  readonly status?: number;
+  readonly pending?: boolean;
+
+  constructor(kind: MobileErrorKind, message: string, options: MobileErrorOptions = {}) {
+    super(message);
+    this.name = "MobileError";
+    this.kind = kind;
+    this.status = options.status;
+    this.pending = options.pending;
+  }
+}
+
+/** The 202 receipt from the command inbox. `state` is the inbox state, never proof of execution (D35/D52). */
+export interface CommandReceipt {
+  command_id: string;
+  state: string;
+  duplicate?: boolean;
+  supervisor_running?: boolean;
+  note?: string;
+  [key: string]: unknown;
+}
+
+export interface PairResult {
+  deviceId: string;
+  confirmationCode: string;
+  projects: string[];
+  status: string;
+}
+
+export interface MobileClientOptions {
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  storage: CredentialStore;
+  now?: () => number;
+  random?: (n: number) => Uint8Array;
+}
+
+interface PairResponse {
+  device_id: string;
+  device_key: string;
+  confirmation_code: string;
+  status?: string;
+  projects?: string[];
+}
+
+// ------------------------------------------------------------------------------------------------ encoding
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function toHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+function toBytes(body: Uint8Array | ArrayBuffer | string | null | undefined): Uint8Array {
+  if (body == null) return new Uint8Array(0);
+  if (typeof body === "string") return encoder.encode(body);
+  if (body instanceof Uint8Array) return body;
+  return new Uint8Array(body);
+}
+
+function isCryptoKey(key: CryptoKey | Uint8Array | ArrayBuffer): key is CryptoKey {
+  return typeof CryptoKey !== "undefined" && key instanceof CryptoKey;
+}
+
+function defaultRandom(n: number): Uint8Array {
+  return crypto.getRandomValues(new Uint8Array(n));
+}
+
+// ------------------------------------------------------------------------------------------------ signing
+
+/**
+ * The exact request signature from gateway.sign: HMAC-SHA-256 over
+ * `METHOD\npath+query\nts\nnonce\nhex(SHA-256(body))`, base64url without padding.
+ * `key` is either an imported HMAC CryptoKey or the raw 32-byte secret.
+ */
+export async function signRequest(
+  key: CryptoKey | Uint8Array | ArrayBuffer,
+  method: string,
+  pathWithQuery: string,
+  ts: number,
+  nonce: string,
+  body: Uint8Array | ArrayBuffer | string = new Uint8Array(0),
+): Promise<string> {
+  const bodyBytes = toBytes(body);
+  const digest = await crypto.subtle.digest("SHA-256", bodyBytes as BufferSource);
+  const message = `${method.toUpperCase()}\n${pathWithQuery}\n${String(ts)}\n${nonce}\n${toHex(new Uint8Array(digest))}`;
+  const signingKey = isCryptoKey(key)
+    ? key
+    : await crypto.subtle.importKey("raw", toBytes(key) as BufferSource, HMAC, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", signingKey, encoder.encode(message) as BufferSource);
+  return toBase64Url(new Uint8Array(signature));
+}
+
+// ------------------------------------------------------------------------------------------------ client
+
+export class MobileClient {
+  private readonly baseUrl: string;
+  private readonly doFetch: typeof fetch;
+  private readonly storage: CredentialStore;
+  private readonly now: () => number;
+  private readonly random: (n: number) => Uint8Array;
+
+  constructor(options: MobileClientOptions) {
+    this.baseUrl = options.baseUrl ?? "";
+    this.doFetch = options.fetch ?? ((input, init) => fetch(input, init));
+    this.storage = options.storage;
+    this.now = options.now ?? (() => Date.now());
+    this.random = options.random ?? defaultRandom;
+  }
+
+  /** Redeem a one-time pairing secret (unsigned POST /r/v1/pair). Stores a pending credential, returns the code. */
+  async pair(secret: string): Promise<PairResult> {
+    const path = "/r/v1/pair";
+    const body = encoder.encode(JSON.stringify({ pairing_secret: secret }));
+    let response: Response;
+    try {
+      response = await this.doFetch(this.url(path), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+    } catch {
+      throw new MobileError("network", "network request failed");
+    }
+    if (response.status === 403) {
+      throw new MobileError("forbidden", "pairing refused (secret invalid, used or expired)", { status: 403 });
+    }
+    if (!response.ok) throw await this.errorFor(response, null);
+
+    const data = (await response.json()) as PairResponse;
+    const key = await importDeviceKey(data.device_key);
+    const credential: Credential = {
+      deviceId: data.device_id,
+      key,
+      projects: data.projects ?? [],
+      status: "pending",
+    };
+    await this.storage.save(credential);
+    return {
+      deviceId: data.device_id,
+      confirmationCode: data.confirmation_code,
+      projects: credential.projects,
+      status: "pending",
+    };
+  }
+
+  /** Signed GET. A 200 confirms the device and promotes a pending credential to active. */
+  async get<T>(pathWithQuery: string): Promise<T> {
+    const credential = await this.credential();
+    const result = await this.signedFetch(credential, "GET", pathWithQuery, new Uint8Array(0));
+    if ("networkError" in result) throw new MobileError("network", "network request failed");
+    if (!result.response.ok) throw await this.errorFor(result.response, credential);
+    await this.markActive(credential);
+    return (await result.response.json()) as T;
+  }
+
+  /**
+   * Signed POST /r/v1/projects/{id}/commands. A fetch rejection is retried up to two times with the same command id
+   * and byte-identical body but a fresh timestamp, nonce and signature. An HTTP response is never retried.
+   */
+  async command(
+    projectId: string,
+    kind: string,
+    args: Record<string, unknown>,
+    options: { confirmed?: boolean } = {},
+  ): Promise<CommandReceipt> {
+    const credential = await this.credential();
+    const commandId = this.newCommandId(credential.deviceId, this.now());
+    if (!COMMAND_ID_RE.test(commandId) || commandId.length > 80) {
+      throw new MobileError("http", "could not build a valid command id");
+    }
+    const payload: Record<string, unknown> = { command_id: commandId, kind, args };
+    if (options.confirmed === true) payload.confirmed = true;
+    const bodyBytes = encoder.encode(JSON.stringify(payload));
+    const path = `/r/v1/projects/${encodeURIComponent(projectId)}/commands`;
+
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const result = await this.signedFetch(credential, "POST", path, bodyBytes);
+      // Only a rejected fetch is retried; any HTTP response (including 5xx) is final.
+      if ("networkError" in result) continue;
+      if (!result.response.ok) throw await this.errorFor(result.response, credential);
+      await this.markActive(credential);
+      return (await result.response.json()) as CommandReceipt;
+    }
+    throw new MobileError("network", "network request failed");
+  }
+
+  /** Poll for confirmation: true on 200, false on the gateway's 401 for a still-pending device. */
+  async checkConfirmed(): Promise<boolean> {
+    try {
+      await this.get<unknown>("/r/v1/projects");
+      return true;
+    } catch (error) {
+      if (error instanceof MobileError && error.kind === "unauthorized" && error.pending === true) return false;
+      throw error;
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------- internals
+
+  private url(pathWithQuery: string): string {
+    return `${this.baseUrl}${pathWithQuery}`;
+  }
+
+  private async credential(): Promise<Credential> {
+    const credential = await this.storage.load();
+    if (!credential) throw new MobileError("unauthorized", "not paired", { pending: false });
+    return credential;
+  }
+
+  private newCommandId(deviceId: string, timestamp: number): string {
+    // Only [A-Za-z0-9-] (hex suffix); the gateway also requires the device id prefix (D49/D52).
+    return `${deviceId}-${timestamp}-${toHex(this.random(6))}`;
+  }
+
+  private async markActive(credential: Credential): Promise<void> {
+    if (credential.status === "active") return;
+    await this.storage.save({ ...credential, status: "active" });
+  }
+
+  private async signedFetch(
+    credential: Credential,
+    method: "GET" | "POST",
+    pathWithQuery: string,
+    bodyBytes: Uint8Array,
+  ): Promise<{ response: Response } | { networkError: unknown }> {
+    const timestamp = this.now();
+    const nonce = toBase64Url(this.random(NONCE_BYTES));
+    const signature = await signRequest(credential.key, method, pathWithQuery, timestamp, nonce, bodyBytes);
+    const headers: Record<string, string> = {
+      "X-Nexus-Device": credential.deviceId,
+      "X-Nexus-Timestamp": String(timestamp),
+      "X-Nexus-Nonce": nonce,
+      "X-Nexus-Signature": signature,
+    };
+    const init: RequestInit = { method, headers };
+    if (method === "POST") {
+      headers["Content-Type"] = "application/json";
+      init.body = bodyBytes as BodyInit;
+    }
+    try {
+      return { response: await this.doFetch(this.url(pathWithQuery), init) };
+    } catch (networkError) {
+      return { networkError };
+    }
+  }
+
+  private async errorFor(response: Response, credential: Credential | null): Promise<MobileError> {
+    const status = response.status;
+    const serverMessage = await this.serverMessage(response);
+    if (status === 401) {
+      const pending = credential?.status === "pending";
+      // Pending = not confirmed yet: keep the credential so polling can recover. Active = revoked/expired: clear it.
+      if (!pending) await this.storage.clear();
+      return new MobileError(
+        "unauthorized",
+        pending ? "device is not yet confirmed on the workstation" : "device revoked or expired; pair again",
+        { status, pending },
+      );
+    }
+    if (status === 403) return new MobileError("forbidden", serverMessage ?? "forbidden", { status });
+    if (status === 428) return new MobileError("confirmation_required", serverMessage ?? "confirmation required", { status });
+    if (status === 503) {
+      return new MobileError("disabled", "Remote access is disabled on the workstation", { status });
+    }
+    return new MobileError("http", serverMessage ?? `request failed (${status})`, { status });
+  }
+
+  /** Read the gateway's `{"error": "..."}` text once; missing or non-JSON bodies map to null. */
+  private async serverMessage(response: Response): Promise<string | null> {
+    try {
+      const text = await response.text();
+      if (!text) return null;
+      const parsed = JSON.parse(text) as { error?: unknown };
+      return typeof parsed.error === "string" ? parsed.error : null;
+    } catch {
+      return null;
+    }
+  }
+}
