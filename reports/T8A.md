@@ -28,7 +28,8 @@ desktop/mobile clients.
   taken, the line is still appended (a decision is never dropped); a concurrent cross-process append may then fork
   the chain, which `verify_audit` reports.
 - Reading the previous line seeks from EOF in 4 KiB chunks (`_read_last_line`); the whole file is not read per append.
-  A trailing partial line without a terminator (a crash mid-write) is returned as-is and hashed as the previous line.
+  A trailing partial line without a terminator (a crash mid-write) is returned as-is and hashed as the previous line;
+  the append then writes the missing newline first, so the new record stays on its own line.
 - `RemoteState.verify_audit()` delegates to module-level `verify_audit(path)`, returning
   `{"ok", "records", "first_bad", "legacy"}` exactly as specified. Leading lines without `seq` are an accepted,
   counted legacy prefix. Empty/missing files verify as `ok=True, records=0, first_bad=None, legacy=0`. Content
@@ -83,10 +84,10 @@ leaks into them (they expect to run outside a worker). With the full worker envi
 runs below use that clean environment; the principal should do the same when re-running.
 
 1. `python -m pytest tests/test_gateway.py -q`
-   - `46 passed` (final gateway state, includes the 18 new G6g/G6e tests).
+   - `47 passed`, exit code `0` (final gateway state, includes the 19 new G6g/G6e test cases).
 2. Full suite, clean worker environment:
    `env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID -u ADCC_CONFIG -u ADCC_DONE_FILE -u ADCC_SLOT -u ADCC_STATE_DIR -u ADCC_ATTEMPT -u DCC_PROJECT_ID -u DCC_RUNTIME python -m pytest -q`
-   - `530 passed in 300.31s`, exit code `0`.
+   - `531 passed in 326.03s`, exit code `0`.
 3. Earlier diagnostic full run with only `DCC_DATA_ROOT`/`ADCC_ROLE` unset:
    - `8 failed, 521 passed in 594.67s`; the same 8 failed when those four files ran alone, and all passed once the
      remaining `ADCC_*`/`DCC_*` worker variables were cleared. This is an environment leak in the harness, not a
@@ -94,12 +95,13 @@ runs below use that clean environment; the principal should do the same when re-
      `test_profiles`, `test_security_d72`).
 4. `python -m py_compile src/command_center/gateway.py tests/test_gateway.py` — clean.
 
-`git diff main --stat` (report file is untracked at the time of this measurement):
+`git diff main --stat`:
 
 ```
- src/command_center/gateway.py | 302 +++++++++++++++++++++++++++++++++++++++++-
- tests/test_gateway.py         | 265 ++++++++++++++++++++++++++++++++++++
- 2 files changed, 561 insertions(+), 6 deletions(-)
+ reports/T8A.md                | 156 +++++++++++++++++++++
+ src/command_center/gateway.py | 307 +++++++++++++++++++++++++++++++++++++++++-
+ tests/test_gateway.py         | 281 ++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 738 insertions(+), 6 deletions(-)
 ```
 
 Sample of two chained audit lines produced with a temporary data root (no secrets; the temporary directory was
@@ -121,6 +123,8 @@ Audit (G6g):
 - delete record 3 → `first_bad == 3`, `records == 2`;
 - swap records 3 and 4 → `first_bad == 3`, `records == 2`;
 - two legacy `\r\n` lines then new appends → `legacy == 2`, first chained `prev` = SHA-256 of the last legacy line;
+- a crash-partial last line (no terminator) is hashed as-is, the next append terminates it with a newline and keeps
+  the new record on its own line; the chain verifies with `legacy == 1`;
 - 8 threads over two `RemoteState` instances on one root, 80 appends → contiguous seqs 1..80, chain verifies.
 
 Expiry (G6e):
@@ -145,8 +149,8 @@ Expiry (G6e):
 - `renew` and `device_days` are `RemoteState`/state-only; wiring them into `dcc remote`/the desktop is out of scope
   (principal follow-up).
 - Tail-truncation detection would need an external head anchor (future).
-- The clean full suite took 300.31 s, just over the 5-minute heavy-lane threshold; the earlier clean run took
-  294.25 s. No heavy lane was held for this run.
+- The clean full suite took 326.03 s, over the 5-minute heavy-lane threshold (an earlier clean run took 300.31 s).
+  No heavy lane was held for these runs.
 - Harness observation for the principal: the worker preamble only asks workers to unset `DCC_DATA_ROOT`/`ADCC_ROLE`,
   but `ADCC_TASK_ID`/`ADCC_CONFIG`/`ADCC_STATE_DIR` also change test behaviour in this repository. Consider having
   the test command clear all `ADCC_*`/`DCC_*` worker variables.
