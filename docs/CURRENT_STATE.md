@@ -1,3 +1,22 @@
+# Current state (2026-12-05 late evening, security checkpoint 2)
+
+- **Runtime:** `a56b10732e8d` (507 passed during promotion). The supervisors and the local API run on it. The API now
+  runs detached from the promoted runtime (port 51800, health reports `stale: false`).
+- **Security (D72–D77):**
+  - live state labels applied (D75): a Low probe was denied on all 22 targets;
+  - capability broker for Low workers (D76), qualified in a real run (Q4);
+  - mode1-preview workers at Low, qualified with real Kilo/DeepSeek workers (Q2–Q4);
+  - safe integration; msys guard (N5);
+  - N6 (Store-Python escapes owned jobs) fixed by the descendant sweep.
+  - Mode 0 is the default.
+  - **Open:** N1 against Medium agents and the principal; principal verbs in the broker; principal at Low (owner
+    decision); credential exposure between Low agents; the re-review.
+- **Delegated:** T6 and T7 integrated (gateway, API and mobile hardening; re-pair notice; API runtime indicator;
+  stale-API warning).
+- **Tests:** pytest 512, vitest 604 (+1 skipped), tsc clean.
+
+---
+
 # Current state (2026-12-05 evening, security checkpoint — owner mandates SEC/ISO)
 
 - **Runtime:** promoted `d52abf28beaf` (482 passed during promotion). The dcc-auto and nexus-r6-units supervisors

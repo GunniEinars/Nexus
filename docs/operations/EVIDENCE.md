@@ -664,3 +664,13 @@ un-20261205T082852`.
   and released."
 - Compared with Q3 (D77): the same task family with the Python client was refused 14 times. This confirms the
   PowerShell client path in a real run.
+
+## Deployment 2026-12-05 21:45 UTC: runtime `a56b10732e8d` (D75–D77, T7) and a session-independent API
+
+- Promotion: 507 passed during promotion. The dcc-auto (pid 32340) and nexus-r6-units (pid 28136) supervisors were
+  restarted on it; no workers were running.
+- **API:** the session-bound API (child of the principal's shell, running repository code) was stopped. A new one
+  was started through `~\.dcc\bin\dcc.py api serve` with DETACHED | NEW_PROCESS_GROUP | BREAKAWAY_FROM_JOB; the
+  launcher pid 26916 serves the runtime pid 6520 on port 51800.
+  - `/v1/health` (T7B, authenticated, 200): `runtime = {serving: a56b10732e8d, promoted: a56b10732e8d, stale: false}`.
+- Tests at integration: pytest 512, vitest 604 (+1 skipped), tsc clean.
