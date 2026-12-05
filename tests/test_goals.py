@@ -161,3 +161,61 @@ def test_artifact_criterion_requires_the_committed_file_and_hash(make_env):
     orch.tick(orch.config())
     g = goal(e, "G-art")
     assert g["criteria"][0]["state"] == "stale" and g["state"] == "active"     # hash no longer matches: reopened
+
+
+def _continue_env(make_env, enabled):
+    rt = {"auto_architect": True, "architect_stream_input": True, "goal_continuation": enabled,
+          "goal_continue_cooldown_s": 0, "goal_no_progress_limit": 2}
+    e = make_env(extra=SQLITE, runtime=rt)
+    (e.state / "architect_prompt.md").write_text("synthetic architect prompt\n", encoding="utf-8")
+    cmd(e, "goal_create", {"goal_id": "G-c", "title": "Keep going", "outcome": "units.area exists", "level": "mission",
+                           "criteria": [{"kind": "owner_review", "spec": {"question": "done?"}}]}, cid="c-gc")
+    settle(e, ["c-gc"])
+    return e
+
+
+def _idle(e):
+    import time
+    end = time.time() + 30
+    while time.time() < end and (e.state / "architect.lease").exists():
+        time.sleep(0.2)
+    for _ in range(3):
+        orch.tick(orch.config())
+
+
+def test_goal_continuation_is_off_by_default(make_env):
+    e = _continue_env(make_env, False)
+    _idle(e)
+    assert not e.events("goal_continue")
+
+
+def test_goal_continuation_wakes_the_principal_then_blocks_without_progress(make_env):
+    import time
+    e = _continue_env(make_env, True)
+    end = time.time() + 60
+    while time.time() < end and goal(e, "G-c")["state"] != "blocked":
+        _idle(e)
+    g = goal(e, "G-c")
+    assert g["state"] == "blocked" and "no measurable progress" in g["blocked_reason"]
+    conts = e.events("goal_continue")
+    assert len(conts) == 2                                                        # exactly the no-progress limit
+    acts = __import__("json").loads((e.state / "architect-activations.json").read_text(encoding="utf-8"))
+    assert len(acts) == 2                       # exactly one activation per continuation (never a per-tick loop)
+    _idle(e)
+    assert len(e.events("goal_continue")) == 2                                    # blocked: no further prompting
+    s = store_of(e)
+    try:
+        assert len(s.continuations("G-c")) == 2
+    finally:
+        s.close()
+
+
+def test_goal_continuation_never_competes_with_work_in_flight(make_env):
+    e = _continue_env(make_env, True)
+    e.add(e.task("T9", "hang 5"))                                                 # bounded: exits by itself
+    e.drive(lambda: e.state_of("T9") == "RUNNING")
+    before = len(e.events("goal_continue"))
+    for _ in range(3):
+        orch.tick(orch.config())
+    assert len(e.events("goal_continue")) == before                               # a worker is running
+    e.wait_runners_gone()

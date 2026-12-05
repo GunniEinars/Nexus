@@ -792,3 +792,22 @@ uncommitted files are not evidence), with the expected SHA-256 when one is given
 reopens, when the committed content changes. **G2b (`verify_command`) is deliberately deferred:** running a test
 command inside the supervisor tick would block scheduling, so it needs an asynchronous runner in the task's Job
 Object. Until then such criteria stay `pending`, never satisfied.
+
+### D53 G3 delivered — guarded continuation (2026-12-05; off by default)
+
+`goal_continuation` (default **false**), `goal_continue_cooldown_s` 900, `goal_max_continuations` 10 and
+`goal_no_progress_limit` 3. When enabled, the supervisor's `maybe_continue_goals` emits a `goal_continue` trigger for
+at most one active project/mission goal per tick. All of these must hold:
+- the goal has unmet criteria, and its dependencies are complete;
+- auto-activation is on, the lease is free, and nothing is paused or on auth hold;
+- no other trigger is pending, and no task is RUNNING, READY, RETRY_WAIT, WORKER_DONE or CONTINUE;
+- the cooldown has passed and the limit is not reached.
+
+The trigger wakes the existing principal through the normal path, so there is no second orchestrator. The "progress
+marker" is the newest task transition, dispatch, criterion, merge or test receipt. Once the configured number of
+consecutive continuations sees no new marker, or the limit is reached, the goal is marked `blocked` with the reason
+and a `goal_blocked` event is emitted for the owner.
+
+**Found by test before release:** `goal_continue` must be acknowledged at delivery, like `owner_instruction` (D37).
+Otherwise the principal is re-activated on every tick, bounded only by the daily activation limit. Tests assert
+exactly one activation per continuation.

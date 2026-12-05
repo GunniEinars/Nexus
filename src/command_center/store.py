@@ -557,6 +557,20 @@ class Store:
             "UPDATE goal_criteria SET state=?, evidence_json=?, evaluated_utc=? WHERE criterion_id=?",
             (state, json.dumps(evidence) if evidence is not None else None, _utc(), criterion_id)), events)
 
+    def continuations(self, goal_id: str) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM goal_continuations WHERE goal_id=? ORDER BY seq", (goal_id,))]
+
+    def add_continuation(self, goal_id: str, reason: str, marker: str, events=None) -> None:
+        self._tx(lambda: self.db.execute("INSERT INTO goal_continuations (goal_id, created_utc, reason, progress_marker) "
+                                         "VALUES (?, ?, ?, ?)", (goal_id, _utc(), reason, marker)), events)
+
+    def progress_marker(self) -> str:
+        """The newest seq of an event that counts as engineering progress (task transitions, merges, goal
+        evidence). Tool chatter is not progress."""
+        r = self.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events WHERE kind IN "
+                            "('task.transition', 'task.dispatched', 'goal.criterion', 'integration.merged', 'test.result')").fetchone()
+        return str(r[0])
+
     # ---------------------------------------------------------------------------------------- reads
     def head(self) -> int:
         return int(self.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0])

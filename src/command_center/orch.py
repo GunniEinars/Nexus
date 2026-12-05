@@ -93,7 +93,8 @@ SCOPE_HOLDING = {"RUNNING", "CONTINUE", "RETRY_WAIT", "WORKER_DONE", "WORKER_STO
                  "REVIEWING", "NEEDS_FIX", "ACCEPTED", "DISPATCH_FAILED"}  # only merged work unblocks dependants (new worktrees branch from the base branch)
 # Events that wake the architect (others are informational only).
 TRIGGER_KINDS = {"worker_done", "worker_stopped", "worker_failed", "dispatch_failed", "supervisor_error",
-                 "worker_overrun", "owner_instruction", "auth_route_mismatch", "task_cancelled"}  # orphan_detected is informational: the janitor already avoids the dir
+                 "worker_overrun", "owner_instruction", "auth_route_mismatch", "task_cancelled",
+                 "goal_continue"}  # D53 G3  # orphan_detected is informational: the janitor already avoids the dir
 
 
 def now() -> str:
@@ -310,7 +311,7 @@ def history(task: dict, text: str) -> None:
 # ---------------------------------------------------------------- event store (Phase A, DECISIONS D20, D22)
 ACTOR = {"by": "supervisor"}  # who is mutating the registry in this process (set by main())
 _STORE = {"obj": None, "busy": False, "failures": 0}
-PSEUDO_TASKS = {"SUPERVISOR", "ARCHITECT", "OWNER", "NATIVE", "JANITOR"}
+PSEUDO_TASKS = {"SUPERVISOR", "ARCHITECT", "OWNER", "NATIVE", "JANITOR", "GOALS"}
 
 
 def project_id() -> str:
@@ -1024,6 +1025,57 @@ def _branch_merged(task: dict) -> tuple[bool, str]:
     return r.returncode == 0, f"git merge-base --is-ancestor {branch} {base} -> exit {r.returncode}"
 
 
+def maybe_continue_goals(cfg: dict) -> None:
+    """D53 G3: when the operation would otherwise stop with an active goal unmet, wake the principal through the
+    normal trigger path — at most one goal per tick, only when nothing is in flight or pending, after a cooldown,
+    within limits, and never more than `goal_no_progress_limit` times without measurable progress (then the goal is
+    blocked with a reason for the owner). Never changes effort, model, provider or spending."""
+    if not cfg.get("goal_continuation") or not cfg["auto_architect"] or not lease_free(cfg):
+        return
+    if (STATE / "PAUSE").exists() or (STATE / "AUTH_HOLD").exists():
+        return
+    if [e for e in pending_events() if e["kind"] in TRIGGER_KINDS]:
+        return  # the principal will wake anyway; never a competing instruction
+    if any(t.get("state") in ("RUNNING", "READY", "RETRY_WAIT", "WORKER_DONE", "CONTINUE") for t in load_tasks().values()):
+        return  # work is in flight or about to be dispatched/reviewed: the normal lifecycle continues it
+    st = event_store()
+    if st is None or st.version() < 4:
+        return
+    marker = st.progress_marker()
+    for g in st.goals(("active",)):
+        if g["level"] not in ("project", "mission") or all(c["state"] == "satisfied" for c in g["criteria"]):
+            continue
+        if any((st.goal(d) or {}).get("state") != "complete" for d in g["depends_on"]):
+            continue
+        rows = st.continuations(g["goal_id"])
+        limit = int((g["limits"] or {}).get("max_continuations", cfg.get("goal_max_continuations", 10)))
+        if len(rows) >= limit:
+            st.set_goal_state(g["goal_id"], "blocked", f"continuation limit {limit} reached",
+                              [_goal_event(g["goal_id"], "blocked", reason=f"continuation limit {limit} reached")])
+            emit("goal_blocked", "GOALS", goal_id=g["goal_id"], reason="continuation limit")
+            continue
+        if rows and (datetime.now(timezone.utc) - datetime.fromisoformat(rows[-1]["created_utc"].replace("Z", "+00:00"))
+                     ).total_seconds() < cfg.get("goal_continue_cooldown_s", 900):
+            continue
+        streak = 0
+        for r in reversed(rows):
+            if r["progress_marker"] != marker:
+                break
+            streak += 1
+        if streak >= int(cfg.get("goal_no_progress_limit", 3)):
+            reason = f"no measurable progress after {streak} continuations"
+            st.set_goal_state(g["goal_id"], "blocked", reason, [_goal_event(g["goal_id"], "blocked", reason=reason)])
+            emit("goal_blocked", "GOALS", goal_id=g["goal_id"], reason=reason)
+            continue
+        unmet = [{"criterion": c["criterion_id"], "kind": c["kind"], "state": c["state"], "spec": c["spec"]}
+                 for c in g["criteria"] if c["state"] != "satisfied"]
+        st.add_continuation(g["goal_id"], "idle with unmet criteria", marker,
+                            [_goal_event(g["goal_id"], "continued", continuation=len(rows) + 1, unmet=len(unmet))])
+        emit("goal_continue", "GOALS", goal_id=g["goal_id"], title=g["title"][:200], outcome=g["outcome"][:500],
+             unmet=json.dumps(unmet)[:2000], continuation=len(rows) + 1, limit=limit)
+        return  # one goal per tick
+
+
 def _artifact_present(spec: dict) -> tuple[bool, dict]:
     """D53 G2a: an artifact criterion holds when the file exists on the base branch head (committed, not just on
     disk), optionally with the expected SHA-256 of its content. Read-only git; nothing is executed."""
@@ -1223,6 +1275,7 @@ def tick(cfg: dict) -> None:
             check_drift(tasks)
     if S.event_store:
         ingest_pass(tasks, cfg)
+    maybe_continue_goals(cfg)
     maybe_activate_architect(cfg)
     housekeeping(cfg)
     write_json_atomic(STATE / "supervisor.json", {"pid": os.getpid(), "pid_start": proc_start(os.getpid()),
@@ -1383,6 +1436,9 @@ def maybe_activate_architect(cfg: dict) -> None:
         # D37: delivery is the supervisor's act; acknowledge the wake-up now so a principal that (correctly) makes
         # no changes for a question-only message is not re-activated with the same message (R5 finding).
         ack([e["id"] for e in real if e["kind"] == "owner_instruction" and e.get("message_id") in delivered])
+    # D53 G3: a goal continuation is a wake-up, not a work item: acknowledged at delivery, or it would re-activate
+    # the principal on every tick (found by test before release; bounded only by the daily activation limit).
+    ack([e["id"] for e in real if e["kind"] == "goal_continue"])
     # The runner pid holds the lease for the whole architect run; it releases it on exit.
     lease_acquire(f"headless-runner-{p.pid}", p.pid, "headless")
     acts.append({"time": datetime.now().isoformat(timespec="seconds"), "runner_pid": p.pid, "events": [e["id"] for e in real]})

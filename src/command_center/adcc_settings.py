@@ -54,7 +54,11 @@ DEFAULT_RUNTIME = {
     "worker_overrun_hours": 6,
     "housekeeping_every_ticks": 10,          # original: every 10th tick (first tick included)
     "janitor": {},                           # janitor thresholds (min_age_s, idle_window_s, idle_cpu_s)
-    "execution": {},                         # D46: {"principal"|"worker": {"reasoning_effort": "<exact token>"}}; {} = no flag (harness default)
+    "execution": {},
+    "goal_continuation": False,              # D53 G3: wake the principal for active goals with unmet criteria (opt-in)
+    "goal_continue_cooldown_s": 900,         # minimum time between continuations of one goal
+    "goal_max_continuations": 10,            # default per-goal limit (a goal's limits.max_continuations overrides)
+    "goal_no_progress_limit": 3,             # continuations without measurable progress before the goal is blocked                         # D46: {"principal"|"worker": {"reasoning_effort": "<exact token>"}}; {} = no flag (harness default)
 }
 
 #: Installation defaults. Every hardcoded constant of the original orch.py lives here.
