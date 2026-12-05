@@ -2,6 +2,12 @@
 
 > **Update (same day, by the NEXUS principal):** the truncation found during this audit (EVIDENCE.md in dab9575, DECISIONS.md in 3490522; caused by a faulty doc-patch pattern) has been repaired. Both files were restored from git with every later addition kept, and `tests/test_docs_integrity.py` now guards them. Rows marked † therefore again cite evidence present in the current EVIDENCE.md.
 
+> **Update 2026-12-05 evening (NEXUS principal):** after the LQC qualification runs, ten rows were reclassified from recorded evidence:
+> - Plan mode end to end, supervisor crash recovery, durable commands across a restart, API recovery,
+>   multi-project concurrency, the global cap, and a real goal through the evidence gate: now qualified.
+> - Mobile render, WS5 and GL6: progressed but still partial.
+> The class counts in the summary predate this update.
+
 
 Serves owner mandate LAI §12 "Operational qualification" (requirement LA10), including its closing instruction:
 "Identify which requirements are genuinely complete and which still require operational evidence. Do not repeatedly
@@ -104,9 +110,9 @@ repair; no new run is needed.
 | OP7, A0-15 | Test-gated promotion and supervisor handover | COMPLETE-QUALIFIED† | R1†/R2† handovers; "Promotion gate refusal (2026-12-04 11:35)"†; Mission 03†: "the set of running worker processes was identical before and after the supervisor handover". |
 | A0-15 rollback | Promote an older snapshot | IMPLEMENTED-NEEDS-EVIDENCE | Matrix: "Rollback… not yet exercised for real". **Missing:** one real rollback promotion and restart. |
 | OP2 / state integrity | Migrations and integrity on real data across a restart | COMPLETE-QUALIFIED† | Mission 03†: v2 and v3 migrations, "integrity OK"; Mobile 14/14†: "store migrated v3 → v4, with an automatic backup". |
-| M04 §7 | Recovery of interrupted workers after an unexpected supervisor exit | IMPLEMENTED-NEEDS-EVIDENCE | A08 SYNTH ("stale locks, dead runners"). **Missing:** a controlled supervisor kill (through its owned mechanism) during a real worker run, then a restart showing the run adopted or cleanly failed, with no duplicate dispatch. |
+| M04 §7 | Recovery of interrupted workers after an unexpected supervisor exit | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §4: the supervisor was terminated abruptly twice (identity verified); PH1's worker kept running and was re-adopted (attempts 1). (updated 2026-12-05 evening) |
 | M04 §7 | Recovery of interrupted principal sessions (process loss) | PARTIAL | A0-8: in-band interrupt and resume REAL; "process loss not tested". |
-| M04 §7 | Recovery of durable commands across a restart | IMPLEMENTED-NEEDS-EVIDENCE | D35/D36 inbox and idempotency, tested with stubs. **Missing:** a real restart with a command pending in the inbox, showing it executed exactly once. |
+| M04 §7 | Recovery of durable commands across a restart | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §4: `recovery-cmd-2` was accepted during the outage, not executed (priority stayed 50), then executed after the restart (50 → 70). (updated 2026-12-05 evening) |
 | M04 §7, OP3 | Worker timeout and stall handling | IMPLEMENTED-NEEDS-EVIDENCE | D34 limits. The R4† watch-mode incident predates them. **Missing:** a real run where the wall-clock or stall limit fires. |
 | OP3 | Owned cancellation | COMPLETE-QUALIFIED† | Mission 03†: "owned job terminated… IDE's own Kilo processes untouched". The D61 run (current EVIDENCE) also cancelled through the owned Job Object. |
 | A08, A12 | Crash-injection suite; native process lifecycle | NOT-STARTED | Matrix: "no crash-injection suite"; A12 "native lifecycle never exercised". |
@@ -118,7 +124,7 @@ repair; no new run is needed.
 |---|---|---|---|
 | — | Restart a stale local API onto the promoted runtime | COMPLETE-QUALIFIED | EVIDENCE "W3 UI native end-to-end", 2026-12-05: "The local API was a stale runtime… The API was restarted through its STOP file". Also R6† defect 6. |
 | — | The desktop shows which runtime the API runs, and that a newer one was promoted | NOT-STARTED | R6† follow-up. The deploy procedure now restarts the API by hand (CLAUDE.md). No API-runtime field was found in `api.py` (it reports the supervisor's runtime only). |
-| V07 | API unreachable, then recovered, while the desktop is open | IMPLEMENTED-NEEDS-EVIDENCE | "API-unreachable flow implemented; disconnected screenshot not yet taken". **Missing:** a recorded native run: stop the API → disconnected state → "Start local API" → state restored. |
+| V07 | API unreachable, then recovered, while the desktop is open | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §3: native 5/5, offline card after 4 s, recovered through the app button in 5 s; screenshots `nexus-api-recovery-*`. (updated 2026-12-05 evening) |
 
 ## Area 6: Project isolation
 
@@ -126,8 +132,8 @@ repair; no new run is needed.
 |---|---|---|---|
 | OP5, A13 | Data separation (stores, API, worktrees, sessions) | COMPLETE-QUALIFIED† | R6†: "R6 store: 526 events, all `project_id = nexus-r6-units`… dcc-auto store: 3,475 events… Cross-project… → 404; `../` traversal → 404". |
 | A13 | Hostile-path tests | PARTIAL | Matrix: "hostile-path tests partial". |
-| D40 | Several projects with active development at the same time | IMPLEMENTED-NEEDS-EVIDENCE | R6† does not record the dcc-auto supervisor running concurrently. **Missing:** two supervisors with real workers at the same time. |
-| D40 | Global worker cap across projects | IMPLEMENTED-NEEDS-EVIDENCE | Slot files and `global_cap_wait`, with unit tests. **Missing:** a real two-project run with `global_max_workers` set, showing `global_cap_wait` and slot reclaim. |
+| D40 | Several projects with active development at the same time | COMPLETE-QUALIFIED | EVIDENCE "Multi-project concurrency and the global worker cap": dcc-auto and nexus-r6-units supervisors with real workers at the same time; isolation observed. (updated 2026-12-05 evening) |
+| D40 | Global worker cap across projects | COMPLETE-QUALIFIED | EVIDENCE "Multi-project concurrency…": `global_max_workers` 2, peak 2; R6-SPEED held with `global_cap_wait` for 4 min, dispatched on the freed slot. (updated 2026-12-05 evening) |
 | R6 defect 3 | Project-scoped owner-command tracking | IMPLEMENTED-NEEDS-EVIDENCE | Fixed (`08d986d`/`4610510`/`c42d3b2`, unit tests). **Missing:** a native project switch with a command in flight. |
 
 ## Area 7: Provider and model attribution
@@ -175,10 +181,10 @@ repair; no new run is needed.
 
 | Req | Requirement | Class | Evidence / what is missing |
 |---|---|---|---|
-| LA12, D66 | Supervisor-enforced Plan approval | IMPLEMENTED-NEEDS-EVIDENCE | D66 tests cover the legitimate path. The G4 native check "sends nothing". **Missing:** a real Plan-mode message to the dcc-auto principal, showing `plan_hold_opened`, tasks registered HOLD, principal release refused, owner "Approve plan" → `plan_hold_released` → dispatch. This needs the runtime with D66 promoted first. |
-| GL2, GL5 | Goals over the lifecycle; completion only on objective evidence | IMPLEMENTED-NEEDS-EVIDENCE | I, S (D53, history). **Missing:** a real goal completed by the real team, with the evidence gate observed (merge plus ancestry or verify command). |
+| LA12, D66 | Supervisor-enforced Plan approval | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §2: real principal; PH1–PH3 held by the supervisor (plan_hold, 0 attempts); approved through the native app; released and built by DeepSeek workers. (updated 2026-12-05 evening) |
+| GL2, GL5 | Goals over the lifecycle; completion only on objective evidence | COMPLETE-QUALIFIED | EVIDENCE "Real goal completed through the evidence gate": G-plan-visibility, merge + ancestry verified for PH1–PH3, complete at 17:25:13Z. (updated 2026-12-05 evening) |
 | GL4 | Safe continuation (opt-in) | IMPLEMENTED-NEEDS-EVIDENCE | I, S. **Missing:** a bounded real run with `goal_continuation` on, showing one activation per continuation and the no-progress block. |
-| GL6 | Chat/Plan/Goal UI, Goals panel, notifications | PARTIAL | EVIDENCE "G4 native visual check", 6/6 (render only; "No goals yet"). Budgets are not surfaced. No goal was created end to end. |
+| GL6 | Chat/Plan/Goal UI, Goals panel, notifications | PARTIAL | G4 native 6/6 plus the Plan mode used end to end through the app (Approve plan). A goal was created through the CLI, not the UI; budgets are not surfaced. (updated 2026-12-05 evening) |
 | GL3 | Full goal hierarchy | NOT-STARTED | P. |
 | GL7 | Goals survive compaction, client closure and recovery | NOT-STARTED | P. |
 | GL8 | Goals never change effort, provider or spend | IMPLEMENTED-NEEDS-EVIDENCE | I by construction. Would be confirmed by the GL2 run's execution records. |
@@ -207,7 +213,7 @@ repair; no new run is needed.
 | WS3 | Visual regression | NOT-STARTED | P (V2). |
 | WS4 | Per-task application previews | NOT-STARTED | P (W4). |
 | WS5 | Integrated terminal | NOT-STARTED | Deferred in the roadmap. LAI §12 lists it again. |
-| WS5 | File and worktree inspection | PARTIAL | Task diff and spec endpoints (D41). R6† shows "Own task diff/spec → 200". No file or worktree browser. |
+| WS5 | File and worktree inspection | PARTIAL | D70 read-only tree and file API through git with tests; UI delegated (mission W6); no native run yet. (updated 2026-12-05 evening) |
 | WS5 | Conversation checkpoints | NOT-STARTED | P. |
 | A0-7 | Persistent principal sessions (exact continuation) | COMPLETE-QUALIFIED† | A0-7; session `92eae73a…` carried across R3, R4 and R5†. |
 | WS6 | Element inspection (CDP, UI Automation) | NOT-STARTED | P (V1). |
@@ -218,7 +224,7 @@ repair; no new run is needed.
 |---|---|---|---|
 | MB2 | Gateway, pairing, tiers, revocation, audit (loopback, real supervisor) | COMPLETE-QUALIFIED | EVIDENCE 2026-12-05: 17/17, plus 14/14†. |
 | MB1 | Device keys, replay protection | IMPLEMENTED-NEEDS-EVIDENCE | D52 single-use nonces and a 60 s window, with unit tests. REQUIREMENTS still lists these as P, which is out of date. **Missing:** a replay and stale-clock refusal added to the real-supervisor probe. |
-| MB3 | Mobile PWA rendered | IMPLEMENTED-NEEDS-EVIDENCE | I, S. No mobile screenshot exists. **Missing:** a loopback render of `/app/` in a desktop browser at phone size, labelled as such. Needs no owner. The real-device part is MB5. |
+| MB3 | Mobile PWA rendered | PARTIAL | EVIDENCE "Visual checkpoint, active state": a loopback render at 390×844 in headless Edge with the real pairing; 7 screenshots. Real device: OWNER-ACTION (B12). (updated 2026-12-05 evening) |
 | MB4 (R3) | Private network path | OWNER-ACTION | Owner decision DEC2 (Tailscale Personal). On this workstation it needs admin and organisational authorization; otherwise use the personal computer. |
 | MB4 (R4) | Push notifications | OWNER-ACTION | Not implemented. **Action:** approve outbound push and the preview policy (roadmap R4). |
 | MB4 (R5) | Passkey step-up; remote approvals (restricted tier) | NOT-STARTED | Restricted commands are refused remotely by design until R5. D66: "a plan cannot be approved from a phone in v1". |
