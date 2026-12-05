@@ -183,7 +183,9 @@ class Backend:
             raise LookupError("project has no event store")
         return st.Store(p, pid, migrate=False)
 
-    def submit(self, pid: str, body: dict) -> tuple[int, dict]:
+    def submit(self, pid: str, body: dict, issued_by: str = "desktop") -> tuple[int, dict]:
+        """`issued_by` is set by the server side (the loopback API = desktop; the future remote gateway passes the
+        authenticated device, D49); it is never read from the request body."""
         import commands
         cid, kind, args = body.get("command_id"), body.get("kind"), body.get("args", {})
         if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{8,80}", cid):
@@ -193,7 +195,7 @@ class Backend:
             return 400, {"error": "; ".join(errs)}
         s = self._store(pid)
         try:
-            r = s.submit_command(cid, kind, args, "desktop")
+            r = s.submit_command(cid, kind, args, issued_by)
         except Exception as exc:  # noqa: BLE001
             return 409, {"error": str(exc)[:300]}
         finally:

@@ -101,7 +101,7 @@ def test_interrupted_command_is_failed_not_reexecuted(make_env):
     e = make_env(extra=SQLITE)
     s = store_of(e)
     try:
-        s.submit_command("c-int", "pause", {}, "test")
+        s.submit_command("c-int", "pause", {}, "cli")
         s.set_command_state("c-int", "executing")
     finally:
         s.close()
@@ -136,7 +136,7 @@ def test_concurrent_submissions_are_each_executed_once(make_env):
     e = make_env(extra=SQLITE)
     e.add(*[e.task(f"P{i}", "done", state="HOLD") for i in range(6)])
     code = ("import sys, json; sys.path.insert(0, %r); import store as st; s = st.Store(%r, 'p-auth');\n"
-            "[s.submit_command(f'c-{sys.argv[1]}-{i}', 'set_priority', {'task': f'P{i}', 'priority': 10 + i}, 'test')"
+            "[s.submit_command(f'c-{sys.argv[1]}-{i}', 'set_priority', {'task': f'P{i}', 'priority': 10 + i}, 'cli')"
             " for i in range(6)]; s.close()") % (str(SRC), str(e.state / "dcc.sqlite3"))
     procs = [subprocess.Popen([sys.executable, "-c", code, str(n)]) for n in range(4)]
     assert [p.wait(timeout=120) for p in procs] == [0, 0, 0, 0]
@@ -225,3 +225,35 @@ def test_new_principal_session_command(make_env):
     finally:
         s.close()
     assert "architect_session" not in json.loads((e.state / "config.json").read_text(encoding="utf-8"))
+
+
+def test_command_issuer_is_validated_bound_to_the_id_and_audited(make_env):
+    """D49 (F4): issuers are desktop / cli / device:<id>; one command id belongs to one issuer; audit events carry it."""
+    import pytest
+    e = make_env(extra=SQLITE)
+    s = store_of(e)
+    try:
+        r = s.submit_command("cmd-dev-0001", "pause", {}, "device:phone-01")
+        assert r["issued_by"] == "device:phone-01" and r["duplicate"] is False
+        assert s.submit_command("cmd-dev-0001", "pause", {}, "device:phone-01")["duplicate"] is True  # same issuer: idempotent
+        with pytest.raises(st.StoreError, match="different issuer"):
+            s.submit_command("cmd-dev-0001", "pause", {}, "desktop")                                # cannot claim it
+        with pytest.raises(st.StoreError, match="different issuer"):
+            s.submit_command("cmd-dev-0001", "pause", {}, "device:phone-02")
+        for bad in ("", "Desktop", "device:", "device:x", "device:UPPER", "phone", "device:a b c d", "desktop; drop"):
+            with pytest.raises(st.StoreError, match="invalid issuer"):
+                s.submit_command(f"cmd-bad-{abs(hash(bad)) % 10**6:06d}", "pause", {}, bad)
+        assert s.submit_command("cmd-cli-0001", "resume", {}, "cli")["issued_by"] == "cli"         # positive paths
+        assert s.submit_command("cmd-desk-001", "drain", {}, "desktop")["issued_by"] == "desktop"
+    finally:
+        s.close()
+    e.drive(lambda: all(c["state"] in ("succeeded", "failed", "rejected") for c in store_of(e).commands()))
+    s = store_of(e)
+    try:
+        evs = [x for x in s.read_since(0, limit=500) if x["kind"] == "command.state"]
+        by_cmd = {(x["payload"]["command_id"], x["payload"]["state"]): x for x in evs}
+        ex = by_cmd[("cmd-dev-0001", "executing")]
+        assert ex["payload"]["issued_by"] == "device:phone-01" and ex["actor_id"] == "device:phone-01"
+        assert by_cmd[("cmd-cli-0001", "succeeded")]["payload"]["issued_by"] == "cli"
+    finally:
+        s.close()

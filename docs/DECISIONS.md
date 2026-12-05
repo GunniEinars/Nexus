@@ -630,3 +630,14 @@ Adoption, as roadmap U1, with rules:
    mechanism; no translation.
 4. Cancellation states keep separate the local end (harness `stopReason`) and the unconfirmed remote stop or
    billing.
+
+## D49 — Command provenance (roadmap F4; NEXUS Mobile prerequisite)
+
+Every owner command carries an issuer: `desktop` (the loopback API, whose token only the desktop holds), `cli`
+(`orch command`), or `device:<id>`. The last is reserved for the future remote gateway, which sets it server-side
+from the authenticated device. The issuer is never read from a request body.
+- A command id is bound to its issuer. Resubmitting it from the same issuer with the same payload is idempotent.
+  Resubmitting it from a different issuer is a conflict (409/StoreError), like a different payload (D35), so no
+  device can claim or replay another issuer's command.
+- `command.state` audit events carry `issued_by` in the payload and as `actor_id`.
+- Payload equality stays exact (canonical JSON), which is stronger than a hash.

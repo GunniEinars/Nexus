@@ -8,6 +8,7 @@ runners) serialize on SQLite's write lock; no transaction is held across provide
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -90,6 +91,10 @@ COLUMNS = ("event_id", "idempotency_key", "schema_version", "kind", "observed_at
            "provider", "model", "session_id", "correlation_id", "causation_id", "provenance", "visibility",
            "payload_json", "raw_ref_json")
 
+
+#: D49: who issued an owner command. `device:<id>` is reserved for the remote gateway (NEXUS Mobile), which sets
+#: it server-side from the authenticated device; no client chooses its own issuer.
+ISSUER_RE = re.compile(r"desktop|cli|device:[a-z0-9][a-z0-9-]{3,63}")
 
 class StoreError(RuntimeError):
     pass
@@ -333,7 +338,10 @@ class Store:
     # ---------------------------------------------------------------------------------------- commands (v2)
     def submit_command(self, command_id: str, kind: str, args: dict, issued_by: str) -> dict:
         """Durable, idempotent inbox insert. Re-submitting the same id returns the existing command; the same id with
-        a different payload is a conflict (D35)."""
+        a different payload is a conflict (D35); the same id from a different issuer is a conflict too (D49): an
+        issuer can never claim or replay another issuer's command."""
+        if not isinstance(issued_by, str) or not ISSUER_RE.fullmatch(issued_by):
+            raise StoreError(f"invalid issuer {issued_by!r}")
         payload = json.dumps(args, ensure_ascii=False, sort_keys=True)
         self.db.execute("BEGIN IMMEDIATE")
         try:
@@ -342,6 +350,8 @@ class Store:
                 self.db.execute("COMMIT")
                 if row["kind"] != kind or row["args_json"] != payload:
                     raise StoreError("command id reused with a different payload")
+                if row["issued_by"] != issued_by:
+                    raise StoreError("command id reused by a different issuer")
                 return self._command_dict(row) | {"duplicate": True}
             now = _utc()
             self.db.execute("INSERT INTO commands VALUES (?, ?, ?, ?, ?, 'accepted', NULL, ?)",

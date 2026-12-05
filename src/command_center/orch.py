@@ -952,20 +952,21 @@ def process_commands(tasks: dict) -> None:
     import commands
     for cmd in st.commands(("accepted",)):
         cid, kind = cmd["command_id"], cmd["kind"]
-        st.set_command_state(cid, "executing", None, [_command_event(cid, kind, "executing")])
+        who = cmd.get("issued_by")
+        st.set_command_state(cid, "executing", None, [_command_event(cid, kind, "executing", who)])
         try:
             errs = commands.validate(kind, cmd["args"])
             final, result = ("rejected", {"error": "; ".join(errs)}) if errs else commands.execute(
                 sys.modules[__name__], cmd, tasks)
         except Exception as exc:  # noqa: BLE001 - recorded, never retried silently
             final, result = "failed", {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
-        st.set_command_state(cid, final, result, [_command_event(cid, kind, final)])
+        st.set_command_state(cid, final, result, [_command_event(cid, kind, final, who)])
         emit("command_" + final, "OWNER", command_id=cid, command_kind=kind)
 
 
-def _command_event(cid: str, kind: str, state: str) -> dict:
-    return _ev("command.state", {"command_id": cid, "kind": kind, "state": state}, source="owner",
-               actor_role="owner", provenance="supervisor_measured", correlation_id=cid,
+def _command_event(cid: str, kind: str, state: str, issued_by: str | None = None) -> dict:
+    return _ev("command.state", {"command_id": cid, "kind": kind, "state": state, "issued_by": issued_by}, source="owner",
+               actor_role="owner", actor_id=issued_by, provenance="supervisor_measured", correlation_id=cid,
                idempotency_key=f"cmd:{cid}:{state}")
 
 
@@ -977,7 +978,7 @@ def recover_commands() -> None:
     for cmd in st.commands(("executing",)):
         st.set_command_state(cmd["command_id"], "failed",
                              {"error": "interrupted while executing; outcome unknown; not re-executed"},
-                             [_command_event(cmd["command_id"], cmd["kind"], "failed")])
+                             [_command_event(cmd["command_id"], cmd["kind"], "failed", cmd.get("issued_by"))])
 
 
 def tick(cfg: dict) -> None:
