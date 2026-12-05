@@ -7,13 +7,17 @@ import {
   ArrowDown, Check, CheckCheck, ChevronRight, CircleAlert, Clock, PanelRightClose, PanelRightOpen, Send, Wrench,
 } from "lucide-react";
 import type { Bridge } from "../api/bridge";
-import type { CommandKind, ConversationItem, DccEvent, ConversationPage, OwnerMessage, Snapshot } from "../api/types";
+import type {
+  CommandKind, ConversationItem, CriterionSpec, DccEvent, ConversationPage, OwnerMessage, Snapshot,
+} from "../api/types";
 import { AgentMark, Mono, Timestamp } from "../design/primitives";
 import { principalWorking } from "../shell/status";
 import { CopyButton, SafeMarkdown } from "../principal/markdown";
 import { ContextPanel } from "../principal/ContextPanel";
 import "./PrincipalWorkspace.css";
 import { ExecutionControl } from "../principal/ExecutionControl";
+import { GoalForm } from "../goals/GoalForm";
+import { missionTextForGoal, newGoalId, type GoalDraft } from "../goals/model";
 
 export { SafeMarkdown };
 
@@ -62,16 +66,31 @@ const DELIVERY_LABEL: Record<string, string> = {
 /** Turns rendered at once; older turns stay one click away so long histories remain smooth. */
 export const TURN_PAGE = 60;
 
-const STARTERS: { title: string; text: string; mode: "message" | "mission" }[] = [
-  { title: "Status report", mode: "message",
+type Mode = "chat" | "plan" | "goal";
+const MODE_LABELS: Record<Mode, string> = { chat: "Chat", plan: "Plan", goal: "Goal" };
+const PLAN_HELP = "The principal proposes a plan (tasks, scopes, risks, verification) and does not start work until you approve it.";
+const EXECUTE_DIRECT_HELP = "Skips the plan: the principal plans, dispatches and integrates right away.";
+
+const STARTERS: { title: string; text: string; mode: "chat" | "plan" }[] = [
+  { title: "Status report", mode: "chat",
     text: "Give me a status report: what is in progress, what is blocked, and what needs my decision?" },
-  { title: "Critical path", mode: "message",
+  { title: "Critical path", mode: "chat",
     text: "Review the current plan. What is the critical path, and what is the biggest risk to it?" },
-  { title: "Quality check", mode: "message",
+  { title: "Quality check", mode: "chat",
     text: "Summarise the latest test results and review corrections. Which areas are failing or fragile?" },
-  { title: "Plan a mission", mode: "mission",
+  { title: "Plan a mission", mode: "plan",
     text: "Mission: " },
 ];
+
+interface CreatedGoal {
+  goal_id: string;
+  title: string;
+  outcome: string;
+  criteria: CriterionSpec[];
+}
+
+const goalAcceptedText = (id: string) =>
+  `Goal ${id} accepted by NEXUS — the principal was asked to work toward it; completion is decided by the evidence gate`;
 
 const SIDE_MIN = 264, SIDE_MAX = 460, SIDE_DEFAULT = 320;
 const store = {
@@ -95,8 +114,13 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [text, setText] = useState("");
-  const [mode, setMode] = useState<"message" | "mission">("message");
+  const [mode, setMode] = useState<Mode>("chat");
+  const [executeDirect, setExecuteDirect] = useState(false);
   const [sendState, setSendState] = useState<{ kind: "idle" | "sending" | "sent" | "error"; detail?: string }>({ kind: "idle" });
+  const [goalBusy, setGoalBusy] = useState(false);
+  const [goalStatus, setGoalStatus] = useState<string | null>(null);
+  const [pendingMission, setPendingMission] = useState<{ goal: CreatedGoal; text: string } | null>(null);
+  const [missionError, setMissionError] = useState<string | null>(null);
   const [limit, setLimit] = useState(TURN_PAGE);
   const [atBottom, setAtBottom] = useState(true);
   const [unseen, setUnseen] = useState(0);
@@ -197,11 +221,12 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
 
   async function send() {
     const body = text.trim();
-    if (!body || sendState.kind === "sending") return;
+    if (!body || mode === "goal" || sendState.kind === "sending") return;
+    const sendMode = mode === "plan" ? (executeDirect ? "mission" : "plan") : "message";
     setSendState({ kind: "sending" });
     atBottomRef.current = true;
     try {
-      await submit("owner_message", { text: body, mode });
+      await submit("owner_message", { text: body, mode: sendMode });
       setText("");
       setSendState({ kind: "sent" });
       if (sentTimer.current) clearTimeout(sentTimer.current);
@@ -211,8 +236,49 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     }
   }
 
+  async function createGoal(draft: GoalDraft) {
+    const goalId = newGoalId(new Date(), Math.random);
+    const goal: CreatedGoal = { goal_id: goalId, title: draft.title, outcome: draft.outcome, criteria: draft.criteria };
+    const mission = missionTextForGoal(goal);
+    setGoalBusy(true); setGoalStatus(null); setPendingMission(null); setMissionError(null);
+    try {
+      const args: Record<string, unknown> = {
+        goal_id: goalId, title: draft.title, outcome: draft.outcome, level: draft.level, criteria: draft.criteria,
+      };
+      if (draft.priority !== undefined) args.priority = draft.priority;
+      if (draft.depends_on !== undefined) args.depends_on = draft.depends_on;
+      await submit("goal_create", args);
+    } catch (e) {
+      setGoalBusy(false);
+      throw e; // GoalForm shows the error and keeps every input for a retry.
+    }
+    try {
+      await submit("owner_message", { mode: "mission", text: mission });
+      setGoalStatus(goalAcceptedText(goalId));
+    } catch (e) {
+      setPendingMission({ goal, text: mission });
+      setMissionError(String(e));
+    } finally {
+      setGoalBusy(false);
+    }
+  }
+
+  async function retryMission() {
+    if (!pendingMission) return;
+    setGoalBusy(true); setMissionError(null);
+    try {
+      await submit("owner_message", { mode: "mission", text: pendingMission.text });
+      setGoalStatus(goalAcceptedText(pendingMission.goal.goal_id));
+      setPendingMission(null);
+    } catch (e) {
+      setMissionError(String(e));
+    } finally {
+      setGoalBusy(false);
+    }
+  }
+
   function applyStarter(s: (typeof STARTERS)[number]) {
-    setMode(s.mode); setText(s.text); setSendState({ kind: "idle" });
+    setMode(s.mode); setExecuteDirect(false); setText(s.text); setSendState({ kind: "idle" });
     requestAnimationFrame?.(() => {
       const ta = textarea.current;
       if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
@@ -241,11 +307,13 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   }
 
   const supervisorRunning = !!snapshot?.supervisor.running;
+  const modeHint = mode === "plan"
+    ? (executeDirect ? EXECUTE_DIRECT_HELP : PLAN_HELP)
+    : "Stored durably and delivered at the principal's next activation.";
   const hint = sendState.kind === "sent" ? "Stored in the inbox. The supervisor delivers it at the principal's next activation."
     : sendState.kind === "error" ? `Not sent: ${sendState.detail}`
     : !supervisorRunning ? "Supervisor not running: the message waits in the inbox until it starts."
-    : mode === "mission" ? "A mission asks the principal to plan, dispatch and integrate work."
-    : "Stored durably and delivered at the principal's next activation.";
+    : modeHint;
 
   return (
     <div className={`principal pw ${sideOpen ? "" : "pw-side-closed"}`} style={{ "--pw-side": `${sideW}px` } as CSSProperties}>
@@ -276,7 +344,7 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
                   {STARTERS.map((s) => (
                     <button type="button" key={s.title} className="pw-starter" onClick={() => applyStarter(s)}>
                       <span className="pw-starter-title">{s.title}<span className="pw-starter-mode">{s.mode}</span></span>
-                      <span className="pw-starter-text">{s.mode === "mission" ? "Describe a development mission for the team…" : s.text}</span>
+                      <span className="pw-starter-text">{s.mode === "plan" ? "Describe a development mission for the team…" : s.text}</span>
                     </button>
                   ))}
                 </div>
@@ -313,31 +381,59 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
               <ArrowDown size={14} aria-hidden /> {unseen > 0 ? `${unseen} new` : "Latest"}
             </button>
           )}
-          <form className="composer pw-composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-            <textarea ref={textarea} aria-label="Message to the principal" value={text} rows={1}
-                      placeholder={mode === "mission" ? "Describe a development mission for the principal…" : "Write to the principal…"}
-                      onChange={(e) => { setText(e.target.value); if (sendState.kind !== "sending" && sendState.kind !== "idle") setSendState({ kind: "idle" }); }}
-                      onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} />
-            <div className="composer-actions pw-composer-row">
-              <div className="pw-seg" role="radiogroup" aria-label="Send as">
-                {(["message", "mission"] as const).map((m) => (
-                  <button type="button" key={m} role="radio" aria-checked={mode === m}
-                          className={`pw-seg-btn ${mode === m ? "on" : ""}`} onClick={() => setMode(m)}>
-                    {m === "message" ? "Message" : "Mission"}
-                  </button>
-                ))}
-              </div>
-              <ExecutionControl bridge={bridge} projectId={projectId} role="principal" submit={submit} refreshKey={liveTick} />
-              <span className={`pw-hint ${sendState.kind === "error" ? "is-error" : sendState.kind === "sent" ? "is-sent" : ""}`}
-                    aria-live="polite">{hint}</span>
-              <span className="pw-kbd" aria-hidden><kbd className="kbd">Ctrl</kbd><kbd className="kbd">Enter</kbd></span>
-              <button className={`btn primary pw-send ${sendState.kind === "sent" ? "is-sent" : ""}`} type="submit"
-                      disabled={!text.trim() || sendState.kind === "sending"}>
-                {sendState.kind === "sent" && !text.trim() ? <Check size={14} aria-hidden /> : <Send size={14} aria-hidden />}
-                {sendState.kind === "sending" ? "Sending…" : "Send"}
-              </button>
+          <div className="pw-mode-toolbar">
+            <div className="pw-seg" role="group" aria-label="Send as">
+              {(["chat", "plan", "goal"] as const).map((m) => (
+                <button type="button" key={m} aria-pressed={mode === m}
+                        className={`pw-seg-btn ${mode === m ? "on" : ""}`} onClick={() => setMode(m)}>
+                  {MODE_LABELS[m]}
+                </button>
+              ))}
             </div>
-          </form>
+            {mode === "plan" && (
+              <label className="pw-exec-direct">
+                <input type="checkbox" checked={executeDirect}
+                       onChange={(e) => setExecuteDirect(e.currentTarget.checked)} />
+                Execute directly
+              </label>
+            )}
+            {mode === "goal" && (
+              <span className="pw-mode-note">Define a goal; completion is decided by the evidence gate.</span>
+            )}
+          </div>
+
+          {mode === "goal" ? (
+            <div className="pw-goal-dock">
+              <GoalForm tasks={snapshot?.tasks ?? []} onSubmit={createGoal} busy={goalBusy} />
+              {pendingMission && (
+                <div className="pw-goal-mission" role="alert">
+                  <p>Goal {pendingMission.goal.goal_id} was accepted, but the mission was not sent: {missionError}</p>
+                  <button type="button" className="btn" disabled={goalBusy} onClick={() => void retryMission()}>
+                    Send the goal mission again
+                  </button>
+                </div>
+              )}
+              {goalStatus && <p className="pw-goal-status" role="status">{goalStatus}</p>}
+            </div>
+          ) : (
+            <form className="composer pw-composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+              <textarea ref={textarea} aria-label="Message to the principal" value={text} rows={1}
+                        placeholder={mode === "plan" ? "Describe what the principal should plan…" : "Write to the principal…"}
+                        onChange={(e) => { setText(e.target.value); if (sendState.kind !== "sending" && sendState.kind !== "idle") setSendState({ kind: "idle" }); }}
+                        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} />
+              <div className="composer-actions pw-composer-row">
+                <ExecutionControl bridge={bridge} projectId={projectId} role="principal" submit={submit} refreshKey={liveTick} />
+                <span className={`pw-hint ${sendState.kind === "error" ? "is-error" : sendState.kind === "sent" ? "is-sent" : ""}`}
+                      aria-live="polite">{hint}</span>
+                <span className="pw-kbd" aria-hidden><kbd className="kbd">Ctrl</kbd><kbd className="kbd">Enter</kbd></span>
+                <button className={`btn primary pw-send ${sendState.kind === "sent" ? "is-sent" : ""}`} type="submit"
+                        disabled={!text.trim() || sendState.kind === "sending"}>
+                  {sendState.kind === "sent" && !text.trim() ? <Check size={14} aria-hidden /> : <Send size={14} aria-hidden />}
+                  {sendState.kind === "sending" ? "Sending…" : "Send"}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </section>
 
@@ -362,11 +458,13 @@ const TurnView = memo(function TurnView({ t, delivery }: { t: Turn; delivery: Ow
   const [open, setOpen] = useState(false);
   if (t.type === "owner") {
     const Icon = delivery ? DELIVERY_ICON[delivery] ?? Clock : null;
+    const modeKey = t.mode === "message" ? "message" : t.mode === "plan" ? "plan" : "mission";
+    const modeLabel = t.mode === "message" ? "chat" : t.mode === "plan" ? "plan" : "mission";
     return (
       <div className="turn turn-owner pw-owner">
         <div className="pw-owner-card">
           <div className="pw-owner-meta">
-            <span className={`pw-mode pw-mode-${t.mode === "message" ? "message" : "mission"}`}>{t.mode}</span>
+            <span className={`pw-mode pw-mode-${modeKey}`}>{modeLabel}</span>
             <Timestamp iso={t.at} />
           </div>
           <div className="plain pw-owner-text">{t.text}</div>
