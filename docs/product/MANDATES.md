@@ -38,6 +38,7 @@ separate constraints (for example, admin rights on this Windows workstation), no
 | MOB | Supplementary mandate: reasoning effort, execution profiles, NEXUS Mobile | 2026-12-04 | [verbatim](mandates/2026-12-04-MOB-execution-profiles-and-mobile.md) | F1–F3 implemented (D46); mobile research done | D45, D46 |
 | REC | Owner decisions and canonical mandate reconciliation | 2026-12-05 00:20Z | [verbatim](mandates/2026-12-05-REC-owner-decisions-and-reconciliation.md) | Active | D47 |
 | UNI | "Universal AI Engineering Platform mandate" | **original never received in this session** | Requirements as summarised by the owner in REC §6 (verbatim there) | Governing via REC §6 | D47 |
+| W1 | Mission W1: diff inspector with line-level review notes in the desktop app (three worker tasks W1-A/B/C) | 2026-12-05 00:43Z | [verbatim](mandates/2026-12-05-W1-diff-inspector-review-notes.md) | In progress (tasks W1A, W1B, W1C) | D41 (contract), D50 |
 | T3R | "T3 Code research mandate" | **original never received in this session** | Covered by RES and REC §6 (T3 Code is a research target in both) | Governing via RES and REC §6 | D47 |
 
 Earlier conversational instructions (pause/continue requests, "just in case the images didn't arrive") are
