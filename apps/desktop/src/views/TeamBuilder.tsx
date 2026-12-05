@@ -2,7 +2,7 @@
 //
 // Every mutation is an owner command. "Accepted by NEXUS" is not "applied": after submitting we follow the
 // command record and show the server's own outcome (or its refusal) verbatim. Missing values stay "unknown";
-// local_max_workers is not reported by any read API, so it is never invented.
+// local_max_workers comes from the snapshot's configured values (D62); when absent it is never invented.
 //
 // Model ids, harness names and server error strings are untrusted display text: React text only, never HTML.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -134,7 +134,7 @@ export function TeamBuilder({ bridge, projectId, submit }: {
     });
     setCapacityInput((prev) => ({
       max_workers: snap.configured.max_workers === null ? "" : String(snap.configured.max_workers),
-      local_max_workers: prev.local_max_workers,
+      local_max_workers: snap.configured.local_max_workers == null ? prev.local_max_workers : String(snap.configured.local_max_workers),
     }));
     setCapacityDirty({ max_workers: false, local_max_workers: false });
   }, []);
@@ -537,7 +537,7 @@ export function TeamBuilder({ bridge, projectId, submit }: {
                   setCapacityDirty((prev) => ({ ...prev, local_max_workers: true }));
                 }}
               />
-              <span className="tb-hint">Integer 0–4. Current value not reported by the API.</span>
+              <span className="tb-hint">Integer 0–4. {snapshot?.configured.local_max_workers != null ? `Currently configured: ${snapshot.configured.local_max_workers}.` : "Current value not reported by the API."}</span>
               {localError && <span className="tb-field-error">{localError}</span>}
             </label>
           </div>

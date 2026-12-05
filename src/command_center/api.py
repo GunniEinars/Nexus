@@ -50,6 +50,12 @@ HEARTBEAT_S = 15.0
 POLL_S = 0.5
 
 
+def _settings_default(key: str):
+    """The product default for a runtime setting the project has not overridden (D62)."""
+    import adcc_settings
+    return adcc_settings.DEFAULT_RUNTIME.get(key)
+
+
 def _utc() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
@@ -144,6 +150,7 @@ class Backend:
                 pass
         snap["configured"] = {"worker_model": runtime.get("model"), "architect_model": runtime.get("architect_model"),
                               "max_workers": runtime.get("max_workers"), "auto_architect": runtime.get("auto_architect"),
+                              "local_max_workers": runtime.get("local_max_workers", _settings_default("local_max_workers")),
                               "source": "configuration, not an observation"}
         db = self._db(pid)
         if db:

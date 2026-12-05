@@ -71,7 +71,7 @@ export interface Snapshot {
   /** Reason text when principal activations are halted after an auth-route mismatch (D25); null otherwise. */
   auth_hold: string | null;
   configured: { worker_model: string | null; architect_model: string | null; max_workers: number | null;
-                auto_architect: boolean | null; source: string };
+                auto_architect: boolean | null; local_max_workers?: number | null; source: string };
 }
 
 export type Provenance = "provider_reported" | "supervisor_measured" | "principal_verified" | "owner_stated";

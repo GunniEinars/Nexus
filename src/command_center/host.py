@@ -195,7 +195,14 @@ def discover(data_root: Path, probe_versions: bool = True, probe_runtimes: bool 
             entry["harness"] = rule["harness"]
             entry["adapter_manifest"] = (DISCOVERY_FILE.parent / "adapters" / f"{rule['harness']}.json").is_file()
         if rule.get("endpoint") and probe_runtimes:
-            entry["endpoint"] = rule["endpoint"]
+            endpoint = rule["endpoint"]
+            if name == "lms":  # D64: the owner's LM Studio server may not be on the default port (found: 1235)
+                import localroute
+                port = localroute.lmstudio_port()
+                if port:
+                    endpoint = re.sub(r":\d+/", f":{port}/", endpoint, count=1)
+            entry["endpoint"] = endpoint
+            rule = {**rule, "endpoint": endpoint}
             entry["service"] = loopback_probe(rule["endpoint"])
         tools[name] = entry
     hw = hardware()
