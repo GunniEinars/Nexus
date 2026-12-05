@@ -147,3 +147,20 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
   and released."
 - Compared with Q3 (D77): the same task family with the Python client was refused 14 times. This confirms the
   PowerShell client path in a real run.
+
+## 2026-12-05 22:10 UTC — agent Git for Windows copy provisioned and qualified (D79)
+
+- **Source:** `C:\Users\goe\AppData\Local\Programs\Git`, `git version 2.52.0.windows.1`, 411 MB in 9,325
+  files.
+  - Authenticode `Valid` for `cmd\git.exe`, `mingw64\bin\git.exe`, `usr\bin\bash.exe` and `git-bash.exe`. Signer
+    `CN=Johannes Schindelin, O=Johannes Schindelin, S=Nordrhein-Westfalen, C=DE`.
+  - `usr\bin\msys-2.0.dll` is NotSigned upstream.
+  - `LICENSE.txt` is GPLv2.
+- **Provision:** `dcc security agent-git provision` produced `~\.nexus-tools\git\2.52.0.windows.1`: 9,325 files,
+  byte-identical to the source manifest, in 492 s.
+- **Verify:** full verify ok (9,325 files), label `S:AI(ML;OICI;NW;;;ME)`.
+- **At Low,** with the owner's namespace guarded: bash 5.2.37 from the copy ran `git init`, a pre-commit hook
+  (`HOOK_OK`) and a commit (`COMMIT_OK`). Writing `usr\bin\sh.exe` in the copy was `Permission denied`; the copy
+  still verified afterwards.
+- **Unit tests:** `tests/test_agentgit.py` (4) cover the copy being identical and reused, Low reading but not
+  writing, tamper detection (modified and unexpected files), and prune removing only other copies.

@@ -1519,3 +1519,27 @@ commit `867444aa`, MIT):
 - **Credentials (SECDEC §4).** No new DeepSeek key. The existing direct route is kept. The DeepSeek key in a Low
   worker's environment, and any credential given to Low agents, is readable by every Low process. There is no
   individual credential isolation. Brokered provider access is future work (Mode 2 research).
+
+## D79 — Agent Git for Windows copy (owner mandate SECDEC §3)
+
+- **`src/command_center/agentgit.py`; `dcc security agent-git provision | verify [--full] | prune`.**
+  - One protected shared copy per Git version at `%USERPROFILE%\.nexus-tools\git\<version>`. It is outside
+    `%LOCALAPPDATA%` (D18) and outside the labelled data root, and is not copied per worker.
+  - The source is discovered from the git on PATH, so the procedure works on any host.
+  - Checks before copying: Authenticode of the key executables (all `Valid`, one signer); the exact version
+    (`git --version`); `LICENSE.txt` present.
+  - **Licence:** GPLv2 and bundled licences, copied verbatim. A private copy for running is permitted; nothing is
+    distributed.
+  - A SHA-256 manifest of every source file is taken, and the copy must be byte-identical to it.
+  - The copy is labelled Medium no-write-up (OICI): Low agents can read and execute it but not modify it.
+  - The manifest is stored in the copy. Every Low launch runs a quick key-file check and refuses on mismatch; `--full`
+    re-hashes everything and reports unexpected files.
+  - **Updates:** after an owner Git update, `provision` creates the new version folder, `current` follows the owner's
+    version, and `prune` removes old copies. The owner's installation is never modified.
+- **Wiring (`restricted-workers`).** Low workers get `<copy>\cmd` first on PATH and `CLAUDE_CODE_GIT_BASH_PATH`. Kilo
+  keeps PowerShell as its shell. The supervisor and safe integration keep using the owner's git: the agent copy is
+  never run at Medium (research A.4.4). The N5 guard on the owner's namespace is unchanged.
+- **Residual (unchanged):** the agent copy's msys namespace is shared and writable by every Low agent, so there is no
+  cross-agent isolation.
+- `msys-2.0.dll` is unsigned upstream. Its integrity rests on byte equality with the owner's installation, whose
+  executables are signed.

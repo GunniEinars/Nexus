@@ -111,7 +111,7 @@ def ensure_dirs() -> None:
 # the installation config (outside <state>, which agents can write), never from <state>/config.json.
 OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
-                                  "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls"})
+                                  "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root"})
 
 
 def config() -> dict:
@@ -554,10 +554,15 @@ def low_worker_env(env: dict, ad: Path) -> dict:
                KILO_DISABLE_AUTOUPDATE="1")
     sysroot = os.environ.get("SystemRoot", r"C:\Windows")
     path = [str(Path(sysroot) / "System32"), sysroot, str(Path(sysroot) / "System32" / "WindowsPowerShell" / "v1.0")]
-    try:
-        path.insert(0, str(Path(lowil.resolve_exe("git")).parent))
-    except FileNotFoundError:
-        pass
+    agit = agent_git(config())
+    if agit:  # D79: the protected agent copy (own msys namespace; hooks and bash work at Low)
+        path.insert(0, str(agit / "cmd"))
+        out["CLAUDE_CODE_GIT_BASH_PATH"] = str(agit / "bin" / "bash.exe")
+    else:
+        try:
+            path.insert(0, str(Path(lowil.resolve_exe("git")).parent))
+        except FileNotFoundError:
+            pass
     shim = agent_python_shims(ad)
     out["PATH"] = os.pathsep.join(S.extra_path + ([str(shim)] if shim else []) + path)
     return out
@@ -595,6 +600,20 @@ def release_heavy_of(tid: str) -> bool:
     except OSError:
         pass
     return False
+
+
+def agent_git(cfg: dict) -> Path | None:
+    """D79: the agent Git copy to put on a Low agent's PATH, or None when none is provisioned (then the owner's mingw
+    git is used, without bash). A provisioned copy that fails its quick integrity check raises: never run a
+    possibly modified toolchain."""
+    import agentgit
+    d = agentgit.current(cfg=cfg)
+    if d is None:
+        return None
+    v = agentgit.verify(d)
+    if not v["ok"]:
+        raise RuntimeError(f"agent Git copy {d} failed verification ({'; '.join(v['problems'][:3])}); not started (D79)")
+    return d
 
 
 def agent_python_shims(ad: Path) -> Path | None:

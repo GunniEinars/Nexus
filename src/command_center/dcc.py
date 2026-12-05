@@ -622,6 +622,9 @@ def main(argv: list[str] | None = None) -> int:
     sl.add_argument("op", choices=["plan", "apply", "verify", "rollback"])
     sl.add_argument("--root", default=None, help="data root (default: this host's)")
     sl.add_argument("--yes", action="store_true", help="required for apply and rollback")
+    sg = sx.add_parser("agent-git", help="agent-only Git for Windows copy for Low agents (D79)")
+    sg.add_argument("op", choices=["provision", "verify", "prune"])
+    sg.add_argument("--full", action="store_true", help="verify: re-hash every file")
     pr = sub.add_parser("project").add_subparsers(dest="op", required=True)
     pi = pr.add_parser("init")
     pi.add_argument("--id", required=True); pi.add_argument("--repo", required=True)
@@ -674,6 +677,18 @@ def main(argv: list[str] | None = None) -> int:
         else:
             prof = host.discover(data_root(), probe_versions=not ns.no_probe, probe_runtimes=not ns.no_probe)
             print(json.dumps(prof, indent=2) if ns.json else "\n".join(host.summary(prof)))
+    elif ns.cmd == "security" and ns.area == "agent-git":
+        import agentgit
+        refuse_inside_worker("manage the agent Git copy")
+        if ns.op == "provision":
+            out = agentgit.provision()
+        else:
+            d = agentgit.current()
+            if d is None:
+                raise SystemExit("no agent Git copy for the installed Git version; run: dcc security agent-git provision")
+            out = agentgit.verify(d, full=ns.full) if ns.op == "verify" else {"removed": agentgit.prune(d.name)}
+        print(json.dumps(out, indent=2))
+        return 0 if out.get("ok", True) else 4
     elif ns.cmd == "security":
         import statelabels
         refuse_inside_worker("change security labels")
