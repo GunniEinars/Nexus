@@ -48,6 +48,8 @@ describe("humanizeKind", () => {
     expect(humanizeKind("legacy.task_cancelled")).toBe("Task cancelled");
     expect(humanizeKind("legacy.owner_instruction")).toBe("Owner instruction");
     expect(humanizeKind("legacy.architect_run_ended")).toBe("Principal activation ended");
+    expect(humanizeKind("legacy.plan_hold_opened")).toBe("Plan awaiting approval");
+    expect(humanizeKind("legacy.plan_hold_released")).toBe("Plan approved");
   });
 
   it("formats unlisted kinds deterministically", () => {
