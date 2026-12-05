@@ -31,7 +31,6 @@ worker (``ADCC_TASK_ID`` set), which prevents recursive orchestration (D17).
 from __future__ import annotations
 
 import argparse
-import glob
 import hashlib
 import io
 import json
@@ -100,22 +99,12 @@ def _version(cmd: list[str]) -> str | None:
 
 
 def find_cli(name: str) -> list[str]:
-    """Candidate executables for a CLI, PATH first, then known user-space install locations (no admin)."""
-    found = []
-    w = shutil.which(name)
-    if w:
-        found.append(w)
-    home = Path.home()
-    patterns = {"claude": [str(home / ".local" / "bin" / "claude.exe")],
-                "kilo": [str(home / ".trae" / "extensions" / "kilocode.kilo-code-*" / "bin" / "kilo.exe"),
-                         str(home / ".vscode" / "extensions" / "kilocode.kilo-code-*" / "bin" / "kilo.exe")]}
-    for pat in patterns.get(name, []):
-        found += sorted(glob.glob(pat), reverse=True)  # newest extension version first
-    out = []
-    for f in found:
-        if os.path.normcase(f) not in {os.path.normcase(x) for x in out}:
-            out.append(f)
-    return out
+    """Auto-selectable executables for a CLI on THIS computer (D59): PATH first, then the locations in
+    config/discovery.json and the owner's <data root>/config.json "discovery" additions. Script shims are never
+    auto-selected."""
+    import host
+    rule = host.load_rules(data_root()).get(name, {"which": [name], "patterns": []})
+    return [c["path"] for c in host.candidates(rule) if c["auto_select"]]
 
 
 def probe() -> dict:
@@ -625,6 +614,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="dcc", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("probe")
+    hx = sub.add_parser("host", help="this computer's NEXUS host identity and discovered environment (D59)").add_subparsers(dest="op", required=True)
+    hx.add_parser("show")
+    hd = hx.add_parser("discover"); hd.add_argument("--json", action="store_true"); hd.add_argument("--no-probe", action="store_true")
     pr = sub.add_parser("project").add_subparsers(dest="op", required=True)
     pi = pr.add_parser("init")
     pi.add_argument("--id", required=True); pi.add_argument("--repo", required=True)
@@ -670,6 +662,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if ns.cmd == "probe":
         print(json.dumps(probe(), indent=2))
+    elif ns.cmd == "host":
+        import host
+        if ns.op == "show":
+            print(json.dumps(host.identity(data_root()), indent=2))
+        else:
+            prof = host.discover(data_root(), probe_versions=not ns.no_probe, probe_runtimes=not ns.no_probe)
+            print(json.dumps(prof, indent=2) if ns.json else "\n".join(host.summary(prof)))
     elif ns.cmd == "project":
         if ns.op == "init":
             project_init(ns)

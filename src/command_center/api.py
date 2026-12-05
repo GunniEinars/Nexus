@@ -538,8 +538,11 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["v1", "health"]:
                 with self.server.lock:
                     served = dict(self.server.served)
+                import host
+                ident = host.identity(self.backend.root, create=False)
                 return self._send(200, {"ok": True, "api_version": API_VERSION, "time_utc": _utc(),
-                                        "requests_served": served})
+                                        "requests_served": served,
+                                        "host": {"host_id": ident.get("host_id"), "name": ident.get("name")}})
             if parts == ["v1", "projects"]:
                 return self._send(200, {"projects": self.backend.projects()})
             if len(parts) >= 4 and parts[:2] == ["v1", "projects"]:

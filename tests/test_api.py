@@ -61,7 +61,8 @@ def get(srv, path, token="tok-123", host=None, origin=None, method="GET"):
 def test_authentication_host_and_origin_enforced(served):
     srv, _, _ = served
     assert get(srv, "/v1/health")[0] == 200
-    assert get(srv, "/v1/health")[1]["requests_served"]["v1/health"] == 2
+    assert "host_id" in get(srv, "/v1/health")[1]["host"]  # D59 (None until the host identity exists)
+    assert get(srv, "/v1/health")[1]["requests_served"]["v1/health"] == 3
     assert get(srv, "/v1/health", token=None)[0] == 401
     assert get(srv, "/v1/health", token="wrong")[0] == 401
     assert get(srv, "/v1/health", host="evil.example:80")[0] == 421          # DNS rebinding

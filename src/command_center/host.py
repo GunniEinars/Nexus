@@ -1,0 +1,223 @@
+"""Host identity, environment discovery and host profile (DECISIONS D59; owner mandate HOST).
+
+NEXUS runs on more than one Windows computer. Nothing here assumes a particular user, organisation, profile path or
+installed software: tool locations come from `config/discovery.json` (+ the owner's `<data root>/config.json`
+"discovery" additions, searched first), environment variables are expanded on the current computer, and every
+result is reported as found/not found — never guessed.
+
+`<data root>/host.json` holds this host's stable identity (`host_id`, random, created once) and owner-editable
+settings (display name, resource policy). The discovered profile is written separately to `host-profile.json` and is
+rebuilt on demand. Neither file is ever synchronized to another host (C12): a second computer creates its own.
+
+Probes are read-only: `--version` of discovered executables, and HTTP GET to LOOPBACK endpoints of local inference
+runtimes (Ollama, LM Studio) with a short timeout. Nothing is started, installed or configured.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import platform
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+DISCOVERY_FILE = Path(__file__).resolve().parents[2] / "config" / "discovery.json"
+HOST_ID_RE = re.compile(r"^h-[0-9a-f]{20}$")
+SHIM_SUFFIXES = (".cmd", ".bat", ".ps1")
+NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+def _utc() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _write(p: Path, data: dict) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, p)
+
+
+# ------------------------------------------------------------------------------------------------- identity
+def identity(data_root: Path, create: bool = True) -> dict:
+    """This host's identity and owner settings. Created once with a random id; never derived from the machine name,
+    user or hardware (those are neither stable nor private)."""
+    p = data_root / "host.json"
+    if p.is_file():
+        h = json.loads(p.read_text(encoding="utf-8"))
+        if HOST_ID_RE.match(str(h.get("host_id", ""))):
+            return h
+        raise SystemExit(f"{p} has an invalid host_id; fix or remove it (a new id means re-pairing every device)")
+    if not create:
+        return {}
+    h = {"schema": "nexus.host/1", "host_id": f"h-{secrets.token_hex(10)}", "created_utc": _utc(),
+         "name": "This computer",
+         "resources": {"max_parallel_workers": None, "local_inference": {"max_ram_gb": None, "max_vram_gb": None,
+                                                                         "allowed": True}},
+         "_comment": "Owner-editable: name (shown on paired devices), resources. host_id identifies this host to "
+                     "paired devices; changing it invalidates every pairing."}
+    _write(p, h)
+    return h
+
+
+# ------------------------------------------------------------------------------------------------ discovery
+def expand(pattern: str, env: dict | None = None) -> str:
+    env = os.environ if env is None else env
+    return re.sub(r"%([A-Za-z0-9_()]+)%", lambda m: env.get(m.group(1), env.get(m.group(1).upper(), m.group(0))),
+                  pattern)
+
+
+def load_rules(data_root: Path | None = None, rules_file: Path | None = None) -> dict:
+    rules = json.loads((rules_file or DISCOVERY_FILE).read_text(encoding="utf-8"))
+    if rules.get("schema") != "nexus.discovery/1":
+        raise ValueError("unsupported discovery schema")
+    tools = {k: dict(v) for k, v in rules["tools"].items()}
+    if data_root is not None and (data_root / "config.json").is_file():
+        extra = json.loads((data_root / "config.json").read_text(encoding="utf-8")).get("discovery") or {}
+        for name, add in extra.items():
+            t = tools.setdefault(name, {"role": "tool", "which": [name], "patterns": []})
+            t["patterns"] = list(add.get("patterns") or []) + list(t.get("patterns") or [])  # owner's first
+    return tools
+
+
+def candidates(rule: dict, env: dict | None = None, which=shutil.which) -> list[dict]:
+    """Every existing file for a tool, PATH hits first, then patterns (newest glob match first); de-duplicated.
+    Each entry says whether it may be auto-selected (a real .exe) or is only reported (a script shim)."""
+    found: list[str] = []
+    for n in rule.get("which") or []:
+        w = which(n)
+        if w:
+            found.append(os.path.normpath(w))
+    for pat in rule.get("patterns") or []:
+        x = expand(pat, env)
+        if "%" in x:
+            continue  # variable not defined on this computer
+        found += [os.path.normpath(g) for g in sorted(glob.glob(x), reverse=True)]
+    out, seen = [], set()
+    for f in found:
+        k = os.path.normcase(os.path.abspath(f))
+        if k in seen:
+            continue
+        seen.add(k)
+        shim = f.lower().endswith(SHIM_SUFFIXES)
+        out.append({"path": f, "auto_select": not shim,
+                    **({"note": "script shim: reported only; configure the executable explicitly"} if shim else {})})
+    return out
+
+
+def version(path: str, timeout: float = 30) -> str | None:
+    if path.lower().endswith(SHIM_SUFFIXES):
+        return None
+    try:
+        r = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=timeout, creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = [l.strip() for l in ((r.stdout or "") + "\n" + (r.stderr or "")).splitlines() if l.strip()]
+    if r.returncode != 0 or not lines:
+        return None
+    hits = [l for l in lines if re.search(r"\d+\.\d+", l)]  # e.g. Ollama prints a "could not connect" warning first
+    pick = next((l for l in hits if not l.lower().startswith("warning")), hits[0] if hits else lines[0])
+    return pick[:200]
+
+
+def loopback_probe(url: str, timeout: float = 1.5) -> dict:
+    """GET a local runtime endpoint. Refuses anything that is not loopback (this is discovery, not networking)."""
+    m = re.match(r"^http://(127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})/", url)
+    if not m:
+        return {"reachable": False, "error": "not a loopback URL; not probed"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=timeout) as r:
+            body = r.read(65536)
+        info: dict = {"reachable": True, "status": r.status}
+        try:
+            j = json.loads(body)
+            if isinstance(j, dict) and "version" in j:
+                info["version"] = str(j["version"])[:40]
+            if isinstance(j, dict) and isinstance(j.get("data"), list):
+                info["models_listed"] = len(j["data"])
+        except ValueError:
+            pass
+        return info
+    except Exception as exc:  # noqa: BLE001 - not running is the normal case
+        return {"reachable": False, "error": type(exc).__name__}
+
+
+def hardware() -> dict:
+    """CPU/RAM always (stdlib + kernel32); GPUs via CIM when available, labelled with its known limit."""
+    hw: dict = {"os": platform.platform(), "machine": platform.machine(), "logical_cpus": os.cpu_count()}
+    if sys.platform == "win32":
+        import ctypes
+
+        class MEMSTAT(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        m = MEMSTAT(dwLength=ctypes.sizeof(MEMSTAT))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            hw["ram_gb"] = round(m.ullTotalPhys / 2**30, 1)
+            hw["ram_available_gb"] = round(m.ullAvailPhys / 2**30, 1)
+        try:
+            ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+            r = subprocess.run([str(ps) if ps.is_file() else "powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Json"],
+                               capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
+            g = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else []
+            g = [g] if isinstance(g, dict) else g
+            hw["gpus"] = [{"name": str(x.get("Name"))[:80],
+                           "adapter_ram_gb": round(x["AdapterRAM"] / 2**30, 1) if x.get("AdapterRAM") else None}
+                          for x in g]
+            hw["gpu_note"] = "AdapterRAM from Win32_VideoController is capped at 4 GB by the API; not a VRAM measurement"
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            hw["gpus"] = None
+    return hw
+
+
+def discover(data_root: Path, probe_versions: bool = True, probe_runtimes: bool = True,
+             rules_file: Path | None = None) -> dict:
+    """Build this host's profile: identity, hardware, tools/harnesses/local runtimes found. Writes host-profile.json."""
+    ident = identity(data_root)
+    tools = {}
+    for name, rule in load_rules(data_root, rules_file).items():
+        c = candidates(rule)
+        if probe_versions:
+            for e in c[:3]:
+                e["version"] = version(e["path"])
+        entry = {"role": rule.get("role", "tool"), "found": c, "selected": next((e["path"] for e in c if e["auto_select"]), None)}
+        if rule.get("harness"):
+            entry["harness"] = rule["harness"]
+            entry["adapter_manifest"] = (DISCOVERY_FILE.parent / "adapters" / f"{rule['harness']}.json").is_file()
+        if rule.get("endpoint") and probe_runtimes:
+            entry["endpoint"] = rule["endpoint"]
+            entry["service"] = loopback_probe(rule["endpoint"])
+        tools[name] = entry
+    prof = {"schema": "nexus.host-profile/1", "host_id": ident["host_id"], "name": ident.get("name"),
+            "discovered_utc": _utc(), "python": sys.executable, "data_root": str(data_root),
+            "hardware": hardware(), "tools": tools,
+            "notes": ["found = present on disk/PATH; reachable = loopback service answered now; nothing was started "
+                      "or installed", "adapter_manifest false = NEXUS cannot drive this harness yet (draft or none)"]}
+    _write(data_root / "host-profile.json", prof)
+    return prof
+
+
+def summary(prof: dict) -> list[str]:
+    out = [f"host {prof['host_id']} ({prof.get('name')}), data root {prof['data_root']}"]
+    hw = prof["hardware"]
+    out.append(f"  {hw.get('os')}; {hw.get('logical_cpus')} logical CPUs; RAM {hw.get('ram_gb', '?')} GB; "
+               f"GPUs: {', '.join(g['name'] for g in hw.get('gpus') or []) or 'unknown'}")
+    for name, t in prof["tools"].items():
+        sel = t["selected"] or ("shim only: " + t["found"][0]["path"] if t["found"] else "not found")
+        ver = next((e.get("version") for e in t["found"] if e["path"] == t["selected"]), None)
+        svc = t.get("service")
+        svc_s = "" if svc is None else ("; service reachable" + (f" v{svc['version']}" if svc.get("version") else "")
+                                         if svc.get("reachable") else "; service not running")
+        drv = "" if "adapter_manifest" not in t else ("" if t["adapter_manifest"] else "; no adapter yet")
+        out.append(f"  {name:<9} {t['role']:<13} {sel}{f' ({ver})' if ver else ''}{svc_s}{drv}")
+    return out

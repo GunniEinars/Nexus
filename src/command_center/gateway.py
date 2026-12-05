@@ -220,8 +220,11 @@ class RemoteState:
                                         "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             self.save(st)
         self.audit(event="pairing_redeemed", device=device_id, pairing=match)
+        import host
+        ident = host.identity(self.dir.parent)  # D59: the device records which host it paired with
         return {"device_id": device_id, "device_key": _b64(device_secret), "confirmation_code": confirm,
-                "status": "pending", "projects": p["projects"]}
+                "status": "pending", "projects": p["projects"],
+                "host": {"host_id": ident["host_id"], "name": ident.get("name")}}
 
     def verify(self, device_id: str, method: str, path: str, ts: str, nonce: str, signature: str, body: bytes) -> dict:
         """Returns the active device record or raises PermissionError (never says which check failed to the client)."""
@@ -362,8 +365,11 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self, method: str, rest: list[str], q: dict, body: bytes, dev: dict):
         b, allowed = self.backend, set(dev.get("projects") or [])
         if method == "GET" and rest == ["projects"]:
+            import host
+            ident = host.identity(self.remote.dir.parent, create=False)
             return 200, {"projects": [p for p in b.projects() if p["id"] in allowed],
-                         "device": {"id": dev["device_id"], "name": dev.get("name")}}
+                         "device": {"id": dev["device_id"], "name": dev.get("name")},
+                         "host": {"host_id": ident.get("host_id"), "name": ident.get("name")}}
         if len(rest) < 3 or rest[0] != "projects":
             return 404, {"error": "not found"}
         pid, sub = rest[1], rest[2:]

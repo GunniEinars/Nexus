@@ -60,6 +60,7 @@ def pair(srv, state, projects=("alpha",)):
     code, body, *_ = Device(srv).call("POST", "/r/v1/pair", {"pairing_secret": p["pairing_secret"]})
     assert code == 200, body
     assert body["confirmation_code"] == p["confirmation_code"] and body["status"] == "pending"
+    assert body["host"]["host_id"].startswith("h-")  # D59: the device learns which host it paired with
     return p, Device(srv, body["device_id"], body["device_key"])
 
 

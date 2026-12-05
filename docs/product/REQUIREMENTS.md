@@ -26,6 +26,8 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | C8 | Runtime promotion is test-gated; the worktree discipline holds; no history rewrite | M01–M04 |
 | C9 | Owner mandates retained verbatim and registered (this index) | REC §7 |
 | C10 | Progress reported meaningfully and unprompted during long operations; no repetitive no-change updates | REC §8 |
+| C11 | Never design around the current managed workstation: no hardcoded user, organisation, profile paths or installed software; on it, respect organisational policy (no admin bypass, no firewall/VPN change, no unauthorized remote access) | HOST |
+| C12 | No automatic synchronization of confidential projects, credentials or source code between hosts | HOST |
 
 ## Owner-approved defaults (REC §2)
 
@@ -114,6 +116,16 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | MB3 | Mobile PWA: projects, Mission Control, conversation, missions, approvals, controls, team, effort controls, evidence, screenshots and annotation | I, S (R2 merged: 334 desktop tests); rendered on real devices: P (needs R3) |
 | MB4 | Private network path, push notifications, passkey step-up | P (R3–R5; owner/workstation approvals listed in MANDATES) |
 | MB5 | B12 end-to-end acceptance on real devices from a separate network | P |
+
+### Portability and multiple hosts (HOST)
+
+| ID | Requirement | Status |
+|---|---|---|
+| HO1 | Portable Windows application: configurable hosts, project locations, harnesses, model providers, local runtimes, authentication, resource policies, mobile networking, security policies | I partial (D59: audit done, discovery and host resource policy data-driven); desktop configuration UI P (H2) |
+| HO2 | Environment discovery and configuration on another Windows computer (no workstation-specific paths or software assumed) | I, S (`dcc host discover`; 393 tests); verified on a second computer: P |
+| HO3 | Network-provider independence for NEXUS Mobile (Tailscale Personal first candidate, subject to verified eligibility; FOSS alternatives kept) | I by design (gateway = loopback port + Host allow-list, D56/D59) |
+| HO4 | Multi-host architecture path: host identity, discovery, pairing, selection, device authorization, project and credential isolation, host-specific models and resource policies, connection status | I stage 1 (host identity exposed to paired devices); design P (H3) |
+| HO5 | Full remote mobile qualification may run on the owner's personal computer; local mobile work continues on this workstation | P |
 
 ### Persistent goals (GOALS)
 

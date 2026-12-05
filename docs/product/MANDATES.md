@@ -41,6 +41,7 @@ separate constraints (for example, admin rights on this Windows workstation), no
 | DEC2 | Owner decisions: Tailscale Personal route, LM Studio Bionic, Codex/Antigravity via existing entitlements, W3/G2b/G4 priority | 2026-12-05 07:00Z | [verbatim](mandates/2026-12-05-DEC2-owner-decisions-mobile-bionic-codex-antigravity.md) | Active | D56 |
 | POL1 | Standing engineering and expenditure policy (free and open-source first) | 2026-12-05 07:07Z | [verbatim](mandates/2026-12-05-POL1-standing-engineering-expenditure-policy.md) | **Permanent policy — applies to all work** | D57 |
 | POL2 | Permanent research, open-source and supply-chain policy (GitHub authenticity) | 2026-12-05 07:12Z | [verbatim](mandates/2026-12-05-POL2-research-open-source-supply-chain-policy.md) | **Permanent policy — applies to all work** | D57 |
+| HOST | Workstation independence, mobile networking clarification, multiple development hosts | 2026-12-05 07:48Z | [verbatim](mandates/2026-12-05-HOST-workstation-independence-mobile-networking.md) | Active (portability audit, multi-host architecture, network-provider independence) | D59 |
 | UNI | "Universal AI Engineering Platform mandate" | **original never received in this session** | Requirements as summarised by the owner in REC §6 (verbatim there) | Governing via REC §6 | D47 |
 | T3R | "T3 Code research mandate" | **original never received in this session** | Covered by RES and REC §6 (T3 Code is a research target in both) | Governing via RES and REC §6 | D47 |
 

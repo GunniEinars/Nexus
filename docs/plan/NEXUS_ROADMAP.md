@@ -58,10 +58,19 @@ owner/IT approvals (admin rights, tailnet plan), so its approval-free local part
 |---|---|---|
 | R1 | **Remote gateway** (separate process, loopback only, own route table; never proxies the raw API): pairing via QR one-time secret, per-device keys, signed requests, 15-minute sessions, revocation, kill switch, risk tiers (emergency stop low-friction), audit. | None; local only. |
 | R2 | **Mobile PWA** from shared Signal 2 components: projects, Mission Control, conversation, approvals, controls, team, screenshots/annotation (W3), evidence. Tested over loopback and a desktop browser first, labelled as such. | None for local testing. |
-| R3 | **Private network** (Tailscale Serve, never Funnel), grants, HTTPS name. | **Owner + IT**: admin install, plan/account, policy. |
+| R3 | **Private network**, provider-independent (D59): Tailscale Serve first candidate (never Funnel), FOSS alternatives; grants, HTTPS name. May be qualified on the owner's personal computer. | **Owner**: per host; on the managed workstation only with organisational authorization. |
 | R4 | **Web Push** (VAPID, content-free lock screen by default). | Owner: outbound push, preview policy. |
 | R5 | Passkey step-up for expenditure/security/destructive actions; full **B12 acceptance** on real iPhone/Android from a separate network. | Owner participation. |
 | R6h | **Independent host lifecycle**: qualify locked workstation, desktop closed, IDE closed, client disconnects; document sleep/hibernate/reboot; recovery. | Startup entries and power settings only with owner approval. |
+
+## Phase H — portability and multiple hosts (mandate HOST, D59)
+
+| ID | Work | Notes |
+|---|---|---|
+| H1 | Data-driven discovery, host identity, host profile (`dcc host discover`) | Done (stage 1) |
+| H2 | Desktop: host panel (identity, discovered tools/runtimes, resource policy editor); first-run discovery on a new computer | Next |
+| H3 | Multi-host design from prior art: identity keys + pinning, PWA origin strategy, host selection, per-host device keys | Research running |
+| H4 | Mobile host list, host switcher, connection status per host | After H3 and R3 |
 
 ## Phase G — persistent goals (mandate GOALS, D53)
 
