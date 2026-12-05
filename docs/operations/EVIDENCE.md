@@ -607,3 +607,16 @@ un-20261205T082852`.
   - PH2 satisfied after its merge;
   - PH3 satisfied after its merge.
 - **Goal state complete at 2026-12-05T17:25:13Z.** No agent claim or owner command completed it.
+
+## Attribution on real runs (D54) and a real runtime rollback (A0-15), 2026-12-05
+
+- **Attribution** (dcc-auto run records, Plan-mode run):
+  - five principal activations `arch-20261205T164454` … `172850`: provider `claude`, model `claude-opus-5-5`, all
+    with the **same session id** `92eae73a-…` (exact continuation);
+  - workers PH1-1, PH2-1, PH3-1: provider `kilo`, model `deepseek/deepseek-flash`, exit 0.
+  - The Kilo binary lives in an IDE extension path, and attribution by executable file name (D54) is correct.
+- **Rollback, 17:29–17:38:**
+  - `runtime promote 7d4ee7d95e52` (the previous runtime; 405 passed during promotion) → current;
+  - dcc-auto supervisor restarted on it (pid 22064) and ticking;
+  - `runtime promote 3c729570efd1` (408 passed) → current; restarted (pid 2268).
+  - Running workers continued throughout (D16).
