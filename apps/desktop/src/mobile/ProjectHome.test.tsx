@@ -1,0 +1,145 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DccEvent, Snapshot, TaskView } from "../api/types";
+import { MobileError, type CommandReceipt } from "./client";
+import type { MobileClientLike } from "./shared";
+import { ProjectHome } from "./ProjectHome";
+
+const sup = { running: true, pid: 42, last_tick: "t", paused: false, stop_requested: false, runtime: "abc" };
+
+const task = (id: string, state: string, model: string | null = null): TaskView => ({
+  id, state, attempts: 1, branch: `branch-${id}`, base: "main", worktree: null, depends_on: [],
+  priority: 50, model, session_id: null, started: null, write_scope: null,
+});
+
+const snapshot: Snapshot = {
+  api_version: 1, project_id: "p1", generated_at_utc: "t", supervisor: sup,
+  tasks_source: "tasks.json (authoritative)",
+  tasks: [task("T1", "RUNNING", "deepseek/flash"), task("T2", "WORKER_FAILED")],
+  runs: [], head_seq: 5, drift: [], lease: null, auth_hold: null,
+  configured: { worker_model: "deepseek/flash", architect_model: "opus", max_workers: 2, auto_architect: false, source: "config" },
+};
+
+const event = (seq: number, kind: string, extra: Partial<DccEvent> = {}): DccEvent => ({
+  seq, event_id: `e${seq}`, kind, observed_at_utc: "2026-12-05T00:00:00Z", recorded_at_utc: "t",
+  project_id: "p1", mission_id: null, task_id: null, attempt: null, run_id: null, source: "supervisor",
+  actor_role: "supervisor", actor_id: null, provider: null, model: null, session_id: null,
+  provenance: "supervisor_measured", visibility: "project_local", payload: {}, raw_ref: null, has_content: false,
+  ...extra,
+});
+
+const receipt: CommandReceipt = { command_id: "c1", state: "accepted", duplicate: false, supervisor_running: true, note: "" };
+
+function setup(events: DccEvent[] = [event(4, "task.transition", { task_id: "T3", payload: { to_state: "MERGED" } })]) {
+  const command = vi.fn(async (_pid: string, _kind: string, _args: Record<string, unknown>, _opts?: { confirmed?: boolean }) => receipt);
+  const get = vi.fn(async (path: string) => {
+    if (path.endsWith("/snapshot")) return snapshot;
+    if (path.includes("/events")) return { events };
+    if (path.includes("/conversation")) {
+      const mission = events.find((e) => e.kind === "owner.instruction");
+      return {
+        items: mission ? [{ ...mission, content: mission.payload.text as string, trust: "untrusted" }] : [],
+        next_after: mission?.seq ?? 0,
+        messages: [],
+      };
+    }
+    throw new Error(`unexpected path ${path}`);
+  });
+  const onNavigate = vi.fn();
+  const client: MobileClientLike = { pair: vi.fn(), get: get as unknown as MobileClientLike["get"], command, checkConfirmed: vi.fn() };
+  return { client, command, get, onNavigate };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("ProjectHome", () => {
+  it("renders the operational status, mission headline, workers, attention and integrations", async () => {
+    const mission = event(3, "owner.instruction", {
+      actor_role: "owner", payload: { mode: "mission", text: "# Ship the mobile app\n\nDetails follow." },
+    });
+    const { client } = setup([
+      mission,
+      event(4, "task.transition", { task_id: "T3", payload: { to_state: "MERGED" } }),
+    ]);
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+
+    expect(await screen.findByText("Ship the mobile app")).toBeTruthy();
+    expect(screen.getAllByText(/Developing · 1 worker/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Worker T1")).toBeTruthy();
+    expect(screen.getByText("deepseek/flash")).toBeTruthy();
+    expect(screen.getByText(/T2 failed/)).toBeTruthy();
+    expect(screen.getByText("T3")).toBeTruthy();
+  });
+
+  it("sends exactly one emergency_stop after a one-second hold", async () => {
+    const { client, command } = setup();
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+    await screen.findByText("Recent integrations");
+
+    vi.useFakeTimers();
+    const button = screen.getByRole("button", { name: "Emergency stop" });
+    fireEvent.pointerDown(button);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(command).toHaveBeenCalledWith("p1", "emergency_stop", {});
+
+    // Releasing after the hold and waiting does not send a second command.
+    fireEvent.pointerUp(button);
+    await act(async () => { vi.advanceTimersByTime(4000); });
+    expect(command).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing when released early", async () => {
+    const { client, command } = setup();
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+    await screen.findByText("Recent integrations");
+
+    vi.useFakeTimers();
+    const button = screen.getByRole("button", { name: "Emergency stop" });
+    fireEvent.pointerDown(button);
+    await act(async () => { vi.advanceTimersByTime(600); });
+    fireEvent.pointerUp(button);
+    await act(async () => { vi.advanceTimersByTime(2000); });
+
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for a short tap", async () => {
+    const { client, command } = setup();
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+    await screen.findByText("Recent integrations");
+
+    vi.useFakeTimers();
+    const button = screen.getByRole("button", { name: "Emergency stop" });
+    fireEvent.pointerDown(button);
+    fireEvent.pointerUp(button);
+    await act(async () => { vi.advanceTimersByTime(2000); });
+
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it("keeps emergency stop reachable and the primary buttons are touch targets", async () => {
+    const { client } = setup();
+    const { container } = render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+    const button = await screen.findByRole("button", { name: "Emergency stop" });
+    expect(button.className).toContain("mt-touch");
+    expect(container.querySelector(".mt-touch")).toBeTruthy();
+  });
+
+  it("shows the revoked re-pair state on a non-pending 401", async () => {
+    const { client } = setup();
+    (client.get as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new MobileError("unauthorized", "revoked", { status: 401, pending: false }),
+    );
+    const onPairAgain = vi.fn();
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" onPairAgain={onPairAgain} />);
+
+    expect(await screen.findByText("This device is no longer paired")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Pair again" }));
+    expect(onPairAgain).toHaveBeenCalledTimes(1);
+  });
+});
