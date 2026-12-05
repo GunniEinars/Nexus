@@ -44,7 +44,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | OP1 | Principal-led autonomous development with parallel DeepSeek workers in isolated worktrees | Q | R1–R6 (EVIDENCE) |
 | OP2 | Durable authoritative state (SQLite), owner command inbox, idempotent commands | Q | D35–D37, R5 |
 | OP3 | Owned cancellation (Job Objects); stall and timeout detection | Q | D34; Mission 03 evidence |
-| OP4 | Kilo native/in-band cancellation qualification (owner-approved REC §4) | P → in progress | D27, REC §4 |
+| OP4 | Kilo native/in-band cancellation qualification (owner-approved REC §4) | Q (ACP `session/cancel` 293/425 ms; `session/load` recovery); ACP worker adapter: P (U1) | D48; EVIDENCE 2026-12-05 |
 | OP5 | Multi-project: registration, validation, switching, archive (registry only), isolation, global worker cap | Q | D40, D42, R6 |
 | OP6 | Recovery with the IDE closed and the desktop closed/reopened (DCC-08) | P (owner procedure ready) | IDE_CLOSED_QUALIFICATION.md |
 | OP7 | Runtime snapshots and promotion with a test gate | Q | D16, D30 |
@@ -62,7 +62,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | UX5 | Engineering intelligence (Quality), human-readable Activity, categorized Settings, Plan, Run inspector | I | D42 |
 | UX6 | Projects onboarding wizard | Q (R6) | D42, R6 |
 | UX7 | NEXUS brand: wordmark, symbol, 7-size ICO, splash, About, window title | I, Q (native) | D43 |
-| UX8 | Command palette, shortcuts, accessibility, contrast measurement, 1280×800 and 1920×1080 passes | Palette: I. Accessibility and resolution passes: P | M04 |
+| UX8 | Command palette, shortcuts, accessibility, contrast measurement, 1280×800 and 1920×1080 passes | Palette: I. Contrast: S (measured gate, D51). Resolution passes: P | M04, D51 |
 | UX9 | Owner visual acceptance of Signal 2 | P (owner) | VR |
 
 ### Execution profiles and reasoning effort (MOB Part A, REC §2–3)
@@ -71,8 +71,8 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 |---|---|---|---|
 | EP1 | Capability manifests per harness/model with exact tokens; unsupported values refused | I, S | D46 |
 | EP2 | Precedence global → project → preset → role → agent → mission → task → turn, with origins | I for global/project/task; P for the rest | D46 |
-| EP3 | Per-run record: requested, applied, documented default, confirmed, unknown | I (applied/confirmed); P (documented-default display) | D46 |
-| EP4 | Principal workspace controls: model, effort (incl. Model Default), session, pending vs effective | P (W2) | REC §3 |
+| EP3 | Per-run record: requested, applied, documented default, confirmed, unknown | I (D46 records; D50 endpoint shows the documented default and last applied) | D46, D50 |
+| EP4 | Principal workspace controls: model, effort (incl. Model Default), session, pending vs effective | I (effort + session; model display only), S (vitest), native render verified | D50, commit 231b11f |
 | EP5 | Team Builder: per-agent profiles and presets | P (W5) | MOB A7 |
 | EP6 | Usage reporting: tokens, duration, cost where reported, estimates labelled | P | MOB A9 |
 | EP7 | Real qualification of applied effort (flag reaches the harness; no billing change) | P (needs real runs) | MOB A13 |
@@ -95,10 +95,10 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 
 | ID | Requirement | Status |
 |---|---|---|
-| WS1 | Inline git diffs per task/turn with line-level review comments sent as corrections | I, S (mandate W1: merged a1064bc; vitest 25 files/249 passed; native use not yet qualified) |
-| WS1a | W1-A: `TaskDiff` type, `Bridge.taskDiff` (Tauri + Fake), pure never-throwing unified-diff parser with line numbers | I, S (226aeaf) |
-| WS1b | W1-B: review-note model and one deterministic, length-capped Markdown message for the principal | I, S (34e745b) |
-| WS1c | W1-C: DiffView (Signal 2 tokens, untrusted patch as text only), inline notes, single owner_message send; RunInspector Changes tab | I, S (a1064bc) |
+| WS1 | Inline git diffs per task/turn with line-level review comments sent as corrections | I, S (delegated mission W1, merged; 259 desktop tests); native review pending |
+| WS1a | W1-A: `TaskDiff` type, `Bridge.taskDiff` (Tauri + Fake), pure never-throwing unified-diff parser with line numbers | I, S (merged) |
+| WS1b | W1-B: review-note model and one deterministic, length-capped Markdown message for the principal | I, S (merged) |
+| WS1c | W1-C: DiffView (Signal 2 tokens, untrusted patch as text only), inline notes, single owner_message send; RunInspector Changes tab | I, S (merged) |
 | WS2 | Native application screenshot capture (NEXUS-launched windows only), attach, annotate, send to the principal, link to the task, before/after, acceptance | P (W3) |
 | WS3 | Visual regression qualification | P (V2) |
 | WS4 | Application previews (per-task ports, setup/teardown) | P (W4) |
@@ -109,11 +109,25 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 
 | ID | Requirement | Status |
 |---|---|---|
-| MB1 | Command provenance, device identity, idempotency with payload hash, replay protection | P (F4, next) |
+| MB1 | Command provenance, device identity, idempotency with payload hash, replay protection | I (issuer bound to the command id; exact payload equality; D49). Device keys and replay window: P (R1) |
 | MB2 | Remote gateway (loopback, own route table, never the raw API), pairing, device auth, revocation, risk tiers, audit | P (R1) |
 | MB3 | Mobile PWA: projects, Mission Control, conversation, missions, approvals, controls, team, effort controls, evidence, screenshots and annotation | P (R2) |
 | MB4 | Private network path, push notifications, passkey step-up | P (R3–R5; owner/workstation approvals listed in MANDATES) |
 | MB5 | B12 end-to-end acceptance on real devices from a separate network | P |
+
+### Persistent goals (GOALS)
+
+| ID | Requirement | Status |
+|---|---|---|
+| GL1 | Research Codex Goals mode (lifecycle, persistent objective, continuation, budget, completion verification, interruption) and its programmatic interfaces | P (research running) |
+| GL2 | Harness-independent NEXUS Goals extending the existing supervisor, scheduler and mission/task lifecycle — no second orchestrator | P |
+| GL3 | Goal hierarchy (project objective → principal mission goal → worker goal → task objective) with outcome, measurable acceptance criteria, evidence, scope, constraints, dependencies, limits, iteration policy, completion and blocked-stop conditions, responsible agent, durable state | P |
+| GL4 | Safe event-driven continuation: no prompting without evidence of progress; detect repeated failures, circular attempts, inactivity, exhausted budgets, blockers; no duplicate or competing continuation | P |
+| GL5 | Completion only on objective evidence (tests, artifacts, review, integration), never on an agent's claim | P |
+| GL6 | Owner controls: Chat/Plan/Goal modes in the Principal workspace; create, inspect, edit, prioritize, pause, resume, cancel, completion review, progress evidence, budgets, blockers; desktop and mobile; notifications | P |
+| GL7 | Goals survive session renewal, compaction, client closure and runtime recovery; linked to, but distinct from, enduring mandates | P |
+| GL8 | Goals never raise reasoning effort, change provider or authorize expenditure (REC §2 defaults hold) | P (constraint) |
+| GL9 | Native Codex Goals via a qualified Codex adapter, with clear ownership between native and NEXUS continuation | P (depends on U3 and billing authorization) |
 
 ### Research (RES, REC §6)
 

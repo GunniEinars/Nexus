@@ -1,4 +1,4 @@
-<!-- Owner mandate W1, recorded verbatim from the stored owner message M-20261205T004353309 (DCC command inbox, received 2026-12-05T00:43:53Z, delivered to the headless principal). Never edit; interpretations go to docs/DECISIONS.md. -->
+<!-- Delegated mission W1 (principal-authored, NOT an owner mandate; its first line says "owner" in error — corrected by the principal 2026-12-05), recorded verbatim from the stored owner message M-20261205T004353309 (DCC command inbox, received 2026-12-05T00:43:53Z, delivered to the headless principal). Never edit; interpretations go to docs/DECISIONS.md. -->
 
 Mission W1 (owner, via the NEXUS principal session): diff inspector with line-level review notes in the desktop app.
 
