@@ -4,7 +4,7 @@ import { FakeBridge } from "../api/bridge";
 import type { CommandKind, ConversationItem, ConversationPage, DccEvent, Snapshot } from "../api/types";
 import { PrincipalWorkspace, SafeMarkdown, TURN_PAGE } from "./PrincipalWorkspace";
 import { recentIntegrations, teamNow } from "../principal/ContextPanel";
-import { missionTextForGoal } from "../goals/model";
+import { missionTextForGoal, planApprovalText } from "../goals/model";
 
 const sup = { running: true, pid: 42, last_tick: "t", paused: false, stop_requested: false, runtime: "abc" };
 const baseSnap: Snapshot = {
@@ -116,6 +116,49 @@ describe("principal workspace (Signal 2)", () => {
     expect(await screen.findByText("chat")).toBeTruthy();
     expect(screen.getByText("plan")).toBeTruthy();
     expect(screen.getByText("mission")).toBeTruthy();
+  });
+
+  it("offers Approve plan only on the answer to a plan turn and sends one mission", async () => {
+    const { calls } = setup({ conversation: {
+      next_after: 4,
+      messages: [],
+      items: [
+        item(1, "owner.instruction", "owner", { content: "plan it", payload: { message_id: "M1", mode: "plan" } }),
+        item(2, "message.final", "principal", { content: "the plan", model: "m" }),
+        item(3, "owner.instruction", "owner", { content: "chat", payload: { message_id: "M2", mode: "message" } }),
+        item(4, "message.final", "principal", { content: "the chat answer", model: "m" }),
+      ],
+    } });
+    const buttons = await screen.findAllByRole("button", { name: "Approve plan" });
+    expect(buttons).toHaveLength(1);
+    await act(async () => { fireEvent.click(buttons[0]); });
+    expect(calls).toEqual([{ kind: "owner_message", args: { mode: "mission", text: planApprovalText("M1") } }]);
+    expect(screen.getByText("Approval sent — accepted by NEXUS")).toBeTruthy();
+  });
+
+  it("shows Plan approved when the approval is already in the conversation", async () => {
+    setup({ conversation: {
+      next_after: 3,
+      messages: [],
+      items: [
+        item(1, "owner.instruction", "owner", { content: "plan it", payload: { message_id: "M9", mode: "plan" } }),
+        item(2, "message.final", "principal", { content: "the plan", model: "m" }),
+        item(3, "owner.instruction", "owner", {
+          content: planApprovalText("M9"), payload: { message_id: "M10", mode: "mission" },
+        }),
+      ],
+    } });
+    expect(await screen.findByText("Plan approved")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
+  });
+
+  it("offers no Approve plan for a plan turn without a message id", async () => {
+    setup({ conversation: { next_after: 2, messages: [], items: [
+      item(1, "owner.instruction", "owner", { content: "plan it", payload: { message_id: "", mode: "plan" } }),
+      item(2, "message.final", "principal", { content: "the plan", model: "m" }),
+    ] } });
+    expect(await screen.findByText("the plan")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
   });
 
   it("creates a goal then asks the principal to work toward it, in that order", async () => {

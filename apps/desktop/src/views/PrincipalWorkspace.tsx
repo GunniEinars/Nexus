@@ -1,7 +1,7 @@
 // Principal workspace (UX mandate §6, Mission 03 §5, SIGNAL_2.md §6). Talks to the configured real principal through
 // durable owner messages; renders only observed provider output. No simulated typing, no invented activity: the
 // "working" indicator follows the activation lease, delivery states follow the inbox records.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import {
   ArrowDown, Check, CheckCheck, ChevronRight, CircleAlert, Clock, PanelRightClose, PanelRightOpen, Send, Wrench,
@@ -17,7 +17,7 @@ import { ContextPanel } from "../principal/ContextPanel";
 import "./PrincipalWorkspace.css";
 import { ExecutionControl } from "../principal/ExecutionControl";
 import { GoalForm } from "../goals/GoalForm";
-import { missionTextForGoal, newGoalId, type GoalDraft } from "../goals/model";
+import { missionTextForGoal, newGoalId, planApprovalText, type GoalDraft } from "../goals/model";
 
 export { SafeMarkdown };
 
@@ -121,6 +121,9 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   const [goalStatus, setGoalStatus] = useState<string | null>(null);
   const [pendingMission, setPendingMission] = useState<{ goal: CreatedGoal; text: string } | null>(null);
   const [missionError, setMissionError] = useState<string | null>(null);
+  const [approving, setApproving] = useState<string | null>(null);
+  const [approvalSent, setApprovalSent] = useState<Set<string>>(() => new Set());
+  const [approvalError, setApprovalError] = useState<{ messageId: string; message: string } | null>(null);
   const [limit, setLimit] = useState(TURN_PAGE);
   const [atBottom, setAtBottom] = useState(true);
   const [unseen, setUnseen] = useState(0);
@@ -172,6 +175,35 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   const working = principalWorking(snapshot);
   const visible = turns.length > limit ? turns.slice(turns.length - limit) : turns;
   const hidden = turns.length - visible.length;
+
+  const ownerTexts = useMemo(() => {
+    const texts = new Set<string>();
+    for (const turn of turns) if (turn.type === "owner") texts.add(turn.text);
+    return texts;
+  }, [turns]);
+
+  // The last principal answer after a plan turn and before the next owner turn is the answer to approve.
+  const planByPrincipalSeq = useMemo(() => {
+    type PlanTurn = Extract<Turn, { type: "owner" }>;
+    const map = new Map<number, PlanTurn>();
+    let pending: PlanTurn | null = null;
+    let answer: Turn | null = null;
+    const commit = () => {
+      if (pending && answer && pending.messageId) map.set(answer.seq, pending);
+      pending = null;
+      answer = null;
+    };
+    for (const turn of turns) {
+      if (turn.type === "owner") {
+        commit();
+        if (turn.mode === "plan") pending = turn;
+      } else if (turn.type === "principal" && pending) {
+        answer = turn;
+      }
+    }
+    commit();
+    return map;
+  }, [turns]);
 
   const scrollToBottom = useCallback((smooth: boolean) => {
     const el = scroller.current;
@@ -277,6 +309,24 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     }
   }
 
+  async function approvePlan(plan: Extract<Turn, { type: "owner" }>) {
+    const id = plan.messageId;
+    if (!id || approving !== null || approvalSent.has(id)) return;
+    setApproving(id); setApprovalError(null);
+    try {
+      await submit("owner_message", { mode: "mission", text: planApprovalText(id) });
+      setApprovalSent((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+    } catch (e) {
+      setApprovalError({ messageId: id, message: String(e) });
+    } finally {
+      setApproving(null);
+    }
+  }
+
   function applyStarter(s: (typeof STARTERS)[number]) {
     setMode(s.mode); setExecuteDirect(false); setText(s.text); setSendState({ kind: "idle" });
     requestAnimationFrame?.(() => {
@@ -357,10 +407,32 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
                 </button>
               </div>
             )}
-            {visible.map((t) => (
-              <TurnView key={`${t.type}-${t.seq}`} t={t} minute={minute}
-                        delivery={t.type === "owner" ? delivery.get(t.messageId)?.state ?? null : null} />
-            ))}
+            {visible.map((t) => {
+              const plan = t.type === "principal" ? planByPrincipalSeq.get(t.seq) : undefined;
+              return (
+                <Fragment key={`${t.type}-${t.seq}`}>
+                  <TurnView t={t} minute={minute}
+                            delivery={t.type === "owner" ? delivery.get(t.messageId)?.state ?? null : null} />
+                  {plan && (
+                    <div className="pw-plan-approve">
+                      {ownerTexts.has(planApprovalText(plan.messageId)) ? (
+                        <span className="pw-plan-approved">Plan approved</span>
+                      ) : approvalSent.has(plan.messageId) ? (
+                        <span className="pw-plan-approved">Approval sent — accepted by NEXUS</span>
+                      ) : (
+                        <button type="button" className="btn" disabled={approving === plan.messageId}
+                                onClick={() => void approvePlan(plan)}>
+                          {approving === plan.messageId ? "Approving…" : "Approve plan"}
+                        </button>
+                      )}
+                      {approvalError?.messageId === plan.messageId && (
+                        <span role="alert" className="pw-plan-error">{approvalError.message}</span>
+                      )}
+                    </div>
+                  )}
+                </Fragment>
+              );
+            })}
             {working && (
               <div className="pw-working" role="status">
                 <AgentMark role="principal" size={22} />
