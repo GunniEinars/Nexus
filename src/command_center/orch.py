@@ -1024,6 +1024,21 @@ def _branch_merged(task: dict) -> tuple[bool, str]:
     return r.returncode == 0, f"git merge-base --is-ancestor {branch} {base} -> exit {r.returncode}"
 
 
+def _artifact_present(spec: dict) -> tuple[bool, dict]:
+    """D53 G2a: an artifact criterion holds when the file exists on the base branch head (committed, not just on
+    disk), optionally with the expected SHA-256 of its content. Read-only git; nothing is executed."""
+    import hashlib
+    path, base = spec["path"].replace("\\", "/").removeprefix("./"), S.base_branch  # prefix, not characters (.github/...)
+    r = subprocess.run(["git", "-C", str(S.main_checkout), "show", f"{base}:{path}"], capture_output=True,
+                       creationflags=0x08000000)
+    if r.returncode != 0:
+        return False, {"path": path, "check": f"not present on {base}"}
+    digest = hashlib.sha256(r.stdout).hexdigest()
+    want = spec.get("sha256")
+    ok = want is None or want.lower() == digest
+    return ok, {"path": path, "base": base, "sha256": digest, "check": "present" if ok else "hash differs"}
+
+
 def evaluate_goals(tasks: dict) -> None:
     """D53 evidence gate, every tick: criteria are satisfied only by supervisor-verified facts; a goal completes
     only when all its criteria are satisfied and every child goal is complete or cancelled. Never on a claim."""
@@ -1038,16 +1053,19 @@ def evaluate_goals(tasks: dict) -> None:
     for g in active:
         gid = g["goal_id"]
         for c in g["criteria"]:
-            if c["kind"] != "task_merged":
-                continue  # owner_review: owner command only; verify_command/artifact: G2 (stay pending)
-            t = tasks.get(c["spec"]["task"])
-            ok, how = (False, "task not in the registry") if t is None else (
-                (t.get("state") == "MERGED", f"registry state {t.get('state')}"))
-            if ok:
-                ok, how = _branch_merged(t)
+            if c["kind"] == "task_merged":
+                t = tasks.get(c["spec"]["task"])
+                ok, how = (False, "task not in the registry") if t is None else (
+                    (t.get("state") == "MERGED", f"registry state {t.get('state')}"))
+                if ok:
+                    ok, how = _branch_merged(t)
+                ev = {"task": c["spec"]["task"], "check": how, "state_seen": (t or {}).get("state")}
+            elif c["kind"] == "artifact":
+                ok, ev = _artifact_present(c["spec"])
+            else:
+                continue  # owner_review: owner command only; verify_command: needs the async runner (G2b), stays pending
             new = "satisfied" if ok else ("stale" if c["state"] == "satisfied" else c["state"])
             if new != c["state"]:
-                ev = {"task": c["spec"]["task"], "check": how, "state_seen": (t or {}).get("state")}
                 st.set_criterion(c["criterion_id"], new, ev, [_criterion_event(gid, c["criterion_id"], new, ev)])
         g = st.goal(gid)
         children = [x for x in st.goals() if x["parent_id"] == gid]

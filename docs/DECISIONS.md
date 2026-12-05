@@ -784,3 +784,11 @@ The W1 diff inspector showed "No changes against base" for every merged task, wh
 (`rev-list --merges --ancestry-path --reverse branch..base`). It returns that merge's diff (`merge^1..merge`) and the
 branch commits it brought in, with `integrated: {merge, subject}`. The view labels the diff "Integrated in <merge>".
 Refs still come from the registry only, and the merge id is checked as a 40-hex sha before use.
+
+### D53 G2a delivered — artifact criteria (2026-12-05)
+
+An `artifact` criterion is satisfied only when the file exists on the base branch head (read with `git show`;
+uncommitted files are not evidence), with the expected SHA-256 when one is given. It goes stale, and the goal
+reopens, when the committed content changes. **G2b (`verify_command`) is deliberately deferred:** running a test
+command inside the supervisor tick would block scheduling, so it needs an asynchronous runner in the task's Job
+Object. Until then such criteria stay `pending`, never satisfied.

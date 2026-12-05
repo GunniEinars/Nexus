@@ -136,3 +136,28 @@ def test_goals_read_endpoint_and_gateway_tiers(make_env, tmp_path):
     import pytest
     with pytest.raises(KeyError):
         b.goals("nope")
+
+
+def test_artifact_criterion_requires_the_committed_file_and_hash(make_env):
+    import hashlib
+    e = make_env(extra=SQLITE)
+    content = b"area table\n"
+    cmd(e, "goal_create", {"goal_id": "G-art", "title": "Docs", "outcome": "docs/area.md committed", "level": "mission",
+                           "criteria": [{"kind": "artifact", "spec": {"path": "docs/area.md",
+                                                                      "sha256": hashlib.sha256(content).hexdigest()}}]},
+        cid="c-gart")
+    settle(e, ["c-gart"])
+    (e.repo / "docs").mkdir()
+    (e.repo / "docs" / "area.md").write_bytes(content)          # on disk only: not evidence
+    orch.tick(orch.config())
+    assert goal(e, "G-art")["criteria"][0]["state"] == "pending"
+    git("add", "docs/area.md", cwd=e.repo)
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "docs", cwd=e.repo)
+    orch.tick(orch.config())
+    g = goal(e, "G-art")
+    assert g["criteria"][0]["state"] == "satisfied" and g["state"] == "complete"
+    (e.repo / "docs" / "area.md").write_bytes(b"changed\n")
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "edit", cwd=e.repo)
+    orch.tick(orch.config())
+    g = goal(e, "G-art")
+    assert g["criteria"][0]["state"] == "stale" and g["state"] == "active"     # hash no longer matches: reopened
