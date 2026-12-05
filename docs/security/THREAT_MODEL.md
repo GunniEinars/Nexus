@@ -86,10 +86,25 @@ instruction, is recorded as cooperative.
   - Agents work in per-agent Low-labelled clones, TEMP and harness state folders. Integration is a supervisor
     `git fetch` with hooks and fsmonitor disabled. Owner-authority operations go through a brokered channel with
     issuers derived from authentication (T2).
-  - **Does not protect:** unlabelled data elsewhere in the profile (readable by Low), network and localhost access, or
-    agents from each other (they share the Low-writable folders).
-  - **Open blockers:** Git Bash does not start at Low (Claude Code's shell tool); Kilo needs its state folders
-    redirected.
+  - **Does not protect:**
+    - unlabelled data elsewhere in the profile (readable by Low);
+    - network and localhost access;
+    - agents from each other. They share the Low-writable folders and the agent msys namespace, and a Low process
+      can read another Low process's memory and environment [EXP]. The provider credentials given to agents (the
+      Claude credential and the DeepSeek key) are therefore readable by every agent. Use dedicated, revocable,
+      spend-capped credentials;
+    - per-agent harness configuration. It is Low-writable, so route enforcement stays at dispatch.
+  - **Former blockers, resolved by design without weakening the boundary** (research/mode1-blockers.md, independently
+    re-checked):
+    - Git Bash runs at Low from an agent-only Git for Windows copy that never runs at Medium.
+    - The supervisor must hold the owner's msys namespaces (N5).
+    - Claude Code runs at Low with `CLAUDE_CONFIG_DIR` and TEMP redirected, using the PowerShell tool or the agent
+      Git copy.
+    - Kilo runs at Low with its XDG, HOME and TEMP folders redirected.
+  - **Owner channel:** the capability broker (CAPABILITY_BROKER.md): per-run named pipes, with the caller authenticated
+    by Job Object membership and a closed verb set.
+  - **Still owed:** a bounded real Claude Code session and a real DeepSeek Kilo task at Low, plus supervisor
+    integration.
 - **Mode 2, separate identity or VM** (stronger; needs administrator/IT or another machine). Documented for capable
   hosts.
 

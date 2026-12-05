@@ -48,3 +48,27 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
 - [EXP] At Low: git (mingw), node, bun, Store Python, PowerShell and `claude --version` work. **Git Bash fails.** Kilo
   fails until its state folders are redirected.
 - These are isolated experiments, not yet a NEXUS-integrated boundary. The prototype is next.
+
+## 2026-12-05 — Mode 1 blocker experiments (research/mode1-blockers.md) and independent re-check
+
+- **Stub only.** Claude Code and Kilo tool loops were driven by a mock API on 127.0.0.1 with dummy keys. **No real
+  provider run.**
+- [EXP] **Root cause of the Git Bash failure** (msys2-runtime source `mm/shared.cc`):
+  - the runtime opens `\BaseNamedObjects\msys-2.0S5-<hash of the msys-2.0.dll path>` with create access;
+  - the owner's Medium msys processes already hold that directory with a Medium label, so a Low process gets
+    0xC0000022.
+- [EXP] **A complete private Git for Windows copy** runs at Low: bash, coreutils, git commit and hooks work, and
+  profile writes are denied. A partial copy leaks back to the owner's `sh.exe` through git hooks.
+- [EXP] **N5, msys namespace squat by Low.** The Medium guard (pre-create and hold) denies the squat, and the owner's
+  bash still runs.
+- [EXP] **Claude Code at Low:**
+  - starts with `CLAUDE_CONFIG_DIR` and TEMP redirected;
+  - the PowerShell tool and the Bash tool (agent Git copy) both run at Low against the mock.
+- [EXP] **Kilo at Low,** with the XDG, HOME and TEMP environment of §C.3: a full tool loop against the mock, with all
+  files written inside the agent folder.
+- [EXP] **A Low process opened another Low process** and read its environment. The same against a Medium process was
+  denied.
+- **Independent re-check by the principal** (`scratchpad/lowtest/verify_blockers.py`):
+  - the original bash at Low: 0xC0000022 (reproduced);
+  - a `usr\bin`+`etc` copy at Low: `BASH_OK`, Low-folder write succeeded, profile write `Permission denied`;
+  - `OpenProcess(VM_READ|QUERY)` from Low: Low target OPEN, Medium target DENIED (error 5).
