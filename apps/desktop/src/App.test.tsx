@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, fmt } from "./App";
 import { FakeBridge } from "./api/bridge";
 import type { ConversationItem, DccEvent, Snapshot } from "./api/types";
@@ -30,7 +30,10 @@ function bridgeWith(overrides: Partial<Snapshot> = {}) {
   return new FakeBridge({ projects: [project], snapshots: { p1: { ...snap, ...overrides } }, events: { p1: [ev(1, "task.created")] } });
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  try { localStorage.clear(); } catch { /* no storage */ }
+});
 
 describe("design system", () => {
   it("maps every harness state, and anything unknown never looks like success", () => {
@@ -113,6 +116,7 @@ describe("App shell", () => {
   });
 
   it("offers to start the local API when it is unreachable", async () => {
+    localStorage.setItem("dcc-api-autostart", "off"); // the automatic start has its own tests below
     const b = bridgeWith();
     b.projects = async () => { throw new Error("API unreachable"); };
     render(<App bridge={b} />);
@@ -120,6 +124,84 @@ describe("App shell", () => {
     expect(screen.queryByText("Needs attention")).toBeNull();               // no stale project view under the offline card
     await act(async () => { fireEvent.click(btn); });
     expect(b.controls).toEqual([{ action: "api_start", projectId: undefined }]);
+  });
+});
+
+describe("desktop-owned API lifecycle (T8B)", () => {
+  it("auto-starts the local API exactly once at launch when it is unreachable", async () => {
+    const b = bridgeWith();
+    b.projects = async () => { throw new Error("API unreachable"); };
+    render(<App bridge={b} />);
+    expect(await screen.findByText("Starting local API…")).toBeTruthy();
+    expect(b.controls.filter((c) => c.action === "api_start")).toHaveLength(1);
+  });
+
+  it("never repeats the automatic start after a failure, across polls; the manual button still works", async () => {
+    vi.useFakeTimers();
+    try {
+      const b = bridgeWith();
+      b.projects = async () => { throw new Error("API unreachable"); };
+      b.controlErrors = { api_start: "could not start the API" };
+      render(<App bridge={b} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(b.controls.filter((c) => c.action === "api_start")).toHaveLength(1);
+
+      // Two more 5 s polls keep failing: the one-per-launch latch must hold.
+      await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+      expect(b.controls.filter((c) => c.action === "api_start")).toHaveLength(1);
+
+      const button = screen.getByRole("button", { name: "Start local API" });
+      await act(async () => { fireEvent.click(button); });
+      expect(b.controls.filter((c) => c.action === "api_start")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not auto-start when the setting is off", async () => {
+    localStorage.setItem("dcc-api-autostart", "off");
+    const b = bridgeWith();
+    b.projects = async () => { throw new Error("API unreachable"); };
+    render(<App bridge={b} />);
+    await screen.findByRole("button", { name: "Start local API" });
+    expect(b.controls.filter((c) => c.action === "api_start")).toHaveLength(0);
+  });
+
+  it("never auto-starts when the API is reachable at launch", async () => {
+    const b = bridgeWith();
+    render(<App bridge={b} />);
+    await screen.findByText("Needs attention");
+    expect(b.controls.filter((c) => c.action === "api_start")).toHaveLength(0);
+  });
+
+  it("offers 'Restart local API' in the palette when reachable and issues api_restart", async () => {
+    const b = bridgeWith();
+    render(<App bridge={b} />);
+    await screen.findByText("Needs attention");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const option = await screen.findByRole("option", { name: /Restart local API/ });
+    await act(async () => { fireEvent.click(option); });
+    expect(b.controls.filter((c) => c.action === "api_restart")).toHaveLength(1);
+  });
+
+  it("toggles the automatic API start setting from the palette", async () => {
+    const b = bridgeWith();
+    render(<App bridge={b} />);
+    await screen.findByText("Needs attention");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const option = await screen.findByRole("option", { name: /Turn off automatic API start/ });
+    await act(async () => { fireEvent.click(option); });
+    expect(localStorage.getItem("dcc-api-autostart")).toBe("off");
+  });
+
+  it("restarts the API from the stale-runtime warning", async () => {
+    const b = bridgeWith({ api_runtime: { serving: "rt-old", promoted: "rt-new", stale: true } });
+    render(<App bridge={b} />);
+    await screen.findByText("Needs attention");
+    fireEvent.click(screen.getByRole("button", { name: /^Operations:/ }));
+    const button = await screen.findByRole("button", { name: "Restart API" });
+    await act(async () => { fireEvent.click(button); });
+    expect(b.controls.filter((c) => c.action === "api_restart")).toHaveLength(1);
   });
 });
 

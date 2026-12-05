@@ -2,8 +2,10 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   applyPreferences,
+  loadApiAutostart,
   loadMotion,
   loadTheme,
+  saveApiAutostart,
   saveMotion,
   saveTheme,
   usePreferences,
@@ -117,6 +119,40 @@ describe("unavailable storage", () => {
     expect(() => saveMotion("reduce", throwingStorage)).not.toThrow();
     expect(loadTheme(throwingStorage)).toBe("dark");
     expect(loadMotion(throwingStorage)).toBe("system");
+  });
+});
+
+describe("API auto-start preference", () => {
+  it("defaults to on with empty or no storage", () => {
+    const storage = new FakeStorage();
+    expect(loadApiAutostart(storage)).toBe(true);
+    expect(loadApiAutostart(null)).toBe(true);
+  });
+
+  it("is off only for the explicit stored value", () => {
+    const storage = new FakeStorage();
+    storage.setItem("dcc-api-autostart", "off");
+    expect(loadApiAutostart(storage)).toBe(false);
+    storage.setItem("dcc-api-autostart", "on");
+    expect(loadApiAutostart(storage)).toBe(true);
+    storage.setItem("dcc-api-autostart", "sometimes");
+    expect(loadApiAutostart(storage)).toBe(true);
+  });
+
+  it("round-trips through the documented key", () => {
+    const storage = new FakeStorage();
+    saveApiAutostart(false, storage);
+    expect(storage.getItem("dcc-api-autostart")).toBe("off");
+    expect(loadApiAutostart(storage)).toBe(false);
+    saveApiAutostart(true, storage);
+    expect(storage.getItem("dcc-api-autostart")).toBe("on");
+    expect(loadApiAutostart(storage)).toBe(true);
+  });
+
+  it("stays on and never throws when storage is denied", () => {
+    expect(() => loadApiAutostart(throwingStorage)).not.toThrow();
+    expect(() => saveApiAutostart(false, throwingStorage)).not.toThrow();
+    expect(loadApiAutostart(throwingStorage)).toBe(true);
   });
 });
 

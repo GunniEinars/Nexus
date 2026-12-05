@@ -16,6 +16,7 @@ export interface Shortcut {
 
 export const THEME_KEY = "dcc-theme";
 export const MOTION_KEY = "dcc-motion";
+export const API_AUTOSTART_KEY = "dcc-api-autostart";
 
 /** The browser's localStorage, or null when it cannot be reached. Never throws. */
 function defaultStorage(): Storage | null {
@@ -58,6 +59,27 @@ export function loadMotion(storage?: Storage | null): MotionPref {
 export function saveMotion(m: MotionPref, storage?: Storage | null): void {
   try {
     resolveStorage(storage)?.setItem(MOTION_KEY, m);
+  } catch {
+    /* see saveTheme */
+  }
+}
+
+/**
+ * Whether the app may start the local API once by itself when it is unreachable at launch. The default is on:
+ * only an explicit stored `"off"` disables it, so a missing, unreadable or unavailable storage still starts the
+ * API (the finished app never needs a terminal — SECDEC §7).
+ */
+export function loadApiAutostart(storage?: Storage | null): boolean {
+  try {
+    return resolveStorage(storage)?.getItem(API_AUTOSTART_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function saveApiAutostart(on: boolean, storage?: Storage | null): void {
+  try {
+    resolveStorage(storage)?.setItem(API_AUTOSTART_KEY, on ? "on" : "off");
   } catch {
     /* see saveTheme */
   }
