@@ -149,3 +149,19 @@ def conflicts(task: dict, others: list[dict], *, case_insensitive: bool | None =
             seen.add(other_id)
             result.append(other_id)
     return result
+
+
+def in_scope(path: str, write_scope: list[str], *, case_insensitive: bool | None = None) -> bool:
+    """True when a changed path falls inside the write scope (same rule as the D72 scope check). Completion reports
+    under `reports/` are part of the done-file protocol and always allowed."""
+    import fnmatch
+    nf = normalize_pattern(path, case_insensitive=case_insensitive)
+    if nf.startswith("reports/"):
+        return True
+    for p in (normalize_pattern(x, case_insensitive=case_insensitive) for x in write_scope):
+        if any(c in p for c in "*?["):
+            if fnmatch.fnmatchcase(nf, p):
+                return True
+        elif nf == p or nf.startswith(p.rstrip("/") + "/"):
+            return True
+    return False

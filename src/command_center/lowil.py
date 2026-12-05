@@ -163,8 +163,9 @@ def resolve_exe(name: str) -> str:
 
 
 def spawn_low(argv: list[str], cwd: str | None = None, env: dict | None = None, stdout=None, stderr=None,
-              suspended: bool = False) -> LowProcess:
-    """Start argv at Low integrity. stdout/stderr may be open file objects (inheritable handles are set up)."""
+              suspended: bool = False, stdin=None) -> LowProcess:
+    """Start argv at Low integrity. stdin/stdout/stderr may be open file objects or raw Windows handles (ints);
+    they are made inheritable for the child."""
     import msvcrt
     a, k = _api()
     tok = low_token()
@@ -172,16 +173,16 @@ def spawn_low(argv: list[str], cwd: str | None = None, env: dict | None = None, 
         si = _STARTUPINFO()
         si.cb = ctypes.sizeof(si)
         inherit = False
-        if stdout is not None or stderr is not None:
+        if stdout is not None or stderr is not None or stdin is not None:
             si.dwFlags = 0x100  # STARTF_USESTDHANDLES
             def h(f):
                 if f is None:
                     return None
-                hh = msvcrt.get_osfhandle(f.fileno())
+                hh = f if isinstance(f, int) else msvcrt.get_osfhandle(f.fileno())
                 os.set_handle_inheritable(hh, True)
                 return hh
             si.hStdOutput, si.hStdError = h(stdout), h(stderr if stderr is not None else stdout)
-            si.hStdInput = None
+            si.hStdInput = h(stdin)
             inherit = True
         pi = _PROCESS_INFORMATION()
         exe = resolve_exe(argv[0])  # full path: no search-order hijack
@@ -261,8 +262,8 @@ _MSYS_SDDL = "D:(A;;CCDCLCSWRC;;;WD)"  # the runtime's own DACL (Everyone => CYG
 def msys_key(dll_path: str) -> str:
     """The runtime's installation key: hash_path_name(0, NT path of msys-2.0.dll), upper-cased (cygheap.cc)."""
     p = str(dll_path)
-    if not p.startswith("\??\\"):
-        p = "\??\\" + os.path.realpath(p)
+    if not p.startswith("\\??\\"):
+        p = "\\??\\" + os.path.realpath(p)
     h = 0
     for ch in p.upper():
         h = (ord(ch) + (h << 6) + (h << 16) - h) & 0xFFFFFFFFFFFFFFFF
@@ -273,8 +274,8 @@ def msys_namespace_names(key: str) -> list[str]:
     k = ctypes.WinDLL("kernel32")
     sid = wintypes.DWORD()
     k.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid))
-    return [f"\BaseNamedObjects\{MSYS_SHARED_ID}-{key}",
-            f"\Sessions\BNOLINKS\{sid.value}\{MSYS_SHARED_ID}-{key}"]
+    return [f"\\BaseNamedObjects\\{MSYS_SHARED_ID}-{key}",
+            f"\\Sessions\\BNOLINKS\\{sid.value}\\{MSYS_SHARED_ID}-{key}"]
 
 
 class _UNICODE_STRING(ctypes.Structure):
@@ -350,3 +351,32 @@ def label_of_handle(h) -> str:
         return out
     finally:
         k.LocalFree(sd)
+
+
+def _upload_pack_main(repo: str) -> int:
+    """`python lowil.py upload-pack <repo>`: the --upload-pack program for fetching from an UNTRUSTED clone (safeint).
+    Runs `git upload-pack` at Low integrity, so any config or hook in the clone acts only at Low. The environment is
+    minimal (no secrets); git's protocol variable is passed through."""
+    import msvcrt as _m  # noqa: F401  (Windows only)
+    k = ctypes.WinDLL("kernel32")
+    k.GetStdHandle.restype = wintypes.HANDLE
+    hin, hout, herr = (k.GetStdHandle(n) for n in (-10, -11, -12))
+    git = resolve_exe("git")
+    env = {"SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"),
+           "PATH": os.pathsep.join([os.path.dirname(git), os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                                                                      "System32")]),
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"}
+    for name in ("GIT_PROTOCOL",):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    p = spawn_low([git, "upload-pack", repo], cwd=repo, env=env, stdin=hin, stdout=hout, stderr=herr)
+    try:
+        return p.wait()
+    finally:
+        p.close()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "upload-pack":
+        sys.exit(_upload_pack_main(sys.argv[2]))
+    sys.exit("usage: lowil.py upload-pack <repo>")
