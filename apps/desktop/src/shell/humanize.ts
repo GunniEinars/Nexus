@@ -68,6 +68,8 @@ const HUMAN_KIND: Record<string, string> = {
   "legacy.registry_migrated": "Registry migrated",
   "legacy.auth_route_mismatch": "Auth route mismatch",
   "legacy.heavy_lock_released": "Heavy lane released",
+  "legacy.plan_hold_opened": "Plan awaiting approval",
+  "legacy.plan_hold_released": "Plan approved",
 };
 
 function words(part: string): string[] {
