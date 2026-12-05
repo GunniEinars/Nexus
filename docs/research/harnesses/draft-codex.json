@@ -1,0 +1,82 @@
+{
+  "schema": "nexus.exec-capabilities/1",
+  "draft": "not qualified",
+  "draft_note": "Research draft 2026-12-05 (docs/research/harnesses/codex-and-antigravity.md). Codex CLI is NOT installed on this workstation; every value below comes from official docs, not from a local --help. Must not be copied to config/adapters/ until Phase 0 (help/version) and Phase 1 (owner-authorized real turn) pass.",
+  "harness": {
+    "id": "codex",
+    "executable": "codex",
+    "tested_version": null,
+    "docs_version_reference": "rust-v0.174.0 (latest GitHub release and npm @openai/codex latest on 2026-12-05)",
+    "evidence": [
+      "learn.chatgpt.com/docs/non-interactive-mode.md (fetched 2026-12-05): codex exec --json event types",
+      "learn.chatgpt.com/docs/cli/reference.md (fetched 2026-12-05): exec flags, login options",
+      "learn.chatgpt.com/docs/app-server.md (fetched 2026-12-05): thread/turn/interrupt, model/list, account/*",
+      "learn.chatgpt.com/docs/auth.md (fetched 2026-12-05): ChatGPT sign-in vs API key, credential store",
+      "learn.chatgpt.com/docs/config-file/config-reference.md (fetched 2026-12-05): model_reasoning_effort"
+    ]
+  },
+  "roles": ["worker"],
+  "auth": {
+    "required_mode": "chatgpt",
+    "forbidden_modes": ["apikey", "chatgptAuthTokens", "amazonBedrock", "bedrockApiKey"],
+    "check": {"cli": ["codex", "login", "status"], "success": "exit 0 and output names ChatGPT", "app_server": "account/read -> account.type must be chatgpt"},
+    "strip_env": ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"],
+    "strip_env_reason": "CODEX_API_KEY switches codex exec to per-token API billing (D14: not authorized)",
+    "rate_limits": "app-server account/rateLimits/read (read-only)",
+    "overage_risk": "pricing.md: after included limits, purchased ChatGPT credits let work continue (billed). Owner must confirm no credits / no auto top-up, or NEXUS must stop at usage_limited."
+  },
+  "controls": {
+    "reasoning_effort": {
+      "kind": "config_override",
+      "cli": ["-c", "model_reasoning_effort=<value>"],
+      "app_server": {"thread/start": "effort", "turn/start": "effort (becomes the default for later turns on the thread)"},
+      "values_source": "app-server model/list -> data[].supportedReasoningEfforts[].reasoningEffort; defaultReasoningEffort",
+      "values_documented": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "values_note": "config doc: 'such as low, medium, high, xhigh, max, or ultra. Available levels depend on the model and client.' NEXUS must take the list from model/list per model, never from this array.",
+      "default": {"value": null, "meaning": "omitted: model's defaultReasoningEffort from model/list"},
+      "scope": "turn (app-server) / session (exec)",
+      "change_in_session": "next_turn (app-server turn/start effort)",
+      "requires_restart": false,
+      "out_of_band_overrides": {
+        "settings": "$CODEX_HOME/config.toml model_reasoning_effort, plan_mode_reasoning_effort, [profiles]",
+        "env": "CODEX_HOME",
+        "neutralize": "pass --ignore-user-config (auth still uses CODEX_HOME) and an explicit -c value"
+      },
+      "invalid_value_behavior": "unknown",
+      "confirmation": {"effective_value": "unknown", "evidence": "exec --json turn.completed.usage carries reasoning_output_tokens, no effort field (docs sample); app-server model/rerouted reports model changes"}
+    },
+    "model": {"cli": "--model", "values_source": "app-server model/list", "reroute_signal": "model/rerouted {fromModel,toModel,reason}"},
+    "sandbox": {
+      "cli": "--sandbox",
+      "values": ["read-only", "workspace-write", "danger-full-access"],
+      "exec_default": "read-only",
+      "nexus_default": "workspace-write",
+      "windows": {"config": "windows.sandbox = mxc | elevated | unelevated", "prefer": "features.prefer_mxc = true", "probe": "codex -c windows.sandbox=mxc sandbox --include-managed-config --permission-profile :workspace -- cmd.exe /d /c echo MXC_OK"},
+      "forbidden": ["danger-full-access", "--dangerously-bypass-approvals-and-sandbox", "--yolo"]
+    },
+    "approval": {"cli": "--ask-for-approval", "values": ["on-request", "never"], "nexus_default": "never (headless; sandbox bounds the run)"}
+  },
+  "exec": {
+    "command": ["codex", "exec", "--json", "--ignore-user-config", "--sandbox", "workspace-write", "--cd", "<worktree>", "--model", "<model>", "-c", "model_reasoning_effort=<value>", "-o", "<state>/last-message.txt", "-"],
+    "prompt": "stdin ('-'), never argv (Git Bash rewriting; see CLAUDE.md)",
+    "events": ["thread.started", "turn.started", "turn.completed", "turn.failed", "item.started", "item.updated", "item.completed", "error"],
+    "events_note": "docs list item.* generically; item.updated is inferred, not documented",
+    "session_id_field": "thread.started.thread_id",
+    "usage_field": "turn.completed.usage {input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens}",
+    "resume": ["codex", "exec", "resume", "<thread_id>", "-"],
+    "cancel": {"method": "process termination (Job Object)", "graceful": "none documented for exec"},
+    "git_required": true
+  },
+  "app_server": {
+    "command": ["codex", "app-server", "--listen", "stdio://"],
+    "transport": "JSONL over stdio; websocket is 'experimental and unsupported'",
+    "handshake": ["initialize {clientInfo:{name:'nexus',...}}", "initialized"],
+    "start": "thread/start {model, cwd, approvalPolicy, sandbox, effort}",
+    "turn": "turn/start {threadId, input, effort}",
+    "cancel": {"method": "turn/interrupt {threadId, turnId}", "result": "{} then turn/completed with turn.status=interrupted", "measured_latency_ms": null, "remote_stop_confirmed": false},
+    "resume": {"method": "thread/resume {threadId}", "retains": "unknown (to be measured)"},
+    "goals": {"methods": ["thread/goal/set", "thread/goal/get", "thread/goal/clear"], "notifications": ["thread/goal/updated", "thread/goal/cleared"], "nexus_rule": "D53: native complete = worker claim only"},
+    "terms_note": "app-server.md: 'App-server authentication has never been permitted for commercial or hosted services.' Personal local use only."
+  },
+  "qualification": {"phase0": "pending (not installed)", "phase1": "pending (needs owner authorization)"}
+}

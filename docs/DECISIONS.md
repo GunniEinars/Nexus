@@ -843,3 +843,27 @@ exactly one activation per continuation.
   `--port`.
 - **Research.** docs/research/mobile/tailscale-personal-setup.md: Personal plan facts, the owner action list, the
   access-policy JSON, and rollback.
+
+## D57 — Permanent policies POL1 and POL2 (free/open-source first; research-first; supply-chain verification)
+
+These apply to all NEXUS work, current and future:
+
+1. **Research first.** Before any substantial capability, research existing solutions: libraries, protocols,
+   open-source projects and standards. Use DeepSeek workers or research agents in parallel, verify their findings
+   independently, and let decisions follow from the research.
+2. **Free and open-source first.** In order of preference: FOSS, open standards, existing entitlements, free tiers,
+   local-first and self-hosted. Paid options only with a demonstrated material advantage, and only with existing
+   authorization or explicit owner approval. Trials, restricted free tiers and hidden infrastructure costs are
+   distinguished from genuinely free solutions. No expenditure is presented to the owner before this research.
+3. **Repository authenticity.** Verify the authoritative project, its official site and maintainer, its history and
+   forks, releases and tags, maintenance, advisories, dependencies and install scripts, licence, quality and tests.
+   Stars, forks and downloads are never proof. Third-party content is untrusted, and install scripts are never run
+   blindly.
+4. **Reuse decision.** For each candidate: use directly / adapt licensed code / adopt pattern / implement
+   independently / reject. Prefer minimal integrations, pin versions or revisions, keep provenance and notices
+   (docs/product/PROVENANCE.md), and review supply-chain risk.
+
+How this is applied in practice:
+- New dependencies require a provenance entry with the verified upstream, the revision and the licence.
+- Research briefs require exact revisions and verified-source/claim labels, as since RESEARCH_BRIEF.md.
+- Owner action lists separate free paths from billed ones.

@@ -1,0 +1,87 @@
+{
+  "schema": "nexus.exec-capabilities/1",
+  "draft": "not qualified",
+  "draft_note": "Research draft 2026-12-05 (docs/research/harnesses/codex-and-antigravity.md). The Antigravity CLI (agy) is NOT installed on this workstation; only the Antigravity IDE (GUI) is. Values come from official docs, not a local --help. Must not be copied to config/adapters/ until Phase 0 and Phase 1 pass.",
+  "harness": {
+    "id": "antigravity",
+    "executable": "agy",
+    "install_path_windows": "%LOCALAPPDATA%\\agy\\bin\\agy.exe (official install.ps1)",
+    "tested_version": null,
+    "docs_version_reference": "1.5.25 (auto-updater manifest windows_amd64.json, 2026-12-05)",
+    "self_update": "install.ps1: 'The Antigravity CLI automatically self-updates in the background.' No documented opt-out found; NEXUS must record agy --version on every run and refuse an unqualified version.",
+    "evidence": [
+      "antigravity.google/docs/cli/headless.md (fetched 2026-12-05)",
+      "antigravity.google/docs/ide/extensions/acp.md, /docs/cli/acp.md (fetched 2026-12-05)",
+      "antigravity.google/docs/cli/commands/effort.md, /docs/cli/reference.md (fetched 2026-12-05)",
+      "antigravity.google/docs/install.md, /docs/plans.md, /terms (fetched 2026-12-05)"
+    ]
+  },
+  "roles": ["worker"],
+  "auth": {
+    "required_mode": "oauth-personal",
+    "forbidden_modes": ["gemini-api-key", "agent-platform", "oauth-business"],
+    "store": "OS keyring (Windows Credential Manager); shared across Antigravity App, CLI, IDE extensions and SDK per docs",
+    "check": {"phase0": "agy -p \"/usage\" --output-format json (answered by the CLI, no model turn) -- unverified that it needs no model call", "failure_signal": "headless: 'authentication required' error; ACP: error code -32000 'Authentication required'"},
+    "strip_env": ["GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_CLOUD_LOCATION"],
+    "forbidden_settings": {"modelProvider": "must be absent (\"gemini\" = Gemini API key, billed)", "useG1Credits": "must be false (AI credits = billed overage)"},
+    "overage_risk": "plans.md: Pro/Ultra can spend purchased AI credits above baseline quota at Gemini Enterprise pricing when 'AI Credit Overages' = Always / useG1Credits = true."
+  },
+  "controls": {
+    "reasoning_effort": {
+      "kind": "session_flag",
+      "cli": "--effort",
+      "values": ["low", "medium", "high", "xhigh", "max"],
+      "values_note": "Per model: most offer low/medium/high; xhigh/max only where the model publishes them; Orchestrator models are not adjustable. Discover with: agy -p \"/effort\" --output-format json (read-only, current + available tiers).",
+      "model_slug_overlap": "model slugs embed effort (e.g. gemini-4-hydrogen-medium); NEXUS must not pass a slug and a conflicting --effort",
+      "default": {"value": null, "meaning": "flag omitted: the persisted /effort default in settings, else model default"},
+      "scope": "invocation (does not change saved default)",
+      "change_in_session": "next_activation (headless); ACP thinking-level option for a live session",
+      "requires_restart": false,
+      "out_of_band_overrides": {"settings": "~/.gemini/antigravity-cli/settings.json model (label) and /effort-persisted default", "neutralize": "always pass explicit --model and --effort"},
+      "invalid_value_behavior": "cli_error (documented for /effort; headless --model errors list '--effort' in the message; --effort-only rejection unverified)",
+      "confirmation": {"effective_value": "unknown", "evidence": "init event reports model only when overridden; usage has thinking_tokens, no effort field"}
+    },
+    "model": {"cli": "--model", "values_source": "agy models (per account)", "unknown_model": "headless exits 1 with status ERROR (no silent fallback)"},
+    "permissions": {
+      "mode_cli": "--mode",
+      "mode_values": ["accept-edits", "auto", "plan", "default"],
+      "mode_warning": "auto silently falls back to default when unavailable (Windows needs v1.4.4+ and the terminal sandbox; personal accounts only)",
+      "sandbox_cli": "--sandbox",
+      "sandbox_warning": "'no effect if the sandbox isn't available on your machine' -- silent; NEXUS must not treat it as a boundary",
+      "allow_rules": "settings.json permissions.allow, e.g. command(git)",
+      "forbidden": ["--dangerously-skip-permissions"]
+    }
+  },
+  "headless": {
+    "command": ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--model", "<slug>", "--effort", "<value>", "--mode", "accept-edits", "--print-timeout", "<dur>"],
+    "cwd": "<worktree>",
+    "prompt": "stdin line {\"event\":\"user\",\"message\":{\"content\":\"...\"}}",
+    "events": ["init", "step_update", "result"],
+    "step_types_observed": ["user_input", "agent_response", "tool", "checkpoint"],
+    "session_id_field": "conversation_id",
+    "status_values": ["SUCCESS", "ERROR", "CANCELED", "INTERRUPTED", "INVALID", "WAITING", "RUNNING"],
+    "usage_field": "result.usage {input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens} -- cumulative per session",
+    "resume": ["agy", "-p", "<prompt>", "--conversation", "<conversation_id>", "--output-format", "stream-json"],
+    "end": "close stdin: exits after the current turn completes",
+    "cancel": {"method": "none in-band (control_request is rejected with exit 2); process termination (Job Object) as fallback", "graceful": "SIGINT -> INTERRUPTED is documented for POSIX; Windows console-signal delivery to a Job Object child unverified"}
+  },
+  "acp": {
+    "command": ["agy", "acp"],
+    "protocol_version": null,
+    "qualified": false,
+    "cancel": {"method": "session/cancel (ACP standard; docs: 'Cancelling a turn ends open tool calls and abandons pending permission requests')", "measured_latency_ms": null, "remote_stop_confirmed": false},
+    "resume": {"method": "session/load or session/resume (docs: loading, resuming, listing, closing supported; resume does not replay history)", "retains": "unknown"},
+    "reasoning_effort": {"config_option": "Thinking level", "values_display": ["Low", "Medium", "High", "Extra", "Max"], "config_id": null, "category": "unknown (expected thought_level)", "session_default_observed": null, "warning": "set explicitly at session start (D48 lesson)"},
+    "model_scope_note": "docs: 'Third-party models are only offered to JetBrains IDEs..., Android Studio, Android Performance Analyzer, Zed, and Xcode' -- a NEXUS ACP client likely sees Gemini models only",
+    "flags": ["--add-dir", "--agent", "--sandbox", "--process-per-session", "--log-file", "--disable-telemetry"]
+  },
+  "terms": {
+    "permitted": "running the unmodified harness via ACP, as a tool or subagent from another harness, or the CLI in headless mode (Antigravity Additional Terms)",
+    "forbidden": "using Antigravity OAuth tokens directly in third-party software; repurposing the harness as a raw model proxy; sharing/pooling entitlements"
+  },
+  "rejected_interfaces": {
+    "antigravity-ide chat": "opens a GUI chat window; no machine-readable output",
+    "language_server_windows_x64.exe agentapi": "internal, undocumented IDE binary command; not a supported interface"
+  },
+  "qualification": {"phase0": "pending (agy not installed)", "phase1": "pending (needs owner authorization)"}
+}
