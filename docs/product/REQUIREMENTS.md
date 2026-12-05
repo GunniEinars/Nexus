@@ -139,6 +139,14 @@ Mandatory product acceptance gates (SEC §13). No production-readiness claim whi
 | SG6 | Endpoint and input validation (loopback URLs, sizes, malformed input) | Partial: G8, G6a, G10c resolved in code with tests; full audit P (T4) |
 | SG7 | Adversarial regression and operational security qualification | In progress: 18 adversarial unit/integration tests; OS/end-to-end evidence P |
 | SG8 | Independent re-review of every original finding | P (after T1/T2) |
+| SD1 | Security profile naming and enforcement: Mode 0, restricted workers with a trusted Medium principal, Mode 1 (fully restricted), Mode 2 (hardened); a requested profile is never silently downgraded (SECDEC §1) | P |
+| SD2 | Principal broker operations (task registration, task-state operations, safe integration) and execution of agent-written code, tests and builds at Low (SECDEC §1, §6) | P |
+| SD3 | The Medium-principal limitation is documented; N1 stays open against Medium agents until an enforceable boundary exists (SECDEC §1) | P |
+| SD4 | Future principal isolation research: separate identities, virtualization, isolated and brokered credentials, network control (SECDEC §2, §4) | P |
+| SD5 | Agent Git for Windows copy: authenticity, version, licence, integrity, protected shared destination, host-independent discovery, update procedure; msys namespace guard kept (SECDEC §3) | P |
+| SD6 | N6 process-escape prevention research; cancellation, emergency stop and recovery qualified on the supported process architectures (SECDEC §5) | P |
+| SD7 | Runtime service independence: API and supervisors survive the end of the development session; application-owned startup, discovery, health, restart, recovery (SECDEC §7) | P |
+| SD8 | Re-review package: every finding with classification, remediation, commits, unit and operational evidence, limitations and applicable profiles (SECDEC §8) | P |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 
