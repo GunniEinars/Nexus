@@ -1,7 +1,7 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
-  ProjectSummary, Snapshot } from "./types";
+  ProjectSummary, Snapshot, TaskDiff } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -26,6 +26,8 @@ export interface Bridge {
   control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string): Promise<string>;
   /** Execution options per role (manifests), overrides and last applied configuration (D50). Read-only. */
   execution(projectId: string): Promise<ExecutionInfo>;
+  /** Unified diff of a task branch against its base (D41). A missing task resolves to null. Read-only, untrusted. */
+  taskDiff(projectId: string, taskId: string): Promise<TaskDiff | null>;
   /** Project onboarding through the DCC launcher (D42): validate writes nothing; init/archive/restore are registry
    *  operations that never move or delete repository files. Resolves with the launcher's stdout (JSON for validate/list). */
   project(action: ProjectAction, args: Record<string, string>): Promise<string>;
@@ -35,6 +37,7 @@ export interface Bridge {
 }
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+const TASK_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 
 export function assertProjectId(id: string): string {
   if (!ID_RE.test(id)) throw new Error(`invalid project id: ${id}`);
@@ -92,6 +95,19 @@ export class TauriBridge implements Bridge {
 
   execution(projectId: string): Promise<ExecutionInfo> {
     return this.get<ExecutionInfo>(`/v1/projects/${assertProjectId(projectId)}/execution`);
+  }
+
+  async taskDiff(projectId: string, taskId: string): Promise<TaskDiff | null> {
+    if (!TASK_ID_RE.test(taskId)) throw new Error(`invalid task id: ${taskId}`);
+    const pid = assertProjectId(projectId);
+    try {
+      return await this.get<TaskDiff>(`/v1/projects/${pid}/tasks/${encodeURIComponent(taskId)}/diff`);
+    } catch (err) {
+      // `api_get` rejects with the plain string `HTTP <code>: <body>`; only a missing task is "no diff".
+      const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      if (message.startsWith("HTTP 404:")) return null;
+      throw err;
+    }
   }
 
   async project(action: ProjectAction, args: Record<string, string>): Promise<string> {
@@ -157,7 +173,7 @@ export class FakeBridge implements Bridge {
   constructor(public data: { projects: ProjectSummary[]; snapshots: Record<string, Snapshot>;
                              events: Record<string, DccEvent[]>; content?: Record<string, EventContent>;
                              commands?: CommandRecord[]; conversation?: Record<string, ConversationPage>;
-                             execution?: Record<string, ExecutionInfo> }) {}
+                             execution?: Record<string, ExecutionInfo>; diffs?: Record<string, TaskDiff> }) {}
 
   submitted: { projectId: string; kind: CommandKind; args: Record<string, unknown>; commandId: string }[] = [];
 
@@ -175,6 +191,9 @@ export class FakeBridge implements Bridge {
     const e = this.data.execution?.[projectId];
     if (!e) throw new Error("no execution info");
     return e;
+  }
+  async taskDiff(projectId: string, taskId: string): Promise<TaskDiff | null> {
+    return this.data.diffs?.[`${projectId}:${taskId}`] ?? null;
   }
   projectCalls: { action: ProjectAction; args: Record<string, string> }[] = [];
   projectResults: Partial<Record<ProjectAction, string>> = {};
