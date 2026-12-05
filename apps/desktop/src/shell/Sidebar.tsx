@@ -1,5 +1,6 @@
 // Signal 2 sidebar (SIGNAL_2.md §4): brand, project switcher, grouped labelled navigation, collapse, theme and palette.
 import { useEffect, useRef, useState, type ComponentType } from "react";
+import { sectionShortcutLabel } from "./shortcuts";
 import { Check, ChevronsUpDown, Command, Info, Moon, PanelLeftClose, PanelLeftOpen, Sun } from "lucide-react";
 import type { ProjectSummary } from "../api/types";
 import { PRODUCT } from "../brand/brand";
@@ -52,7 +53,7 @@ export function Sidebar({ sections, current, onSelect, projects, selected, onPro
               const b = badges[s.id];
               return (
                 <button key={s.id} className="sb-item" aria-current={current === s.id ? "page" : undefined}
-                        aria-label={s.label} title={`${s.label} (Alt+${i + 1})`} onClick={() => onSelect(s.id)}>
+                        aria-label={s.label} title={sectionShortcutLabel(s.id, i) ? `${s.label} (${sectionShortcutLabel(s.id, i)})` : s.label} onClick={() => onSelect(s.id)}>
                   <Icon size={17} aria-hidden />
                   {!collapsed && <span className="sb-label">{s.label}</span>}
                   {b && b.n > 0 && <span className={`sb-badge tone-${b.tone}`} aria-hidden>{b.n}</span>}

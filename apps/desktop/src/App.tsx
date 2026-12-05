@@ -19,6 +19,7 @@ import { operationalStatus, principalWorking } from "./shell/status";
 import { useProject } from "./shell/useProject";
 import { ActivityView } from "./views/ActivityView";
 import { ConnectionsView } from "./views/ConnectionsView";
+import { sectionShortcutKeys, sectionShortcutLabel } from "./shell/shortcuts";
 import { MissionControl } from "./views/MissionControl";
 import { PlanView } from "./views/PlanView";
 import { PrincipalWorkspace } from "./views/PrincipalWorkspace";
@@ -57,7 +58,7 @@ export type SectionId = (typeof SECTIONS)[number]["id"];
 /** The App owns the shortcut list; the Settings view only renders it. Keep in sync with onKey below. */
 export const SHORTCUTS: Shortcut[] = [
   { keys: ["Ctrl", "K"], action: "Open the command palette" },
-  ...SECTIONS.map((s, i) => ({ keys: ["Alt", String(i + 1)], action: `Open ${s.label}` })),
+  ...SECTIONS.flatMap((s, i) => { const keys = sectionShortcutKeys(s.id, i); return keys ? [{ keys, action: `Open ${s.label}` }] : []; }),
   { keys: ["Ctrl", "Shift", "L"], action: "Toggle light/dark theme" },
   { keys: ["Ctrl", "B"], action: "Collapse or expand the sidebar" },
   { keys: ["Ctrl", "."], action: "Open operations and diagnostics" },
@@ -108,6 +109,7 @@ export function App({ bridge }: { bridge: Bridge }) {
     if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "k") { setPaletteOpen((v) => !v); e.preventDefault(); }
     if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "b") { setCollapsed(!collapsed); e.preventDefault(); }
     if (e.ctrlKey && e.key === ".") { setOpsOpen((v) => !v); e.preventDefault(); }
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key === ",") { setSection("settings"); e.preventDefault(); }
   }, [toggleTheme, collapsed, setCollapsed]);
   useEffect(() => { window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); }, [onKey]);
 
@@ -135,7 +137,7 @@ export function App({ bridge }: { bridge: Bridge }) {
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = SECTIONS.map((s, i) => {
       const Icon = s.icon;
-      return { id: `go-${s.id}`, group: "Go to", label: s.label, hint: `Alt+${i + 1}`, icon: <Icon size={15} aria-hidden />,
+      return { id: `go-${s.id}`, group: "Go to", label: s.label, hint: sectionShortcutLabel(s.id, i) ?? undefined, icon: <Icon size={15} aria-hidden />,
                keywords: s.subtitle, run: () => setSection(s.id) };
     });
     for (const p of projects ?? []) {
