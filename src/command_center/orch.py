@@ -473,9 +473,49 @@ def ensure_agent_clone(task: dict, cfg: dict) -> Path:
     ad.mkdir(parents=True, exist_ok=True)
     for sub in ("home", "tmp", "xdg"):
         (ad / sub).mkdir(exist_ok=True)
-    os.replace(stage, clone)
+    for i in range(50):  # a scanner or a finishing git process can briefly hold a handle in the fresh tree (D9)
+        try:
+            os.replace(stage, clone)
+            break
+        except PermissionError:
+            if i == 49:
+                raise
+            time.sleep(0.1 * (1 + i // 10))
     lowil.set_label(clone, "LW", no_write_up=True)  # propagates to the moved tree's children
     return ad
+
+
+LOW_BASH_DENY = ("winget *", "*winget install*", "choco *", "msiexec*", "*msiexec *", "*-Verb RunAs*", "*-verb runas*",
+                 "npm install -g*", "npm i -g*", "*.msi *")
+
+
+def mode1_kilo_config(model: str) -> dict:
+    """mode1-preview: the NEXUS-owned Kilo config written into the agent's XDG config folder before every launch (the
+    agent no longer sees the owner's global Kilo config). Only the task model's provider is enabled; installers and
+    elevation are denied; no MCP servers. Low can rewrite this file during the run, so it is a convenience, not a
+    boundary: provider routes are enforced at dispatch (D72/T3)."""
+    prov = model.split("/", 1)[0] if "/" in model else None
+    bash = {"*": "allow", **{pat: "deny" for pat in LOW_BASH_DENY}}
+    out = {"$schema": "https://app.kilo.ai/config.json", "model": model, "small_model": model,
+           "default_agent": "code", "autoupdate": False, "snapshot": False, "mcp": {},
+           "permission": {"read": "allow", "glob": "allow", "grep": "allow", "list": "allow", "edit": "allow",
+                          "bash": bash, "external_directory": "allow", "skill": "deny", "task": "allow",
+                          "doom_loop": "allow"},
+           "experimental": {"continue_loop_on_deny": True}}
+    if prov:
+        out["enabled_providers"] = [prov]
+    return out
+
+
+def mode1_prompt(text: str, task: dict, ad: Path) -> str:
+    """mode1-preview: the rendered prompt names the supervisor-side worktree and done file; point the Low agent at its
+    own clone and done file instead (it can read, but not write, the trusted paths)."""
+    tid = task["id"]
+    pairs = [(task["worktree"], ad / "repo"), (str(DONE / f"{tid}.json"), ad / "done.json")]
+    for old, new in pairs:
+        for o in {str(old), Path(old).as_posix(), str(Path(old))}:
+            text = text.replace(o, Path(new).as_posix())
+    return text
 
 
 def low_worker_env(env: dict, ad: Path) -> dict:
@@ -1127,6 +1167,8 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     tasks = load_tasks()
     task = tasks[tid]
     text = Path(prompt_file).read_text(encoding="utf-8")
+    if security_profile(cfg) == "mode1-preview":
+        text = mode1_prompt(text, task, agents_root(cfg) / tid)
     marker = GUARD_LOADED
     guard_before = marker.stat().st_mtime if marker and marker.exists() else 0
     ad = None  # mode1-preview (D73): decided from OWNER config here, never from the (possibly not yet saved) task
@@ -1168,6 +1210,11 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             import lowil
             guard = lowil.MsysNamespaceGuard(owner_msys_dlls(cfg))  # N5: fails closed before any Low start
             env = low_worker_env(env, ad)
+            if not task.get("kilo_config"):  # a local route brings its own NEXUS config through KILO_CONFIG (D61)
+                kdir = ad / "xdg" / "config" / "kilo"
+                kdir.mkdir(parents=True, exist_ok=True)
+                (kdir / "kilo.jsonc").write_text(json.dumps(mode1_kilo_config(task.get("model", cfg["model"])),
+                                                            indent=2), encoding="utf-8")
             rec["security_profile"] = "mode1-preview"
             rec["msys_guarded"] = guard.names
             proc = job.spawn_low([lowil.resolve_exe(args[0]), *args[1:]], cwd=workdir, env=env, stdout=out)

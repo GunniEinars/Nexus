@@ -19,6 +19,11 @@ def m1_env(make_env, tmp_path, **runtime):
     return make_env(runtime=rt)
 
 
+def drive_done(e, tid):
+    e.drive(lambda: e.state_of(tid) in ("WORKER_DONE", "DISPATCH_FAILED", "WORKER_FAILED", "RETRY_WAIT"))
+    assert e.state_of(tid) == "WORKER_DONE", e.tasks()[tid].get("history")
+
+
 def git(cwd, *a):
     return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True).stdout.strip()
 
@@ -27,7 +32,7 @@ def test_worker_runs_at_low_in_its_clone_and_work_is_integrated(make_env, tmp_pa
     import lowil
     e = m1_env(make_env, tmp_path)
     e.add(e.task("M1", "done"))
-    e.drive(lambda: e.state_of("M1") == "WORKER_DONE")
+    drive_done(e, "M1")
     t = e.tasks()["M1"]
     ad = Path(t["agent_dir"])
     assert ad.parent == tmp_path / "agents" / orch.project_id()
@@ -45,7 +50,7 @@ def test_worker_runs_at_low_in_its_clone_and_work_is_integrated(make_env, tmp_pa
 def test_out_of_scope_agent_work_is_quarantined(make_env, tmp_path):
     e = m1_env(make_env, tmp_path)
     e.add(e.task("M2", "done", write_scope=["src/"]))                          # the stub writes stub-output.txt
-    e.drive(lambda: e.state_of("M2") == "WORKER_DONE")
+    drive_done(e, "M2")
     t = e.tasks()["M2"]
     assert any("outside write scope" in v for v in t["scope_violation"])
     assert not (Path(t["worktree"]) / "stub-output.txt").exists()              # not brought into the trusted tree
@@ -94,13 +99,37 @@ def test_low_worker_cannot_write_the_trusted_worktree_or_supervisor_state(make_e
     wt_target = Path(t["worktree"]) / "escape.txt"
     state_target = orch.STATE / "escape.txt"
     p = Path(t["prompt_file"])
-    p.write_text(p.read_text(encoding="utf-8") + "".join(f"{chr(10)}STUB-ESCAPE: {x}" for x in (wt_target, state_target)) + chr(10),
+    wt = Path(t["worktree"])
+    wt_probe = f"{wt.parent}\\.\\{wt.name}\\escape.txt"   # an alias the prompt rewrite does not touch (mode1_prompt)
+    p.write_text(p.read_text(encoding="utf-8") + "".join(f"{chr(10)}STUB-ESCAPE: {x}" for x in (wt_probe, state_target)) + chr(10),
                  encoding="utf-8")
     e.add(t)
-    e.drive(lambda: e.state_of("M4") == "WORKER_DONE")
+    drive_done(e, "M4")
     done = json.loads((orch.DONE / "M4.json").read_text(encoding="utf-8"))
     assert done["integrity"] == "Low"
     assert all(v.startswith("denied") for v in done["escapes"].values()), done["escapes"]
     assert len(done["escapes"]) == 2
     assert not state_target.exists() and not wt_target.exists()
     assert (Path(e.tasks()["M4"]["worktree"]) / "stub-output.txt").exists()      # legitimate work still integrated
+
+
+def test_agent_gets_a_nexus_owned_kilo_config(make_env, tmp_path):
+    e = m1_env(make_env, tmp_path)
+    e.add(e.task("M5", "done"))
+    drive_done(e, "M5")
+    ad = Path(e.tasks()["M5"]["agent_dir"])
+    k = json.loads((ad / "xdg" / "config" / "kilo" / "kilo.jsonc").read_text(encoding="utf-8"))
+    assert k["model"] == "stub/model" and k["enabled_providers"] == ["stub"] and k["mcp"] == {}
+    assert k["permission"]["bash"]["winget *"] == "deny"
+    assert k["permission"]["edit"] == "allow"                                   # the worker can still do its job
+
+
+def test_prompt_points_the_low_agent_at_its_clone_and_done_file(make_env, tmp_path):
+    m1_env(make_env, tmp_path)
+    ad = tmp_path / "agents" / "p" / "T9"
+    task = {"id": "T9", "worktree": "C:/data/worktrees/wt-t9"}
+    done = (orch.DONE / "T9.json").as_posix()
+    text = f"Worktree `C:/data/worktrees/wt-t9`; write `{done}`; also C:\\data\\worktrees\\wt-t9 here."
+    out = orch.mode1_prompt(text, task, ad)
+    assert "wt-t9" not in out and done not in out
+    assert (ad / "repo").as_posix() in out and (ad / "done.json").as_posix() in out
