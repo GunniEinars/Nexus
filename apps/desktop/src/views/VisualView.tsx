@@ -439,7 +439,8 @@ function CaptureDetail({ capture, captures, snapshot, bridge, projectId, submit,
                         afterImage={image} split={split} onSplit={setSplit} />
         ) : null}
 
-        {errors.length > 0 && (
+        {/* An empty draft is not an error (found in the native end-to-end run): the Send button is simply disabled. */}
+        {annotations.length > 0 && errors.length > 0 && (
           <ul className="vv-errors" aria-label="Annotation errors">
             {errors.map((e) => <li key={e}>{e}</li>)}
           </ul>

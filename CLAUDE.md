@@ -23,7 +23,8 @@ first, then `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`.
   "real".
 - The active supervisor runs from an immutable snapshot under `%USERPROFILE%\.dcc\runtime\`. Editing this
   repository does not change it; to deploy a change: commit → `dcc runtime snapshot` → `dcc runtime promote <id>`
-  (runs the snapshot's tests) → `dcc supervisor stop <project>` → `dcc supervisor start <project>` (D16).
+  (runs the snapshot's tests) → `dcc supervisor stop <project>` → `dcc supervisor start <project>` (D16) → restart the local API so it serves the new
+  runtime (`dcc api stop`, then `dcc api serve` or the desktop's API start); a stale API returns 404 for new routes.
 - Never read `<state>/logs/` (raw worker transcripts). Architect output in `<state>/arch-logs/` may be read.
 - Never enable an advisor or another billed route (Fable usage credits, Kilo Gateway, OpenRouter) without the
   owner's explicit authorization (D14).

@@ -214,7 +214,7 @@ describe("VisualView feedback drafting", () => {
 
     const before = screen.getByRole("button", { name: "Send to the principal (0 annotations)" });
     expect((before as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("1..30 annotations")).toBeTruthy();
+    expect(screen.queryByText("1..30 annotations")).toBeNull();   // an empty draft is not shown as an error
 
     drawBox(overlay);
     const after = screen.getByRole("button", { name: "Send to the principal (1 annotations)" });

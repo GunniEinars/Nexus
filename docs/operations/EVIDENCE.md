@@ -35,7 +35,8 @@
     `ollama/qwen3:4b-instruct-2507-q4_K_M`.
   - Principal disabled; one worker; 25-minute limit.
   - Run directory `%TEMP%
-exus-quallocalun-20261205T082852`.
+exus-quallocal
+un-20261205T082852`.
 
 | Check | Result |
 |---|---|
@@ -60,3 +61,30 @@ exus-quallocalun-20261205T082852`.
   - measure tokens per second before dispatch (a route-check extension).
 - **Run 1 and run 2 failed before the worker started:** a probe setup error (no preamble; then a stale run directory)
   — fixed in the probe. The probe now also cancels its task on timeout.
+
+## W3 UI native end-to-end (D58), 2026-12-05 — real desktop build, REAL dcc-auto supervisor
+
+- **Probes:** `docs/operations/probes/qualify_w3_ui.py` and `w3_ui_drive.mjs`.
+- **Build:** release build of canonical main `39d41b9` (`cargo build --release`; no installer). Launched on dcc-auto's
+  native lane (package QUALW3UI, isolated WebView data) with a loopback DevTools port, and closed gracefully
+  afterwards.
+- **Runtime:** supervisor and API on `f7e3624ba631`.
+
+| # | Step | Result |
+|---|---|---|
+| 1 | Navigate to "Visual feedback" | ✔ |
+| 2 | "Capture running build" from the UI → `visual_capture` executed by the live supervisor; the capture appears in the gallery (scoped capture of this very instance, 1602×1032, revision "unknown") | ✔ |
+| 3 | Capture detail opens; image loaded via `/visual/{id}/image` | ✔ |
+| 4 | Box drawn with real pointer input (DevTools Input events) on the annotation canvas | ✔ |
+| 5 | "Send to the principal" → UI says "accepted", not done | ✔ |
+| 6 | Supervisor executed `visual_feedback`: past feedback lists the annotated image and message `MSG-20261205T123220395`, delivered to the dcc-auto principal | ✔ |
+
+- **Result: 9/9** (sub-steps included).
+- **Screenshots:** `docs/design/screenshots/2026-12-05/nexus-w3-ui-{1,2,3}-*.png`.
+- **Found by the run (fixed):**
+  1. **The local API was a stale runtime** (started 02:23, before two promotions), so `/visual` returned 404. The
+     deploy procedure lacked an API restart; it is now in CLAUDE.md. The API was restarted through its STOP file.
+  2. **After a successful send, the empty draft showed a red "1..30 annotations" error.** Errors now appear only for
+     a non-empty draft; test updated.
+  3. **First driver attempts** drew outside the viewport and clicked a disabled button; the driver now scrolls into
+     view and treats a disabled button as a failure.

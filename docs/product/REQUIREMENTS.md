@@ -101,7 +101,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | WS1a | W1-A: `TaskDiff` type, `Bridge.taskDiff` (Tauri + Fake), pure never-throwing unified-diff parser with line numbers | I, S (merged) |
 | WS1b | W1-B: review-note model and one deterministic, length-capped Markdown message for the principal | I, S (merged) |
 | WS1c | W1-C: DiffView (Signal 2 tokens, untrusted patch as text only), inline notes, single owner_message send; RunInspector Changes tab | I, S (merged) |
-| WS2 | Native application screenshot capture (NEXUS-launched windows only), attach, annotate, send to the principal, link to the task, before/after, acceptance | I backend (D58: scoped capture, store, annotated feedback, review; 388 tests; native qualification 7/7); UI merged 2026-12-05 via delegated mission W3 (W3A model 3adbc7b, W3B canvas 8b6364a, W3C Visual feedback view 5582327; unit/FakeBridge-tested, no native end-to-end UI run yet); import of external screenshots P |
+| WS2 | Native application screenshot capture (NEXUS-launched windows only), attach, annotate, send to the principal, link to the task, before/after, acceptance | Q: backend D58 (native 7/7) and UI (delegated W3) qualified natively end to end against the real dcc-auto supervisor 2026-12-05 (9/9, EVIDENCE); import of external screenshots P; owner visual acceptance P |
 | WS3 | Visual regression qualification | P (V2) |
 | WS4 | Application previews (per-task ports, setup/teardown) | P (W4) |
 | WS5 | Integrated terminal; file/worktree inspection; conversation checkpoints | P |

@@ -42,7 +42,8 @@ const until = async (expr, timeoutMs = 30000) => {
   return null;
 };
 const clickText = (sel, text) => evaluate(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(sel)})]
-  .find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)})); if (!b) return false; b.click(); return true; })()`);
+  .find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)})); if (!b || b.disabled) return false;
+  b.scrollIntoView({ block: "center" }); b.click(); return true; })()`);
 const shot = async (name) => {
   const r = await send("Page.captureScreenshot", { format: "png" });
   writeFileSync(join(outDir, name), Buffer.from(r.result.data, "base64"));
@@ -72,6 +73,8 @@ step("capture detail opened", await until("!!document.querySelector('[data-testi
 await until("(() => { const i = document.querySelector('.ac-image'); return i && i.complete && i.naturalWidth > 0; })()", 20000);
 await shot("w3-e2e-1-capture-detail.png");
 await clickText(".vv-toolbar button", "Box");
+await evaluate(`document.querySelector('[data-testid="ac-overlay"]').scrollIntoView({ block: "center" })`);
+await sleep(600);
 const box = await evaluate(`(() => { const r = document.querySelector('[data-testid="ac-overlay"]').getBoundingClientRect();
   return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
 const px = (fx, fy) => ({ x: box.x + box.w * fx, y: box.y + box.h * fy });
