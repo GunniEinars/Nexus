@@ -125,6 +125,21 @@ teams; hardware limits never become product restrictions.
 | LA12 | Supervisor-enforced Plan approval (no task additions or dispatch before approval) | I, S (D66: plan holds; tasks held; principal cannot release; owner approve plan:<id>); real end-to-end run: P |
 | LA13 | Lightweight coding harness research (Pi and other open-source harnesses): source architecture, loop, tool schemas, prompt construction, context management, model compatibility, permissions, cancellation, Windows; value across modest and powerful hosts; not release-blocking; existing Kilo/Claude Code not replaced unnecessarily (LQC) | Research done (D71: source study of Pi + mini-swe-agent); adapter deferred; one bounded Pi probe pending the owner's approval to install pinned third-party software |
 
+### Security acceptance gates (SEC; D72; docs/security/)
+
+Mandatory product acceptance gates (SEC §13). No production-readiness claim while a Critical finding is open. A security-sensitive capability may be implemented without being security-qualified.
+
+| ID | Gate | Status |
+|---|---|---|
+| SG1 | Owner authority: agents cannot approve plans, release owner-only holds, change billing/security policy, enable remote access, pair or revoke devices, or impersonate the owner | **Open (Critical: N1, G1, G2).** Batch 1 mitigations are cooperative; enforcement needs T1 (Low-integrity agents + NWNR-labelled state) and T2 (authority bound to authentication) |
+| SG2 | Provider and billing authorization deny-by-default at every execution boundary | Partial: dispatch-time worker check (D72-e); owner-authority keys out of agent-writable config; principal activation/resume/retry/alternate harness checks P (T3) |
+| SG3 | Protected supervisor state not modifiable by agents | **Open (Critical: G1).** T1 Mode 1 is verified feasible by experiment (NWNR label + Low token); prototype P |
+| SG4 | Remote access security (gateway, pairing, device keys, replay, sessions) | Partial: G6a resolved; G6b–g, G7 open (T6); real-device and private-network qualification is the owner's |
+| SG5 | Worker isolation: preventive filesystem scope plus independent verification | Partial: the environment allowlist (enforced) and write-scope detection with owner-only acceptance (detection only); preventive isolation P (T1) |
+| SG6 | Endpoint and input validation (loopback URLs, sizes, malformed input) | Partial: G8, G6a, G10c resolved in code with tests; full audit P (T4) |
+| SG7 | Adversarial regression and operational security qualification | In progress: 18 adversarial unit/integration tests; OS/end-to-end evidence P |
+| SG8 | Independent re-review of every original finding | P (after T1/T2) |
+
 ### Integrated engineering workspace (RES §4, REC §6)
 
 | ID | Requirement | Status |
