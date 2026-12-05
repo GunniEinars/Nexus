@@ -1,0 +1,18 @@
+{
+  "name": "NEXUS",
+  "short_name": "NEXUS",
+  "description": "NEXUS AI Development Command Center",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "background_color": "#03110a",
+  "theme_color": "#3df060",
+  "icons": [
+    {
+      "src": "/app/favicon.png",
+      "sizes": "32x32",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
