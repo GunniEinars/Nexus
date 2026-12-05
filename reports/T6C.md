@@ -66,8 +66,9 @@ the status code, not the message, so it still passes with the new body. No test 
 
 - `python -m pytest tests/test_api.py -q` → **15 passed**, 0 failed, exit 0 (14.01 s), on the final content.
 - `env -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest -q` → **437 passed**, 0 failed, 0 skipped, 0 errors,
-  `PYTEST_EXIT=0` (207.70 s). This is the whole-suite gate (the worker harness sets `ADCC_ROLE`/`ADCC_TASK_ID`, which
-  the non-hermetic tests below leak into subprocesses).
+  `PYTEST_EXIT=0` (213.79 s). This is the whole-suite gate, run on the final code commit `77ba919` (this report-only
+  follow-up does not change code): the worker harness sets `ADCC_ROLE`/`ADCC_TASK_ID`, which the non-hermetic tests
+  below leak into subprocesses.
 - Plain `python -m pytest` (with the worker env still set) → **429 passed, 8 failed** (427.22 s). The 8 failures are
   pre-existing test-hermeticity gaps, not this change: the managed-worker variables leak into subprocess CLI calls
   so owner commands are refused (`refusing: … is an owner decision and cannot be submitted from a managed worker`).
