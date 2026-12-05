@@ -270,6 +270,22 @@ export interface VisualImage {
   data_url: string;           // data:image/png;base64,... (CSP allows img-src data:)
 }
 
+// ---------------------------------------------------------------- file / worktree inspection (WS5, D70)
+export type TaskRef = "branch" | "base";
+export interface TaskTreeEntry { name: string; path: string; type: "dir" | "file"; size: number | null; }
+export interface TaskTree {
+  task: string; ref: TaskRef; ref_name: string; path: string;
+  entries: TaskTreeEntry[]; truncated: boolean;
+  note: string;                 // committed content of the branch; uncommitted worktree changes are not shown
+}
+export interface TaskFile {
+  task: string; ref: TaskRef; ref_name: string; path: string; size: number;
+  binary: boolean;
+  text: string | null;          // UNTRUSTED repository content: render as plain text only; null when binary
+  truncated: boolean;           // over 256 KiB
+  trust: "untrusted";
+}
+
 export interface TaskDiff {
   task: string;
   base: string;

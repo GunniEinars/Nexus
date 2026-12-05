@@ -1278,3 +1278,17 @@ Recorded in docs/architecture/TEAM_CONFIGURATIONS.md.
   7. a real goal through the evidence gate;
   8. harness and workspace development;
   9. security and architecture review preparation.
+
+## D70 — File and worktree inspection (WS5): read-only, through git
+
+- `GET /v1/projects/{id}/tasks/{task}/tree?path=&ref=branch|base` and `.../file?path=&ref=branch|base`.
+- Content is read from the task's **branch** (or its **base**, for before/after) with `git ls-tree` /
+  `git show <ref>:<path>`, never from the filesystem. Escaping the repository is therefore impossible by
+  construction.
+- Refs come from the registry, never the request. Paths are validated: relative, no `..`, no drive or `:`.
+- Files are bounded to 256 KiB, detected as binary or text, and returned as untrusted text. Only committed content is
+  shown; uncommitted worktree changes are not, and the UI says so.
+- Frontend contract: `TaskTree`, `TaskFile`, `TaskRef`, and `Bridge.taskTree` / `taskFile` (Tauri + Fake). The views
+  are delegated (mission W6).
+- Tests: tree listing, file text and binary handling, a base-ref miss, four escape attempts, and a ref injection
+  refused.

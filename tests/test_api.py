@@ -240,3 +240,31 @@ def test_host_endpoint_reports_identity_and_last_profile_without_discovering(ser
     (root / "host-profile.json").write_text(json.dumps({"host_id": ident["host_id"], "tools": {}}), encoding="utf-8")
     code, body, _ = get(srv, "/v1/host")
     assert body["identity"]["host_id"] == ident["host_id"] and body["profile"]["tools"] == {}
+
+
+def test_task_tree_and_file_read_the_branch_through_git_and_refuse_escapes(served):
+    """D70 (WS5): read-only tree/file of a task branch (or its base) via git; paths cannot escape; text untrusted."""
+    srv, s, state = served
+    import subprocess as sp
+    proj = json.loads((state.parent / "project.json").read_text(encoding="utf-8"))
+    repo = proj["repo"]
+    g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", repo]
+    sp.run(g + ["checkout", "-q", "-b", "t1"], check=True)
+    (Path(repo) / "src").mkdir(exist_ok=True)
+    (Path(repo) / "src" / "app.py").write_text("print('<script>x</script>')\n", encoding="utf-8")
+    (Path(repo) / "src" / "blob.bin").write_bytes(b"\0\1\2")
+    sp.run(g + ["add", "src"], check=True)
+    sp.run(g + ["commit", "-q", "-m", "T1: app"], check=True)
+    sp.run(g + ["checkout", "-q", "main"], check=True)
+    code, root, _ = get(srv, "/v1/projects/proj/tasks/T1/tree")
+    assert code == 200 and any(e["name"] == "src" and e["type"] == "dir" for e in root["entries"])
+    code, sub, _ = get(srv, "/v1/projects/proj/tasks/T1/tree?path=src")
+    assert [e["name"] for e in sub["entries"]] == ["app.py", "blob.bin"]
+    code, f, _ = get(srv, "/v1/projects/proj/tasks/T1/file?path=src/app.py")
+    assert code == 200 and f["text"].startswith("print('<script>") and f["trust"] == "untrusted" and not f["binary"]
+    assert get(srv, "/v1/projects/proj/tasks/T1/file?path=src/blob.bin")[1]["binary"] is True
+    assert get(srv, "/v1/projects/proj/tasks/T1/file?path=src/app.py&ref=base")[0] == 404   # not on the base
+    for bad in ("../../etc/passwd", "src/../../x", "C:/Windows/win.ini", "src/app.py:x"):
+        code, body, _ = get(srv, f"/v1/projects/proj/tasks/T1/file?path={bad}")
+        assert code in (400, 404), bad
+    assert get(srv, "/v1/projects/proj/tasks/T1/tree?ref=HEAD~1")[0] == 400                  # refs only from the registry

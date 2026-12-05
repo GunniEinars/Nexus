@@ -1,7 +1,8 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
-  GoalsInfo, HostInfo, ProjectSummary, Snapshot, TaskDiff, VisualCapture, VisualImage } from "./types";
+  GoalsInfo, HostInfo, ProjectSummary, Snapshot, TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture,
+  VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -35,6 +36,10 @@ export interface Bridge {
   /** Project onboarding through the DCC launcher (D42): validate writes nothing; init/archive/restore are registry
    *  operations that never move or delete repository files. Resolves with the launcher's stdout (JSON for validate/list). */
   project(action: ProjectAction, args: Record<string, string>): Promise<string>;
+  /** Directory listing of a task's branch (or its base) at `path` (D70). Missing task/ref/path resolves to null. */
+  taskTree(projectId: string, taskId: string, path?: string, ref?: TaskRef): Promise<TaskTree | null>;
+  /** One file of a task's branch (or base), bounded; text is untrusted (D70). Missing resolves to null. */
+  taskFile(projectId: string, taskId: string, path: string, ref?: TaskRef): Promise<TaskFile | null>;
   /** Goals with criteria and supervisor-measured evidence (D53). Read-only; completion is never a command. */
   goals(projectId: string): Promise<GoalsInfo>;
   /** Visual captures and their feedback, newest first (D58). Read-only; window titles are untrusted. */
@@ -154,6 +159,28 @@ export class TauriBridge implements Bridge {
     return this.get<GoalsInfo>(`/v1/projects/${assertProjectId(projectId)}/goals`);
   }
 
+  private async getOrNull<T>(path: string): Promise<T | null> {
+    try {
+      return await this.get<T>(path);
+    } catch (err) {
+      const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      if (message.startsWith("HTTP 404:")) return null;
+      throw err;
+    }
+  }
+
+  taskTree(projectId: string, taskId: string, path = "", ref: TaskRef = "branch"): Promise<TaskTree | null> {
+    if (!TASK_ID_RE.test(taskId)) throw new Error(`invalid task id: ${taskId}`);
+    const q = new URLSearchParams({ path, ref });
+    return this.getOrNull<TaskTree>(`/v1/projects/${assertProjectId(projectId)}/tasks/${encodeURIComponent(taskId)}/tree?${q}`);
+  }
+
+  taskFile(projectId: string, taskId: string, path: string, ref: TaskRef = "branch"): Promise<TaskFile | null> {
+    if (!TASK_ID_RE.test(taskId)) throw new Error(`invalid task id: ${taskId}`);
+    const q = new URLSearchParams({ path, ref });
+    return this.getOrNull<TaskFile>(`/v1/projects/${assertProjectId(projectId)}/tasks/${encodeURIComponent(taskId)}/file?${q}`);
+  }
+
   async visualCaptures(projectId: string): Promise<VisualCapture[]> {
     return (await this.get<{ captures: VisualCapture[] }>(`/v1/projects/${assertProjectId(projectId)}/visual`)).captures;
   }
@@ -235,7 +262,8 @@ export class FakeBridge implements Bridge {
                              commands?: CommandRecord[]; conversation?: Record<string, ConversationPage>;
                              execution?: Record<string, ExecutionInfo>; diffs?: Record<string, TaskDiff>;
                              visual?: Record<string, VisualCapture[]>; images?: Record<string, VisualImage>;
-                             goals?: Record<string, GoalsInfo>; host?: HostInfo }) {}
+                             goals?: Record<string, GoalsInfo>; host?: HostInfo;
+                             trees?: Record<string, TaskTree>; files?: Record<string, TaskFile> }) {}
 
   submitted: { projectId: string; kind: CommandKind; args: Record<string, unknown>; commandId: string }[] = [];
 
@@ -262,6 +290,13 @@ export class FakeBridge implements Bridge {
   }
   async goals(projectId: string): Promise<GoalsInfo> {
     return this.data.goals?.[projectId] ?? { goals: [], schema: "v4" };
+  }
+  /** Keys: "<project>:<task>:<ref>:<path>" (path "" for the root). */
+  async taskTree(projectId: string, taskId: string, path = "", ref: TaskRef = "branch"): Promise<TaskTree | null> {
+    return this.data.trees?.[`${projectId}:${taskId}:${ref}:${path}`] ?? null;
+  }
+  async taskFile(projectId: string, taskId: string, path: string, ref: TaskRef = "branch"): Promise<TaskFile | null> {
+    return this.data.files?.[`${projectId}:${taskId}:${ref}:${path}`] ?? null;
   }
   async visualCaptures(projectId: string): Promise<VisualCapture[]> {
     return this.data.visual?.[projectId] ?? [];

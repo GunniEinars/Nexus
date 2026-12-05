@@ -22,6 +22,8 @@ Endpoints (JSON unless noted):
   GET /v1/projects/{id}/execution               execution options/overrides per role (D50)
   GET /v1/projects/{id}/goals                   goals, criteria and evidence (D53)
   GET /v1/host                                  this host's identity and last discovered profile (D59; read-only)
+  GET /v1/projects/{id}/tasks/{task}/tree?path=&ref=branch|base   directory listing of the task branch (D70)
+  GET /v1/projects/{id}/tasks/{task}/file?path=&ref=branch|base   one file, bounded, untrusted text (D70)
   GET /v1/projects/{id}/visual                  visual captures and feedback metadata, newest first (D58)
   GET /v1/projects/{id}/visual/{capture}/image?file=NAME   one stored PNG as a data URL (original or annotated)
   POST /v1/projects/{id}/commands               {"command_id", "kind", "args"} -> 202 accepted (D36)
@@ -375,6 +377,75 @@ class Backend:
         return {"capture_id": cap, "file": name, "width": rec["width"], "height": rec["height"],
                 "data_url": "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")}
 
+    _PATH_RE = re.compile(r"[A-Za-z0-9 ._/+@()\[\]-]{0,400}")
+
+    def _task_git(self, pid: str, tid: str, ref: str):
+        """(git runner, resolved ref) for a task's branch or its base; refs come from the registry, never from the
+        request (D41/D70)."""
+        import subprocess
+        t = self.task_record(pid, tid)
+        if t is None or not t.get("branch"):
+            return None, None
+        proj = json.loads((self._pdir(pid) / "project.json").read_text(encoding="utf-8"))
+        name = t["branch"] if ref == "branch" else (t.get("base") or proj.get("base_branch") or "main")
+        if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", name) or name.startswith("-") or ".." in name:
+            return None, None
+
+        def git(*args: str, text: bool = True):
+            r = subprocess.run(["git", "-C", proj["repo"], *args], capture_output=True, text=text,
+                               **({"encoding": "utf-8", "errors": "replace"} if text else {}), timeout=30,
+                               creationflags=0x08000000)
+            return r.stdout if r.returncode == 0 else None
+        return git, name
+
+    def _safe_path(self, path: str | None) -> str | None:
+        path = (path or "").replace("\\", "/").strip("/")
+        if not self._PATH_RE.fullmatch(path) or ".." in path.split("/") or ":" in path:
+            return None
+        return path
+
+    def task_tree(self, pid: str, tid: str, path: str | None, ref: str = "branch") -> dict | None:
+        """Directory listing of a task's branch (ref=branch) or base (ref=base) at `path` (D70). Read-only."""
+        rel = self._safe_path(path)
+        if rel is None or ref not in ("branch", "base"):
+            return {"error": "invalid path or ref"}
+        git, name = self._task_git(pid, tid, ref)
+        if git is None:
+            return None
+        out = git("ls-tree", "-l", "-z", name, "--", (rel + "/") if rel else ".")
+        if out is None:
+            return None
+        entries = []
+        for rec in out.split("\0"):
+            if not rec.strip():
+                continue
+            meta, _, fname = rec.partition("\t")
+            mode, typ, _obj, size = (meta.split() + ["", "", "", ""])[:4]
+            entries.append({"name": fname.rsplit("/", 1)[-1], "path": fname, "type": "dir" if typ == "tree" else "file",
+                            "size": int(size) if size.isdigit() else None})
+        entries.sort(key=lambda e: (e["type"] != "dir", e["name"].lower()))
+        return {"task": tid, "ref": ref, "ref_name": name, "path": rel, "entries": entries[:2000],
+                "truncated": len(entries) > 2000, "note": "committed content of the branch; uncommitted worktree "
+                "changes are not shown"}
+
+    def task_file(self, pid: str, tid: str, path: str | None, ref: str = "branch") -> dict | None:
+        """One file of a task's branch or base, bounded and returned as UNTRUSTED text (D70)."""
+        rel = self._safe_path(path)
+        if not rel or ref not in ("branch", "base"):
+            return {"error": "invalid path or ref"}
+        git, name = self._task_git(pid, tid, ref)
+        if git is None:
+            return None
+        size = git("cat-file", "-s", f"{name}:{rel}")
+        if size is None:
+            return None
+        raw = git("show", f"{name}:{rel}", text=False) or b""
+        limit = 262_144
+        binary = b"\0" in raw[:8192]
+        text = None if binary else raw[:limit].decode("utf-8", "replace")
+        return {"task": tid, "ref": ref, "ref_name": name, "path": rel, "size": int(size.strip() or 0),
+                "binary": binary, "text": text, "truncated": len(raw) > limit, "trust": "untrusted"}
+
     def task_record(self, pid: str, tid: str) -> dict | None:
         snap_tasks = {t["id"]: t for t in self.snapshot(pid)["tasks"]}
         return snap_tasks.get(tid)
@@ -566,6 +637,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self.backend.host())
             if len(parts) >= 4 and parts[:2] == ["v1", "projects"]:
                 pid, rest = parts[2], parts[3:]
+                if len(rest) == 3 and rest[0] == "tasks" and rest[2] in ("tree", "file"):
+                    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", rest[1]):
+                        return self._send(400, {"error": "bad task id"})
+                    fn = self.backend.task_tree if rest[2] == "tree" else self.backend.task_file
+                    out = fn(pid, rest[1], q.get("path"), q.get("ref", "branch"))
+                    if out and out.get("error"):
+                        return self._send(400, out)
+                    return self._send(200, out) if out else self._send(404, {"error": "no such task, ref or path"})
                 if len(rest) == 3 and rest[0] == "tasks" and rest[2] in ("diff", "spec"):
                     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", rest[1]):
                         return self._send(400, {"error": "bad task id"})
