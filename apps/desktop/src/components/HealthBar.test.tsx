@@ -186,6 +186,93 @@ describe("HealthBar", () => {
     expect(alert.querySelector("script")).toBeNull();
   });
 
+  it("warns that the local API serves an older runtime, with the ids", () => {
+    render(
+      <HealthBar
+        apiReachable={true}
+        stream={liveStream}
+        snapshot={snapshot({
+          api_runtime: { serving: "rt-20260101-aaaa", promoted: "rt-20260202-bbbb", stale: true },
+        })}
+        lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        now={NOW}
+      />,
+    );
+
+    expect(screen.getByText("Local API serves an older runtime — restart the API")).toBeTruthy();
+    expect(screen.getByText("serving rt-20260101-aaaa · promoted rt-20260202-bbbb")).toBeTruthy();
+    // A status, not an alert: the Health region plus the warning item.
+    expect(screen.getAllByRole("status")).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not warn when the API runtime is not stale", () => {
+    render(
+      <HealthBar
+        apiReachable={true}
+        stream={liveStream}
+        snapshot={snapshot({
+          api_runtime: { serving: "rt-20260101-aaaa", promoted: "rt-20260202-bbbb", stale: false },
+        })}
+        lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        now={NOW}
+      />,
+    );
+
+    expect(screen.queryByText(/Local API serves an older runtime/)).toBeNull();
+    expect(screen.queryByText(/promoted/)).toBeNull();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+
+  it("does not warn when an older API omits api_runtime", () => {
+    render(
+      <HealthBar
+        apiReachable={true}
+        stream={liveStream}
+        snapshot={snapshot()}
+        lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        now={NOW}
+      />,
+    );
+
+    expect(screen.queryByText(/Local API serves an older runtime/)).toBeNull();
+  });
+
+  it("does not warn when api_runtime is null", () => {
+    render(
+      <HealthBar
+        apiReachable={true}
+        stream={liveStream}
+        snapshot={snapshot({ api_runtime: null })}
+        lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        now={NOW}
+      />,
+    );
+
+    expect(screen.queryByText(/Local API serves an older runtime/)).toBeNull();
+  });
+
+  it("renders stale runtime ids as literal text", () => {
+    const serving = "<b>serving</b>";
+    const promoted = "<script>alert(1)</script>";
+    render(
+      <HealthBar
+        apiReachable={true}
+        stream={liveStream}
+        snapshot={snapshot({ api_runtime: { serving, promoted, stale: true } })}
+        lastEventObservedAt={new Date(NOW - 5_000).toISOString()}
+        now={NOW}
+      />,
+    );
+
+    const ids = screen.getByText(`serving ${serving} · promoted ${promoted}`);
+    expect(ids.textContent).toBe(`serving ${serving} · promoted ${promoted}`);
+    // HTML-like text stays text: no element is created from it.
+    expect(ids.querySelector("b")).toBeNull();
+    expect(ids.querySelector("script")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("never uses HTML injection", () => {
     expect(healthBarSource).not.toMatch(/dangerouslySetInnerHTML/);
     expect(healthBarSource).not.toMatch(/\binnerHTML\b/);

@@ -54,6 +54,17 @@ export function HealthBar({
   const drift = snapshot?.drift ?? null;
   const authHold = snapshot ? snapshot.auth_hold : null;
 
+  // T7C: the API process can outlive a runtime promotion (T7B's `api_runtime`). Older APIs omit the block, so
+  // only an explicit `stale: true` warns; there is no restart control here, so the warning is text only.
+  const apiRuntime = snapshot?.api_runtime ?? null;
+  const staleApiRuntime = apiRuntime?.stale === true;
+  const servingRuntime = apiRuntime?.serving ?? null;
+  const promotedRuntime = apiRuntime?.promoted ?? null;
+  // Ids are untrusted display data. They are only shown when both are known (stale is only true for two known,
+  // differing ids); an empty string is treated as not known rather than rendered as a blank.
+  const runtimeIdsKnown =
+    servingRuntime !== null && servingRuntime !== "" && promotedRuntime !== null && promotedRuntime !== "";
+
   return (
     <div className="health-bar">
     <section role="status" aria-label="Health" className="health">
@@ -124,6 +135,22 @@ export function HealthBar({
         <span>principal {snapshot?.configured.architect_model ?? UNKNOWN} (configured)</span>
       </span>
     </section>
+    {/* Sibling of the Health status region, not nested: nested live regions are announced unreliably. */}
+    {staleApiRuntime ? (
+      <div role="status" className="health">
+        <span className="health-item warn">
+          <span>Local API serves an older runtime — restart the API</span>
+          {runtimeIdsKnown ? (
+            <>
+              {" "}
+              <span className="muted mono">
+                serving {servingRuntime} · promoted {promotedRuntime}
+              </span>
+            </>
+          ) : null}
+        </span>
+      </div>
+    ) : null}
     {/* Sibling of the status region (not nested): two live regions inside each other are announced unreliably. */}
     {authHold !== null ? (
       <div role="alert" className="error health-auth-hold">
