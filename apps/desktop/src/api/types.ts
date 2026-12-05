@@ -115,7 +115,7 @@ export interface EventContent {
 // ---- Owner commands (D35, D36). "accepted" means stored in the inbox, never "executed".
 export type CommandKind =
   | "pause" | "resume" | "drain" | "stop" | "emergency_stop" | "set_priority" | "set_task_state"
-  | "cancel_task" | "cancel_principal" | "owner_message" | "approve" | "new_principal_session";
+  | "cancel_task" | "cancel_principal" | "owner_message" | "approve" | "new_principal_session" | "set_execution";
 export type CommandState = "accepted" | "executing" | "succeeded" | "failed" | "rejected";
 
 export interface CommandRecord {
@@ -157,4 +157,38 @@ export interface ConversationPage {
   items: ConversationItem[];
   next_after: number;
   messages: OwnerMessage[];
+}
+
+// ---- Execution profiles (D46, D50). Options are exact harness tokens from capability manifests.
+export interface ExecutionAppliedRecord {
+  control: string;
+  requested: string | null;
+  requested_from: string | null;
+  applied: { value: string | null; via: string | null; state: "applied" | "not_set"; meaning?: string };
+  confirmed: { value: string | null; state: string; evidence?: string | null };
+  warning?: string;
+  provider_effective_documented?: string;
+  out_of_band?: { env: string; value: string; note: string };
+}
+
+export interface ExecutionRole {
+  harness: string | null;
+  harness_version_tested: string | null;
+  model_configured: string | null;
+  reasoning_effort: {
+    options: string[];
+    model_default: string | null;
+    warnings: Record<string, string>;
+    current: { value: string; level: string; origin: string } | null;
+    scope: string | null;
+    change_in_session: string | null;
+    confirmation: string;
+  };
+  last_applied: ExecutionAppliedRecord[] | null;
+}
+
+export interface ExecutionInfo {
+  project_id: string;
+  roles: { principal: ExecutionRole; worker: ExecutionRole };
+  note: string;
 }

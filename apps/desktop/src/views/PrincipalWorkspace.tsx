@@ -13,6 +13,7 @@ import { principalWorking } from "../shell/status";
 import { CopyButton, SafeMarkdown } from "../principal/markdown";
 import { ContextPanel } from "../principal/ContextPanel";
 import "./PrincipalWorkspace.css";
+import { ExecutionControl } from "../principal/ExecutionControl";
 
 export { SafeMarkdown };
 
@@ -326,6 +327,7 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
                   </button>
                 ))}
               </div>
+              <ExecutionControl bridge={bridge} projectId={projectId} role="principal" submit={submit} refreshKey={liveTick} />
               <span className={`pw-hint ${sendState.kind === "error" ? "is-error" : sendState.kind === "sent" ? "is-sent" : ""}`}
                     aria-live="polite">{hint}</span>
               <span className="pw-kbd" aria-hidden><kbd className="kbd">Ctrl</kbd><kbd className="kbd">Enter</kbd></span>

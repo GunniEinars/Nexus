@@ -1,6 +1,6 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
-import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage,
+import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
   ProjectSummary, Snapshot } from "./types";
 
 export type Unsubscribe = () => void;
@@ -24,6 +24,8 @@ export interface Bridge {
   conversation(projectId: string, after: number): Promise<ConversationPage>;
   /** Supervisor/API lifecycle through the DCC launcher (promoted runtime); resolves with the launcher's output. */
   control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string): Promise<string>;
+  /** Execution options per role (manifests), overrides and last applied configuration (D50). Read-only. */
+  execution(projectId: string): Promise<ExecutionInfo>;
   /** Project onboarding through the DCC launcher (D42): validate writes nothing; init/archive/restore are registry
    *  operations that never move or delete repository files. Resolves with the launcher's stdout (JSON for validate/list). */
   project(action: ProjectAction, args: Record<string, string>): Promise<string>;
@@ -88,6 +90,10 @@ export class TauriBridge implements Bridge {
     return invoke<string>("dcc_control", { action, projectId: projectId ?? null });
   }
 
+  execution(projectId: string): Promise<ExecutionInfo> {
+    return this.get<ExecutionInfo>(`/v1/projects/${assertProjectId(projectId)}/execution`);
+  }
+
   async project(action: ProjectAction, args: Record<string, string>): Promise<string> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<string>("dcc_project", { action, args });
@@ -150,7 +156,8 @@ export function newCommandId(): string {
 export class FakeBridge implements Bridge {
   constructor(public data: { projects: ProjectSummary[]; snapshots: Record<string, Snapshot>;
                              events: Record<string, DccEvent[]>; content?: Record<string, EventContent>;
-                             commands?: CommandRecord[]; conversation?: Record<string, ConversationPage> }) {}
+                             commands?: CommandRecord[]; conversation?: Record<string, ConversationPage>;
+                             execution?: Record<string, ExecutionInfo> }) {}
 
   submitted: { projectId: string; kind: CommandKind; args: Record<string, unknown>; commandId: string }[] = [];
 
@@ -163,6 +170,11 @@ export class FakeBridge implements Bridge {
   async control(action: "supervisor_start" | "supervisor_stop" | "api_start", projectId?: string) {
     this.controls.push({ action, projectId });
     return `${action} ok`;
+  }
+  async execution(projectId: string): Promise<ExecutionInfo> {
+    const e = this.data.execution?.[projectId];
+    if (!e) throw new Error("no execution info");
+    return e;
   }
   projectCalls: { action: ProjectAction; args: Record<string, string> }[] = [];
   projectResults: Partial<Record<ProjectAction, string>> = {};
