@@ -1,0 +1,114 @@
+"""D46: execution profiles — capability manifests, layered resolution with origins, exact-token validation (refuse,
+never translate), out-of-band environment handling, isolation, and the supervisor contract (frozen at dispatch,
+unsupported never launches, applied configuration recorded on run.ended). Stub workers only; no provider calls."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import orch
+import profiles
+import store as st
+
+SQLITE = {"event_store": True, "project_id": "p-prof", "scheduler_authority": "sqlite"}
+
+
+def test_manifests_are_valid_and_match_installed_help_tokens():
+    cc = profiles.load_manifest("claude-code")
+    kilo = profiles.load_manifest("kilo")
+    assert cc["controls"]["reasoning_effort"]["values"] == ["low", "medium", "high", "xhigh", "max"]
+    assert cc["controls"]["reasoning_effort"]["cli"] == "--effort"
+    assert kilo["controls"]["reasoning_effort"]["cli"] == "--variant"
+    assert kilo["controls"]["reasoning_effort"]["models"]["deepseek/deepseek-flash"]["values"] == ["low", "medium", "high"]
+    assert profiles.load_manifest("no-such-harness") is None
+
+
+def test_resolution_precedence_and_origin():
+    r = profiles.resolve([("task", "T1", {"reasoning_effort": "high"}), ("global", "g", {"reasoning_effort": "low"}),
+                          ("project", "p", {"reasoning_effort": None})])           # None = inherit
+    assert r["reasoning_effort"] == {"value": "high", "level": "task", "origin": "T1"}
+    assert profiles.resolve([("global", "g", {"reasoning_effort": "low"})])["reasoning_effort"]["level"] == "global"
+    assert profiles.resolve([]) == {}
+    with pytest.raises(ValueError):
+        profiles.resolve([("galaxy", "x", {"reasoning_effort": "low"})])
+    with pytest.raises(ValueError):
+        profiles.resolve([("task", "x", {"temperature": 0.2})])                   # not a declared control
+
+
+def test_nothing_requested_applies_nothing_and_claims_nothing():
+    """A7: the current configuration (no effort flag) is preserved and reported truthfully."""
+    for harness, model in (("claude-code", "opus"), ("kilo", "deepseek/deepseek-flash"), (None, None)):
+        argv, recs = profiles.apply(harness, model, {})
+        assert argv == []
+        assert recs[0]["applied"]["state"] == "not_set" and recs[0]["requested"] is None
+        assert recs[0]["confirmed"] == {"value": None, "state": "unknown", "evidence": recs[0]["confirmed"]["evidence"]}
+
+
+def test_exact_tokens_are_applied_and_unsupported_values_refused_never_translated():
+    req = lambda v: {"reasoning_effort": {"value": v, "level": "role", "origin": "principal"}}
+    argv, recs = profiles.apply("claude-code", "opus", req("xhigh"))
+    assert argv == ["--effort", "xhigh"] and recs[0]["applied"] == {"value": "xhigh", "via": "--effort xhigh", "state": "applied"}
+    assert recs[0]["requested_from"] == "role:principal" and recs[0]["confirmed"]["state"] == "unknown"
+    with pytest.raises(profiles.Unsupported, match="supported: low, medium, high, xhigh, max"):
+        profiles.apply("claude-code", "opus", req("ultra"))
+    argv, recs = profiles.apply("kilo", "deepseek/deepseek-flash", req("medium"))
+    assert argv == ["--variant", "medium"]                                          # exact token, not "high"
+    assert recs[0]["provider_effective_documented"] == "high" and "maps medium to high" in recs[0]["warning"]
+    with pytest.raises(profiles.Unsupported):                                       # provider has max; harness does not
+        profiles.apply("kilo", "deepseek/deepseek-flash", req("max"))
+    with pytest.raises(profiles.Unsupported, match="not supported for kilo / other/model"):
+        profiles.apply("kilo", "other/model", req("high"))                          # undeclared model
+    with pytest.raises(profiles.Unsupported):
+        profiles.apply(None, "x", req("high"))                                      # unknown harness
+
+
+def test_out_of_band_env_never_silently_outranks_an_applied_value():
+    req = {"reasoning_effort": {"value": "high", "level": "project", "origin": "p"}}
+    _, recs = profiles.apply("claude-code", "opus", req)
+    env = {"CLAUDE_CODE_EFFORT_LEVEL": "low", "PATH": "x"}
+    profiles.adjust_env(env, recs)
+    assert "CLAUDE_CODE_EFFORT_LEVEL" not in env and recs[0]["out_of_band_removed"] == "CLAUDE_CODE_EFFORT_LEVEL"
+    _, recs = profiles.apply("claude-code", "opus", {})
+    env = {"CLAUDE_CODE_EFFORT_LEVEL": "low"}
+    profiles.adjust_env(env, recs)
+    assert env == {"CLAUDE_CODE_EFFORT_LEVEL": "low"}                               # not ours to change (A7)
+    assert recs[0]["out_of_band"]["value"] == "low"                                 # but recorded: it decides
+    assert profiles.adjust_env({}, recs) == {}
+
+
+def test_overrides_do_not_leak_between_tasks_roles_or_projects():
+    p1 = {"project_id": "p1", "execution": {"worker": {"reasoning_effort": "high"}}}
+    p2 = {"project_id": "p2"}
+    t_over = {"id": "A", "execution": {"reasoning_effort": "low"}}
+    t_plain = {"id": "B"}
+    res = lambda role, cfg, t=None: profiles.resolve(profiles.layers_for(role, cfg, {}, t)).get("reasoning_effort")
+    assert res("worker", p1, t_over)["value"] == "low" and res("worker", p1, t_plain)["value"] == "high"
+    assert res("worker", p2, t_plain) is None                                       # other project unaffected
+    assert res("principal", p1) is None                                             # other role unaffected
+    g = {"execution": {"principal": {"reasoning_effort": "medium"}}}
+    assert profiles.resolve(profiles.layers_for("principal", p2, g))["reasoning_effort"]["level"] == "global"
+
+
+def test_supervisor_unsupported_profile_never_launches(make_env):
+    e = make_env(extra=SQLITE, runtime={"execution": {"worker": {"reasoning_effort": "high"}}})  # stub: no manifest
+    e.add(e.task("U1", "done"))
+    e.drive(lambda: e.state_of("U1") == "DISPATCH_FAILED")
+    t = orch.load_tasks()["U1"]
+    assert "execution profile" in json.dumps(t.get("history"))
+    assert not (e.state / "runs" / "U1-1.json").exists() and t.get("attempts", 0) == 0
+
+
+def test_supervisor_records_applied_configuration_on_run_ended(make_env):
+    """Positive path (D26): with nothing configured the task runs exactly as before and its run says so."""
+    e = make_env(extra=SQLITE)
+    e.add(e.task("P1", "done"))
+    e.drive(lambda: e.state_of("P1") == "WORKER_DONE")
+    t = orch.load_tasks()["P1"]
+    assert t["execution_applied"]["argv"] == []
+    s = st.Store(e.state / "dcc.sqlite3", "p-prof")
+    try:
+        ended = [x for x in s.read_since(0, limit=500) if x["kind"] == "run.ended" and x["run_id"] == "P1-1"]
+        assert ended and ended[0]["payload"]["execution"][0]["applied"]["state"] == "not_set"
+    finally:
+        s.close()

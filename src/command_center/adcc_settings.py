@@ -54,6 +54,7 @@ DEFAULT_RUNTIME = {
     "worker_overrun_hours": 6,
     "housekeeping_every_ticks": 10,          # original: every 10th tick (first tick included)
     "janitor": {},                           # janitor thresholds (min_age_s, idle_window_s, idle_cpu_s)
+    "execution": {},                         # D46: {"principal"|"worker": {"reasoning_effort": "<exact token>"}}; {} = no flag (harness default)
 }
 
 #: Installation defaults. Every hardcoded constant of the original orch.py lives here.

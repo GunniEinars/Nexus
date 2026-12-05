@@ -363,6 +363,32 @@ def _ev(kind: str, payload: dict, **kw) -> dict:
     return contracts.make_event(kind, project_id=project_id(), payload=payload, **kw)
 
 
+def _global_config() -> dict:
+    root = _data_root()
+    p = root / "config.json" if root else None
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p and p.is_file() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def worker_execution(t: dict, cfg: dict) -> dict:
+    """D46: resolve global → project → task for the worker, validate against the harness manifest and freeze the
+    result on the task (applied argv + records). Raises profiles.Unsupported."""
+    import profiles
+    model = t.get("model", cfg["model"])
+    resolved = profiles.resolve(profiles.layers_for("worker", cfg, _global_config(), {**t}))
+    argv, records = profiles.apply(profiles.harness_id(S.worker_command), model, resolved)
+    return {"argv": argv, "records": records, "resolved_at": now()}
+
+
+def principal_execution(cfg: dict) -> tuple[list[str], list[dict]]:
+    """D46: the principal's applied execution configuration for the next activation (global → project)."""
+    import profiles
+    resolved = profiles.resolve(profiles.layers_for("principal", cfg, _global_config()))
+    return profiles.apply(profiles.harness_id(S.architect_command), cfg.get("architect_model"), resolved)
+
+
 def worker_provider() -> str:
     _need()
     exe = " ".join(S.worker_command).lower()
@@ -865,6 +891,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     guard_before = marker.stat().st_mtime if marker and marker.exists() else 0
     args = [*S.worker_command, "run", "--format", "json", "--dir", task["worktree"], "-m",
             task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
+    args += [str(a) for a in (task.get("execution_applied") or {}).get("argv") or []]  # D46, frozen at dispatch
     if task.get("session_id") and task.get("resume_session", True) and int(attempt) > 1:
         args += ["-s", task["session_id"]]
     args.append(text)
@@ -984,7 +1011,8 @@ def tick(cfg: dict) -> None:
                 att = t.get("attempts") or 1
                 record(lambda: [_ev("run.ended", {"exit_code": rec.get("exit_code"),
                                                   "duration_s": info["duration_s"], "head": info["head"],
-                                                  "dirty_files": info["dirty_files"], "done_file": bool(done)},
+                                                  "dirty_files": info["dirty_files"], "done_file": bool(done),
+                                                  "execution": (t.get("execution_applied") or {}).get("records")},
                                     task_id=tid, attempt=att, run_id=f"{tid}-{att}", provider=worker_provider(),
                                     model=t.get("model", cfg["model"]), session_id=t.get("session_id"),
                                     actor_role="worker", idempotency_key=f"run.ended:{tid}-{att}")])
@@ -1055,6 +1083,13 @@ def tick(cfg: dict) -> None:
                 if (STATE / "PAUSE").exists():  # a pause issued during this tick wins (pause race incident)
                     paused = True
                     break
+                try:  # D46: resolve and freeze the execution profile at dispatch; unsupported never launches
+                    t["execution_applied"] = worker_execution(t, cfg)
+                except Exception as exc:  # noqa: BLE001 - profiles.Unsupported or an invalid manifest
+                    t["state"] = "DISPATCH_FAILED"
+                    history(t, f"execution profile: {exc}")
+                    emit("dispatch_failed", tid, error=f"execution profile: {exc}"[:400])
+                    continue
                 try:
                     launch(t, cfg)
                     running += 1
@@ -1216,12 +1251,15 @@ def maybe_activate_architect(cfg: dict) -> None:
         except ValueError:
             args += ["--add-dir", str(extra_dir)]
     args += [str(a) for a in cfg.get("architect_extra_args") or []]
+    exec_argv, exec_records = principal_execution(cfg)  # D46; raises profiles.Unsupported before any launch
+    args += exec_argv
     if cfg.get("architect_session"):
         args += ["--resume", cfg["architect_session"]]
     arch_logs = STATE / "arch-logs"  # architect output is kept apart from raw worker transcripts (logs/)
     arch_logs.mkdir(parents=True, exist_ok=True)
     out = arch_logs / f"architect-{datetime.now().strftime('%Y%m%dT%H%M%S')}.jsonl"
     prompt_file, delivered = compose_principal_prompt(prompt_file, real, out)
+    out.with_suffix(".execution.json").write_text(json.dumps(exec_records, indent=2), encoding="utf-8")  # D46
     p = spawn_detached([PY, str(Path(__file__)), "_runarchitect", str(out), json.dumps(args), str(prompt_file)],
                        S.main_checkout)
     if delivered:
@@ -1396,6 +1434,12 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
     t0 = time.time()
     with open(out, "w", encoding="utf-8") as f, open(prompt_file, "rb") as prompt:
         env = child_env()
+        exec_file = Path(out).with_suffix(".execution.json")  # D46: applied execution configuration
+        exec_records = json.loads(exec_file.read_text(encoding="utf-8")) if exec_file.exists() else None
+        if exec_records is not None:
+            import profiles
+            profiles.adjust_env(env, exec_records)
+            exec_file.write_text(json.dumps(exec_records, indent=2), encoding="utf-8")
         env["ADCC_ROLE"] = "principal"  # dcc.py refuses supervisor/runtime changes from a principal (D17, D21)
         if "--input-format" in args:
             code = _run_principal_streaming(args, prompt.read().decode("utf-8", errors="replace"), f, env)
@@ -1436,7 +1480,8 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
         # D44: the principal activation's run ends at the process exit the supervisor measured (as for workers);
         # session.ended is the provider's own statement and does not close the run.
         run_id = "arch-" + Path(out).stem.split("-", 1)[1]
-        record(lambda: [_ev("run.ended", {"exit_code": code, "duration_s": round(time.time() - t0)}, run_id=run_id, provider="claude", session_id=sid,
+        record(lambda: [_ev("run.ended", {"exit_code": code, "duration_s": round(time.time() - t0),
+                                          "execution": exec_records}, run_id=run_id, provider="claude", session_id=sid,
                             actor_role="principal", idempotency_key=f"run.ended:{run_id}")])
         side = Path(out).with_suffix(".messages.json")
         if side.exists():

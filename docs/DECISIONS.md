@@ -558,3 +558,28 @@ Principles:
 5. The mobile client is a presentation of the authoritative supervisor behind a separate loopback gateway. It never
    gets the local API token. Network membership never authorizes a command.
 6. No admin, hosted relay, billed service or public exposure without explicit owner (and IT) approval.
+
+## D46 — Execution profiles: capability manifests, layered resolution, applied configuration per run
+
+Roadmap F1–F3 (D45) and owner mandate Part A.
+- **Manifests.** `config/adapters/{claude-code,kilo}.json` (schema `nexus.exec-capabilities/1`) declare the
+  reasoning-effort control with exact tokens, taken from the installed CLIs' help and cited research:
+  - Claude Code 2.1.336: `--effort` low/medium/high/xhigh/max, session scope; `CLAUDE_CODE_EFFORT_LEVEL` outranks
+    the flag.
+  - Kilo 7.8.40: `--variant` low/medium/high for `deepseek/deepseek-flash`; DeepSeek maps medium to high; Kilo
+    silently ignores invalid variants, so NEXUS validates.
+- **Resolver.** `src/command_center/profiles.py` resolves explicit overrides global → project → task today, with the
+  remaining levels (preset, role, agent, mission, turn) reserved, and keeps each value's origin.
+- **Applying values.** A value that is not declared for the harness and model is refused before launch; the task
+  goes `DISPATCH_FAILED` with the reason. It is never mapped to another value.
+- **Out-of-band overrides.** When NEXUS applies a value, an out-of-band variable that would outrank it is removed
+  from the child environment. When NEXUS applies nothing, such a variable is left alone (not NEXUS's to change)
+  and recorded, because it then decides the effective value.
+- **Recording.** Worker configuration is frozen at dispatch. `run.ended` carries per-control records with
+  requested / applied / confirmed kept separate. Confirmed stays `unknown` for both harnesses: neither reports an
+  effective effort.
+- **Default.** `execution: {}` passes nothing, so the current effective configuration is unchanged (mandate A7).
+  The Opus principal therefore stays on Claude Code's own default (documented `medium` for Opus 5.5) until the
+  owner chooses.
+- **Still open.** Turn-level application to a running principal session (stream-json `apply_flag_settings`) and
+  ACP `session/set_config_option` need owner-authorized qualification probes (capability-matrix §7) before use.

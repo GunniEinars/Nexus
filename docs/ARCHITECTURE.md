@@ -192,6 +192,16 @@ Runtime knobs (`runtime` block, overridden by `<state>/config.json`, re-read eve
 `lease_stale_seconds` 5400, `worker_overrun_hours` 6,
 `housekeeping_every_ticks` 10, `janitor` {}, `architect_prompt_file`.
 
+**Execution profiles (D46).** `execution` {} — explicit overrides per role, e.g.
+`{"principal": {"reasoning_effort": "high"}, "worker": {"reasoning_effort": "medium"}}`. Also read from
+`<data root>/config.json` `execution` (global) and from a task record's `execution` (task level). Resolution order:
+global → project → task, with team preset, role, agent, mission and turn levels reserved in `profiles.LEVELS`.
+Values are exact harness tokens validated against `config/adapters/<harness>.json`. An unsupported value marks the
+task `DISPATCH_FAILED` (or refuses the principal activation) and is never translated. With `{}` no flag is passed,
+which is identical to the behaviour before D46. The worker configuration is resolved and frozen at dispatch
+(`execution_applied` on the task). Every `run.ended` carries `execution` records (requested / applied /
+confirmed state), and a principal activation also writes `arch-logs/<run>.execution.json`.
+
 ## Activation and runtime snapshots (`dcc.py`, D16)
 
 ```

@@ -49,6 +49,7 @@
   },
 
   "runtime": {
+    "execution": {},
     "max_workers": 3,
     "model": "<provider/worker-model-id>",
     "tick_seconds": 30,

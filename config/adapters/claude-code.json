@@ -1,0 +1,23 @@
+{
+  "schema": "nexus.exec-capabilities/1",
+  "harness": {"id": "claude-code", "tested_version": "2.1.336",
+              "evidence": ["claude --help (2.1.336): --effort <level> (low, medium, high, xhigh, max)",
+                           "docs/research/execution-profiles/capability-matrix.md §2 Claude Code"]},
+  "roles": ["principal"],
+  "controls": {
+    "reasoning_effort": {
+      "kind": "session_flag",
+      "cli": "--effort",
+      "values": ["low", "medium", "high", "xhigh", "max"],
+      "default": {"value": null, "meaning": "flag omitted: Claude Code resolves its own default (Opus 5.5 documents medium)"},
+      "scope": "session",
+      "change_in_session": "next_activation",
+      "requires_restart": false,
+      "out_of_band_overrides": {"env": "CLAUDE_CODE_EFFORT_LEVEL", "settings": "~/.claude/settings.json effortLevel",
+                                "precedence_note": "the env var outranks --effort; NEXUS removes it whenever it applies a value"},
+      "invalid_value_behavior": "cli_error",
+      "confirmation": {"effective_value": "none",
+                       "evidence": "system/init reports per_turn_effort_active but no level (10 retained runs)"}
+    }
+  }
+}

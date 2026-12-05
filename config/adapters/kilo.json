@@ -1,0 +1,27 @@
+{
+  "schema": "nexus.exec-capabilities/1",
+  "harness": {"id": "kilo", "tested_version": "7.8.40",
+              "evidence": ["kilo run --help (7.8.40): --variant model variant (provider-specific reasoning effort)",
+                           "kilocode@4f54b94 packages/opencode/src/provider/transform.ts variants() (source read for 7.8.43; inferred for 7.8.40)",
+                           "docs/research/execution-profiles/capability-matrix.md §2 Kilo + DeepSeek"]},
+  "roles": ["worker"],
+  "controls": {
+    "reasoning_effort": {
+      "kind": "harness_variant",
+      "cli": "--variant",
+      "models": {
+        "deepseek/deepseek-flash": {
+          "values": ["low", "medium", "high"],
+          "provider_effective": {"low": "low", "medium": "high", "high": "high"},
+          "warnings": {"medium": "DeepSeek maps medium to high"},
+          "default": {"value": null, "meaning": "flag omitted: DeepSeek default (thinking enabled, effort high)"}
+        }
+      },
+      "scope": "turn",
+      "change_in_session": "next_attempt",
+      "requires_restart": false,
+      "invalid_value_behavior": "silently_ignored",
+      "confirmation": {"effective_value": "none", "evidence": "Kilo step_finish reports reasoning tokens, never the effort"}
+    }
+  }
+}
