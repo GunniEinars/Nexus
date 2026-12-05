@@ -1,0 +1,61 @@
+/* Team Builder (W5C, D62): per-role model and effort, and team capacity. Tokens only, tb- prefix. */
+
+.tb-teambuilder { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
+
+/* ---------- intro ---------- */
+.tb-topbar { display: flex; justify-content: space-between; gap: var(--s-4); flex-wrap: wrap; }
+.tb-kicker { font-size: var(--t-micro); text-transform: uppercase; letter-spacing: 0.12em; color: var(--fg-faint); font-weight: 650; }
+.tb-lede { margin: 4px 0 0; max-width: 78ch; font-size: var(--t-small); color: var(--fg-muted); }
+
+/* ---------- loading, error, notices ---------- */
+.tb-loading { display: flex; align-items: center; gap: var(--s-3); margin: 0; color: var(--fg-muted); }
+.tb-state-card { padding: var(--s-5); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-3); }
+.tb-error { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); border: 1px solid color-mix(in srgb, var(--rose) 40%, transparent);
+            background: var(--rose-soft); color: var(--rose); font-size: var(--t-small); overflow-wrap: anywhere; }
+.tb-notices { display: flex; flex-direction: column; gap: var(--s-2); }
+.tb-notice { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); border: 1px solid var(--line);
+             background: var(--bg-raised); color: var(--fg); font-size: var(--t-small); overflow-wrap: anywhere; }
+.tb-outcome-applied { border-color: color-mix(in srgb, var(--emerald) 45%, transparent); background: var(--emerald-soft); color: var(--emerald); font-weight: 600; }
+.tb-outcome-error { border-color: color-mix(in srgb, var(--rose) 45%, transparent); background: var(--rose-soft); color: var(--rose); }
+.tb-outcome-pending { border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: var(--amber-soft); color: var(--amber); }
+
+.tb-spin { animation: tb-spin 0.9s linear infinite; }
+@keyframes tb-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tb-spin { animation: none; } }
+
+/* ---------- cards ---------- */
+.tb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--s-5); align-items: start; }
+.tb-card { min-width: 0; }
+.tb-card-body { display: flex; flex-direction: column; gap: var(--s-4); padding: 0 var(--s-5) var(--s-5); }
+
+/* ---------- facts ---------- */
+.tb-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--s-3) var(--s-4); margin: 0; }
+.tb-facts > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tb-facts dt { font-size: var(--t-micro); text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg-faint); font-weight: 600; }
+.tb-facts dd { margin: 0; font-size: var(--t-body); color: var(--fg-strong); overflow-wrap: anywhere; }
+
+/* ---------- fields ---------- */
+.tb-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tb-field > span:first-child { font-size: var(--t-small); font-weight: 600; color: var(--fg-strong); }
+.tb-field input, .tb-field select { height: 36px; padding: 0 var(--s-3); border-radius: var(--r-md); border: 1px solid var(--line-strong);
+                                    background: var(--bg-sunken); color: var(--fg-strong); outline: none; min-width: 0; font-size: var(--t-body); }
+.tb-field input:focus, .tb-field select:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+.tb-hint { font-size: var(--t-small); color: var(--fg-muted); }
+.tb-field-error { margin: 0; font-size: var(--t-small); color: var(--rose); overflow-wrap: anywhere; }
+.tb-local-hint { margin: 0; font-size: var(--t-small); color: var(--amber); }
+.tb-muted { font-size: var(--t-small); color: var(--fg-muted); }
+.tb-small { font-size: var(--t-small); }
+
+.tb-effort { display: flex; align-items: flex-end; gap: var(--s-2); flex-wrap: wrap; }
+.tb-effort .tb-field { flex: 1 1 180px; }
+.tb-actions { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+
+/* ---------- capacity ---------- */
+.tb-capacity { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-4); }
+
+/* ---------- defaults ---------- */
+.tb-defaults { border-color: color-mix(in srgb, var(--brand) 30%, var(--line)); }
+.tb-defaults-note { margin: 0; font-size: var(--t-body); color: var(--fg-strong); }
+.tb-confirm { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-3); border-radius: var(--r-md);
+              border: 1px solid var(--line-strong); background: var(--bg-raised); }
+.tb-confirm p { margin: 0; font-size: var(--t-small); color: var(--fg); }
