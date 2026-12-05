@@ -143,3 +143,23 @@ def test_local_model_discovery_reads_runtimes_without_a_hardcoded_list(tmp_path)
     assert lm.qualifications(tmp_path)["ollama/coder:latest"]["status"] == "not_qualified"
     with pytest.raises(ValueError):
         lm.record_qualification(tmp_path, "m", "great", "", {})
+
+
+def test_d65_local_timeout_host_concurrency_and_model_states(tmp_path):
+    """D65 (LAI): the Kilo request timeout for local runtimes is long and owner-tunable (root cause of the Qwen3 4B
+    run); the local concurrency cap is a host policy when set; resource limits are not failures; a qualification for
+    one quantization does not carry over to another."""
+    import localmodels as lm
+    assert lr.kilo_config("ollama/m", {})["provider"]["ollama"]["options"]["timeout"] == 3_600_000
+    assert lr.kilo_config("llamacpp/m.gguf", {"local_request_timeout_ms": 900_000})["provider"]["llamacpp"]["options"]["timeout"] == 900_000
+    ok = lambda prov, cfg: ["m"]  # noqa: E731
+    plenty = lambda: 64.0  # noqa: E731
+    strong_host = {"resources": {"local_inference": {"allowed": True, "max_concurrent": 4}}}
+    assert lr.gate("ollama/m", {}, 3, strong_host, ok, plenty) is None                    # a capable host runs 4
+    assert "limit reached (1/1)" in lr.gate("ollama/m", {}, 1, {}, ok, plenty)            # unconfigured host: 1
+    m = {"loaded": False, "tool_use": True, "fits_now": True, "qualification": {"status": "resource_constrained"}}
+    assert lm.model_states(m) == ["installed", "tool_compatible", "resource_constrained", "untested_resource_limited"]
+    assert "qualification_failed" in lm.model_states({**m, "qualification": {"status": "failed"}})
+    assert "qualified" in lm.model_states({**m, "qualification": {"status": "qualified"}})
+    lm.record_qualification(tmp_path, "ollama/x", "qualified", "e", {}, {"quantization": "Q8_0"})
+    assert lm.qualifications(tmp_path)["ollama/x"]["context"]["quantization"] == "Q8_0"

@@ -3,41 +3,111 @@
   "_comment": "Where NEXUS looks for tools on ANY Windows computer (D59). Patterns expand %VAR% environment variables and * globs. Only .exe files are auto-selected; script shims (.cmd/.bat/.ps1) are reported but never launched automatically. Owners add locations in <data root>/config.json under \"discovery\": {tool: {\"patterns\": [...]}} — those are searched first.",
   "tools": {
     "claude": {
-      "role": "harness", "harness": "claude-code",
-      "which": ["claude"],
-      "patterns": ["%USERPROFILE%/.local/bin/claude.exe", "%LOCALAPPDATA%/Programs/claude/claude.exe",
-                   "%APPDATA%/npm/claude.cmd"]
+      "role": "harness",
+      "harness": "claude-code",
+      "which": [
+        "claude"
+      ],
+      "patterns": [
+        "%USERPROFILE%/.local/bin/claude.exe",
+        "%LOCALAPPDATA%/Programs/claude/claude.exe",
+        "%APPDATA%/npm/claude.cmd"
+      ]
     },
     "kilo": {
-      "role": "harness", "harness": "kilo",
-      "which": ["kilo"],
-      "patterns": ["%USERPROFILE%/.vscode/extensions/kilocode.kilo-code-*/bin/kilo.exe",
-                   "%USERPROFILE%/.vscode-insiders/extensions/kilocode.kilo-code-*/bin/kilo.exe",
-                   "%USERPROFILE%/.cursor/extensions/kilocode.kilo-code-*/bin/kilo.exe",
-                   "%USERPROFILE%/.windsurf/extensions/kilocode.kilo-code-*/bin/kilo.exe",
-                   "%USERPROFILE%/.vscode-oss/extensions/kilocode.kilo-code-*/bin/kilo.exe",
-                   "%USERPROFILE%/.trae/extensions/kilocode.kilo-code-*/bin/kilo.exe",
-                   "%APPDATA%/npm/kilo.cmd"]
+      "role": "harness",
+      "harness": "kilo",
+      "which": [
+        "kilo"
+      ],
+      "patterns": [
+        "%USERPROFILE%/.vscode/extensions/kilocode.kilo-code-*/bin/kilo.exe",
+        "%USERPROFILE%/.vscode-insiders/extensions/kilocode.kilo-code-*/bin/kilo.exe",
+        "%USERPROFILE%/.cursor/extensions/kilocode.kilo-code-*/bin/kilo.exe",
+        "%USERPROFILE%/.windsurf/extensions/kilocode.kilo-code-*/bin/kilo.exe",
+        "%USERPROFILE%/.vscode-oss/extensions/kilocode.kilo-code-*/bin/kilo.exe",
+        "%USERPROFILE%/.trae/extensions/kilocode.kilo-code-*/bin/kilo.exe",
+        "%APPDATA%/npm/kilo.cmd"
+      ]
     },
     "codex": {
-      "role": "harness", "harness": "codex",
-      "which": ["codex"],
-      "patterns": ["%APPDATA%/npm/codex.cmd", "%USERPROFILE%/.codex/bin/codex.exe"]
+      "role": "harness",
+      "harness": "codex",
+      "which": [
+        "codex"
+      ],
+      "patterns": [
+        "%APPDATA%/npm/codex.cmd",
+        "%USERPROFILE%/.codex/bin/codex.exe"
+      ]
     },
-    "gemini": {"role": "harness", "harness": "gemini", "which": ["gemini"], "patterns": ["%APPDATA%/npm/gemini.cmd"]},
-    "opencode": {"role": "harness", "harness": "opencode", "which": ["opencode"],
-                 "patterns": ["%USERPROFILE%/.opencode/bin/opencode.exe", "%APPDATA%/npm/opencode.cmd"]},
+    "gemini": {
+      "role": "harness",
+      "harness": "gemini",
+      "which": [
+        "gemini"
+      ],
+      "patterns": [
+        "%APPDATA%/npm/gemini.cmd"
+      ]
+    },
+    "opencode": {
+      "role": "harness",
+      "harness": "opencode",
+      "which": [
+        "opencode"
+      ],
+      "patterns": [
+        "%USERPROFILE%/.opencode/bin/opencode.exe",
+        "%APPDATA%/npm/opencode.cmd"
+      ]
+    },
     "ollama": {
-      "role": "local_runtime", "endpoint": "http://127.0.0.1:11434/api/version",
-      "which": ["ollama"],
-      "patterns": ["%LOCALAPPDATA%/Programs/Ollama/ollama.exe"]
+      "role": "local_runtime",
+      "endpoint": "http://127.0.0.1:11434/api/version",
+      "which": [
+        "ollama"
+      ],
+      "patterns": [
+        "%LOCALAPPDATA%/Programs/Ollama/ollama.exe"
+      ]
     },
     "lms": {
-      "role": "local_runtime", "endpoint": "http://127.0.0.1:1234/v1/models", "product": "LM Studio",
-      "which": ["lms"],
-      "patterns": ["%USERPROFILE%/.lmstudio/bin/lms.exe", "%USERPROFILE%/.cache/lm-studio/bin/lms.exe"]
+      "role": "local_runtime",
+      "endpoint": "http://127.0.0.1:1234/v1/models",
+      "product": "LM Studio",
+      "which": [
+        "lms"
+      ],
+      "patterns": [
+        "%USERPROFILE%/.lmstudio/bin/lms.exe",
+        "%USERPROFILE%/.cache/lm-studio/bin/lms.exe"
+      ]
     },
-    "git": {"role": "tool", "which": ["git"], "patterns": ["%LOCALAPPDATA%/Programs/Git/cmd/git.exe",
-                                                           "%ProgramFiles%/Git/cmd/git.exe"]}
+    "git": {
+      "role": "tool",
+      "which": [
+        "git"
+      ],
+      "patterns": [
+        "%LOCALAPPDATA%/Programs/Git/cmd/git.exe",
+        "%ProgramFiles%/Git/cmd/git.exe"
+      ]
+    },
+    "llama-server": {
+      "role": "local_runtime",
+      "endpoint": "http://127.0.0.1:8080/v1/models",
+      "product": "llama.cpp llama-server (standalone, or the build bundled with LM Studio / Ollama)",
+      "which": [
+        "llama-server"
+      ],
+      "patterns": [
+        "%LOCALAPPDATA%/llama.cpp/llama-server.exe",
+        "%USERPROFILE%/llama.cpp/build/bin/Release/llama-server.exe",
+        "%LOCALAPPDATA%/Microsoft/WinGet/Packages/ggml.llamacpp_*/llama-server.exe",
+        "%USERPROFILE%/.lmstudio/extensions/backends/llama.cpp-win-x86_64-avx2-*/llama-server.exe",
+        "%LOCALAPPDATA%/Programs/Ollama/lib/ollama/llama-server.exe"
+      ]
+    }
   }
 }

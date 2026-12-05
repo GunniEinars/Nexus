@@ -139,3 +139,32 @@ un-20261205T082852`.
 - **Screenshots:** `docs/design/screenshots/2026-12-05/nexus-w5-{connections-local-models,team-builder}.png`.
 - **Inkling 2 Mini qualification:** waiting. The owner's Bionic session holds the model and free RAM is short. A
   watcher (`wait_and_qualify.py`) starts the controlled qualification only after 15 idle minutes with enough free RAM.
+
+## LAI checks, 2026-12-05 — LM Studio verification, watcher cancellation, Qwen3 4B root cause, Kilo timeout
+
+- **LM Studio 0.4.30, Bionic 1.2.5** (executable versions). `lms runtime ls`: llama.cpp avx2 2.86.0 selected; CUDA
+  and Vulkan builds installed. Server `{"running":true,"port":1235}`. Inkling is absent from `lms ls`.
+- **Inkling watcher:** it had ended at 14:38 (`lms ps --json` timed out after 60 s while LM Studio was updating).
+  Only the earlier stopped incident run directory exists, so no qualification ran. A CIM process scan shows no
+  remaining `wait_and_qualify` or `qualify_local_model` processes.
+- **Qwen3 4B root cause** (`%TEMP%\nexus-quallocal\run-20261205T082852\ollama-serve.log`, a server log):
+
+  | Request | Duration | Result | Prefilled tokens at stop |
+  |---|---|---|---|
+  | 1 | 5m0s | HTTP 500 | 8,192 |
+  | 2 | 4m50s | HTTP 500 | 13,312 |
+  | 3 | 4m50s | HTTP 500 | 17,408 |
+  | 4 | 5m0s | HTTP 500 | 20,480 |
+  | 5 | (cancelled at the 25-min limit) | — | — |
+
+  - Prompt size: 21,003 tokens.
+  - CPU: 7 threads, AVX2/AVX-VNNI; `total_vram 0 B`.
+  - No output token was produced.
+- **Kilo `options.timeout` honoured.** Loopback fake server delaying the response by 12 s:
+
+  | Timeout | Result |
+  |---|---|
+  | 4,000 ms | 13 requests, no reply within 120 s |
+  | 30,000 ms | 1 request, reply received, exit 0 |
+
+  Probe: scratchpad `kilo_timeout_probe.py`; no provider contacted.

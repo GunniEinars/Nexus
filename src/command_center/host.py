@@ -180,6 +180,110 @@ def hardware() -> dict:
     return hw
 
 
+_PF = {"avx": 39, "avx2": 40, "avx512f": 41}  # IsProcessorFeaturePresent ids
+_DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+
+
+def cpu_info() -> dict:
+    """CPU identity and the instruction-set features local inference cares about (LAI §5). Windows only."""
+    out: dict = {}
+    if sys.platform != "win32":
+        return out
+    import ctypes
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+            out["name"] = str(winreg.QueryValueEx(k, "ProcessorNameString")[0]).strip()
+    except OSError:
+        pass
+    k32 = ctypes.windll.kernel32
+    out["features"] = sorted(f for f, i in _PF.items() if k32.IsProcessorFeaturePresent(i))
+    return out
+
+
+def gpu_registry() -> list[dict]:
+    """Display adapters with their dedicated memory from the driver's registry entry (64-bit qwMemorySize, accurate
+    above 4 GB unlike Win32_VideoController.AdapterRAM). Read-only."""
+    gpus = []
+    if sys.platform != "win32":
+        return gpus
+    import winreg
+    try:
+        cls = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _DISPLAY_CLASS)
+    except OSError:
+        return gpus
+    i = 0
+    while True:
+        try:
+            sub = winreg.EnumKey(cls, i)
+        except OSError:
+            break
+        i += 1
+        if not re.fullmatch(r"\d{4}", sub):
+            continue
+        try:
+            with winreg.OpenKey(cls, sub) as k:
+                name = str(winreg.QueryValueEx(k, "DriverDesc")[0])
+                try:
+                    mem = int(winreg.QueryValueEx(k, "HardwareInformation.qwMemorySize")[0])
+                except OSError:
+                    raw = winreg.QueryValueEx(k, "HardwareInformation.MemorySize")[0]
+                    mem = int.from_bytes(raw, "little") if isinstance(raw, bytes) else int(raw)
+        except (OSError, ValueError):
+            continue
+        vendor = ("nvidia" if re.search(r"nvidia|geforce|rtx|quadro", name, re.I) else
+                  "amd" if re.search(r"amd|radeon", name, re.I) else "intel" if re.search(r"intel", name, re.I) else "other")
+        gpus.append({"name": name[:100], "vendor": vendor, "dedicated_memory_gb": round(mem / 2**30, 1) if mem else None,
+                     "memory_source": "driver registry (qwMemorySize); integrated GPUs report a reserved carve-out, not usable VRAM"})
+    return gpus
+
+
+def nvidia_live() -> list[dict] | None:
+    """Live NVIDIA memory and utilisation via nvidia-smi when the driver provides it; None when not present."""
+    exe = shutil.which("nvidia-smi") or str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe")
+    if not Path(exe).is_file():
+        return None
+    try:
+        r = subprocess.run([exe, "--query-gpu=name,memory.total,memory.free,utilization.gpu", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    rows = []
+    for line in r.stdout.strip().splitlines():
+        p = [x.strip() for x in line.split(",")]
+        if len(p) == 4:
+            rows.append({"name": p[0], "vram_total_gb": round(float(p[1]) / 1024, 1), "vram_free_gb": round(float(p[2]) / 1024, 1),
+                         "utilization_pct": float(p[3])})
+    return rows
+
+
+def inference_backends(tools: dict) -> dict:
+    """Acceleration backends each runtime has INSTALLED (not verified: a backend counts as verified on this host only
+    after a run used it — recorded by qualifications). LAI §5: never claim an unverified backend."""
+    out: dict = {}
+    oll = (tools.get("ollama") or {}).get("selected")
+    if oll:
+        lib = Path(oll).parent / "lib" / "ollama"
+        if lib.is_dir():
+            names = sorted(d.name for d in lib.iterdir() if d.is_dir())
+            out["ollama"] = {"installed": ["cpu"] + names, "status": "installed, not verified"}
+    lms = (tools.get("lms") or {}).get("selected")
+    if lms:
+        try:
+            r = subprocess.run([lms, "runtime", "ls"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WINDOW)
+            engines, selected = [], None
+            for line in r.stdout.splitlines():
+                m = re.match(r"\s*(llama\.cpp-[\w.-]+@[\w.]+)\s*(\S*)", line)
+                if m:
+                    engines.append(m.group(1))
+                    if m.group(2) in ("✓", "\u2713"):
+                        selected = m.group(1)
+            out["lmstudio"] = {"installed": engines, "selected": selected, "status": "installed, not verified"}
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return out
+
+
 def discover(data_root: Path, probe_versions: bool = True, probe_runtimes: bool = True,
              rules_file: Path | None = None) -> dict:
     """Build this host's profile: identity, hardware, tools/harnesses/local runtimes found. Writes host-profile.json."""
@@ -206,6 +310,12 @@ def discover(data_root: Path, probe_versions: bool = True, probe_runtimes: bool 
             entry["service"] = loopback_probe(rule["endpoint"])
         tools[name] = entry
     hw = hardware()
+    hw["cpu"] = cpu_info()
+    hw["gpus_registry"] = gpu_registry()
+    nv = nvidia_live()
+    if nv is not None:
+        hw["nvidia"] = nv
+    hw["backends"] = inference_backends(tools)
     import localmodels  # D64: models each local runtime has on this computer (never loads or unloads anything)
     lms = (tools.get("lms") or {}).get("selected")
     local = localmodels.discover(data_root, lms, hw.get("ram_available_gb")) if probe_runtimes else []

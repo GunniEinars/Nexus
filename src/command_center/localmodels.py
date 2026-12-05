@@ -23,7 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-QUAL_STATES = ("qualified", "not_qualified", "untested")
+# LAI §6: a resource limit is not a failure. not_qualified is kept for older records (treated as "failed").
+QUAL_STATES = ("qualified", "failed", "resource_constrained", "untested", "not_qualified")
 
 
 def _run_json(argv: list[str], timeout: float = 30):
@@ -144,12 +145,14 @@ def qualifications(data_root: Path) -> dict:
         return {}
 
 
-def record_qualification(data_root: Path, worker_model: str, status: str, evidence: str, details: dict) -> dict:
-    """Host-specific result of a controlled qualification run (HOST: model configuration is per host)."""
+def record_qualification(data_root: Path, worker_model: str, status: str, evidence: str, details: dict,
+                         context: dict | None = None) -> dict:
+    """Host-specific result of a controlled qualification run (HOST). `context` keys the result (LAI §6): model,
+    quantization, runtime, harness + version, execution profile; the host is the file's own data root."""
     if status not in QUAL_STATES:
         raise ValueError(f"status must be one of {QUAL_STATES}")
     q = qualifications(data_root)
-    q[worker_model] = {"status": status, "evidence": evidence, "details": details,
+    q[worker_model] = {"status": status, "evidence": evidence, "details": details, "context": context or {},
                        "recorded_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")}
     p = qual_file(data_root)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -157,6 +160,23 @@ def record_qualification(data_root: Path, worker_model: str, status: str, eviden
     tmp.write_text(json.dumps(q, indent=2), encoding="utf-8")
     os.replace(tmp, p)
     return q[worker_model]
+
+
+def model_states(m: dict) -> list[str]:
+    """LAI §6 state flags for one discovered model on this host (several can hold at once)."""
+    st = ["installed"]
+    if m.get("loaded"):
+        st.append("loaded")
+    if m.get("tool_use"):
+        st.append("tool_compatible")
+    q = (m.get("qualification") or {}).get("status", "untested")
+    if m.get("fits_now") is False or q == "resource_constrained":
+        st.append("resource_constrained")
+    elif m.get("fits_now"):
+        st.append("loadable")
+    st.append({"qualified": "qualified", "failed": "qualification_failed", "not_qualified": "qualification_failed",
+               "resource_constrained": "untested_resource_limited"}.get(q, "untested"))
+    return st
 
 
 # ------------------------------------------------------------------------------------------------ discovery
@@ -173,5 +193,10 @@ def discover(data_root: Path, lms_path: str | None, ram_available_gb: float | No
         need = memory_estimate_gb(m.get("size_bytes"), context)
         m["memory_estimate_gb"] = need
         m["fits_now"] = None if need is None or ram_available_gb is None else (m["loaded"] or need <= ram_available_gb)
-        m["qualification"] = quals.get(m["worker_model"], {"status": "untested"})
+        q = quals.get(m["worker_model"], {"status": "untested"})
+        ctx = q.get("context") or {}
+        if ctx.get("quantization") and m.get("quantization") and ctx["quantization"] != m["quantization"]:
+            q = {"status": "untested", "note": f"qualified result is for {ctx['quantization']}, not {m['quantization']}"}
+        m["qualification"] = q
+        m["states"] = model_states(m)
     return sorted(models, key=lambda m: (m["qualification"]["status"] != "qualified", m["runtime"], m["model"]))

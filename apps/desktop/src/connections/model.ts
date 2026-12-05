@@ -67,7 +67,7 @@ export interface HardwareSummary {
 
 export type Role = "principal" | "worker";
 
-export const WORKER_PROVIDERS = ["deepseek", "ollama", "lmstudio"] as const;
+export const WORKER_PROVIDERS = ["deepseek", "ollama", "lmstudio", "llamacpp"] as const;
 
 const MODEL_ID_RE = /^[A-Za-z0-9._:/-]{1,100}$/;
 const PRINCIPAL_MODEL_RE = /^(opus|sonnet|haiku|claude-[a-z0-9.-]{3,60})$/;
@@ -80,7 +80,7 @@ const PRINCIPAL_ERROR =
 function workerRouteError(provider: string): string {
   return (
     `provider '${provider || "(none)"}' is not an authorized worker route ` +
-    "(allowed: deepseek, ollama, lmstudio); the server would refuse it — adding one needs the owner's billing " +
+    "(allowed: deepseek, ollama, lmstudio, llamacpp); the server would refuse it — adding one needs the owner's billing " +
     "authorization (D14)"
   );
 }
@@ -248,13 +248,13 @@ export function validateModelId(role: Role, model: string): string | null {
   return null;
 }
 
-/** True for a `ollama/<model>` or `lmstudio/<model>` worker id (mirrors localroute.split_model). */
+/** True for an `ollama/`, `lmstudio/` or `llamacpp/` worker id (mirrors localroute.split_model). */
 export function isLocalWorkerModel(model: string): boolean {
   const id = model.trim();
   const slash = id.indexOf("/");
   if (slash < 0) return false;
   const provider = id.slice(0, slash);
-  return (provider === "ollama" || provider === "lmstudio") && id.slice(slash + 1).length > 0;
+  return (provider === "ollama" || provider === "lmstudio" || provider === "llamacpp") && id.slice(slash + 1).length > 0;
 }
 
 const MINUTE_MS = 60 * 1000;

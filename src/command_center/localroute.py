@@ -25,6 +25,9 @@ PROVIDERS = {
                "list_key": "models"},
     "lmstudio": {"base": "http://127.0.0.1:1234", "openai": "/v1", "list": "/v1/models", "name_key": "id",
                  "list_key": "data"},
+    # D65: direct llama.cpp (llama-server, OpenAI-compatible). Started by the owner or an owned qualification run.
+    "llamacpp": {"base": "http://127.0.0.1:8080", "openai": "/v1", "list": "/v1/models", "name_key": "id",
+                 "list_key": "data"},
 }
 
 
@@ -91,6 +94,8 @@ def listed_models(provider: str, cfg: dict, timeout: float = 2.0, opener=urllib.
 
 def loaded_models(provider: str, cfg: dict, timeout: float = 2.0, opener=urllib.request.urlopen) -> list[str] | None:
     """Models the runtime holds in memory now (LM Studio REST `/api/v0/models` state, Ollama `/api/ps`)."""
+    if provider == "llamacpp":
+        return listed_models(provider, cfg, timeout, opener)  # a llama-server serves exactly what it has loaded
     path = "/api/v0/models" if provider == "lmstudio" else "/api/ps"
     try:
         with opener(base_url(provider, cfg) + path, timeout=timeout) as r:
@@ -120,7 +125,10 @@ def gate(model: str, cfg: dict, running_local: int, host_policy: dict | None = N
     li = ((host_policy or {}).get("resources") or {}).get("local_inference") or {}
     if li.get("allowed") is False:
         return "local inference is disabled in this host's policy (host.json resources.local_inference.allowed)"
-    cap = int(cfg.get("local_max_workers", 1))
+    # LAI §5: the cap is a HOST policy (host.json resources.local_inference.max_concurrent) when set, else the
+    # project's local_max_workers (default 1: conservative for an unconfigured host, not a product limit).
+    host_cap = li.get("max_concurrent")
+    cap = int(host_cap) if isinstance(host_cap, int) and host_cap >= 0 else int(cfg.get("local_max_workers", 1))
     if running_local >= cap:
         return f"local worker limit reached ({running_local}/{cap})"
     need = float(cfg.get("local_min_free_ram_gb", 4))
@@ -158,7 +166,10 @@ def kilo_config(model: str, cfg: dict) -> dict:
         "provider": {prov: {
             "npm": "@ai-sdk/openai-compatible",
             "name": f"NEXUS local ({prov})",
-            "options": {"baseURL": base_url(prov, cfg) + PROVIDERS[prov]["openai"]},
+            # D65 (LAI §8 root cause): Kilo's default request timeout (5 min) cut every CPU prefill of its ~21k-token
+            # first prompt; verified that options.timeout is honoured. Local inference gets a long, owner-tunable one.
+            "options": {"baseURL": base_url(prov, cfg) + PROVIDERS[prov]["openai"],
+                        "timeout": int(cfg.get("local_request_timeout_ms", 3_600_000))},
             "models": {name: {"name": name, "tool_call": True,
                               "limit": {"context": ctx, "output": int(cfg.get("local_max_output", 4096))}}},
         }},

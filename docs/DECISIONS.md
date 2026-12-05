@@ -234,3 +234,60 @@ independent technical judgment").
   - up to 1M context; the local Q4_K_M sha256 matches Hugging Face; one shared file serves Bionic and LM Studio, so
     there is no duplicate download.
   - Qwen3 4B is recorded as not_qualified on this host (D61 evidence).
+
+## D65 — Scalable local AI architecture (owner mandate LAI; supersedes INK's pending qualification)
+
+**Committed product position:**
+- Powerful local AI is a committed NEXUS capability.
+- Local model performance on this workstation is not a release gate. This workstation stays cloud-first: the
+  default Claude Code + Opus 5.5 Medium principal and Kilo + DeepSeek Flash High workers are unchanged.
+- Stronger hosts may run hybrid or fully local teams.
+- Hardware limits are host facts, never product restrictions.
+
+**Inkling.**
+- The owner deleted it as too resource-intensive for this workstation. It was never coding-qualified or failed.
+- The watcher had already ended at 14:38: an `lms ps` call timed out during the LM Studio update. It never started a
+  run. No process remains.
+- Research and compatibility evidence are retained. It is not to be re-downloaded here.
+
+**LM Studio verified (2026-12-05):**
+- LM Studio 0.4.30 (≥ 0.4.29, the Inkling tool-call parser) and Bionic 1.2.5.
+- Selected engine: llama.cpp CPU AVX2 2.86.0. CUDA and Vulkan llama.cpp engines are installed but unverified here
+  (no NVIDIA GPU; Intel graphics only).
+- Server on port 1235.
+
+**Qwen3 4B root cause (LAI §8): infrastructure, not the model.**
+- From the retained Ollama server log, not worker transcripts: Kilo's first request was 21,003 tokens (its system
+  prompt plus tool schemas). The CPU prefilled about 8,192 tokens per 5 minutes (~27 tok/s).
+- Every request ended at exactly 5 minutes (HTTP 500 at 5m0s). Each retry reused the cache and progressed further:
+  8,192 → 13,312 → 17,408 → 20,480 tokens. The run's 25-minute limit ended before the first token was generated.
+- Verified locally against a fake OpenAI-compatible server that delays its response: Kilo honours
+  `provider.options.timeout` (4 s gave 13 retries and no reply; 30 s gave one request and the reply). So the 5
+  minutes was the harness's request timeout.
+- **Fix:** NEXUS-owned local Kilo configs set `options.timeout = local_request_timeout_ms` (default 60 min).
+- Qwen3 4B is reclassified **resource_constrained** on this host (`untested_resource_limited`); its coding ability
+  was never evaluated.
+
+**Architecture:**
+1. **Runtimes vs harnesses.**
+   - Runtimes: LM Studio, Ollama, and direct llama.cpp (`llamacpp/<model>` provider; `llama-server` standalone or
+     the build bundled with LM Studio or Ollama).
+   - Bionic: only where an external agent-control interface exists; none is documented.
+   - Harnesses are separate adapters (Kilo today). Lighter harnesses are a research item, because Kilo's 21k-token
+     first prompt dominates CPU runs.
+2. **Hardware discovery.** CPU identity and AVX/AVX2/AVX-512 features; RAM total and free; GPUs with 64-bit driver
+   memory from the registry (integrated carve-out labelled as such); live NVIDIA memory and utilisation via
+   `nvidia-smi` when present; inference backends each runtime has installed, labelled "installed, not verified"
+   until a run on this host uses them.
+3. **Host-specific concurrency.** `host.json resources.local_inference.max_concurrent` overrides the project's
+   `local_max_workers`. The default of 1 is conservative for an unconfigured host, not a product limit.
+4. **Model states and keyed qualification.**
+   - Each discovered model carries state flags: installed, loaded, loadable, tool_compatible,
+     resource_constrained, untested, untested_resource_limited, qualification_failed, qualified.
+   - Qualification statuses: qualified, failed, resource_constrained, untested.
+   - Records carry their context (quantization, runtime, harness and version, profile; the host is implicit). A
+     result for another quantization does not apply.
+   - A resource-constrained model is never globally rejected.
+5. **Safety (D64) retained.** Explicit ownership, own instance identifier, no cold loads, discovered endpoints,
+   cleanup, TTL, abort on owner activity, no cloud fallback, visible reasons. A waiting qualification never blocks
+   other work: it is a separate probe, not supervisor state.

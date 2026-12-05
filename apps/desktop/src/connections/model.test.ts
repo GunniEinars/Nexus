@@ -41,7 +41,7 @@ const MODEL_ID_ERROR = "model must be a provider model id";
 
 function workerError(provider: string): string {
   return (
-    `provider '${provider}' is not an authorized worker route (allowed: deepseek, ollama, lmstudio); ` +
+    `provider '${provider}' is not an authorized worker route (allowed: deepseek, ollama, lmstudio, llamacpp); ` +
     "the server would refuse it — adding one needs the owner's billing authorization (D14)"
   );
 }
@@ -329,7 +329,7 @@ describe("validateModelId", () => {
   });
 
   it("accepts the authorized worker providers", () => {
-    expect(WORKER_PROVIDERS).toEqual(["deepseek", "ollama", "lmstudio"]);
+    expect(WORKER_PROVIDERS).toEqual(["deepseek", "ollama", "lmstudio", "llamacpp"]);
     for (const id of ["deepseek/deepseek-chat", "ollama/qwen3:8b", "lmstudio/x"]) {
       expect(validateModelId("worker", id)).toBeNull();
     }
