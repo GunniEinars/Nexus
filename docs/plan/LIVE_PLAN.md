@@ -12,6 +12,14 @@ mandates registered in `docs/product/MANDATES.md`. Status at this checkpoint:
 | H1 portability; H2 host panel | H1 done; host resource-policy editor in the UI next |
 | Next | Inkling qualification when possible; ACP worker adapter (U1); hybrid local/cloud teams; F5 hardening; W4 previews; V1/V2 visual qualification; owner visual acceptance |
 
+**Security track (owner mandates SEC/ISO), next in order:**
+1. Live-state labelling: a migration and recovery procedure for `~\.dcc`, tested on a scratch data root first.
+2. Capability broker (T2, CAPABILITY_BROKER.md): closes N1/N3/N4 together with the labels.
+3. Principal at Low: Claude Code, agent-only Git copy, `CLAUDE_CONFIG_DIR`, principal review and tests at Low.
+4. Worker Low PATH should provide an interpreter.
+5. Mount the mobile Re-pair notice.
+6. Re-review package.
+
 ---
 
 

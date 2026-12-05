@@ -1,3 +1,31 @@
+# Current state (2026-12-05 evening, security checkpoint — owner mandates SEC/ISO)
+
+- **Runtime:** promoted `d52abf28beaf` (482 passed during promotion). The dcc-auto and nexus-r6-units supervisors
+  and the local API run on it. The gateway is disabled.
+- **Security profile:** Mode 0 (cooperative) is the default and unchanged. Records:
+  - `docs/security/THREAT_MODEL.md` (enforced vs cooperative);
+  - `FINDINGS_REGISTER.md` (G1–G20, N1–N5);
+  - `CAPABILITY_BROKER.md` (T2 design);
+  - `SAFE_INTEGRATION.md`;
+  - D72–D74.
+- **Done this checkpoint:**
+  - T3 provider authorization on every attempt and at principal activation.
+  - T6 gateway, API and mobile hardening (G6b–d, G7, G10a, G10d), delegated to DeepSeek workers, principal-reviewed
+    and integrated.
+  - `lowil` (Low spawn, labels, msys guard N5).
+  - `safeint` (fetch through a Low `upload-pack`, object inspection, hardened merge).
+  - **mode1-preview** (D74): workers at Low in their own clone, qualified with a real Kilo/DeepSeek worker
+    (EVIDENCE.md).
+- **Open (no production-readiness claim):**
+  - Critical N1: the API token is readable by agents.
+  - G1/G2 state and pairing remain cooperative until state is labelled (needs a migration and recovery procedure).
+  - Broker T2 implementation.
+  - Principal at Low: Claude Code with `CLAUDE_CONFIG_DIR` plus an agent-only Git copy.
+  - Independent re-review.
+- **Tests:** pytest 487, vitest 593 (+1 skipped).
+
+---
+
 # Current state (2026-12-05, NEXUS checkpoint)
 
 - **Product:** NEXUS (internal name DCC). The native desktop app (Signal 2, NEXUS brand) has these sections:
