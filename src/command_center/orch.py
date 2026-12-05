@@ -111,7 +111,7 @@ def ensure_dirs() -> None:
 # the installation config (outside <state>, which agents can write), never from <state>/config.json.
 OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
-                                  "worker_env_allow", "global_max_workers"})
+                                  "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls"})
 
 
 def config() -> dict:
@@ -400,6 +400,132 @@ def worker_route_refusal(model: str, cfg: dict) -> str | None:
         return (f"worker model {model!r} uses provider {prov!r}, which is not an authorized route "
                 f"(allowed: {', '.join(allowed)}); not dispatched (D14/D72)")
     return None
+
+
+SECURITY_PROFILES = ("mode0", "mode1-preview")
+
+
+def security_profile(cfg: dict) -> str:
+    """D73: the host's security profile (owner authority; never from state config). An unknown value raises: a
+    profile is never silently replaced by a weaker one."""
+    prof = str(cfg.get("security_profile") or "mode0")
+    if prof not in SECURITY_PROFILES:
+        raise RuntimeError(f"unknown security_profile {prof!r} (known: {', '.join(SECURITY_PROFILES)}); not dispatched")
+    return prof
+
+
+def agents_root(cfg: dict) -> Path:
+    """mode1-preview: Low-writable agent folders, outside the data root and outside %LOCALAPPDATA% (D18)."""
+    return Path(cfg.get("agents_root") or (Path.home() / ".nexus-agents")) / project_id()
+
+
+def owner_msys_dlls(cfg: dict) -> list[str]:
+    """msys runtimes whose namespaces a Low agent must not squat (N5): configured, else the Git on PATH."""
+    if cfg.get("msys_dlls") is not None:
+        return [str(x) for x in cfg["msys_dlls"]]
+    import lowil
+    try:
+        git = Path(lowil.resolve_exe("git"))
+    except FileNotFoundError:
+        return []
+    for root in (git.parent.parent, git.parent.parent.parent):
+        dll = root / "usr" / "bin" / "msys-2.0.dll"
+        if dll.is_file():
+            return [str(dll)]
+    return []
+
+
+def mode1_refusal(cfg: dict) -> str | None:
+    """mode1-preview runs WORKERS at Low integrity. A harness not yet qualified for it is refused, never run weaker."""
+    import profiles
+    if profiles.harness_id(S.worker_command) == "claude-code":
+        return ("the Claude Code worker harness is not yet supported under security_profile mode1-preview; "
+                "not dispatched (no silent downgrade, D73)")
+    return None
+
+
+def ensure_agent_clone(task: dict, cfg: dict) -> Path:
+    """mode1-preview: the agent's own clone in a Low-labelled folder. Built at Medium in a staging folder no agent can
+    write (fresh, trusted), then moved into place and relabelled Low. A retry or correction keeps the existing clone."""
+    import shutil
+    import lowil
+    root = agents_root(cfg)
+    ad = root / task["id"]
+    clone = ad / "repo"
+    if clone.exists():
+        return ad
+    root.mkdir(parents=True, exist_ok=True)
+    lowil.set_label(root, "LW", no_write_up=True)
+    stage = STATE / "agent-staging" / task["id"]
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.parent.mkdir(parents=True, exist_ok=True)
+    br, base = task["branch"], task.get("base") or S.base_branch
+    exists = subprocess.run(["git", "-C", str(S.repo), "rev-parse", "--verify", "--quiet", br],
+                            capture_output=True).returncode == 0
+    subprocess.run(["git", "clone", "-q", "--no-local", "--no-hardlinks", str(S.repo), str(stage)], check=True,
+                   capture_output=True, creationflags=0x08000000)
+    subprocess.run(["git", "-C", str(stage), "checkout", "-q", "-B", br, f"origin/{br}" if exists else f"origin/{base}"],
+                   check=True, capture_output=True, creationflags=0x08000000)
+    for k, v in (("user.name", f"NEXUS worker {task['id']}"), ("user.email", "worker@nexus.invalid")):
+        subprocess.run(["git", "-C", str(stage), "config", k, v], check=True, capture_output=True,
+                       creationflags=0x08000000)
+    ad.mkdir(parents=True, exist_ok=True)
+    for sub in ("home", "tmp", "xdg"):
+        (ad / sub).mkdir(exist_ok=True)
+    os.replace(stage, clone)
+    lowil.set_label(clone, "LW", no_write_up=True)  # propagates to the moved tree's children
+    return ad
+
+
+def low_worker_env(env: dict, ad: Path) -> dict:
+    """The environment of a Low worker (research/mode1-blockers.md C.3): every per-user folder points into the agent
+    folder; SHELL is never inherited (Kilo would pick the owner's Git Bash, which cannot run at Low)."""
+    import lowil
+    home = ad / "home"
+    out = dict(env)
+    out.pop("SHELL", None)
+    out.update(USERPROFILE=str(home), HOME=str(home), APPDATA=str(home / "AppData" / "Roaming"),
+               LOCALAPPDATA=str(home / "AppData" / "Local"), TEMP=str(ad / "tmp"), TMP=str(ad / "tmp"),
+               XDG_CONFIG_HOME=str(ad / "xdg" / "config"), XDG_DATA_HOME=str(ad / "xdg" / "data"),
+               XDG_STATE_HOME=str(ad / "xdg" / "state"), XDG_CACHE_HOME=str(ad / "xdg" / "cache"),
+               KILO_DISABLE_AUTOUPDATE="1")
+    sysroot = os.environ.get("SystemRoot", r"C:\Windows")
+    path = [str(Path(sysroot) / "System32"), sysroot, str(Path(sysroot) / "System32" / "WindowsPowerShell" / "v1.0")]
+    try:
+        path.insert(0, str(Path(lowil.resolve_exe("git")).parent))
+    except FileNotFoundError:
+        pass
+    out["PATH"] = os.pathsep.join(S.extra_path + path)
+    return out
+
+
+def agent_integrate(t: dict) -> list[str]:
+    """mode1-preview, at WORKER_DONE: bring the agent's committed work in through the safe integration procedure
+    (fetch via a Low upload-pack, object-only inspection). The trusted worktree is fast-forwarded only when the change
+    is clean; problems become a scope violation (owner acceptance needed, D72)."""
+    import safeint
+    clone = Path(t["agent_dir"]) / "repo"
+    ref = f"refs/nexus/incoming/{t['id']}"
+    try:
+        t["agent_head"] = safeint.fetch_untrusted(S.repo, clone, t["branch"], t["id"])
+        problems = safeint.inspect(S.repo, t.get("base") or S.base_branch, ref, t.get("write_scope") or None)
+        if not problems:
+            safeint.fast_forward(t["worktree"], ref)
+    except safeint.IntegrationRefused as exc:
+        return [f"integration refused: {exc}"[:300]]
+    return problems
+
+
+def read_agent_done(path: Path) -> dict | None:
+    """A Low agent's done file is untrusted input: bounded size, must be a JSON object."""
+    try:
+        if not path.is_file() or path.stat().st_size > 1_000_000:
+            return None
+        d = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def _host_policy() -> dict:
@@ -908,6 +1034,11 @@ def launch(task: dict, cfg: dict) -> None:
         raise GlobalCapReached()
     try:
         ensure_worktree(task)
+        if security_profile(cfg) == "mode1-preview":  # D73: workers at Low in their own clone
+            task["agent_dir"] = str(ensure_agent_clone(task, cfg))
+            (Path(task["agent_dir"]) / "done.json").unlink(missing_ok=True)
+        else:
+            task.pop("agent_dir", None)
     except BaseException:
         if slot.name != "unlimited":
             unlink_retry(slot)
@@ -998,7 +1129,13 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     text = Path(prompt_file).read_text(encoding="utf-8")
     marker = GUARD_LOADED
     guard_before = marker.stat().st_mtime if marker and marker.exists() else 0
-    args = [*S.worker_command, "run", "--format", "json", "--dir", task["worktree"], "-m",
+    ad = None  # mode1-preview (D73): decided from OWNER config here, never from the (possibly not yet saved) task
+    if security_profile(cfg) == "mode1-preview":
+        ad = agents_root(cfg) / tid
+        if not (ad / "repo").is_dir():
+            raise RuntimeError(f"mode1-preview: agent clone {ad / 'repo'} missing; refusing to run weaker (D73)")
+    workdir = str(ad / "repo") if ad else task["worktree"]
+    args = [*S.worker_command, "run", "--format", "json", "--dir", workdir, "-m",
             task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
     args += [str(a) for a in (task.get("execution_applied") or {}).get("argv") or []]  # D46, frozen at dispatch
     if task.get("kilo_config") and cfg.get("local_lean_agent", False):
@@ -1019,13 +1156,24 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             env["KILO_CONFIG"] = task["kilo_config"]
             if cfg.get("local_lean_agent", False):  # D68: lean agent + no optional plugins (the privacy guard stays)
                 env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"
-        if S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
+        if S.export_task_env and ad:  # Low agents get no path into the supervisor's state
+            env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_DONE_FILE=str(ad / "done.json"))
+        elif S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_STATE_DIR=str(STATE),
                        ADCC_DONE_FILE=str(DONE / f"{tid}.json"))
         import ownedjob
         job = ownedjob.OwnedJob()
-        proc = job.spawn(args, cwd=task["worktree"], stdin=subprocess.DEVNULL, stdout=out,
-                         stderr=subprocess.STDOUT, env=env)
+        guard = None
+        if ad:
+            import lowil
+            guard = lowil.MsysNamespaceGuard(owner_msys_dlls(cfg))  # N5: fails closed before any Low start
+            env = low_worker_env(env, ad)
+            rec["security_profile"] = "mode1-preview"
+            rec["msys_guarded"] = guard.names
+            proc = job.spawn_low([lowil.resolve_exe(args[0]), *args[1:]], cwd=workdir, env=env, stdout=out)
+        else:
+            proc = job.spawn(args, cwd=task["worktree"], stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.STDOUT, env=env)
         rec.update(worker_pid=proc.pid, worker_start=proc_start(proc.pid), job_owned=job.owned)
         Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
         code, ended_by = monitor_owned_run(tid, proc, job, Path(log), cfg)
@@ -1033,6 +1181,8 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if ended_by:
             rec["terminated_reason"] = ended_by
         job.close()
+        if guard:
+            guard.close()
     session = None
     try:
         with open(log, encoding="utf-8", errors="replace") as f:
@@ -1583,7 +1733,14 @@ def tick(cfg: dict) -> None:
             if rec.get("session_id"):
                 t["session_id"] = rec["session_id"]
             done_file = DONE / f"{tid}.json"
-            done = json.loads(done_file.read_text(encoding="utf-8")) if done_file.exists() else None
+            m1_problems = None
+            if t.get("agent_dir"):  # mode1-preview: untrusted done file in the agent folder; safe integration
+                done = read_agent_done(Path(t["agent_dir"]) / "done.json")
+                if done is not None:
+                    write_json_atomic(done_file, done)
+                    m1_problems = agent_integrate(t)
+            else:
+                done = json.loads(done_file.read_text(encoding="utf-8")) if done_file.exists() else None
             dur = rec.get("end_epoch", time.time()) - t.get("started_epoch", time.time())
             info = dict(exit_code=rec.get("exit_code"), duration_s=round(dur), head=branch_head(t),
                         dirty_files=dirty(t), session_id=t.get("session_id"),
@@ -1612,7 +1769,7 @@ def tick(cfg: dict) -> None:
                 t["state"] = "WORKER_DONE"
                 history(t, f"worker done: {done.get('status')} head {info['head']}")
                 emit("worker_done", tid, done=done, **info)
-                viol = scope_violations(t)
+                viol = m1_problems if m1_problems is not None else scope_violations(t)
                 if viol:  # D72 (G3): detection; integration then needs the owner's acceptance
                     t["scope_violation"] = viol[:200]
                     t.pop("scope_violation_accepted", None)
@@ -1674,6 +1831,11 @@ def tick(cfg: dict) -> None:
                 import localroute  # D61: a local-model worker starts only on a verified local route; no fallback
                 model = t.get("model", cfg["model"])
                 why_route = worker_route_refusal(model, cfg)
+                if not why_route:
+                    try:
+                        why_route = mode1_refusal(cfg) if security_profile(cfg) != "mode0" else None
+                    except RuntimeError as exc:
+                        why_route = str(exc)
                 if why_route:  # D72 (review G5): a per-task model must also stay on an authorized route
                     t["state"] = "DISPATCH_FAILED"
                     history(t, why_route)

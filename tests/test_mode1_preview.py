@@ -1,0 +1,106 @@
+"""D73 mode1-preview: supervisor-launched workers at Low integrity in their own clone, brought back through the safe
+integration procedure. Scratch data roots only; the stub worker runs at Low. Each refusal has a legitimate path (D26)."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import orch
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows integrity levels")
+
+
+def m1_env(make_env, tmp_path, **runtime):
+    rt = {"security_profile": "mode1-preview", "agents_root": str(tmp_path / "agents"),
+          "msys_dlls": [str(tmp_path / "fake-git" / "usr" / "bin" / "msys-2.0.dll")]}
+    rt.update(runtime)
+    return make_env(runtime=rt)
+
+
+def git(cwd, *a):
+    return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True).stdout.strip()
+
+
+def test_worker_runs_at_low_in_its_clone_and_work_is_integrated(make_env, tmp_path):
+    import lowil
+    e = m1_env(make_env, tmp_path)
+    e.add(e.task("M1", "done"))
+    e.drive(lambda: e.state_of("M1") == "WORKER_DONE")
+    t = e.tasks()["M1"]
+    ad = Path(t["agent_dir"])
+    assert ad.parent == tmp_path / "agents" / orch.project_id()
+    assert "LW" in lowil.label_of(ad / "repo")
+    rec = json.loads(Path(t["run_record"]).read_text(encoding="utf-8"))
+    assert rec["security_profile"] == "mode1-preview" and len(rec["msys_guarded"]) == 2
+    assert not t.get("scope_violation")
+    done = json.loads((orch.DONE / "M1.json").read_text(encoding="utf-8"))
+    assert done["integrity"] == "Low"                                          # the worker really ran at Low
+    assert git(t["worktree"], "rev-parse", "HEAD") == t["agent_head"]          # trusted worktree fast-forwarded
+    assert (Path(t["worktree"]) / "stub-output.txt").exists()
+    assert (ad / "done.json").exists() and not (ad / "repo" / ".git" / "hooks" / "post-merge").exists()
+
+
+def test_out_of_scope_agent_work_is_quarantined(make_env, tmp_path):
+    e = m1_env(make_env, tmp_path)
+    e.add(e.task("M2", "done", write_scope=["src/"]))                          # the stub writes stub-output.txt
+    e.drive(lambda: e.state_of("M2") == "WORKER_DONE")
+    t = e.tasks()["M2"]
+    assert any("outside write scope" in v for v in t["scope_violation"])
+    assert not (Path(t["worktree"]) / "stub-output.txt").exists()              # not brought into the trusted tree
+    r = e.cli("set", "M2", "MERGED")
+    assert r.returncode != 0                                                   # integration blocked (D72 gate)
+
+
+def test_unknown_profile_is_refused_not_downgraded(make_env, tmp_path):
+    e = m1_env(make_env, tmp_path, security_profile="mode9")
+    e.add(e.task("M3", "done"))
+    e.drive(lambda: e.state_of("M3") == "DISPATCH_FAILED")
+    assert "unknown security_profile" in json.dumps(e.tasks()["M3"].get("history"))
+
+
+def test_claude_code_worker_harness_is_refused_under_mode1(make_env, tmp_path, monkeypatch):
+    m1_env(make_env, tmp_path)
+    import profiles
+    monkeypatch.setattr(profiles, "harness_id", lambda cmd: "claude-code")
+    assert "not yet supported" in orch.mode1_refusal(orch.config())
+    monkeypatch.setattr(profiles, "harness_id", lambda cmd: "kilo")
+    assert orch.mode1_refusal(orch.config()) is None
+
+
+def test_profile_cannot_be_set_from_state_config(make_env, tmp_path):
+    e = make_env()
+    (orch.STATE / "config.json").write_text(json.dumps({"security_profile": "mode9",
+                                                         "agents_root": str(tmp_path)}), encoding="utf-8")
+    cfg = orch.config()
+    assert cfg.get("security_profile") in (None, "mode0") and cfg.get("agents_root") != str(tmp_path)
+
+
+def test_low_env_redirects_every_user_folder(make_env, tmp_path):
+    m1_env(make_env, tmp_path)
+    ad = tmp_path / "a"
+    env = orch.low_worker_env({"SHELL": "/usr/bin/bash", "USERPROFILE": "C:/Users/x", "DEEPSEEK_API_KEY": "k"}, ad)
+    assert "SHELL" not in env
+    for k in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+              "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        assert env[k].startswith(str(ad)), k
+    assert env["DEEPSEEK_API_KEY"] == "k"   # an authorized route's credential is passed (and readable by Low; D73)
+
+
+def test_low_worker_cannot_write_the_trusted_worktree_or_supervisor_state(make_env, tmp_path):
+    e = m1_env(make_env, tmp_path)
+    t = e.task("M4", "done")
+    wt_target = Path(t["worktree"]) / "escape.txt"
+    state_target = orch.STATE / "escape.txt"
+    p = Path(t["prompt_file"])
+    p.write_text(p.read_text(encoding="utf-8") + "".join(f"{chr(10)}STUB-ESCAPE: {x}" for x in (wt_target, state_target)) + chr(10),
+                 encoding="utf-8")
+    e.add(t)
+    e.drive(lambda: e.state_of("M4") == "WORKER_DONE")
+    done = json.loads((orch.DONE / "M4.json").read_text(encoding="utf-8"))
+    assert done["integrity"] == "Low"
+    assert all(v.startswith("denied") for v in done["escapes"].values()), done["escapes"]
+    assert len(done["escapes"]) == 2
+    assert not state_target.exists() and not wt_target.exists()
+    assert (Path(e.tasks()["M4"]["worktree"]) / "stub-output.txt").exists()      # legitimate work still integrated

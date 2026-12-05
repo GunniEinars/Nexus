@@ -1384,3 +1384,43 @@ commit `867444aa`, MIT):
   - Note: `resolve_exe` searches PATH first, so on a Git-for-Windows PATH a bare `whoami` resolves to msys coreutils.
     Mode 1 launch must pass explicit executable paths.
 - **Status:** Mode 1 is implemented as a building block only. Not integrated and not security-qualified.
+
+## D74 — mode1-preview: supervisor-launched workers at Low integrity (owner mandate ISO; D73)
+
+- **Profile `security_profile: "mode1-preview"`.**
+  - It is an owner-authority key, together with `agents_root` and `msys_dlls`. None of them can be set from state
+    config.
+  - An unknown profile value refuses dispatch.
+  - The runner derives the profile from owner config itself, never from the task record, and fails closed if the
+    agent clone is missing. A race could otherwise run the task weaker.
+- **Worker launch:**
+  - The agent gets its own clone at `<agents_root>/<project>/<task>/repo`, built at Medium in a staging folder no
+    agent can write, then moved into place and labelled Low.
+  - Home, AppData, TEMP and XDG folders are per agent (environment from research/mode1-blockers.md C.3). SHELL is
+    never inherited.
+  - The worker starts at Low in an owned Job Object (`OwnedJob.spawn_low`). If the job assignment fails, the child is
+    killed.
+  - Each runner holds the msys namespace guard (N5) for the run, so the guard survives a supervisor restart.
+  - The done file is in the agent folder and read as untrusted input.
+- **Return path (safe integration, SAFE_INTEGRATION.md).**
+  - At WORKER_DONE the branch is fetched through a Low `upload-pack` into `refs/nexus/incoming/<task>` and inspected
+    from objects.
+  - The task's trusted worktree is fast-forwarded only when the change is clean.
+  - Problems (scope, symlink, gitlink, control files) become `scope_violation`, so the D72 gate blocks MERGED until
+    the owner accepts.
+- **Refused, not downgraded:** the Claude Code worker harness is not yet supported under this profile.
+- **Verified (stub workers):**
+  - the worker really ran at Low (the stub reports `Low Mandatory Level`);
+  - its writes to the trusted worktree and to supervisor state were denied;
+  - legitimate work is integrated, and out-of-scope work is quarantined and blocks MERGED;
+  - an unknown profile is refused;
+  - the profile cannot be set from state config.
+  - `tests/test_mode1_preview.py`, 7 tests.
+- **This is NOT Mode 1:**
+  - The principal still runs at Medium and reviews and tests agent code there, which runs agent-written code at
+    Medium.
+  - `~\.dcc` is not labelled (no migration and recovery procedure yet), so a Low worker can still **read** the API
+    token and state.
+  - No broker yet.
+  - No real-provider run at Low yet.
+  - Mode 0 stays the default and is unchanged.

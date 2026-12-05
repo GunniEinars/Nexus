@@ -134,6 +134,18 @@ class LowProcess:
         self.returncode = code.value
         return self.returncode
 
+    def poll(self) -> int | None:
+        if self.returncode is not None:
+            return self.returncode
+        try:
+            return self.wait(0)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def kill(self) -> None:
+        if self._hp:
+            ctypes.WinDLL("kernel32").TerminateProcess(wintypes.HANDLE(self._hp), 1)
+
     @property
     def handle(self):
         return self._hp

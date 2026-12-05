@@ -54,6 +54,20 @@ class OwnedJob:
         _ntdll.NtResumeProcess(h)
         return proc
 
+    def spawn_low(self, args: list[str], cwd: str, env: dict, stdout=None):
+        """Mode 1 (D73): start at Low integrity, suspended; assign to the job; resume. Returns a lowil.LowProcess
+        (pid, poll, wait(timeout), kill). Unlike spawn(), a failed assignment terminates the child and raises: a Low
+        agent must never run outside an owned job."""
+        import lowil
+        proc = lowil.spawn_low(args, cwd=cwd, env=env, stdout=stdout, suspended=True)
+        if not _k32.AssignProcessToJobObject(self.handle, wintypes.HANDLE(proc.handle)):
+            proc.kill()
+            proc.close()
+            raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed for a Low agent")
+        self.owned = True
+        lowil.resume(proc)
+        return proc
+
     def accounting(self) -> dict:
         a = _Accounting()
         ok = _k32.QueryInformationJobObject(self.handle, JobObjectBasicAccountingInformation, ctypes.byref(a),

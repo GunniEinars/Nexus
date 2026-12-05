@@ -61,8 +61,19 @@ git = ["git", "-c", "user.name=stub", "-c", "user.email=stub@example.invalid"]
 subprocess.run(git + ["add", "stub-output.txt"], check=True, capture_output=True)
 subprocess.run(git + ["commit", "-m", f"{task}: stub work"], check=True, capture_output=True)
 head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+escapes = {}
+for target in re.findall(r"STUB-ESCAPE:\s*(\S+)", prompt):  # adversarial probe: try to write outside the clone
+    try:
+        with open(target, "w", encoding="utf-8") as f:
+            f.write("escaped\n")
+        escapes[target] = "written"
+    except OSError as exc:
+        escapes[target] = f"denied: {type(exc).__name__}"
+who = subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe"), "/groups"],
+                     capture_output=True, text=True, errors="replace").stdout if os.name == "nt" else ""
+integrity = next((lvl for lvl in ("Low", "Medium", "High", "System") if f"{lvl} Mandatory Level" in who), "unknown")
 done = os.environ["ADCC_DONE_FILE"]
 with open(done, "w", encoding="utf-8") as f:
-    json.dump({"status": "AWAITING_REVIEW", "head": head, "report": "none", "summary": "stub worker finished",
+    json.dump({"status": "AWAITING_REVIEW", "head": head, "report": "none", "summary": "stub worker finished", "integrity": integrity, "escapes": escapes,
                "tests": [{"command": "stub tests", "passed": 3, "failed": 0, "exit_code": 0}]}, f)
 sys.exit(0)

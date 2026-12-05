@@ -79,7 +79,10 @@ def fetch_untrusted(trusted: str | Path, clone: str | Path, branch: str, task: s
 def inspect(trusted: str | Path, base: str, ref: str, write_scope: list[str] | None = None) -> list[str]:
     """Problems with the incoming change base..ref, read from objects only. Empty list = acceptable."""
     problems = []
-    r = _git(trusted, "diff-tree", "-r", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", base, ref)
+    mb = _git(trusted, "merge-base", base, ref, check=False).stdout.strip()
+    if not mb:
+        return [f"no common history with {base}"]
+    r = _git(trusted, "diff-tree", "-r", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", mb, ref)
     parts = r.stdout.split("\0")
     i = 0
     while i + 1 < len(parts):
@@ -105,10 +108,16 @@ def inspect(trusted: str | Path, base: str, ref: str, write_scope: list[str] | N
                 inside = False
             if not inside:
                 problems.append(f"outside write scope: {path}")
-    commits = _git(trusted, "rev-list", f"{base}..{ref}").stdout.split()
+    commits = _git(trusted, "rev-list", f"{mb}..{ref}").stdout.split()
     if len(commits) > 200:
         problems.append(f"too many commits ({len(commits)})")
     return problems
+
+
+def fast_forward(trusted_checkout: str | Path, ref: str) -> str:
+    """Fast-forward a trusted checkout (e.g. the task's trusted worktree) to the inspected quarantine ref."""
+    _git(trusted_checkout, "merge", "--ff-only", "--no-verify", ref)
+    return _git(trusted_checkout, "rev-parse", "HEAD").stdout.strip()
 
 
 def merge(trusted_checkout: str | Path, ref: str, message: str) -> str:
