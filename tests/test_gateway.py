@@ -158,7 +158,6 @@ def test_owner_cli_pairs_confirms_and_revokes(remote, capsys):
     srv, state, _ = remote
     assert dcc.main(["remote", "enable"]) in (None, 0)
     assert dcc.main(["remote", "pair", "--name", "Phone", "--project", "alpha"]) in (None, 0)
-    p = json.loads(capsys.readouterr().out.split("\n", 1)[1] if capsys.readouterr is None else "{}") if False else None
     out = state.load()
     assert out["enabled"] is True and len(out["pairings"]) == 1
     with pytest.raises(SystemExit, match="unknown project"):
