@@ -28,3 +28,23 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
   violations during read/replace, could surface as `PermissionError`. Fixed, then 10/10 repeated runs passed.
 - **OS / end-to-end:** none. The environment allowlist is enforced by the supervisor, but a worker can still read
   credential files on disk under the same identity (T1). Scope checking is detection, not prevention.
+
+## 2026-12-05 — deployment and real-worker compatibility (runtime `21bc6260ef87`)
+
+- **Runtime:** `21bc6260ef87` (D72 batches 1–2 plus W6) promoted (427 passed during promotion). dcc-auto and
+  nexus-r6-units supervisors and the API restarted on it.
+- **Real Kilo/DeepSeek worker** (nexus-r6-units R6-PRES, write scope `units/pressure.py`, `tests/test_pressure.py`):
+  WORKER_DONE, exit 0, **no scope violation**, 66 environment variable names withheld (names only recorded). The
+  allowlist is compatible with the real harness and the scope check passes for in-scope work.
+
+## 2026-12-05 — T1 isolation research (experiments; research/windows-agent-isolation.md)
+
+- [EXP] A standard user can start children at Low integrity. Children of Low stay Low.
+- [EXP] The owner can label their own folder Medium NWNR (setting High fails, error 1299). A Low child is denied read,
+  list, create, modify, rename, delete and ACL changes there; the Medium parent keeps full access.
+- [EXP] DPAPI unprotect works from Low and AppContainer → register N2 corrected.
+- [EXP] AppContainer launch works without admin, but Node/Bun child spawns hang. A write-restricted token breaks
+  Node/Bun spawning (EPERM).
+- [EXP] At Low: git (mingw), node, bun, Store Python, PowerShell and `claude --version` work. **Git Bash fails.** Kilo
+  fails until its state folders are redirected.
+- These are isolated experiments, not yet a NEXUS-integrated boundary. The prototype is next.

@@ -77,9 +77,19 @@ instruction, is recorded as cooperative.
 
 - **Mode 0, cooperative (today).** Owner-supervised development. Agents can, in principle, act with owner authority.
   Mitigations reduce accidents, not malice.
-- **Mode 1, reduced-token agents (target on this workstation, without admin).** Agents run with a reduced token.
-  Protected state and secrets are unwritable and unreadable to them. Owner-authority operations go through a broker
-  in the supervisor. Feasibility is under research (T1).
+- **Mode 1, Low-integrity agents (feasible without admin; verified by experiment, research/windows-agent-isolation.md).**
+  - The principal and all workers run at **Low integrity** (a duplicated, lowered token, no privilege needed) inside
+    supervisor-owned Job Objects, with an environment allowlist.
+  - `~\.dcc` is labelled **Medium no-write-up and no-read-up**. Low processes cannot read the API token, device and
+    host key blobs, the state, the store or the audit log, and cannot write them. The supervisor (Medium) keeps full
+    access [EXP].
+  - Agents work in per-agent Low-labelled clones, TEMP and harness state folders. Integration is a supervisor
+    `git fetch` with hooks and fsmonitor disabled. Owner-authority operations go through a brokered channel with
+    issuers derived from authentication (T2).
+  - **Does not protect:** unlabelled data elsewhere in the profile (readable by Low), network and localhost access, or
+    agents from each other (they share the Low-writable folders).
+  - **Open blockers:** Git Bash does not start at Low (Claude Code's shell tool); Kilo needs its state folders
+    redirected.
 - **Mode 2, separate identity or VM** (stronger; needs administrator/IT or another machine). Documented for capable
   hosts.
 
