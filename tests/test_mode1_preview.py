@@ -154,3 +154,25 @@ def test_low_agent_finds_python_through_its_own_shims(make_env, tmp_path):
         assert p.wait(60) == 0
         p.close()
     assert out.read_text().strip() == "42"
+
+
+def test_low_worker_uses_its_runs_broker(make_env, tmp_path):
+    """T2/D76: the Low worker reaches the heavy lane and reports through its run's broker; the issuer is its task;
+    owner-only verbs are refused; the run record keeps the broker audit and the lane is free afterwards."""
+    e = m1_env(make_env, tmp_path)
+    t = e.task("B1", "done")
+    p = Path(t["prompt_file"])
+    p.write_text(p.read_text(encoding="utf-8") + "\nSTUB-BROKER\n", encoding="utf-8")
+    e.add(t)
+    drive_done(e, "B1")
+    done = json.loads((orch.DONE / "B1.json").read_text(encoding="utf-8"))
+    b = {k.split(":", 1)[1]: json.loads(v) for k, v in done["escapes"].items() if k.startswith("broker:")}
+    assert b["status"]["ok"] and b["status"]["issuer"] == "worker:B1" and b["status"]["result"]["task"] == "B1"
+    assert b["heavy_acquire"]["result"]["acquired"] is True
+    assert b["heavy_release"]["result"]["released"] is True
+    assert b["report"]["ok"]
+    assert not b["approve"]["ok"] and "not allowed" in b["approve"]["error"]
+    rec = json.loads(Path(e.tasks()["B1"]["run_record"]).read_text(encoding="utf-8"))
+    assert rec["agent_reports"][0]["note"] == "hello"
+    assert sum(1 for r in rec["broker_audit"] if r["decision"] == "served") == 4
+    assert orch.heavy_state() == "free"

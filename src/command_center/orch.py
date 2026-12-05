@@ -515,7 +515,12 @@ def mode1_prompt(text: str, task: dict, ad: Path) -> str:
     for old, new in pairs:
         for o in {str(old), Path(old).as_posix(), str(Path(old))}:
             text = text.replace(o, Path(new).as_posix())
-    return text
+    client = (Path(__file__).resolve().parent / "broker.py").as_posix()
+    return text + (
+        "\n\n## Restricted run (NEXUS mode1-preview)\n\nYou run at Low integrity: the supervisor's files are neither "
+        "readable nor writable for you, so its command line does not work here. Use the broker (it knows your task):\n"
+        f"- heavy lane: `python \"{client}\" heavy_acquire summary=\"<what>\"`, then `python \"{client}\" heavy_release`\n"
+        f"- a note for the supervisor: `python \"{client}\" report note=\"<text>\"`\n")
 
 
 def low_worker_env(env: dict, ad: Path) -> dict:
@@ -539,6 +544,40 @@ def low_worker_env(env: dict, ad: Path) -> dict:
     shim = agent_python_shims(ad)
     out["PATH"] = os.pathsep.join(S.extra_path + ([str(shim)] if shim else []) + path)
     return out
+
+
+WORKER_BROKER_VERBS = {"status", "report", "heavy_acquire", "heavy_release"}
+
+
+def worker_broker_handler(tid: str, attempt: str, rec: dict):
+    """T2/D76: the verbs a Low worker may ask the Medium runner for. The task id comes from the broker's issuer
+    binding (this run), never from the request; nothing here runs a command."""
+    def handler(issuer: str, verb: str, args: dict) -> dict:
+        if verb == "status":
+            return {"task": tid, "attempt": int(attempt)}
+        if verb == "report":
+            reports = rec.setdefault("agent_reports", [])
+            if len(reports) < 50:
+                reports.append({"time": now(), "note": str(args.get("note", ""))[:2000]})
+            return {"recorded": len(reports) <= 50}
+        if verb == "heavy_acquire":
+            ok = heavy_acquire(tid, str(args.get("summary", ""))[:200], os.getpid())
+            return {"acquired": ok, **({} if ok else {"state": heavy_state()})}
+        if verb == "heavy_release":
+            return {"released": release_heavy_of(tid)}
+        raise ValueError(verb)
+    return handler
+
+
+def release_heavy_of(tid: str) -> bool:
+    lock = lane_file("heavy")
+    try:
+        if lock.exists() and lock.read_text(encoding="utf-8").startswith(tid + " "):
+            lock.unlink()
+            return True
+    except OSError:
+        pass
+    return False
 
 
 def agent_python_shims(ad: Path) -> Path | None:
@@ -1237,6 +1276,12 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                 kdir.mkdir(parents=True, exist_ok=True)
                 (kdir / "kilo.jsonc").write_text(json.dumps(mode1_kilo_config(task.get("model", cfg["model"])),
                                                             indent=2), encoding="utf-8")
+            import broker
+            audit_log = []
+            brk = broker.Broker(job.handle, f"worker:{tid}", WORKER_BROKER_VERBS, worker_broker_handler(tid, attempt, rec),
+                                lambda r: audit_log.append(r) if len(audit_log) < 200 else None).start()
+            env["ADCC_BROKER_PIPE"] = brk.name
+            env["ADCC_BROKER_CLIENT"] = str(Path(__file__).resolve().parent / "broker.py")
             rec["security_profile"] = "mode1-preview"
             rec["msys_guarded"] = guard.names
             proc = job.spawn_low([lowil.resolve_exe(args[0]), *args[1:]], cwd=workdir, env=env, stdout=out)
@@ -1251,6 +1296,9 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             rec["terminated_reason"] = ended_by
         job.close()
         if guard:
+            brk.close()
+            release_heavy_of(tid)  # a Low worker's lane never outlives its run
+            rec["broker_audit"] = audit_log
             guard.close()
     session = None
     try:

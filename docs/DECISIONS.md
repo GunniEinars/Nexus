@@ -1447,3 +1447,29 @@ commit `867444aa`, MIT):
   unreadable at Low.
 - **Guarantee boundary:** protects against Low-integrity processes only. Mode 0 agents and the Medium principal are
   unaffected, so N1 stays open for them.
+
+## D76 — Capability broker prototype for Low workers (track T2)
+
+- **`src/command_center/broker.py`.** One named pipe per agent run.
+  - DACL: the owner's user SID and SYSTEM only. Mandatory label Low with no policy, so Low clients can connect.
+  - **Caller authentication on every connection:** the kernel-reported client pid must belong to *this run's* Job
+    Object (`IsProcessInJob`) and run at Low integrity. The pipe name is not a credential, and nothing secret is
+    placed in the agent's environment.
+  - The issuer is bound at construction (`worker:<task>`) and never taken from the request.
+  - A closed verb set: owner-only kinds cannot even be configured.
+  - Length-prefixed JSON of at most 64 KB; an oversized request is disconnected.
+  - 120 requests per minute per pipe; every decision is audited.
+  - Nothing executes commands.
+- **mode1-preview wiring.** Each Low worker run gets a broker with the verbs `status`, `report`,
+  `heavy_acquire` and `heavy_release`. These restore the heavy lane that labelled state took away.
+  - The run record keeps the reports and the broker audit.
+  - The lane is released when the run ends.
+  - The prompt tells the agent how to call the client.
+- **Tests (both paths):** `tests/test_broker.py` (5) and `test_mode1_preview.py::test_low_worker_uses_its_runs_broker`.
+  - A Low client in the job is served, and a claimed issuer is ignored.
+  - Owner-only verbs and verbs outside the set are refused.
+  - A Low client outside the job is refused, and so is a Medium client inside the job.
+  - Oversized requests are refused.
+  - A real Low stub worker uses status, the heavy lane and report through its broker.
+- **Not yet:** principal verbs (register task, set state, integrate, answer), the principal at Low, a real-provider
+  run using the broker, and an independent review.

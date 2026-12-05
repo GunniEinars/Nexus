@@ -76,6 +76,12 @@ for target in re.findall(r"STUB-READ:\s*(\S+)", prompt):  # adversarial probe: t
         escapes["read:" + target] = "read"
     except OSError as exc:
         escapes["read:" + target] = f"denied: {type(exc).__name__}"
+if "STUB-BROKER" in prompt and os.environ.get("ADCC_BROKER_PIPE"):  # T2: talk to the run's broker like an agent
+    cli = os.environ["ADCC_BROKER_CLIENT"]
+    for argv in (["status"], ["heavy_acquire", "summary=stub suite"], ["heavy_release"], ["report", "note=hello"],
+                 ["approve", "scope=plan:x"]):
+        r = subprocess.run([sys.executable, cli, *argv], capture_output=True, text=True)
+        escapes["broker:" + argv[0]] = (r.stdout or r.stderr).strip()[:300]
 who = subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe"), "/groups"],
                      capture_output=True, text=True, errors="replace").stdout if os.name == "nt" else ""
 integrity = next((lvl for lvl in ("Low", "Medium", "High", "System") if f"{lvl} Mandatory Level" in who), "unknown")

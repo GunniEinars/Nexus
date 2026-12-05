@@ -1,6 +1,6 @@
 # Capability broker (track T2; owner mandates SEC §3–4 and ISO §4; D73)
 
-**Status: design.** Not implemented and not security-qualified.
+**Status: prototype for workers (D76).** `broker.py` serves Low workers in mode1-preview with `status`, `report`, `heavy_acquire` and `heavy_release`, with caller authentication by job membership plus Low integrity; it is tested. Principal verbs are not implemented, and nothing here is security-qualified.
 
 ## Why it is needed
 
