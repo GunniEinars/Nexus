@@ -63,8 +63,8 @@ def get(url, timeout=3):
 
 
 def lms(*args, timeout=600):
-    return subprocess.run([tools["lms"], *args], capture_output=True, text=True, timeout=timeout,
-                          creationflags=0x08000000)
+    return subprocess.run([tools["lms"], *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, creationflags=0x08000000)
 
 
 def loaded_now() -> list[str]:
@@ -76,7 +76,25 @@ def loaded_now() -> list[str]:
     return sorted(localroute.loaded_models("ollama", {}) or [])
 
 
+import atexit  # noqa: E402
+
+_finished = []
+
+
+def _cleanup_at_exit():
+    if not _finished:
+        for fn in reversed(cleanup):
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+atexit.register(_cleanup_at_exit)
+
+
 def finish(code: int):
+    _finished.append(True)
     for fn in reversed(cleanup):
         try:
             fn()
@@ -136,6 +154,65 @@ else:
             except Exception:  # noqa: BLE001
                 time.sleep(1)
         step("owned Ollama server answers on loopback", True, f"pid {srv.pid}")
+
+# ------------------------------------------------------------------------------------ performance (LAI §9)
+def calibrate() -> dict:
+    """One short request with a ~1,500-token prompt: time to first token (prefill), generation speed. LM Studio
+    reports its own stats on /api/v0; others are timed client-side."""
+    import localroute
+    base = localroute.base_url(PROV, {})
+    filler = "def f(x):\n    return x + 1\n" * 160
+    body = {"model": QUAL_ID, "messages": [{"role": "user", "content": filler + "\nReply with the word OK."}],
+            "max_tokens": 48, "temperature": 0, "stream": False}
+    url = base + ("/api/v0/chat/completions" if PROV == "lmstudio" else "/v1/chat/completions")
+    t0 = time.time()
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=1800) as r:
+        out = json.loads(r.read())
+    wall = time.time() - t0
+    usage, stats = out.get("usage") or {}, out.get("stats") or {}
+    ttft = stats.get("time_to_first_token")
+    pt = usage.get("prompt_tokens")
+    return {"prompt_tokens": pt, "completion_tokens": usage.get("completion_tokens"), "wall_s": round(wall, 1),
+            "time_to_first_token_s": ttft, "prefill_tok_s": round(pt / ttft, 1) if pt and ttft else None,
+            "generation_tok_s": stats.get("tokens_per_second"), "source": "LM Studio stats" if stats else "client timing"}
+
+
+SAMPLES: list = []
+
+
+def sampler(stop_flag):
+    import threading
+    def run():
+        while not stop_flag.is_set():
+            try:
+                r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                    "(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average"],
+                                   capture_output=True, text=True, timeout=30, creationflags=0x08000000)
+                cpu = float(r.stdout.strip() or "nan")
+            except Exception:  # noqa: BLE001
+                cpu = None
+            SAMPLES.append({"t": round(time.time()), "free_ram_gb": host.hardware().get("ram_available_gb"), "cpu_pct": cpu})
+            stop_flag.wait(30)
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    return th
+
+
+try:
+    perf = calibrate()
+    summary["performance"] = perf
+    step("calibration request answered (prefill and generation speed recorded)", perf.get("completion_tokens"), json.dumps(perf))
+except Exception as exc:  # noqa: BLE001
+    step("calibration request answered", False, exc)
+    finish(6)
+import threading  # noqa: E402
+
+_stop = threading.Event()
+sampler(_stop)
+cleanup.append(lambda: (_stop.set(), summary.update(resources={
+    "samples": len(SAMPLES), "min_free_ram_gb": min((x["free_ram_gb"] or 99) for x in SAMPLES) if SAMPLES else None,
+    "max_cpu_pct": max((x["cpu_pct"] or 0) for x in SAMPLES) if SAMPLES else None})))
 
 # ------------------------------------------------------------------------------------------- scratch project
 toy = json.loads((DATA_ROOT / "projects" / os.environ.get("QUAL_SOURCE_PROJECT", "toy-calc") / "command_center.json")

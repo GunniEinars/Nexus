@@ -311,3 +311,19 @@ D60's Plan mode was instruction-level only. It is now enforced by the supervisor
   - an unknown approval is rejected;
   - the owner's approval releases exactly the held task, which then dispatches and completes (the legitimate path,
     D26).
+
+## D67 — Team configurations: cloud-first (default), hybrid, local-first (LAI §10)
+
+Recorded in docs/architecture/TEAM_CONFIGURATIONS.md.
+- Teams are roles: harness + model + runtime + execution profile + resource policy. No brand is architectural.
+- Presets (cloud-first default; cloud-first plus a light local worker; hybrid with powerful local workers and a local
+  reviewer; local-first with a local-only network policy) are sets of owner commands. They are never applied
+  automatically and never change effort, provider or billing silently.
+- A non-Claude principal needs:
+  - exact session resume;
+  - in-band interruption;
+  - supervisor CLI tool access;
+  - owner-message answers normalised to the event contract;
+  - a model qualified for planning and review.
+  The ACP adapter (U1) is the path, followed by a principal-level qualification recorded per host.
+- The default (Claude Code + Opus 5.5 Medium; Kilo + DeepSeek Flash High) is unchanged.
