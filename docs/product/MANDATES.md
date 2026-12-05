@@ -37,6 +37,7 @@ separate constraints (for example, admin rights on this Windows workstation), no
 | RES | Addendum: comprehensive competitive research and product elevation | 2026-12-04 23:28Z | [verbatim](mandates/2026-12-04-RES-competitive-research-addendum.md) | Research done; matrix draft; implementation per roadmap | D45; docs/research/ |
 | MOB | Supplementary mandate: reasoning effort, execution profiles, NEXUS Mobile | 2026-12-04 | [verbatim](mandates/2026-12-04-MOB-execution-profiles-and-mobile.md) | F1–F3 implemented (D46); mobile research done | D45, D46 |
 | REC | Owner decisions and canonical mandate reconciliation | 2026-12-05 00:20Z | [verbatim](mandates/2026-12-05-REC-owner-decisions-and-reconciliation.md) | Active | D47 |
+| GOALS | Persistent goals and autonomous completion engine (Codex Goals research; harness-independent NEXUS Goals) | 2026-12-05 01:10Z | [verbatim](mandates/2026-12-05-GOALS-persistent-goals-autonomous-completion.md) | Research started; design pending (roadmap G) | D53 (planned) |
 | UNI | "Universal AI Engineering Platform mandate" | **original never received in this session** | Requirements as summarised by the owner in REC §6 (verbatim there) | Governing via REC §6 | D47 |
 | T3R | "T3 Code research mandate" | **original never received in this session** | Covered by RES and REC §6 (T3 Code is a research target in both) | Governing via RES and REC §6 | D47 |
 
