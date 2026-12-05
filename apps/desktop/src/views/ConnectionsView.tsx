@@ -180,14 +180,11 @@ function HarnessesCard({ profile }: { profile: HostProfile }) {
                   {row.shims.length === 0
                     ? <span className="muted">none</span>
                     : (
-                      <>
-                        <ul>
-                          {row.shims.map((shim) => (
-                            <li key={shim}><Mono title={shim}>{shim}</Mono></li>
-                          ))}
-                        </ul>
-                        <div className="cv-shim-note">{SHIM_NOTE}</div>
-                      </>
+                      <ul>
+                        {row.shims.map((shim) => (
+                          <li key={shim}><Mono title={shim}>{shim}</Mono></li>
+                        ))}
+                      </ul>
                     )}
                 </td>
               </tr>
@@ -195,6 +192,7 @@ function HarnessesCard({ profile }: { profile: HostProfile }) {
           </tbody>
         </table>
       </div>
+      <p className="cv-note cv-shim-note">{SHIM_NOTE}</p>
     </section>
   );
 }

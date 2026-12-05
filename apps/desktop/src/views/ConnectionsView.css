@@ -64,7 +64,7 @@
 .cv-shims ul { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .cv-shims li .mono { display: inline-block; max-width: 36ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;
                      font-size: var(--t-micro); }
-.cv-shim-note { max-width: 30ch; font-size: var(--t-micro); color: var(--amber); white-space: normal; }
+.cv-shim-note { color: var(--amber); }
 .cv-service-error { margin-top: 3px; max-width: 34ch; font-size: var(--t-micro); color: var(--rose); white-space: normal;
                     overflow-wrap: anywhere; }
 .cv-empty-cell { color: var(--fg-muted); }
