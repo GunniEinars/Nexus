@@ -7,13 +7,15 @@ import os
 import queue
 import subprocess
 import sys
+from pathlib import Path
 import threading
 import time
 
-sys.path.insert(0, r"C:\Users\goe\Build\AI Development Command Center\src\command_center")
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src" / "command_center"))  # D72 (G15b)
+import host  # noqa: E402
 from ownedjob import OwnedJob  # noqa: E402
 
-KILO = r"C:\Users\goe\.trae\extensions\kilocode.kilo-code-7.8.40-win32-x64\bin\kilo.exe"
+KILO = next(c["path"] for c in host.candidates(host.load_rules(None)["kilo"]) if c["auto_select"])  # D72 (G15b): discovered, not hardcoded
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.join(HERE, "repo")
 WANT_MODEL = "deepseek/deepseek-flash"

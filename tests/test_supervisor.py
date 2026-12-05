@@ -298,6 +298,17 @@ def test_store_failure_never_stops_scheduling(make_env, monkeypatch):
     assert "disk full (simulated)" in (e.state / "store-errors.log").read_text(encoding="utf-8")
 
 
+def _owner_accepts_scope_violations(*tids):
+    """The stub writes stub-output.txt outside every declared scope, which D72's hand-back check rightly flags. The
+    test stands in for the owner's `approve scope:<task>` (this env has no command store)."""
+    with orch.StateLock():
+        tasks = orch.load_tasks()
+        for tid in tids:
+            if tasks[tid].get("scope_violation"):
+                tasks[tid]["scope_violation_accepted"] = {"by": "test-owner"}
+        orch.save_tasks(tasks)
+
+
 def test_write_scopes_serialize_overlap_without_deadlock(make_env):
     e = make_env(runtime={"enforce_write_scopes": True})
     e.add(e.task("WA", "done 1.0", write_scope=["src/a/*.py"], priority=1),
@@ -314,8 +325,12 @@ def test_write_scopes_serialize_overlap_without_deadlock(make_env):
     for _ in range(3):
         orch.tick(orch.config())
     assert e.state_of("WB") == "READY"            # WA's branch is unmerged: its scope is still held
+    assert e.tasks()["WA"].get("scope_violation") == ["stub-output.txt"]   # D72: detected
+    assert e.cli("set", "WA", "MERGED").returncode != 0                     # and blocked until accepted
+    _owner_accepts_scope_violations("WA", "WC")
     assert e.cli("set", "WA", "MERGED").returncode == 0 and e.cli("set", "WC", "MERGED").returncode == 0
     e.drive(lambda: e.state_of("WB") == "WORKER_DONE")
+    _owner_accepts_scope_violations("WB")
     for tid in ("WB",):
         assert e.cli("set", tid, "MERGED").returncode == 0
     e.drive(lambda: e.state_of("WD") == "WORKER_DONE")       # unscoped tasks run one at a time, in priority order

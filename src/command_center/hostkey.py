@@ -121,25 +121,31 @@ def key_id(public_raw: bytes) -> str:
 
 def ensure(data_root: Path) -> dict:
     """The host's public identity key, creating (and DPAPI-protecting) the key pair once. Returns
-    {alg, public_raw (b64url), key_id}."""
+    {alg, public_raw (b64url), key_id}. Creation happens under host.host_lock and re-reads inside it, so concurrent
+    first pairings agree on one key (D72, G13)."""
+    import host
+    k = host.identity(data_root).get("identity_key")
+    if not k:
+        with host.host_lock(data_root):
+            ident = host.identity(data_root)
+            k = ident.get("identity_key") or _create_key(data_root, ident)
+    return {"alg": k["alg"], "public_raw": k["public_raw"], "key_id": k["key_id"]}
+
+
+def _create_key(data_root: Path, ident: dict) -> dict:
+    """Create the key pair and store it in host.json (the caller holds host.host_lock)."""
     import gateway
     import host
-    ident = host.identity(data_root)
-    k = ident.get("identity_key")
-    if not k:
-        cng = _Cng()
-        try:
-            priv = cng.generate()
-        finally:
-            cng.close()
-        pub = _public_from_private(priv)
-        k = {"alg": ALG, "public_raw": _b64(pub), "key_id": key_id(pub), "private_dpapi": _b64(gateway.protect(priv))}
-        ident["identity_key"] = k
-        p = data_root / "host.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(ident, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(tmp, p)
-    return {"alg": k["alg"], "public_raw": k["public_raw"], "key_id": k["key_id"]}
+    cng = _Cng()
+    try:
+        priv = cng.generate()
+    finally:
+        cng.close()
+    pub = _public_from_private(priv)
+    k = {"alg": ALG, "public_raw": _b64(pub), "key_id": key_id(pub), "private_dpapi": _b64(gateway.protect(priv))}
+    ident["identity_key"] = k
+    host._write(data_root / "host.json", ident)  # unique temp name + atomic replace
+    return k
 
 
 def sign(data_root: Path, message: bytes) -> str:

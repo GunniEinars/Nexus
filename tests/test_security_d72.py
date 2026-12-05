@@ -135,3 +135,57 @@ def test_dcc_remote_administration_is_refused_inside_agents(tmp_path):
     env.pop("ADCC_ROLE")
     r = subprocess.run([sys.executable, str(SRC / "dcc.py"), "remote", "status"], capture_output=True, text=True, env=env)
     assert r.returncode == 0                                                          # the owner's CLI works
+
+
+def test_worker_environment_is_allowlisted_with_route_specific_credentials():
+    """G4 / D72 batch 2: unknown variables and other harnesses' tokens never reach a worker; a provider credential
+    reaches only workers on that route; the essentials for Windows tools stay (legitimate path)."""
+    base = {"SystemRoot": r"C:\Windows", "PATH": "x", "TEMP": "t", "USERPROFILE": "u", "GIT_SSH": "g",
+            "PYTHONUTF8": "1", "DEEPSEEK_API_KEY": "secret-1", "CLAUDE_CODE_MESSAGING_TOKEN": "secret-2",
+            "ANTHROPIC_API_KEY": "secret-3", "GITHUB_TOKEN": "secret-4", "RANDOM_THING": "r"}
+    env, dropped = orch.worker_env(base, "deepseek/deepseek-flash")
+    assert env["DEEPSEEK_API_KEY"] == "secret-1" and env["SystemRoot"] and env["GIT_SSH"] and env["PYTHONUTF8"]
+    assert {"CLAUDE_CODE_MESSAGING_TOKEN", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "RANDOM_THING"} <= set(dropped)
+    env2, _ = orch.worker_env(base, "ollama/qwen3:4b")                       # a local worker gets no cloud key
+    assert "DEEPSEEK_API_KEY" not in env2 and "CLAUDE_CODE_MESSAGING_TOKEN" not in env2
+    env3, _ = orch.worker_env(base, "ollama/x", {"worker_env_allow": ["RANDOM_THING"]})  # owner allowlist
+    assert env3["RANDOM_THING"] == "r"
+
+
+def test_out_of_scope_edits_are_detected_and_block_integration_until_the_owner_accepts(make_env):
+    """G3 / D72 batch 2: detection after the run, not prevention. An agent cannot accept; the owner can."""
+    from conftest import git
+    e = make_env(extra=SQLITE)
+    t = e.task("SC", "done", write_scope=["src/allowed.py"])
+    e.add(t)
+    e.drive(lambda: e.state_of("SC") == "WORKER_DONE")
+    wt = e.tasks()["SC"]["worktree"]
+    from pathlib import Path
+    (Path(wt) / "outside.txt").write_text("not in scope\n", encoding="utf-8")   # simulate an out-of-scope write
+    tasks = orch.load_tasks()
+    viol = orch.scope_violations(tasks["SC"])
+    assert "outside.txt" in viol
+    tasks["SC"]["scope_violation"] = viol
+    orch.save_tasks(tasks)
+    r = e.cli("set", "SC", "MERGED")
+    assert r.returncode != 0 and "write scope" in r.stdout + r.stderr          # integration blocked
+    s = store_of(e)
+    try:
+        s.submit_command("c-acc-agent", "approve", {"scope": "scope:SC"}, "worker")
+    finally:
+        s.close()
+    e.drive(lambda: (store_of(e).get_command("c-acc-agent") or {}).get("state") in ("rejected", "succeeded"))
+    assert store_of(e).get_command("c-acc-agent")["state"] == "rejected"
+    cmd(e, "approve", {"scope": "scope:SC"}, cid="c-acc-owner")                # the owner accepts
+    e.drive(lambda: (store_of(e).get_command("c-acc-owner") or {}).get("state") == "succeeded")
+    assert e.cli("set", "SC", "MERGED").returncode == 0                        # legitimate path now open
+
+
+def test_concurrent_first_host_key_creation_yields_one_key(tmp_path):
+    """G13 / D72 batch 2: eight concurrent first pairings must agree on a single host identity key."""
+    import hostkey
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as ex:
+        keys = list(ex.map(lambda _: hostkey.ensure(tmp_path)["key_id"], range(8)))
+    assert len(set(keys)) == 1 and hostkey.ensure(tmp_path)["key_id"] == keys[0]
+    assert not (tmp_path / "host.json.lock").exists()

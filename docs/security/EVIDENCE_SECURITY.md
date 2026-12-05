@@ -15,3 +15,16 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
   - `dcc remote` administration is refused inside agents, while the owner's status works.
 - **OS / end-to-end:** none yet. The agent-facing checks are **cooperative**: an agent can clear `ADCC_ROLE`, read the
   API token (N1) or write `<state>` (G1). Boundary evidence is expected from track T1.
+
+## 2026-12-05 — batch 2 (G3 detection, G4 environment, G13 atomic host identity, G15 probes)
+
+- **Unit/integration:** `tests/test_security_d72.py`, 18 passed in total. New in this batch:
+  - the worker environment allowlist: Claude, Anthropic and GitHub tokens are dropped; the DeepSeek key is passed only
+    on the deepseek route; a local worker gets no cloud key; the owner's allowlist works;
+  - an out-of-scope edit is detected and blocks MERGED; an agent cannot accept it; after the owner's acceptance the
+    merge works;
+  - 8 concurrent first host-key creations produce one key.
+- **The concurrency test found a real Windows race.** An access-denied error during lock creation, and sharing
+  violations during read/replace, could surface as `PermissionError`. Fixed, then 10/10 repeated runs passed.
+- **OS / end-to-end:** none. The environment allowlist is enforced by the supervisor, but a worker can still read
+  credential files on disk under the same identity (T1). Scope checking is detection, not prevention.

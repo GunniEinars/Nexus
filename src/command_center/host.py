@@ -39,9 +39,61 @@ def _utc() -> str:
 
 def _write(p: Path, data: dict) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")  # D72 (G13): unique temp name
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, p)
+    import time
+    for attempt in range(40):  # a concurrent reader can briefly block the replace on Windows (sharing violation)
+        try:
+            os.replace(tmp, p)
+            return
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(0.05)
+
+
+def _read_json(p: Path) -> dict:
+    """Read a JSON file another process may be replacing right now (Windows sharing violations) (D72)."""
+    import time
+    for attempt in range(40):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(0.05)
+    return {}
+
+
+class host_lock:
+    """D72 (G13): cross-process exclusive lock for read-modify-write of host.json (O_EXCL lock file)."""
+
+    def __init__(self, data_root: Path, timeout: float = 15.0):
+        self.path, self.timeout = Path(data_root) / "host.json.lock", timeout
+
+    def __enter__(self):
+        import time
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        end = time.time() + self.timeout
+        while True:
+            try:
+                self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(self.fd, str(os.getpid()).encode())
+                return self
+            except (FileExistsError, PermissionError):  # Windows: a lock being deleted reports access denied
+                try:  # a lock older than the timeout belongs to a dead process
+                    if time.time() - self.path.stat().st_mtime > self.timeout:
+                        self.path.unlink(missing_ok=True)
+                        continue
+                except FileNotFoundError:
+                    continue
+                if time.time() > end:
+                    raise TimeoutError("host.json is locked")
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+        self.path.unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------------------------------------------- identity
@@ -50,12 +102,19 @@ def identity(data_root: Path, create: bool = True) -> dict:
     user or hardware (those are neither stable nor private)."""
     p = data_root / "host.json"
     if p.is_file():
-        h = json.loads(p.read_text(encoding="utf-8"))
+        h = _read_json(p)
         if HOST_ID_RE.match(str(h.get("host_id", ""))):
             return h
         raise SystemExit(f"{p} has an invalid host_id; fix or remove it (a new id means re-pairing every device)")
     if not create:
         return {}
+    with host_lock(data_root):  # D72 (G13): only one process creates the identity
+        if p.is_file():
+            return identity(data_root, create=False)
+        return _create_identity(data_root, p)
+
+
+def _create_identity(data_root: Path, p: Path) -> dict:
     h = {"schema": "nexus.host/1", "host_id": f"h-{secrets.token_hex(10)}", "created_utc": _utc(),
          "name": "This computer",
          "resources": {"max_parallel_workers": None, "local_inference": {"max_ram_gb": None, "max_vram_gb": None,

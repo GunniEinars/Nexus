@@ -297,6 +297,15 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
     if kind.startswith("visual_"):
         return orch.execute_visual_command(cmd, tasks)
     if kind == "approve":
+        if a["scope"].startswith("scope:"):  # D72 (G3): the owner accepts a write-scope violation explicitly
+            if cmd.get("issued_by") in ("principal", "worker"):
+                return "rejected", {"error": "only the owner can accept a write-scope violation (D72)"}
+            t = tasks.get(a["scope"][6:])
+            if t is None or not t.get("scope_violation"):
+                return "rejected", {"error": "no recorded write-scope violation for that task"}
+            t["scope_violation_accepted"] = {"by": cmd.get("issued_by"), "command_id": cmd["command_id"]}
+            orch.history(t, f"write-scope violation accepted by the owner ({cmd.get('issued_by')})")
+            return "succeeded", {"task": a["scope"][6:], "accepted_files": len(t["scope_violation"])}
         if a["scope"].startswith("plan:") and cmd.get("issued_by") in ("principal", "worker"):
             return "rejected", {"error": "a plan can only be approved by the owner (D72)"}
         if a["scope"].startswith("plan:"):  # D66: the owner's plan approval releases the held work

@@ -110,7 +110,8 @@ def ensure_dirs() -> None:
 # D72 (review G1): settings that grant execution, spending or remote reach are owner authority. They come only from
 # the installation config (outside <state>, which agents can write), never from <state>/config.json.
 OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
-                                  "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode"})
+                                  "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
+                                  "worker_env_allow", "global_max_workers"})
 
 
 def config() -> dict:
@@ -705,6 +706,62 @@ def child_env(base: dict | None = None) -> dict:
     return env
 
 
+# D72 (review G4): workers get an allowlisted environment, not the supervisor's. Provider credentials are passed only
+# for the worker's own route; session tokens of other harnesses (e.g. CLAUDE_CODE_*) never reach a worker.
+WORKER_ENV_EXACT = frozenset({
+    "SYSTEMROOT", "WINDIR", "PATH", "PATHEXT", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "USERNAME", "USERDOMAIN",
+    "HOMEDRIVE", "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+    "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "PUBLIC", "ALLUSERSPROFILE",
+    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION",
+    "OS", "COMPUTERNAME", "SYSTEMDRIVE", "DRIVERDATA", "PSMODULEPATH", "LANG", "TERM", "TZ", "PROMPT"})
+WORKER_ENV_PREFIXES = ("GIT_", "CARGO_", "RUSTUP_", "NODE_", "NPM_CONFIG_", "PYTHON", "VIRTUAL_ENV", "JAVA_", "DOTNET_",
+                       "MSYS", "LC_", "KILO_", "DCC_", "ADCC_", "BUN_", "UV_", "PIP_", "CHROME_", "WEBVIEW2_")
+ROUTE_CREDENTIALS = {"deepseek": ("DEEPSEEK_API_KEY",)}  # provider -> env names the harness needs for that route
+
+
+def worker_env(base: dict, model: str | None, cfg: dict | None = None) -> tuple[dict, list[str]]:
+    """(allowlisted environment, names dropped). Names only are ever recorded, never values."""
+    extra = {k.upper() for k in ((cfg or {}).get("worker_env_allow") or [])}
+    prov = (model or "").split("/", 1)[0] if "/" in (model or "") else ""
+    creds = {k.upper() for k in ROUTE_CREDENTIALS.get(prov, ())}
+    out, dropped = {}, []
+    for k, v in base.items():
+        u = k.upper()
+        if u in WORKER_ENV_EXACT or u.startswith(WORKER_ENV_PREFIXES) or u in extra or u in creds:
+            out[k] = v
+        else:
+            dropped.append(k)
+    return out, sorted(dropped)
+
+
+def scope_violations(task: dict) -> list[str]:
+    """D72 (review G3): files the worker changed (committed since base + uncommitted) outside its write_scope.
+    DETECTION after the run, not prevention (prevention needs an OS boundary, track T1)."""
+    import fnmatch
+    import scope as scope_mod
+    patterns = [scope_mod.normalize_pattern(p) for p in task.get("write_scope") or []]
+    if not patterns or not task.get("worktree") or not Path(task["worktree"]).exists():
+        return []
+    base = task.get("base") or S.base_branch
+
+    def git(*a):
+        r = subprocess.run(["git", "-C", task["worktree"], *a], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", creationflags=0x08000000)
+        return r.stdout if r.returncode == 0 else ""
+    files = set(l.strip() for l in git("diff", "--name-only", f"{base}...HEAD").splitlines() if l.strip())
+    for l in git("status", "--porcelain", "-z").split("\0"):
+        if len(l) > 3:
+            files.add(l[3:].strip())
+    out = []
+    for f in sorted(files):
+        nf = scope_mod.normalize_pattern(f)
+        ok = any(fnmatch.fnmatchcase(nf, p) if any(c in p for c in "*?[") else (nf == p or nf.startswith(p.rstrip("/") + "/"))
+                 for p in patterns)
+        if not ok and not nf.startswith("reports/"):  # completion reports are part of the done-file protocol
+            out.append(f)
+    return out
+
+
 def spawn_detached(args: list[str], cwd: Path, env: dict | None = None) -> subprocess.Popen:
     env = child_env(env)
     try:
@@ -934,8 +991,9 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     rec = {"task": tid, "attempt": int(attempt), "start": now(), "start_epoch": time.time(), "pid": os.getpid()}
     Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
     with open(log, "w", encoding="utf-8") as out:
-        env = child_env()
+        env, dropped_env = worker_env(child_env(), task.get("model", cfg["model"]), cfg)  # D72 (G4)
         env["PATH"] = os.pathsep.join(S.extra_path + [env.get("PATH", "")])
+        rec["env_dropped_names"] = dropped_env
         if S.set_cargo_target_dir:
             env["CARGO_TARGET_DIR"] = cargo_target_dir()
         if task.get("kilo_config"):  # D61: local model: NEXUS-owned Kilo config, only the local provider enabled
@@ -1420,6 +1478,8 @@ def evaluate_goals(tasks: dict, cfg: dict | None = None) -> None:
                     (t.get("state") == "MERGED", f"registry state {t.get('state')}"))
                 if ok:
                     ok, how = _branch_merged(t)
+                if ok and t.get("scope_violation") and not t.get("scope_violation_accepted"):
+                    ok, how = False, "merged with an unaccepted write-scope violation (D72)"
                 ev = {"task": c["spec"]["task"], "check": how, "state_seen": (t or {}).get("state")}
             elif c["kind"] == "artifact":
                 ok, ev = _artifact_present(c["spec"])
@@ -1522,6 +1582,12 @@ def tick(cfg: dict) -> None:
                 t["state"] = "WORKER_DONE"
                 history(t, f"worker done: {done.get('status')} head {info['head']}")
                 emit("worker_done", tid, done=done, **info)
+                viol = scope_violations(t)
+                if viol:  # D72 (G3): detection; integration then needs the owner's acceptance
+                    t["scope_violation"] = viol[:200]
+                    t.pop("scope_violation_accepted", None)
+                    history(t, f"write-scope violation: {len(viol)} file(s) outside the task's scope")
+                    emit("scope_violation", tid, files=",".join(viol[:50]), count=len(viol))
                 record_test_receipts(tid, t, done, cfg)
             elif rec.get("exit_code") not in (0, None) and dur < cfg["fast_fail_seconds"] \
                     and t.get("auto_retries", 0) < cfg["max_auto_retries"]:
@@ -2295,6 +2361,9 @@ def main(argv: list[str] | None = None) -> None:
             t = tasks[ns.id]
             if t.get("state") == "RUNNING" and alive(t.get("runner_pid", 0), t.get("runner_start")):
                 raise SystemExit(f"{ns.id} is running (pid {t['runner_pid']}); refusing state change")
+            if ns.state in ("MERGED", "ACCEPTED") and t.get("scope_violation") and not t.get("scope_violation_accepted"):
+                raise SystemExit(f"{ns.id} changed files outside its write scope ({len(t['scope_violation'])}); "
+                                 "integration needs the owner's acceptance (approve scope:<task>) (D72)")
             if t.get("plan_hold") and ns.state in DISPATCHABLE | {"CONTINUE"}:
                 raise SystemExit(f"{ns.id} belongs to plan {t['plan_hold']}, which awaits the owner's approval; "
                                  "only the owner can release it (approve scope plan:<message id>) (D66)")

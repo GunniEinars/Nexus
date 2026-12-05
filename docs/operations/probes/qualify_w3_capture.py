@@ -9,7 +9,7 @@ from pathlib import Path
 
 import tempfile
 
-REPO = Path(r"C:\Users\goe\Build\AI Development Command Center")
+REPO = Path(__file__).resolve().parents[3]  # D72 (G15b): no workstation-specific path
 sys.path.insert(0, str(REPO / "src" / "command_center"))
 root = Path(os.environ.get("QUAL_ROOT") or Path(tempfile.gettempdir()) / "nexus-qualw3")  # disposable project root
 root.mkdir(exist_ok=True)

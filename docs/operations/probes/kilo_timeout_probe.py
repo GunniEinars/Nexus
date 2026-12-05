@@ -12,7 +12,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 DELAY = 12
-KILO = r"C:\Users\goe\.trae\extensions\kilocode.kilo-code-7.8.40-win32-x64\bin\kilo.exe"
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src" / "command_center"))
+import host  # noqa: E402
+KILO = next(c["path"] for c in host.candidates(host.load_rules(None)["kilo"]) if c["auto_select"])  # D72 (G15b): discovered, not hardcoded
 hits = []
 
 

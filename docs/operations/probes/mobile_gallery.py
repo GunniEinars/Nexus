@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "src" / "command_center"))
 OUT = Path(sys.argv[1])
 PROJECT = sys.argv[2] if len(sys.argv) > 2 else "dcc-auto"
 PY = sys.executable
@@ -50,7 +51,9 @@ try:
     time.sleep(3)
     dcc("remote", "enable")
     pairing = json.loads(dcc("remote", "pair", "--name", "Visual checkpoint (headless)", "--project", PROJECT))
-    edge = subprocess.Popen([EDGE, "--headless=new", f"--remote-debugging-port={CDP}", f"--user-data-dir={profile}",
+    import ownedjob  # D72 (G15a): Edge runs in an owned Job Object and ends through it (D34)
+    edge_job = ownedjob.OwnedJob()
+    edge = edge_job.spawn([EDGE, "--headless=new", f"--remote-debugging-port={CDP}", f"--user-data-dir={profile}",
                              "--window-size=390,844", "--no-first-run", "--disable-extensions",
                              f"http://127.0.0.1:{PORT}/app/pair#{pairing['pairing_secret']}"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -75,9 +78,6 @@ finally:
         print("revoke:", dcc("remote", "revoke", dev).strip())
     print("disable:", dcc("remote", "disable").strip())
     if edge:
-        edge.terminate()  # our own headless Edge (isolated profile)
-        try:
-            edge.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            edge.kill()
+        edge_job.terminate()  # the whole owned Edge tree (D34)
+        edge_job.close()
     serve.terminate()
