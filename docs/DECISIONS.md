@@ -107,3 +107,26 @@ Mandates GOALS and DEC2 §4 ("evidence-backed Goals mode … genuinely operation
   goal command kinds, and `Bridge.goals` (Tauri + Fake). Gateway tiers are unchanged: pause/resume/review are
   standard (confirmation required); create/edit/cancel are restricted (desktop only).
 - **Delegated:** the mode switcher, goal inspector and notifications on the desktop; goal controls on mobile.
+
+## D61 — Local-model workers (U2): verified local route, NEXUS-owned Kilo config, resource guard
+
+Mandates DEC2 §2 and HOST ("local model qualification; LM Studio and Ollama integrations").
+
+- **Worker model ids.** `ollama/<model>` or `lmstudio/<model>` (per project, or per task via `model`). The same Kilo
+  harness, Job Object, normalizer and ACP cancel are used as for cloud workers.
+- **No silent cloud fallback.**
+  - At dispatch the supervisor writes `<state>/kilo/<provider>-<hash>.json`, which defines only that provider (loopback
+    OpenAI-compatible base URL, the model with `tool_call` and `limit.context`/`limit.output`) and sets
+    `enabled_providers` to it.
+  - The worker gets the file as `KILO_CONFIG`. Verified on 2026-12-05 with `kilo debug config` (Kilo 7.8.40): the
+    variable is honoured (`OPENCODE_CONFIG` is not), and the user's global Kilo configuration is untouched.
+- **Route check before dispatch** (`localroute.gate`). The task waits in READY with a recorded reason
+  (`local_route_wait`, task history) unless all of these hold:
+  - local inference is allowed by the host policy (`host.json`, D59);
+  - fewer than `local_max_workers` (default 1) local runs are active;
+  - at least `local_min_free_ram_gb` (default 4) of RAM is free;
+  - the runtime answers on loopback and lists the model.
+  Endpoints must be loopback (code and tests). NEXUS never starts, pulls or installs anything here.
+- **Context honesty.** `limit.context` (default 32768) is what Kilo is told. Ollama's served context is decided by
+  the server (`OLLAMA_CONTEXT_LENGTH`; the default is 4k below 24 GiB VRAM), so it is recorded as configured, not
+  confirmed. Running a real local qualification needs the server started with an adequate context.

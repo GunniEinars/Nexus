@@ -55,6 +55,11 @@ DEFAULT_RUNTIME = {
     "housekeeping_every_ticks": 10,          # original: every 10th tick (first tick included)
     "janitor": {},                           # janitor thresholds (min_age_s, idle_window_s, idle_cpu_s)
     "execution": {},
+    "local_max_workers": 1,                  # D61: concurrent workers on a local model (ollama/..., lmstudio/...)
+    "local_min_free_ram_gb": 4,              # D61: do not start a local worker below this much free RAM
+    "local_context": 32768,                  # D61: context Kilo is told (client-side; the server decides what it serves)
+    "local_max_output": 4096,
+    "local_endpoints": {},                   # D61: {"ollama": "http://127.0.0.1:11434"} overrides; loopback only
     "goal_verifications": {},               # D53 G2b: OWNER allow-list {name: {argv: [...], timeout_s, max_output_kb}}
     "visual_max_mb": 2048,                   # D58: refuse new captures when <state>/visual/ PNGs exceed this
     "goal_continuation": False,              # D53 G3: wake the principal for active goals with unmet criteria (opt-in)

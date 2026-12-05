@@ -364,6 +364,16 @@ def _ev(kind: str, payload: dict, **kw) -> dict:
     return contracts.make_event(kind, project_id=project_id(), payload=payload, **kw)
 
 
+def _host_policy() -> dict:
+    """This host's owner policy (host.json, D59); empty when the host identity does not exist yet."""
+    root = _data_root()
+    p = root / "host.json" if root else None
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p and p.is_file() else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def _global_config() -> dict:
     root = _data_root()
     p = root / "config.json" if root else None
@@ -904,6 +914,8 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         env["PATH"] = os.pathsep.join(S.extra_path + [env.get("PATH", "")])
         if S.set_cargo_target_dir:
             env["CARGO_TARGET_DIR"] = cargo_target_dir()
+        if task.get("kilo_config"):  # D61: local model: NEXUS-owned Kilo config, only the local provider enabled
+            env["KILO_CONFIG"] = task["kilo_config"]
         if S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_STATE_DIR=str(STATE),
                        ADCC_DONE_FILE=str(DONE / f"{tid}.json"))
@@ -1482,6 +1494,22 @@ def tick(cfg: dict) -> None:
                 if (STATE / "PAUSE").exists():  # a pause issued during this tick wins (pause race incident)
                     paused = True
                     break
+                import localroute  # D61: a local-model worker starts only on a verified local route; no fallback
+                model = t.get("model", cfg["model"])
+                if localroute.is_local(model):
+                    n_local = sum(1 for o in tasks.values() if o.get("state") == "RUNNING"
+                                  and localroute.is_local(o.get("model", cfg["model"])))
+                    why = localroute.gate(model, cfg, n_local, _host_policy())
+                    if why:
+                        if t.get("local_wait") != why:
+                            t["local_wait"] = why
+                            history(t, f"waiting for the local route: {why}")
+                            emit("local_route_wait", tid, model=model, reason=why[:300])
+                        continue
+                    t.pop("local_wait", None)
+                    t["kilo_config"] = str(localroute.write_kilo_config(STATE, model, cfg))
+                else:
+                    t.pop("kilo_config", None)
                 try:  # D46: resolve and freeze the execution profile at dispatch; unsupported never launches
                     t["execution_applied"] = worker_execution(t, cfg)
                 except Exception as exc:  # noqa: BLE001 - profiles.Unsupported or an invalid manifest
