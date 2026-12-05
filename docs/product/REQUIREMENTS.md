@@ -44,7 +44,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | OP1 | Principal-led autonomous development with parallel DeepSeek workers in isolated worktrees | Q | R1–R6 (EVIDENCE) |
 | OP2 | Durable authoritative state (SQLite), owner command inbox, idempotent commands | Q | D35–D37, R5 |
 | OP3 | Owned cancellation (Job Objects); stall and timeout detection | Q | D34; Mission 03 evidence |
-| OP4 | Kilo native/in-band cancellation qualification (owner-approved REC §4) | P → in progress | D27, REC §4 |
+| OP4 | Kilo native/in-band cancellation qualification (owner-approved REC §4) | Q (ACP `session/cancel` 293/425 ms; `session/load` recovery); ACP worker adapter: P (U1) | D48; EVIDENCE 2026-12-05 |
 | OP5 | Multi-project: registration, validation, switching, archive (registry only), isolation, global worker cap | Q | D40, D42, R6 |
 | OP6 | Recovery with the IDE closed and the desktop closed/reopened (DCC-08) | P (owner procedure ready) | IDE_CLOSED_QUALIFICATION.md |
 | OP7 | Runtime snapshots and promotion with a test gate | Q | D16, D30 |
@@ -62,7 +62,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | UX5 | Engineering intelligence (Quality), human-readable Activity, categorized Settings, Plan, Run inspector | I | D42 |
 | UX6 | Projects onboarding wizard | Q (R6) | D42, R6 |
 | UX7 | NEXUS brand: wordmark, symbol, 7-size ICO, splash, About, window title | I, Q (native) | D43 |
-| UX8 | Command palette, shortcuts, accessibility, contrast measurement, 1280×800 and 1920×1080 passes | Palette: I. Accessibility and resolution passes: P | M04 |
+| UX8 | Command palette, shortcuts, accessibility, contrast measurement, 1280×800 and 1920×1080 passes | Palette: I. Contrast: S (measured gate, D51). Resolution passes: P | M04, D51 |
 | UX9 | Owner visual acceptance of Signal 2 | P (owner) | VR |
 
 ### Execution profiles and reasoning effort (MOB Part A, REC §2–3)
@@ -71,8 +71,8 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 |---|---|---|---|
 | EP1 | Capability manifests per harness/model with exact tokens; unsupported values refused | I, S | D46 |
 | EP2 | Precedence global → project → preset → role → agent → mission → task → turn, with origins | I for global/project/task; P for the rest | D46 |
-| EP3 | Per-run record: requested, applied, documented default, confirmed, unknown | I (applied/confirmed); P (documented-default display) | D46 |
-| EP4 | Principal workspace controls: model, effort (incl. Model Default), session, pending vs effective | P (W2) | REC §3 |
+| EP3 | Per-run record: requested, applied, documented default, confirmed, unknown | I (D46 records; D50 endpoint shows the documented default and last applied) | D46, D50 |
+| EP4 | Principal workspace controls: model, effort (incl. Model Default), session, pending vs effective | I (effort + session; model display only), S (vitest), native render verified | D50, commit 231b11f |
 | EP5 | Team Builder: per-agent profiles and presets | P (W5) | MOB A7 |
 | EP6 | Usage reporting: tokens, duration, cost where reported, estimates labelled | P | MOB A9 |
 | EP7 | Real qualification of applied effort (flag reaches the harness; no billing change) | P (needs real runs) | MOB A13 |
@@ -106,7 +106,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 
 | ID | Requirement | Status |
 |---|---|---|
-| MB1 | Command provenance, device identity, idempotency with payload hash, replay protection | P (F4, next) |
+| MB1 | Command provenance, device identity, idempotency with payload hash, replay protection | I (issuer bound to the command id; exact payload equality; D49). Device keys and replay window: P (R1) |
 | MB2 | Remote gateway (loopback, own route table, never the raw API), pairing, device auth, revocation, risk tiers, audit | P (R1) |
 | MB3 | Mobile PWA: projects, Mission Control, conversation, missions, approvals, controls, team, effort controls, evidence, screenshots and annotation | P (R2) |
 | MB4 | Private network path, push notifications, passkey step-up | P (R3–R5; owner/workstation approvals listed in MANDATES) |
