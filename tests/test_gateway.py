@@ -3,6 +3,7 @@ stub data, no network beyond 127.0.0.1, no provider calls."""
 from __future__ import annotations
 
 import http.client
+import hashlib
 import json
 import secrets
 import threading
@@ -576,3 +577,283 @@ def test_g6d_standard_commands_stay_on_the_general_limit(remote, monkeypatch):
                     {"command_id": f"{dev.id}-resume-02", "kind": "resume", "confirmed": True})[0] == 429
     assert dev.call("POST", "/r/v1/projects/alpha/commands",
                     {"command_id": f"{dev.id}-stop-05", "kind": "emergency_stop"})[0] == 202
+
+
+# ------------------------------------------------------------------------------------------------ G6g — audit chain
+def _audit_bytes(root):
+    return (root / "remote" / "audit.jsonl").read_bytes()
+
+
+def _audit_records(root):
+    return [json.loads(line) for line in _audit_bytes(root).split(b"\n") if line]
+
+
+def _write_audit(root, records):
+    (root / "remote" / "audit.jsonl").write_bytes(b"\n".join(records) + b"\n")
+
+
+def test_g6g_empty_or_missing_audit_verifies_as_zero_records(tmp_path):
+    """G6g: an empty or missing audit file is a valid empty chain, never an exception."""
+    expected = {"ok": True, "records": 0, "first_bad": None, "legacy": 0}
+    assert gw.verify_audit(tmp_path / "data" / "remote" / "audit.jsonl") == expected
+    rs = gw.RemoteState(tmp_path / "data")
+    assert rs.verify_audit() == expected
+    rs.dir.mkdir(parents=True, exist_ok=True)
+    rs.audit_file.write_bytes(b"")
+    assert rs.verify_audit() == expected
+
+
+def test_g6g_clean_chain_verifies(tmp_path):
+    """G6g: a clean N-record chain verifies; the first prev is zeros and every later prev hashes the prior line."""
+    root = tmp_path / "data"
+    rs = gw.RemoteState(root)
+    for i in range(5):
+        rs.audit(event="probe", n=i)
+    raw = [line for line in _audit_bytes(root).split(b"\n") if line]
+    assert len(raw) == 5
+    for i in range(1, 5):
+        assert json.loads(raw[i])["prev"] == hashlib.sha256(raw[i - 1]).hexdigest()
+    assert [json.loads(line)["seq"] for line in raw] == [1, 2, 3, 4, 5]
+    assert json.loads(raw[0])["prev"] == "0" * 64
+    assert gw.verify_audit(root / "remote" / "audit.jsonl") == {
+        "ok": True, "records": 5, "first_bad": None, "legacy": 0}
+    assert gw.RemoteState(root).verify_audit()["ok"] is True
+
+
+def test_g6g_editing_a_middle_record_is_detected_at_the_next_seq(tmp_path):
+    """G6g: editing record 3 keeps its own seq/prev valid, so record 4's prev no longer matches: first_bad == 4."""
+    root = tmp_path / "data"
+    rs = gw.RemoteState(root)
+    for i in range(5):
+        rs.audit(event="probe", n=i)
+    raw = [line for line in _audit_bytes(root).split(b"\n") if line]
+    edited = json.loads(raw[2])
+    edited["n"] = 999
+    raw[2] = json.dumps(edited).encode()
+    _write_audit(root, raw)
+    assert rs.verify_audit() == {"ok": False, "records": 3, "first_bad": 4, "legacy": 0}
+
+
+def test_g6g_deleting_a_middle_record_is_detected_at_its_seq(tmp_path):
+    """G6g: deleting record 3 shifts record 4 into position 3, whose seq no longer matches: first_bad == 3."""
+    root = tmp_path / "data"
+    rs = gw.RemoteState(root)
+    for i in range(5):
+        rs.audit(event="probe", n=i)
+    raw = [line for line in _audit_bytes(root).split(b"\n") if line]
+    del raw[2]
+    _write_audit(root, raw)
+    assert rs.verify_audit() == {"ok": False, "records": 2, "first_bad": 3, "legacy": 0}
+
+
+def test_g6g_reordering_middle_records_is_detected_at_the_first_position(tmp_path):
+    """G6g: swapping records 3 and 4 is detected at position 3."""
+    root = tmp_path / "data"
+    rs = gw.RemoteState(root)
+    for i in range(5):
+        rs.audit(event="probe", n=i)
+    raw = [line for line in _audit_bytes(root).split(b"\n") if line]
+    raw[2], raw[3] = raw[3], raw[2]
+    _write_audit(root, raw)
+    assert rs.verify_audit() == {"ok": False, "records": 2, "first_bad": 3, "legacy": 0}
+
+
+def test_g6g_legacy_crlf_prefix_is_accepted_and_chained_after(tmp_path):
+    """G6g: unchained legacy lines (including Windows CRLF) are accepted and counted; the first chained prev hashes
+    the last legacy line's exact bytes."""
+    root = tmp_path / "data"
+    (root / "remote").mkdir(parents=True)
+    legacy = [b'{"utc":"2026-01-01T00:00:00Z","event":"old1"}',
+              b'{"utc":"2026-01-02T00:00:00Z","event":"old2"}']
+    (root / "remote" / "audit.jsonl").write_bytes(b"\r\n".join(legacy) + b"\r\n")
+    rs = gw.RemoteState(root)
+    rs.audit(event="new1")
+    rs.audit(event="new2")
+    chained = _audit_records(root)[-2:]
+    assert [r["seq"] for r in chained] == [1, 2]
+    assert chained[0]["prev"] == hashlib.sha256(legacy[-1]).hexdigest()
+    assert rs.verify_audit() == {"ok": True, "records": 2, "first_bad": None, "legacy": 2}
+
+
+def test_g6g_partial_trailing_line_is_terminated_and_hashed_as_previous(tmp_path):
+    """G6g: a crash-partial last line (no terminator) is hashed as-is; the next append terminates it so the new
+    record stays on its own line and the chain verifies."""
+    root = tmp_path / "data"
+    (root / "remote").mkdir(parents=True)
+    partial = b'{"utc":"2026-01-03T00:00:00Z","event":"crash-partial"}'
+    (root / "remote" / "audit.jsonl").write_bytes(partial)
+    rs = gw.RemoteState(root)
+    rs.audit(event="after")
+    raw = [line for line in _audit_bytes(root).split(b"\n") if line]
+    assert len(raw) == 2 and raw[0] == partial                # partial line is terminated, new record is its own line
+    assert json.loads(raw[1])["seq"] == 1
+    assert json.loads(raw[1])["prev"] == hashlib.sha256(partial).hexdigest()
+    assert rs.verify_audit() == {"ok": True, "records": 1, "first_bad": None, "legacy": 1}
+
+
+def test_g6g_concurrent_appends_from_two_states_keep_a_contiguous_chain(tmp_path):
+    """G6g: N threads through one RemoteState plus a second RemoteState on the same root produce one chain whose
+    seqs are contiguous (prev/seq read from the file at append time under a dedicated lock)."""
+    root = tmp_path / "data"
+    states = [gw.RemoteState(root), gw.RemoteState(root)]
+    errors, barrier = [], threading.Barrier(8)
+
+    def work(k):
+        rs = states[k % 2]
+        barrier.wait()
+        try:
+            for i in range(10):
+                rs.audit(event="concurrent", worker=k, n=i)
+        except Exception as exc:  # collected, asserted empty
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(k,)) for k in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert not any(t.is_alive() for t in threads)
+    assert errors == []
+    assert states[0].verify_audit() == {"ok": True, "records": 80, "first_bad": None, "legacy": 0}
+    assert [r["seq"] for r in _audit_records(root)] == list(range(1, 81))
+
+
+# ------------------------------------------------------------------------------------------------ G6e — device expiry
+def test_g6e_fresh_device_expires_in_30_days_and_still_works(remote):
+    """D26/G6e: confirmation sets expires_utc ≈ now + 30 days and the signed request is accepted."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    before = time.time()
+    state.confirm_device(dev.id, p["confirmation_code"])
+    rec = state.load()["devices"][dev.id]
+    assert gw.REMOTE_DEVICE_DAYS == 30
+    assert abs(gw._parse_utc(rec["expires_utc"]) - (before + 30 * 86400)) < 5
+    assert dev.call("GET", "/r/v1/projects")[0] == 200
+
+
+def test_g6e_device_days_override_is_used(remote):
+    """G6e: state['device_days'] = 7 gives a ≈ 7-day session."""
+    srv, state, _ = remote
+    st = state.load()
+    st["device_days"] = 7
+    state.save(st)
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    before = time.time()
+    state.confirm_device(dev.id, p["confirmation_code"])
+    exp = gw._parse_utc(state.load()["devices"][dev.id]["expires_utc"])
+    assert abs(exp - (before + 7 * 86400)) < 5
+
+
+@pytest.mark.parametrize("bad", [0, 400, True, "7"])
+def test_g6e_invalid_device_days_uses_the_default(remote, bad):
+    """G6e: anything that is not an int in 1..365 (including bool and a numeric string) means the 30-day default."""
+    srv, state, _ = remote
+    st = state.load()
+    st["device_days"] = bad
+    state.save(st)
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    before = time.time()
+    state.confirm_device(dev.id, p["confirmation_code"])
+    exp = gw._parse_utc(state.load()["devices"][dev.id]["expires_utc"])
+    assert abs(exp - (before + 30 * 86400)) < 5
+
+
+def test_g6e_expired_device_gets_the_unknown_device_401_and_is_audited(remote):
+    """G6e: an expired device is refused with exactly the unknown-device 401 body plus one device_expired audit line;
+    a forged request for the same known id fails the signature first and writes no device_expired line."""
+    srv, state, root = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    st = state.load()
+    st["devices"][dev.id]["expires_utc"] = gw._utc(time.time() - 60)
+    state.save(st)
+
+    unknown_code, unknown_body, *_ = Device(srv).call("GET", "/r/v1/projects", device="dev-0000000000")
+    code, body, *_ = dev.call("GET", "/r/v1/projects")
+    assert unknown_code == code == 401
+    assert body == unknown_body == {"error": "not authorized"}
+    audit = (root / "remote" / "audit.jsonl").read_text(encoding="utf-8")
+    assert '"device_expired"' in audit
+
+    before = audit.count('"device_expired"')
+    forged = Device(srv, dev.id, gw._b64(secrets.token_bytes(32)))
+    assert forged.call("GET", "/r/v1/projects")[0] == 401
+    after = (root / "remote" / "audit.jsonl").read_text(encoding="utf-8")
+    assert after.count('"device_expired"') == before
+
+
+def test_g6e_legacy_device_60_days_old_keeps_working_and_gets_a_fresh_expiry(remote):
+    """G6e: an active device with no expires_utc confirmed 60 days ago starts a new default period now, not a lockout."""
+    srv, state, root = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    st = state.load()
+    rec = st["devices"][dev.id]
+    rec.pop("expires_utc")
+    rec["confirmed_utc"] = gw._utc(time.time() - 60 * 86400)
+    state.save(st)
+    assert "expires_utc" not in state.load()["devices"][dev.id]
+    before = time.time()
+    assert dev.call("GET", "/r/v1/projects")[0] == 200
+    rec2 = state.load()["devices"][dev.id]
+    assert abs(gw._parse_utc(rec2["expires_utc"]) - (before + 30 * 86400)) < 10
+    assert '"device_expiry_set"' in (root / "remote" / "audit.jsonl").read_text(encoding="utf-8")
+
+
+def test_g6e_legacy_device_5_days_old_expires_from_confirmation(remote):
+    """G6e: confirmed 5 days ago and still inside the period: expires_utc = confirmed + 30 days."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    confirmed = time.time() - 5 * 86400
+    st = state.load()
+    rec = st["devices"][dev.id]
+    rec.pop("expires_utc")
+    rec["confirmed_utc"] = gw._utc(confirmed)
+    state.save(st)
+    assert dev.call("GET", "/r/v1/projects")[0] == 200
+    exp = gw._parse_utc(state.load()["devices"][dev.id]["expires_utc"])
+    assert abs(exp - (confirmed + 30 * 86400)) < 5
+
+
+def test_g6e_renew_extends_an_expired_device_and_refuses_non_active_ones(remote):
+    """G6e: renew works on an expired active device (next request accepted) and raises ValueError for pending,
+    revoked and unknown ids."""
+    srv, state, root = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    st = state.load()
+    st["devices"][dev.id]["expires_utc"] = gw._utc(time.time() - 60)
+    state.save(st)
+    assert dev.call("GET", "/r/v1/projects")[0] == 401
+    out = state.renew(dev.id)
+    assert out["device_id"] == dev.id and out["status"] == "active"
+    assert abs(gw._parse_utc(out["expires_utc"]) - (time.time() + 30 * 86400)) < 5
+    assert dev.call("GET", "/r/v1/projects")[0] == 200
+    assert '"device_renewed"' in (root / "remote" / "audit.jsonl").read_text(encoding="utf-8")
+
+    _, pending = pair(srv, state)
+    with pytest.raises(ValueError):
+        state.renew(pending.id)
+    state.revoke(dev.id)
+    with pytest.raises(ValueError):
+        state.renew(dev.id)
+    with pytest.raises(ValueError):
+        state.renew("dev-0000000000")
+
+
+def test_g6e_devices_listing_exposes_expiry_fields(remote):
+    """G6e: the owner listing exposes confirmed_utc and expires_utc when present."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    row = next(r for r in state.devices() if r["device_id"] == dev.id)
+    assert row["expires_utc"] and row["confirmed_utc"]
