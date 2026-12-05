@@ -41,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -651,6 +652,12 @@ def main(argv: list[str] | None = None) -> int:
     sx = sub.add_parser("store").add_subparsers(dest="op", required=True)
     sc = sx.add_parser("check"); sc.add_argument("id")
     sr = sx.add_parser("reprocess"); sr.add_argument("id")
+    rmx = sub.add_parser("remote", help="NEXUS Mobile remote gateway (D52): loopback only, off by default").add_subparsers(dest="op", required=True)
+    rmx.add_parser("enable"); rmx.add_parser("disable"); rmx.add_parser("status")
+    rp1 = rmx.add_parser("pair"); rp1.add_argument("--name", required=True); rp1.add_argument("--project", action="append", required=True)
+    rp2 = rmx.add_parser("confirm"); rp2.add_argument("device"); rp2.add_argument("code")
+    rp3 = rmx.add_parser("revoke"); rp3.add_argument("device")
+    rp4 = rmx.add_parser("serve"); rp4.add_argument("--port", type=int, default=0); rp4.add_argument("--max-seconds", type=float, default=None)
     apx = sub.add_parser("api").add_subparsers(dest="op", required=True)
     a1 = apx.add_parser("serve"); a1.add_argument("--port", type=int, default=0)
     a1.add_argument("--origin", action="append", default=[], help="extra allowed Origin (e.g. a dev server)")
@@ -700,6 +707,38 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(supervisor_info(ns.id), indent=2))
     elif ns.cmd == "store":
         print(json.dumps(store_command(ns.op, ns.id), indent=2))
+    elif ns.cmd == "remote":
+        import gateway
+        rs = gateway.RemoteState(data_root())
+        if ns.op in ("enable", "disable"):
+            print(json.dumps(rs.set_enabled(ns.op == "enable")))
+        elif ns.op == "status":
+            st_ = rs.load()
+            print(json.dumps({"enabled": st_.get("enabled", False), "devices": rs.devices(),
+                              "pending_pairings": len(st_.get("pairings", {}))}, indent=2))
+        elif ns.op == "pair":
+            unknown = [p for p in ns.project if p not in {x["id"] for x in all_projects()}]
+            if unknown:
+                raise SystemExit(f"unknown project(s): {unknown}")
+            print(json.dumps(rs.start_pairing(ns.name, ns.project), indent=2))
+        elif ns.op == "confirm":
+            print(json.dumps(rs.confirm_device(ns.device, ns.code)))
+        elif ns.op == "revoke":
+            print(json.dumps(rs.revoke(ns.device)))
+        else:
+            refuse_inside_worker("serve the remote gateway")
+            srv = gateway.GatewayServer(data_root(), ns.port)
+            print(f"NEXUS remote gateway on http://127.0.0.1:{srv.server_address[1]} (loopback only; enabled="
+                  f"{rs.load().get('enabled', False)})", flush=True)
+            end = time.time() + ns.max_seconds if ns.max_seconds else None
+            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
+            t.start()
+            try:
+                while end is None or time.time() < end:
+                    time.sleep(0.5)
+            finally:
+                srv.shutdown()
+                srv.server_close()
     elif ns.cmd == "api":
         import api
         if ns.op == "serve":

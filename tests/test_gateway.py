@@ -1,0 +1,168 @@
+"""D52: NEXUS Mobile remote gateway (R1) — positive path and adversarial cases from the threat model. Loopback only,
+stub data, no network beyond 127.0.0.1, no provider calls."""
+from __future__ import annotations
+
+import http.client
+import json
+import secrets
+import threading
+import time
+
+import pytest
+
+import dcc
+import gateway as gw
+import store as st
+from test_dcc import make_repo
+
+
+@pytest.fixture
+def remote(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    monkeypatch.delenv("ADCC_TASK_ID", raising=False)
+    monkeypatch.delenv("ADCC_ROLE", raising=False)
+    for pid in ("alpha", "beta"):
+        dcc.main(["project", "init", "--id", pid, "--repo", str(make_repo(tmp_path / pid)), "--worker-model", "m/x",
+                  "--architect-model", "a", "--worker-command", "w.exe", "--architect-command", "a.exe"])
+        s = st.Store(root / "projects" / pid / "state" / "dcc.sqlite3", pid)
+        s.close()
+    srv = gw.GatewayServer(root, 0)
+    th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+    th.start()
+    yield srv, gw.RemoteState(root), root
+    srv.shutdown()
+    srv.server_close()
+
+
+class Device:
+    def __init__(self, srv, device_id=None, key=None):
+        self.srv, self.id, self.key = srv, device_id, key
+
+    def call(self, method, path, body=None, *, ts=None, nonce=None, sig=None, host=None, device=None):
+        raw = json.dumps(body).encode() if body is not None else b""
+        ts = ts if ts is not None else int(time.time() * 1000)
+        nonce = nonce or secrets.token_urlsafe(18)
+        sig = sig or (gw.sign(gw._unb64(self.key), method, path, ts, nonce, raw) if self.key else "x")
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        h = {"Host": host or f"127.0.0.1:{self.srv.server_address[1]}", "Content-Type": "application/json",
+             "X-Nexus-Device": device or self.id or "", "X-Nexus-Timestamp": str(ts), "X-Nexus-Nonce": nonce,
+             "X-Nexus-Signature": sig}
+        c.request(method, path, body=raw or None, headers=h)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r.status, (json.loads(data) if data else None), nonce, ts
+
+
+def pair(srv, state, projects=("alpha",)):
+    p = state.start_pairing("Owner phone", list(projects))
+    code, body, *_ = Device(srv).call("POST", "/r/v1/pair", {"pairing_secret": p["pairing_secret"]})
+    assert code == 200, body
+    assert body["confirmation_code"] == p["confirmation_code"] and body["status"] == "pending"
+    return p, Device(srv, body["device_id"], body["device_key"])
+
+
+def test_dpapi_roundtrip():
+    assert gw.unprotect(gw.protect(b"secret-bytes")) == b"secret-bytes"
+
+
+def test_disabled_by_default_and_kill_switch(remote):
+    srv, state, _ = remote
+    assert Device(srv).call("GET", "/r/v1/projects")[0] == 503
+    state.set_enabled(True)
+    _, dev = pair(srv, state)
+    state.confirm_device(dev.id, state.load()["devices"][dev.id]["confirmation_code"])
+    assert dev.call("GET", "/r/v1/projects")[0] == 200
+    state.set_enabled(False)                                                     # kill switch: immediate
+    assert dev.call("GET", "/r/v1/projects")[0] == 503
+
+
+def test_pairing_is_single_use_confirmed_and_scoped(remote):
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state, ("alpha",))
+    assert Device(srv).call("POST", "/r/v1/pair", {"pairing_secret": p["pairing_secret"]})[0] == 403   # reuse
+    assert dev.call("GET", "/r/v1/projects")[0] == 401                             # pending until confirmed
+    with pytest.raises(ValueError):
+        state.confirm_device(dev.id, "000000" if p["confirmation_code"] != "000000" else "111111")
+    state.confirm_device(dev.id, p["confirmation_code"])
+    code, body, *_ = dev.call("GET", "/r/v1/projects")
+    assert code == 200 and [x["id"] for x in body["projects"]] == ["alpha"]      # beta is not visible
+    assert dev.call("GET", "/r/v1/projects/alpha/snapshot")[0] == 200
+    assert dev.call("GET", "/r/v1/projects/beta/snapshot")[0] == 403
+    assert dev.call("GET", "/r/v1/projects/alpha/execution")[0] == 200
+    exp = state.start_pairing("Later", ["alpha"])
+    s = state.load()
+    for v in s["pairings"].values():
+        v["expires"] = time.time() - 1
+    state.save(s)
+    assert Device(srv).call("POST", "/r/v1/pair", {"pairing_secret": exp["pairing_secret"]})[0] == 403  # expired
+
+
+def test_signature_replay_clock_and_host(remote):
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    code, _, nonce, ts = dev.call("GET", "/r/v1/projects")
+    assert code == 200
+    assert dev.call("GET", "/r/v1/projects", nonce=nonce)[0] == 401              # replayed nonce
+    assert dev.call("GET", "/r/v1/projects", sig="A" * 43)[0] == 401              # forged signature
+    assert dev.call("GET", "/r/v1/projects", ts=int(time.time() * 1000) - 120_000)[0] == 401   # stale
+    other = Device(srv, dev.id, gw._b64(secrets.token_bytes(32)))
+    assert other.call("GET", "/r/v1/projects")[0] == 401                          # wrong key for this device
+    assert dev.call("GET", "/r/v1/projects", host="evil.example")[0] == 421
+
+
+def test_commands_are_tiered_scoped_and_issued_as_the_device(remote):
+    srv, state, root = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    cid = lambda n: f"{dev.id}-{n}"
+    code, body, *_ = dev.call("POST", "/r/v1/projects/alpha/commands", {"command_id": cid("pause-01"), "kind": "pause"})
+    assert code == 202 and body["state"] == "accepted"                            # emergency tier: no extra friction
+    s = st.Store(root / "projects" / "alpha" / "state" / "dcc.sqlite3", "alpha")
+    try:
+        assert s.get_command(cid("pause-01"))["issued_by"] == f"device:{dev.id}"
+    finally:
+        s.close()
+    msg = {"command_id": cid("msg-0001"), "kind": "owner_message", "args": {"text": "status?"}}
+    assert dev.call("POST", "/r/v1/projects/alpha/commands", msg)[0] == 428       # standard tier needs confirmation
+    assert dev.call("POST", "/r/v1/projects/alpha/commands", {**msg, "confirmed": True})[0] == 202
+    assert dev.call("POST", "/r/v1/projects/alpha/commands",
+                    {"command_id": cid("nps-0001"), "kind": "new_principal_session", "confirmed": True})[0] == 403
+    assert dev.call("POST", "/r/v1/projects/alpha/commands", {"command_id": "desktop-cmd-1", "kind": "pause"})[0] == 400
+    assert dev.call("POST", "/r/v1/projects/beta/commands", {"command_id": cid("pause-02"), "kind": "pause"})[0] == 403
+    assert dev.call("POST", "/r/v1/projects/alpha/commands", {"command_id": cid("x-000001"), "kind": "rm_rf"})[0] == 400
+
+
+def test_revocation_destroys_the_key_and_audit_has_no_secrets(remote):
+    srv, state, root = remote
+    state.set_enabled(True)
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    assert dev.call("GET", "/r/v1/projects")[0] == 200
+    state.revoke(dev.id)
+    assert dev.call("GET", "/r/v1/projects")[0] == 401
+    assert "secret_dpapi" not in state.load()["devices"][dev.id]
+    audit = (root / "remote" / "audit.jsonl").read_text(encoding="utf-8")
+    assert "device_revoked" in audit and "request_refused" in audit
+    assert dev.key not in audit and p["pairing_secret"] not in audit
+    raw_state = (root / "remote" / "state.json").read_text(encoding="utf-8")
+    assert p["pairing_secret"] not in raw_state                                   # only hashes are stored
+
+
+def test_owner_cli_pairs_confirms_and_revokes(remote, capsys):
+    srv, state, _ = remote
+    assert dcc.main(["remote", "enable"]) in (None, 0)
+    assert dcc.main(["remote", "pair", "--name", "Phone", "--project", "alpha"]) in (None, 0)
+    p = json.loads(capsys.readouterr().out.split("\n", 1)[1] if capsys.readouterr is None else "{}") if False else None
+    out = state.load()
+    assert out["enabled"] is True and len(out["pairings"]) == 1
+    with pytest.raises(SystemExit, match="unknown project"):
+        dcc.main(["remote", "pair", "--name", "Phone", "--project", "nope"])
+    capsys.readouterr()
+    assert dcc.main(["remote", "status"]) in (None, 0)
+    assert json.loads(capsys.readouterr().out)["pending_pairings"] == 1

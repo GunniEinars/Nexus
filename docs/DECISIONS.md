@@ -675,3 +675,41 @@ from the authenticated device. The issuer is never read from a request body.
   - text on brand fills: at least 4.5:1
 - **Result.** Everything passed except the faint tier, at 2.82–2.94. Adjusted the faint tier only, keeping it below
   the muted tier: dark `#5c677b` → `#66718a` (minimum 3.29), light `#8a93a3` → `#7f8898` (minimum 3.30).
+
+## D52 — NEXUS Mobile remote gateway R1 (loopback; threat model applied)
+
+`src/command_center/gateway.py` is a separate process, `dcc remote serve`, bound to 127.0.0.1. It has its own route
+table over the API read model, used in-process. It never proxies the local API, and the local API token never leaves
+the Rust shell. It is **off by default**: `enabled: false` returns 503 everywhere, so the kill switch is the same
+flag.
+
+- **Pairing.**
+  - The owner runs `dcc remote pair --name --project …`, which creates a one-time secret (5 minutes, single use,
+    stored only as SHA-256) and a 6-digit confirmation code.
+  - The device redeems the secret and receives its own 256-bit device key, plus the code to show.
+  - The device stays **pending** until the owner confirms the matching code on the workstation
+    (`dcc remote confirm`).
+  - Revocation destroys the key.
+- **Device keys at rest** are encrypted with Windows DPAPI for the current user.
+- **Every request is signed** with HMAC-SHA256 over method, path and query, timestamp, nonce and the body's SHA-256.
+  - Clock window 60 s, single-use nonces, 120 requests per minute per device.
+  - Unexpected Host → 421. Refusals never say which check failed.
+- **Scope.**
+  - A device sees and acts on only its paired projects.
+  - Command ids must be prefixed with the device id, and every command is issued as `device:<id>` (D49), never
+    chosen by the client.
+- **Tiers.**
+  - *Emergency* (emergency stop, pause, drain, stop, cancel task/principal): a valid device only, with no added
+    friction (mandate B9).
+  - *Standard* (resume, messages and missions, priority, task state, `set_execution`): needs `confirmed: true` from
+    the client's confirmation sheet, otherwise 428.
+  - *Restricted* (approve/expenditure, new session): refused remotely until passkey step-up exists (R5).
+  - Anything else → 400.
+- **Audit.** `<data root>/remote/audit.jsonl` records every decision, with no secrets and no message text.
+
+R1 uses symmetric HMAC device keys (stdlib) where the research proposed asymmetric device keys. That is accepted for
+the loopback phase; passkey/asymmetric step-up is revisited in R5, before any restricted-tier command is allowed.
+The network path (R3: Tailscale or equivalent; admin and plan decisions) stays out of scope until the owner approves
+it. Tests: `tests/test_gateway.py` (positive path plus disabled, pending, wrong code, reused and expired secret,
+forged signature, replay, stale clock, wrong key, wrong host, scope, tiers, command-id/issuer spoofing, revocation,
+audit hygiene).
