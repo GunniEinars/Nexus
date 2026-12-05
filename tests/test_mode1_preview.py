@@ -133,3 +133,24 @@ def test_prompt_points_the_low_agent_at_its_clone_and_done_file(make_env, tmp_pa
     out = orch.mode1_prompt(text, task, ad)
     assert "wt-t9" not in out and done not in out
     assert (ad / "repo").as_posix() in out and (ad / "done.json").as_posix() in out
+
+
+def test_low_agent_finds_python_through_its_own_shims(make_env, tmp_path):
+    """Host-independent interpreter discovery: a Low agent's `python` resolves to the configured interpreter through
+    shims in its own folder; the interpreter's directory (e.g. WindowsApps aliases) is not put on PATH."""
+    import lowil
+    m1_env(make_env, tmp_path)
+    ad = tmp_path / "agents" / "x" / "S1"
+    for sub in ("home", "tmp", "xdg"):
+        (ad / sub).mkdir(parents=True)
+    lowil.set_label(ad, "LW", no_write_up=True)
+    env = orch.low_worker_env(dict(__import__("os").environ), ad)
+    assert str(ad / "bin") in env["PATH"]
+    assert str(Path(sys.executable).parent) not in env["PATH"].split(";")
+    out = tmp_path / "py.txt"
+    cmd = str(Path(env.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe")
+    with open(out, "w") as f:
+        p = lowil.spawn_low([cmd, "/c", "python -c print(6*7)"], cwd=str(ad), env=env, stdout=f)
+        assert p.wait(60) == 0
+        p.close()
+    assert out.read_text().strip() == "42"

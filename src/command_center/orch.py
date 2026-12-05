@@ -536,8 +536,26 @@ def low_worker_env(env: dict, ad: Path) -> dict:
         path.insert(0, str(Path(lowil.resolve_exe("git")).parent))
     except FileNotFoundError:
         pass
-    out["PATH"] = os.pathsep.join(S.extra_path + path)
+    shim = agent_python_shims(ad)
+    out["PATH"] = os.pathsep.join(S.extra_path + ([str(shim)] if shim else []) + path)
     return out
+
+
+def agent_python_shims(ad: Path) -> Path | None:
+    """Host-independent interpreter for Low agents: `python`, `python3` and `py` shims in the agent's own bin folder,
+    pointing at the configured interpreter (`python`, else the running one). Adding the interpreter's folder to PATH
+    instead could expose unrelated programs (for the Store Python, every WindowsApps alias)."""
+    exe = Path(S.python or sys.executable)
+    if not exe.is_file():
+        return None
+    b = ad / "bin"
+    b.mkdir(parents=True, exist_ok=True)
+    try:
+        for name in ("python", "python3", "py"):
+            (b / f"{name}.cmd").write_text(f'@"{exe}" %*\r\n', encoding="ascii", errors="strict")
+    except UnicodeEncodeError:  # a cmd shim cannot carry this path reliably: no shim rather than a broken one
+        return None
+    return b
 
 
 def agent_integrate(t: dict) -> list[str]:
