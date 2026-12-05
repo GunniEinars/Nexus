@@ -39,6 +39,8 @@ No contract, model, `App.tsx`, or other view file was changed.
 - **Extra runtimes.** `runtimeRows` already supports unknown local runtimes, so profiles with more than Ollama/LM
   Studio are listed. The test uses a third runtime to cover the “not installed” state while keeping Ollama reachable
   and LM Studio unreachable.
+- **One shim note per card.** The note “script shim — reported only, never launched automatically” is rendered once
+  below the harness table, so any number of shim rows still yields one explanation.
 - **Busy guard.** The ref is set before the first `await`, so a double click cannot issue a second
   `control("host_discover")` even before the disabled attribute is committed.
 
