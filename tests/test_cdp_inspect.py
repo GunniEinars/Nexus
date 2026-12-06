@@ -13,6 +13,7 @@ import socket
 import struct
 import sys
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -100,22 +101,99 @@ def _read_client_frame_reader(reader):
 
 
 # ------------------------------------------------------------------------------------------ stub CDP
-def _stub_result(method: str) -> dict:
+STUB_ALLOWED = probe.ALLOWED_METHODS | {
+    "Page.getLayoutMetrics",
+    "Page.captureScreenshot",
+    "Page.navigate",
+}
+
+
+def _png_bytes(width: int, height: int) -> bytes:
+    """A tiny valid RGB PNG for the capture stub (no dependency on tools/visual)."""
+    width, height = max(1, int(width)), max(1, int(height))
+    raw = b"".join(b"\x00" + bytes((30, 60, 90)) * width for _ in range(height))
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw))
+            + chunk(b"IEND", b""))
+
+
+def _metrics(width: int = 1024, height: int = 768, dpr: float = 1.0,
+             scroll_x: float = 0.0, scroll_y: float = 0.0) -> dict:
+    return {
+        "layoutViewport": {"pageX": 0, "pageY": 0, "clientWidth": int(round(width * dpr)),
+                           "clientHeight": int(round(height * dpr))},
+        "visualViewport": {"offsetX": 0, "offsetY": 0, "pageX": scroll_x, "pageY": scroll_y,
+                           "clientWidth": int(round(width * dpr)), "clientHeight": int(round(height * dpr)),
+                           "scale": 1},
+        "cssLayoutViewport": {"pageX": 0, "pageY": 0, "clientWidth": width, "clientHeight": height},
+        "cssVisualViewport": {"offsetX": 0, "offsetY": 0, "pageX": scroll_x, "pageY": scroll_y,
+                              "clientWidth": width, "clientHeight": height, "scale": 1},
+        "contentSize": {"x": 0, "y": 0, "width": width, "height": height},
+        "cssContentSize": {"x": 0, "y": 0, "width": width, "height": height},
+    }
+
+
+def _fake_node(node_id: int, backend_id: int, name: str, **extra) -> dict:
+    node = {"nodeId": node_id, "backendNodeId": backend_id, "nodeName": name,
+            "localName": name.lower(), "nodeType": 1}
+    node.update(extra)
+    return node
+
+
+def _stub_result(method: str, params: dict, server) -> dict:
     if method == "DOM.getDocument":
         return {"root": {"nodeId": 1, "backendNodeId": 1, "nodeName": "#document", "nodeType": 9}}
     if method == "DOM.getNodeForLocation":
+        x = params.get("x")
+        if x == 50:
+            return {"backendNodeId": 50, "nodeId": 50, "frameId": "STUB-FRAME"}
+        if x == 51:
+            return {"backendNodeId": 51, "nodeId": 51, "frameId": "STUB-FRAME"}
+        if x == 60:
+            return {"backendNodeId": 60, "nodeId": 60, "frameId": "CHILD-FRAME"}
+        if x == 70:
+            return {"backendNodeId": 70, "nodeId": 70, "frameId": "STUB-FRAME"}
+        if x == 99:
+            return {}
         return {"backendNodeId": 42, "nodeId": 4, "frameId": "STUB-FRAME"}
+    if method == "DOM.querySelector":
+        selector = params.get("selector")
+        return {"nodeId": 0 if selector == "#missing" else 7}
     if method == "DOM.describeNode":
-        return {
-            "node": {
-                "nodeId": 4,
-                "backendNodeId": 42,
-                "nodeName": "DIV",
-                "localName": "div",
-                "nodeType": 1,
-                "attributes": ["id", "save", "class", "btn primary", "data-other", "not exposed"],
-            }
-        }
+        reference = params.get("backendNodeId", params.get("nodeId"))
+        if reference == 7:
+            return {"node": _fake_node(7, 70, "BUTTON", attributes=["id", "save", "class", "primary"])}
+        if reference == 50:
+            return {"node": _fake_node(
+                50, 50, "DIV",
+                shadowRoots=[{"nodeId": 501, "backendNodeId": 501, "nodeType": 11,
+                              "nodeName": "#shadow-root", "shadowRootType": "open",
+                              "children": [_fake_node(502, 502, "SPAN")]}] ,
+            )}
+        if reference == 51:
+            return {"node": _fake_node(
+                51, 51, "DIV",
+                shadowRoots=[{"nodeId": 511, "backendNodeId": 511, "nodeType": 11,
+                              "nodeName": "#shadow-root", "shadowRootType": "closed"}],
+            )}
+        if reference == 60:
+            return {"node": {"nodeId": 60, "backendNodeId": 60, "nodeName": "#document", "nodeType": 9,
+                             "documentURL": "http://127.0.0.1/frame",
+                             "children": [_fake_node(61, 61, "BUTTON")]}}
+        if reference == 70:
+            return {"node": {"nodeId": 70, "backendNodeId": 70, "nodeName": "#shadow-root",
+                             "nodeType": 11, "shadowRootType": "open",
+                             "children": [_fake_node(71, 71, "SPAN")]}}
+        return {"node": {
+            "nodeId": 4,
+            "backendNodeId": 42,
+            "nodeName": "DIV",
+            "localName": "div",
+            "nodeType": 1,
+            "attributes": ["id", "save", "class", "btn primary", "data-other", "not exposed"],
+        }}
     if method == "DOM.getBoxModel":
         return {
             "model": {
@@ -143,6 +221,17 @@ def _stub_result(method: str) -> dict:
                 }
             ]
         }
+    if method == "Page.getLayoutMetrics":
+        return server.layout_metrics
+    if method == "Page.captureScreenshot":
+        clip = params.get("clip") or {}
+        server.capture_calls.append({"clip": dict(clip)})
+        width = int(round(clip.get("width", 1)))
+        height = int(round(clip.get("height", 1)))
+        return {"data": base64.b64encode(_png_bytes(width, height)).decode("ascii")}
+    if method == "Page.navigate":
+        server.navigations.append(params.get("url"))
+        return {"frameId": "STUB-FRAME"}
     if method in ("DOM.enable", "DOM.disable", "Accessibility.enable", "Accessibility.disable"):
         return {}
     raise AssertionError(f"stub received an unexpected method {method!r}")
@@ -219,25 +308,36 @@ class _StubHandler(BaseHTTPRequestHandler):
             if opcode != 0x1:
                 raise ValueError(f"unexpected client opcode {opcode}")
             message = json.loads(payload.decode("utf-8"))
-            self.server.methods.append(message["method"])
-            if message["method"] not in probe.ALLOWED_METHODS:
+            method = message["method"]
+            params = message.get("params") or {}
+            self.server.methods.append(method)
+            if method not in STUB_ALLOWED:
                 response = {
                     "id": message["id"],
                     "error": {"code": -32601, "message": "method not in the read-only allow-list"},
                 }
             else:
-                response = {"id": message["id"], "result": _stub_result(message["method"])}
+                response = {"id": message["id"], "result": _stub_result(method, params, self.server)}
             self.wfile.write(_frame_bytes(0x1, json.dumps(response).encode("utf-8")))
             self.wfile.flush()
 
 
-@pytest.fixture
-def stub_cdp():
+def start_stub_cdp(*, layout_metrics: dict | None = None):
+    """Start the stub CDP server and return ``(server, thread)`` (the injectable test entry point)."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)
     server.daemon_threads = True
     server.methods = []
+    server.navigations = []
+    server.capture_calls = []
+    server.layout_metrics = layout_metrics or _metrics()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    return server, thread
+
+
+@pytest.fixture
+def stub_cdp():
+    server, thread = start_stub_cdp()
     try:
         yield server
     finally:
@@ -495,3 +595,118 @@ def test_untrusted_strings_are_bounded_and_only_allowed_methods_are_sent():
     assert set(connection.calls) <= probe.ALLOWED_METHODS
     assert "DOM.getDocument" in connection.calls
     assert "Runtime.evaluate" not in connection.calls
+
+
+# ---------------------------------------------------------------------------------------- mapping
+@pytest.mark.parametrize("dpr", [1.0, 1.25, 1.5, 2.0, 3.0])
+def test_layout_mapping_derives_dpr_and_scroll(dpr):
+    metrics = _metrics(width=800, height=600, dpr=dpr, scroll_x=12, scroll_y=34)
+    mapping = probe.layout_mapping(metrics)
+    assert mapping["width"] == 800 and mapping["height"] == 600
+    assert mapping["device_pixel_ratio"] == pytest.approx(dpr)
+    assert mapping["scroll_x"] == pytest.approx(12)
+    assert mapping["scroll_y"] == pytest.approx(34)
+
+
+@pytest.mark.parametrize(
+    "dpr,scroll,expected",
+    [
+        (1.0, (0, 0), (100, 200)),
+        (1.25, (0, 0), (80, 160)),
+        (1.5, (10, 20), (100 / 1.5 + 10, 200 / 1.5 + 20)),
+        (2.0, (-5, 7), (45, 107)),
+        (3.0, (0, 0), (100 / 3, 200 / 3)),
+    ],
+)
+def test_screenshot_to_viewport_uses_dpr_and_scroll(dpr, scroll, expected):
+    point = probe.screenshot_to_viewport(100, 200, device_pixel_ratio=dpr,
+                                         scroll_x=scroll[0], scroll_y=scroll[1])
+    assert point["x"] == pytest.approx(expected[0])
+    assert point["y"] == pytest.approx(expected[1])
+
+
+def test_screenshot_to_viewport_refuses_non_positive_dpr_and_non_finite_values():
+    for ratio in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(probe.CdpError):
+            probe.screenshot_to_viewport(1, 2, device_pixel_ratio=ratio)
+    with pytest.raises(probe.CdpError):
+        probe.screenshot_to_viewport(float("nan"), 2, device_pixel_ratio=1)
+
+
+# ---------------------------------------------------------------------------------------- selector
+def test_selector_lookup_end_to_end(stub_cdp):
+    port = stub_cdp.server_address[1]
+    result = probe.query_port(port, "#save", timeout=5.0)
+    assert result["selector"] == "#save" and result["found"] is True
+    assert result["node"]["nodeName"] == "BUTTON"
+    assert result["node"]["attributes"] == {"id": "save", "class": "primary"}
+    assert stub_cdp.methods == [
+        "DOM.enable", "DOM.getDocument", "DOM.querySelector", "DOM.describeNode", "DOM.disable",
+    ]
+
+    missing = probe.query_port(port, "#missing", timeout=5.0)
+    assert missing["found"] is False and missing["node"] is None
+
+
+def test_selector_is_bounded_and_refused_before_sending():
+    connection = _RecordingConnection()
+    inspector = probe.ElementInspector(connection)
+    for selector in ("", "   ", "x" * (probe.MAX_SELECTOR + 1), None):
+        with pytest.raises(probe.CdpError):
+            inspector.query_selector(selector)
+    assert connection.calls == []
+
+
+# --------------------------------------------------------------------------------------- traversal
+def test_iframe_traversal_resolves_the_inner_element(stub_cdp):
+    port = stub_cdp.server_address[1]
+    result = probe.inspect_port(port, x=60, y=10, timeout=5.0)
+    assert result["node"]["nodeName"] == "BUTTON"
+    assert result["context"]["frame_id"] == "CHILD-FRAME"
+    assert result["context"]["frames"][0]["url"] == "http://127.0.0.1/frame"
+    assert stub_cdp.methods[:4] == [
+        "DOM.enable", "Accessibility.enable", "DOM.getDocument", "DOM.getNodeForLocation",
+    ]
+
+
+def test_open_shadow_root_is_reported_and_can_be_traversed(stub_cdp):
+    port = stub_cdp.server_address[1]
+    host_result = probe.inspect_port(port, x=50, y=10, timeout=5.0)
+    assert host_result["node"]["nodeName"] == "DIV"
+    assert host_result["context"]["shadow_roots"] == [
+        {"type": "open", "inspectable": True, "node_name": "#shadow-root"},
+    ]
+    assert host_result["context"]["closed_shadow_root"] is False
+
+    container = probe.inspect_port(port, x=70, y=10, timeout=5.0)
+    assert container["node"]["nodeName"] == "SPAN"
+
+
+def test_closed_shadow_root_is_reported_as_not_inspectable(stub_cdp):
+    port = stub_cdp.server_address[1]
+    result = probe.inspect_port(port, x=51, y=10, timeout=5.0)
+    assert result["context"]["closed_shadow_root"] is True
+    assert result["context"]["shadow_roots"] == [
+        {
+            "type": "closed",
+            "inspectable": False,
+            "node_name": "#shadow-root",
+            "reason": "closed shadow root is not inspectable",
+        },
+    ]
+    assert result["node"]["nodeName"] == "DIV"
+
+
+def test_missing_hit_node_is_an_error(stub_cdp):
+    port = stub_cdp.server_address[1]
+    with pytest.raises(probe.CdpError):
+        probe.inspect_port(port, x=99, y=10, timeout=5.0)
+
+
+def test_read_only_methods_are_allow_listed_and_mutating_methods_are_not():
+    assert "DOM.querySelector" in probe.ALLOWED_METHODS
+    assert "Page.getLayoutMetrics" in probe.ALLOWED_METHODS
+    assert "Page.navigate" not in probe.ALLOWED_METHODS
+    for method in ("Runtime.evaluate", "Input.dispatchKeyEvent", "DOM.setAttributeValue",
+                   "DOM.removeNode", "Page.captureScreenshot"):
+        assert method not in probe.ALLOWED_METHODS

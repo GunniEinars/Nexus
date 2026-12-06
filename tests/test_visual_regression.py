@@ -21,6 +21,12 @@ if not (ROOT / "tools" / "visual" / "pngdiff.py").is_file():  # runtime snapshot
     pytest.skip("visual-regression tool not present (runtime snapshot)", allow_module_level=True)
 from tools.visual import pngdiff  # noqa: E402
 import visual_regression as probe  # noqa: E402
+import cdp_inspect  # noqa: E402
+
+TESTS = ROOT / "tests"
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
+import test_cdp_inspect as cdp_stub  # noqa: E402  (the shared stub CDP server)
 
 
 # ------------------------------------------------------------------------------------------- PNG helpers
@@ -272,3 +278,126 @@ def test_probe_without_base_url_refuses_real_capture_without_starting_anything(t
     code = probe.main(["--run-dir", str(tmp_path / "run"), "--baseline-dir", str(tmp_path / "b")])
     assert code == 2
     assert "base-url" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------------ native CDP attach (R4F)
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def stub_cdp():
+    server, thread = cdp_stub.start_stub_cdp()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_parse_cdp_attach_accepts_only_loopback_host_port():
+    assert probe.parse_cdp_attach("127.0.0.1:9222") == ("127.0.0.1", 9222)
+    assert probe.parse_cdp_attach("localhost:9333") == ("localhost", 9333)
+    for value in ("10.0.0.5:9222", "192.168.1.5:1", "example.com:9222", "127.0.0.1.evil:9222",
+                  "http://127.0.0.1:9222", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:99999",
+                  "127.0.0.1:not-a-port", "", "  "):
+        with pytest.raises(cdp_inspect.SecurityError):
+            probe.parse_cdp_attach(value)
+
+
+def test_cdp_attach_refuses_an_unsafe_target_websocket():
+    evil = [{"id": "p", "type": "page", "url": "http://127.0.0.1/",
+             "webSocketDebuggerUrl": "ws://10.0.0.5:9222/devtools/page/p"}]
+    original = cdp_inspect.fetch_targets
+    cdp_inspect.fetch_targets = lambda *args, **kwargs: evil
+    try:
+        with pytest.raises(cdp_inspect.SecurityError):
+            probe.VisualCaptureSession.connect("127.0.0.1", 9222)
+    finally:
+        cdp_inspect.fetch_targets = original
+
+
+def test_hash_navigation_accepts_only_a_same_origin_fragment():
+    current = "http://127.0.0.1/app?x=1"
+    assert probe.validate_hash_navigation(current, "http://127.0.0.1/app?x=1#visual") == "visual"
+    assert probe.build_hash_url(current, "visual") == "http://127.0.0.1/app?x=1#visual"
+    refused = [
+        "http://10.0.0.5/app?x=1#visual",                 # different host
+        "https://127.0.0.1/app?x=1#visual",               # different scheme
+        "http://127.0.0.1/other?x=1#visual",              # different path
+        "http://127.0.0.1/app?x=2#visual",                # different query
+        "http://127.0.0.1/app?x=1",                       # no fragment
+        "http://127.0.0.1/app?x=1#",                      # empty fragment
+        "http://127.0.0.1/app?x=1#../evil",               # not a section token
+        "http://127.0.0.1/app?x=1#Visual",                # not lower-case
+        "javascript:alert(1)#visual",                     # wrong scheme
+        "file:///C:/x#visual",                            # wrong scheme
+        "http://user:pass@127.0.0.1/app?x=1#visual",      # credentials
+        "http://127.0.0.1/app?x=1#vis ual",               # whitespace
+    ]
+    for target in refused:
+        with pytest.raises(cdp_inspect.SecurityError):
+            probe.validate_hash_navigation(current, target)
+    for section in ("../evil", "vis ual", "", "Visual"):
+        with pytest.raises(cdp_inspect.SecurityError):
+            probe.build_hash_url(current, section)
+
+
+def test_capture_uses_the_windows_css_size_and_writes_a_png(stub_cdp, tmp_path):
+    stub_cdp.layout_metrics = cdp_stub._metrics(width=800, height=600, dpr=2.0)
+    run_dir, baseline_dir = tmp_path / "run", tmp_path / "baselines"
+    code = probe.main(["--cdp-attach", f"127.0.0.1:{stub_cdp.server_address[1]}",
+                       "--run-dir", str(run_dir), "--baseline-dir", str(baseline_dir), "--update"])
+    assert code == 0
+    image = pngdiff.load_png(run_dir / "native.png")
+    assert (image.width, image.height) == (800, 600)          # CSS size, not 1600x1200 device pixels
+    assert stub_cdp.capture_calls[0]["clip"] == {"x": 0, "y": 0, "width": 800, "height": 600, "scale": 1}
+    assert stub_cdp.navigations == []
+    report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    assert report["targets"][0]["verdict"] == "updated"
+    assert report["cdp_attach"]["layout"]["device_pixel_ratio"] == pytest.approx(2.0)
+
+
+def test_sections_capture_navigates_by_hash_then_captures(stub_cdp, tmp_path):
+    stub_cdp.layout_metrics = cdp_stub._metrics(width=640, height=480, dpr=1.0)
+    run_dir, baseline_dir = tmp_path / "run", tmp_path / "baselines"
+    code = probe.main(["--cdp-attach", f"127.0.0.1:{stub_cdp.server_address[1]}",
+                       "--sections", "--only", "native-visual",
+                       "--run-dir", str(run_dir), "--baseline-dir", str(baseline_dir), "--update"])
+    assert code == 0
+    assert stub_cdp.navigations == ["http://127.0.0.1/#visual"]
+    assert pngdiff.load_png(run_dir / "native-visual.png").width == 640
+    report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    assert [entry["name"] for entry in report["targets"]] == ["native-visual"]
+    assert report["cdp_attach"]["sections"] is True
+
+
+def test_visual_allow_list_refuses_mutating_methods_before_sending(stub_cdp):
+    session = probe.VisualCaptureSession.connect("127.0.0.1", stub_cdp.server_address[1], timeout=5.0)
+    try:
+        assert probe.VISUAL_METHODS == {
+            "Page.getLayoutMetrics", "Page.captureScreenshot", "Page.navigate",
+        }
+        before = list(stub_cdp.methods)
+        for method in ("Runtime.evaluate", "Input.dispatchKeyEvent", "DOM.setAttributeValue",
+                       "DOM.removeNode"):
+            with pytest.raises(cdp_inspect.MethodNotAllowed):
+                session.connection.call(method, {"expression": "1"})
+        assert stub_cdp.methods == before
+        # Page.navigate is allow-listed only for a same-origin hash change: the guard refuses
+        # the arbitrary URL before the frame is written.
+        with pytest.raises(cdp_inspect.SecurityError):
+            session.connection.call("Page.navigate", {"url": "http://10.0.0.5/#visual"})
+        assert stub_cdp.methods == before
+        assert stub_cdp.navigations == []
+        session.navigate_section("visual")
+        assert stub_cdp.navigations == ["http://127.0.0.1/#visual"]
+    finally:
+        session.close()
+
+
+def test_non_loopback_attach_is_refused_by_the_cli(tmp_path, capsys):
+    code = probe.main(["--cdp-attach", "10.0.0.5:9222", "--run-dir", str(tmp_path / "run"),
+                       "--baseline-dir", str(tmp_path / "b")])
+    assert code == 2
+    assert "127.0.0.1" in capsys.readouterr().err
