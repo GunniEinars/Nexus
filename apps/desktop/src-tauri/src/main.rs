@@ -103,6 +103,37 @@ fn api_post_command(project_id: String, body: String) -> Result<String, String> 
     }
 }
 
+/// G6h (D84): the owner confirms a pending mobile device after comparing the device-bound code. Validated here
+/// as strictly as in the API (device id `dev-` + 10 hex, a 6-digit code); same error convention as
+/// `api_post_command` (`HTTP <code>: <body>` on an HTTP error).
+fn valid_remote_confirm(device_id: &str, code: &str) -> bool {
+    let d = device_id.as_bytes();
+    d.len() == 14
+        && device_id.starts_with("dev-")
+        && d[4..].iter().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+        && code.len() == 6
+        && code.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[tauri::command(async)]
+fn api_remote_confirm(device_id: String, confirmation_code: String) -> Result<String, String> {
+    if !valid_remote_confirm(&device_id, &confirmation_code) {
+        return Err("HTTP 400: device_id and a 6-digit confirmation_code are required".into());
+    }
+    let ep = endpoint()?;
+    let body = serde_json::json!({"device_id": device_id, "confirmation_code": confirmation_code}).to_string();
+    let resp = ureq::post(&format!("{}/v1/remote/confirm", ep.url))
+        .set("Authorization", &format!("Bearer {}", ep.token))
+        .set("Content-Type", "application/json")
+        .timeout(Duration::from_secs(15))
+        .send_string(&body);
+    match resp {
+        Ok(r) => r.into_string().map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(code, r)) => Err(format!("HTTP {code}: {}", r.into_string().unwrap_or_default())),
+        Err(e) => Err(format!("API unreachable: {e}")),
+    }
+}
+
 #[derive(Deserialize)]
 struct Launcher {
     python: String,
@@ -401,7 +432,7 @@ fn api_unsubscribe(streams: State<Streams>, stream: String) {
 fn main() {
     tauri::Builder::default()
         .manage(Streams::default())
-        .invoke_handler(tauri::generate_handler![api_get, api_post_command, dcc_control, dcc_project, api_subscribe, api_unsubscribe])
+        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, dcc_control, dcc_project, api_subscribe, api_unsubscribe])
         .run(tauri::generate_context!())
         .expect("error while running the Development Command Center");
 }
@@ -443,6 +474,17 @@ mod tests {
         assert!(!valid_project("A"));
         assert!(!valid_project("../x"));
         assert!(!valid_project("Dcc"));
+    }
+
+    #[test]
+    fn remote_confirm_validation() {
+        assert!(valid_remote_confirm("dev-0123456789", "123456"));
+        assert!(valid_remote_confirm("dev-abcdefabcd", "000000"));
+        assert!(!valid_remote_confirm("dev-012345678", "123456"));
+        assert!(!valid_remote_confirm("dev-ABCDEF0123", "123456"));
+        assert!(!valid_remote_confirm("dev-0123456789", "12345"));
+        assert!(!valid_remote_confirm("dev-0123456789", "12345a"));
+        assert!(!valid_remote_confirm("xyz-0123456789", "123456"));
     }
 
     #[test]

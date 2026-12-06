@@ -271,3 +271,16 @@ def test_prompt_uses_the_agents_python_not_the_supervisors(make_env, tmp_path):
     out = orch.mode1_prompt(text, {"id": "T1", "worktree": "C:/x/wt"}, tmp_path / "a")
     assert str(sup) not in out and sup.as_posix() not in out
     assert "python orch.py heavy acquire" in out and "python -m pytest" in out
+
+
+
+def test_exec_checkout_can_be_recreated_over_a_previous_clone(make_env, tmp_path):
+    """Promotion finding: a rerun must replace the previous Low clone although git pack files are read-only."""
+    m1_env(make_env, tmp_path)
+    import subprocess as sp
+    head = sp.run(["git", "-C", str(orch.S.repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    ad1 = orch.low_exec_checkout("rerun-test", head, orch.config())
+    packs = list((ad1 / "repo" / ".git" / "objects").rglob("*"))
+    assert any(p.is_file() for p in packs)
+    ad2 = orch.low_exec_checkout("rerun-test", head, orch.config())
+    assert ad2 == ad1 and (ad2 / "repo" / ".git").is_dir()

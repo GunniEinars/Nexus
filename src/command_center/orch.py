@@ -473,7 +473,7 @@ def ensure_agent_clone(task: dict, cfg: dict) -> Path:
     lowil.set_label(root, "LW", no_write_up=True)
     stage = STATE / "agent-staging" / task["id"]
     if stage.exists():
-        shutil.rmtree(stage)
+        remove_tree(stage)
     stage.parent.mkdir(parents=True, exist_ok=True)
     br, base = task["branch"], task.get("base") or S.base_branch
     exists = subprocess.run(["git", "-C", str(S.repo), "rev-parse", "--verify", "--quiet", br],
@@ -543,6 +543,31 @@ def mode1_prompt(text: str, task: dict, ad: Path) -> str:
         f"- a note for the supervisor: `& \"{client}\" report note=\"<text>\"`\n")
 
 
+def remove_tree(path: Path) -> None:
+    """Remove a clone or staging tree on Windows: git pack files are read-only (cleared before deletion), and a
+    just-finished process can hold a handle briefly (bounded retry). Raises if the tree cannot be removed."""
+    import shutil
+    import stat
+
+    def clear_readonly(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        except FileNotFoundError:
+            pass
+    for i in range(30):
+        if not Path(path).exists():
+            return
+        try:
+            shutil.rmtree(path, onerror=clear_readonly)
+        except OSError:
+            pass
+        if not Path(path).exists():
+            return
+        time.sleep(0.1 * (1 + i // 10))
+    raise PermissionError(f"could not remove {path}")
+
+
 def low_exec_checkout(name: str, commit: str, cfg: dict) -> Path:
     """D81: a fresh Low-labelled clone of a trusted-repo commit for running UNTRUSTED code (verification commands,
     the principal's sandbox runs). Built at Medium in a staging folder no agent can write, then moved and labelled
@@ -554,12 +579,12 @@ def low_exec_checkout(name: str, commit: str, cfg: dict) -> Path:
     root = agents_root(cfg) / "_exec"
     ad = root / name
     if ad.exists():
-        shutil.rmtree(ad)
+        remove_tree(ad)
     root.mkdir(parents=True, exist_ok=True)
     lowil.set_label(agents_root(cfg), "LW", no_write_up=True)
     stage = STATE / "agent-staging" / f"exec-{name}"
     if stage.exists():
-        shutil.rmtree(stage)
+        remove_tree(stage)
     stage.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "clone", "-q", "--no-local", "--no-hardlinks", "--no-checkout", str(S.repo), str(stage)],
                    check=True, capture_output=True, creationflags=0x08000000)
