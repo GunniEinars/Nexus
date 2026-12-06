@@ -112,7 +112,8 @@ def ensure_dirs() -> None:
 OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
                                   "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python",
-                                  "agy_command", "agy_mode"})
+                                  "agy_command", "agy_mode", "agy_task_allowlist", "agy_min_remaining_pct",
+                                  "codex_command", "codex_task_allowlist"})
 
 
 def config() -> dict:
@@ -423,6 +424,13 @@ def worker_route_refusal(model: str, cfg: dict, harness: str | None = None) -> s
                     "'antigravity'); not dispatched (D92)")
         if not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
             return f"agy model {model!r} is not an agy model slug (see `agy models`); not dispatched (D92)"
+        return None
+    if harness == "codex":  # D96: Codex only when the owner allowed it for the project; model "default" or a plain id
+        if "codex" not in allowed:
+            return ("harness codex is not an authorized worker route for this project (allowed_worker_providers lacks "
+                    "'codex'); not dispatched (D96)")
+        if model not in ("default", "") and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}", model):
+            return f"codex model {model!r} is not a plain model id; not dispatched (D96)"
         return None
     harness = profiles.harness_id(S.worker_command)
     if harness == "claude-code":
@@ -998,7 +1006,7 @@ def worker_provider(task: dict | None = None) -> str:
 
 #: D92 (AUTH8): harnesses a task may select with `harness`. Absent means the project's worker command (Kilo, the
 #: qualified default team). Codex joins after the owner's ChatGPT login is verified and qualified.
-TASK_HARNESSES = ("agy",)
+TASK_HARNESSES = ("agy", "codex")
 
 
 def task_harness(task: dict | None) -> str | None:
@@ -1024,7 +1032,40 @@ def agy_command(cfg: dict) -> list[str]:
     return [str(vers[-1] / "agy.exe")]
 
 
-def agy_gate(cfg: dict) -> dict:
+def codex_command(cfg: dict) -> list[str]:
+    """The verified Codex CLI: owner-configured `codex_command`, else the newest NEXUS-managed copy under
+    ~/.nexus-tools/codex/<version>/ (docs/security/SUPPLY_CHAIN_CODEX_2026-12-06.md)."""
+    if cfg.get("codex_command"):
+        c = cfg["codex_command"]
+        return [str(x) for x in (c if isinstance(c, list) else [c])]
+    root = Path.home() / ".nexus-tools" / "codex"
+    vers = [d for d in root.iterdir() if (d / "codex.exe").is_file()] if root.is_dir() else []
+    if not vers:
+        raise RuntimeError("codex is not installed (no ~/.nexus-tools/codex/<version>/codex.exe); not dispatched")
+    vers.sort(key=lambda d: tuple(int(x) for x in re.findall(r"\d+", d.name)))
+    return [str(vers[-1] / "codex.exe")]
+
+
+def codex_gate(cfg: dict) -> dict:
+    """D96 (DEC9 §1), before every Codex attempt, no inference: `codex login status` must classify as the owner's
+    ChatGPT sign-in. An API-key login, no login or an unknown state refuses; there is never a paid fallback."""
+    import codex_adapter
+    env = codex_adapter.child_env(dict(os.environ))
+
+    def run(argv):
+        r = subprocess.run([*codex_command(cfg), *argv[1:]], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=env, timeout=60, stdin=subprocess.DEVNULL, creationflags=0x08000000)
+        return r.returncode, r.stdout, r.stderr
+    try:
+        st = codex_adapter.auth_status(run)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"codex: auth_unverified ({type(exc).__name__}); not dispatched") from None
+    if st.get("route") != "chatgpt" or st.get("refusal"):
+        raise RuntimeError(f"codex: {st.get('refusal') or 'route_' + str(st.get('route'))}; not dispatched (DEC9 §1)")
+    return {"route": "chatgpt", "checked": now()}
+
+
+def agy_gate(cfg: dict, tid: str | None = None) -> dict:
     """D92/AUTH8 §1, before every agy attempt and without inference: `agy usage` must show remaining included quota
     in the verified shape, and agy's own auth record must show the personal consumer route with no Cloud quota
     project. Any doubt refuses (the dispatch fails with the reason; nothing billed can start)."""
@@ -1044,6 +1085,11 @@ def agy_gate(cfg: dict) -> dict:
     finally:
         unlink_retry(log)
     why = agy_adapter.entitlement_check(lambda _a: (r.returncode, r.stdout)) or agy_adapter.auth_evidence_refusal(evidence)
+    if not why:  # D94 (DEC9 §2): keep a reserve of the owner's included weekly quota
+        remaining = agy_adapter._usage_remaining(r.stdout)
+        reserve = float(cfg.get("agy_min_remaining_pct", 50))
+        if remaining is not None and remaining < reserve:
+            why = f"quota_reserve ({remaining:g}% remaining, reserve {reserve:g}%)"
     if why:
         raise RuntimeError(f"agy: {why}; not dispatched (AUTH8 §1)")
     return {"usage": r.stdout.strip()[:200], "checked": now()}
@@ -1515,7 +1561,13 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     if why_route:  # T3: every attempt rechecks the route, not only the first dispatch
         raise RuntimeError(why_route)
     if harness == "agy":  # D92: entitlement and personal route, every attempt; stops at quota exhaustion
-        task["agy_gate"] = agy_gate(cfg)
+        if tid not in (cfg.get("agy_task_allowlist") or []):  # D94: the owner authorizes agy per assignment
+            raise RuntimeError(f"agy: not_authorized_for_task ({tid} is not in agy_task_allowlist); not dispatched")
+        task["agy_gate"] = agy_gate(cfg, tid)
+    if harness == "codex":  # D96: owner authorizes Codex per assignment; ChatGPT route checked every attempt
+        if tid not in (cfg.get("codex_task_allowlist") or []):
+            raise RuntimeError(f"codex: not_authorized_for_task ({tid} is not in codex_task_allowlist); not dispatched")
+        task["codex_gate"] = codex_gate(cfg)
     route = (cfg.get("auth_route") or {}).get("kilo")
     if route and worker_provider(task) == "kilo":  # D25: refuse before a billed call can happen
         import authroute
@@ -1657,6 +1709,15 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                                       print_timeout_s=int(min(cfg["task_timeout_seconds"], 86_400)) if cfg.get("task_timeout_seconds", 0) > 0 else 86_400,
                                       prompt=text)  # 0 = no NEXUS timeout: agy's maximum; NEXUS still watches stalls
         args = [*agy_command(cfg), *args[1:]]
+    elif harness == "codex":  # D96: exec --json, workspace-write sandbox, account default model, prompt on stdin
+        text = agy_prompt(text, tid, Path(workdir))
+        import codex_adapter
+        model = task.get("model") or "default"
+        args = codex_adapter.build_argv("placeholder" if model == "default" else model, "medium", workdir)
+        if model == "default":  # omit -m: the account's own default model, never a guessed id
+            i = args.index("-m")
+            del args[i:i + 2]
+        args = [*codex_command(cfg), *args[1:]]
     else:
         args = [*S.worker_command, "run", "--format", "json", "--dir", workdir, "-m",
                 task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
@@ -1683,13 +1744,21 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if harness == "agy":
             import agy_adapter
             env = agy_adapter.child_env(env)  # no Gemini key, no ADC, no Cloud project; auto-update off
+        if harness == "codex":
+            import codex_adapter
+            env = codex_adapter.child_env(env)  # no OPENAI_API_KEY / CODEX_API_KEY / OPENAI_BASE_URL
         if S.export_task_env and ad:  # Low agents get no path into the supervisor's state
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_DONE_FILE=str(ad / "done.json"))
         elif S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_STATE_DIR=str(STATE),
                        ADCC_DONE_FILE=str(DONE / f"{tid}.json"))
-        if harness == "agy" and S.export_task_env:  # D92: agy may write only inside its workspace; collected after
+        if harness in ("agy", "codex") and S.export_task_env:  # D92/D96: workspace done file, collected after
             env["ADCC_DONE_FILE"] = str(Path(workdir) / AGY_DONE_NAME)
+        stdin_f = None
+        if harness == "codex":  # D96: `codex exec ... -` reads the prompt from stdin, never from argv
+            prompt_in = RUNS / f"{tid}-{attempt}.prompt.md"
+            prompt_in.write_text(text, encoding="utf-8")
+            stdin_f = open(prompt_in, "rb")
         import ownedjob
         job = ownedjob.OwnedJob()
         guard = None
@@ -1714,9 +1783,10 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             env["ADCC_BROKER_CLIENT"] = str(Path(__file__).resolve().parent / "broker.ps1")
             rec["security_profile"] = RESTRICTED_WORKERS
             rec["msys_guarded"] = guard.names
-            proc = job.spawn_low([lowil.resolve_exe(args[0]), *args[1:]], cwd=workdir, env=env, stdout=out)
+            proc = job.spawn_low([lowil.resolve_exe(args[0]), *args[1:]], cwd=workdir, env=env, stdout=out,
+                                 stdin=stdin_f)
         else:
-            proc = job.spawn(args, cwd=task["worktree"], stdin=subprocess.DEVNULL, stdout=out,
+            proc = job.spawn(args, cwd=task["worktree"], stdin=stdin_f or subprocess.DEVNULL, stdout=out,
                              stderr=subprocess.STDOUT, env=env)
         rec.update(worker_pid=proc.pid, worker_start=proc_start(proc.pid), job_owned=job.owned)
         Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
@@ -1728,8 +1798,10 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             pass
         if ended_by:
             rec["terminated_reason"] = ended_by
-        if harness == "agy":
+        if harness in ("agy", "codex"):
             collect_workspace_done(tid, Path(workdir), ad)
+        if stdin_f is not None:
+            stdin_f.close()
         job.close()
         if guard:
             brk.close()

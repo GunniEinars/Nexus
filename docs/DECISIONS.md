@@ -1986,3 +1986,76 @@ Interpretation of owner mandate AUTH8 (2026-12-06, recorded verbatim).
     by the window watcher.
 - **Watcher:** `docs/operations/probes/console_window_watch.ps1` logs every new visible console window with its
   process ancestry; used for attribution and for the native mission qualification.
+
+## D94 — Owner decisions DEC9: Antigravity per assignment with a quota reserve; operational qualification first
+
+- **Antigravity stays installed, signed in and selectable, but is not routine.** dcc-auto's
+  `allowed_worker_providers` does not list `antigravity` (restored after AGQ2). The owner authorizes it per
+  assignment.
+- **Controls, as two owner-authority configuration keys** (`OWNER_AUTHORITY_KEYS`; a principal or worker can never
+  set them through state config), checked by the existing `agy_gate` before every attempt:
+  - `agy_task_allowlist`: the task ids the owner has authorized for Antigravity. Any other agy task is refused
+    (`not_authorized_for_task`) even where the project allows the provider. The principal can still propose an agy
+    task, but it does not run until the owner adds its id.
+  - `agy_min_remaining_pct` (default **50**): the run is refused (`quota_reserve`) when the included weekly quota
+    would fall below this reserve. The real usage shows about 4–12% per short task.
+  - The existing `entitlement_exhausted` refusal at 0% stays.
+- **Why not more:** the existing per-task `harness`, the project allow-list and the measured quota in host discovery
+  (Connections and Team Builder) already carry the rest. No new API or UI is needed. Team Builder already offers agy
+  only when it is signed in on the personal route.
+- **Codex** follows the same pattern once its dispatch is integrated: `codex_task_allowlist`, and no quota reserve,
+  because Codex reports no quota without a session.
+- **Order of work (DEC9 §4–§5):**
+  1. security-relevant path fixes into dcc-auto;
+  2. `orch set` validation;
+  3. the native drivers for the 27 implemented rows;
+  4. ACP, checkpoints and Codex dispatch;
+  5. the SILENT full-mission observation;
+  6. the visual package and review addendum.
+
+## D95 — ACP worker dispatch: design constraints found before wiring (DEC9 §4)
+
+Reading R4B (`acp_runner.run_acp_worker`, `acp.AcpClient`) against the installed Kilo 7.8.40 (`kilo acp --help`):
+
+1. **Model pinning.** `kilo acp` has no `-m`. In headless mode NEXUS passes the model explicitly; over ACP an unpinned
+   Kilo would choose its own default route, which may be the billed Kilo Gateway (D14). ACP dispatch therefore runs
+   **only** with a NEXUS-owned `KILO_CONFIG` that enables exactly the task's authorized provider and model. This is
+   the same mechanism as the local route (D61) and restricted workers (`mode1_kilo_config`). Without it, ACP
+   dispatch is refused.
+2. **Permissions.** Over ACP, Kilo asks the client for permission for edits and commands. R4B answers with
+   `deny_all` (no edits). A worker transport needs a NEXUS policy:
+   - allow file reads and writes inside the task's workspace;
+   - allow commands with that working directory;
+   - deny paths outside the workspace and network-sensitive tools.
+   Every decision goes to the audit. This is a security boundary at Medium (mode0), so it needs its own tests,
+   including the denied paths (D26), before use.
+3. **Low workers.** The ACP client needs stdin and stdout **pipes**; `lowil.spawn_low` takes file handles. Until
+   `spawn_low` supports anonymous pipes (inheritable handles in STARTUPINFO), ACP is refused under
+   restricted-workers. It is **not** silently downgraded to headless.
+4. **Listener.** `kilo acp` also offers `--port`/`--hostname`/`--mdns` (an HTTP listener). NEXUS passes nothing that
+   enables mDNS and never sets a non-loopback hostname. The default port 0 is checked in qualification, so that no
+   listener remains reachable beyond loopback.
+5. **Events.** The ACP client already yields contracts-shaped events. The runner writes them to the run log as
+   `{"nexus_acp": event}` lines, and an `acp` normalizer re-binds them to the run context, so ingest stays uniform.
+
+**Order:** (1) and (5) first, with mode0 qualification against the real Kilo ACP. Then (2), with policy tests. Then
+(3) and (4). Until then a task requesting `transport: "acp"` is refused with the reason, and headless Kilo remains the
+default team.
+
+## D96 — Codex dispatch on the owner's ChatGPT sign-in (DEC9 §1)
+
+- **Harness `codex`** joins `TASK_HARNESSES`. Dispatch needs all three:
+  - `codex` in the project's `allowed_worker_providers`;
+  - the task id in the owner's `codex_task_allowlist` (per assignment, as for agy, D94);
+  - a **ChatGPT** route from `codex login status`, checked before every attempt (`codex_gate`, no inference).
+  An API-key login, no login or an unknown state refuses; there is no paid fallback.
+- **Run:** `codex exec --json --sandbox workspace-write -c model_reasoning_effort=medium --cd <workspace> -`.
+  - The prompt goes to **stdin** from a file in the run folder, never into argv.
+  - The model is the **account default**: `-m` is omitted unless the task names a plain id. NEXUS never guesses a
+    model id.
+  - `OPENAI_API_KEY`, `CODEX_API_KEY` and `OPENAI_BASE_URL` are stripped.
+  - The done file lives in the workspace and is collected after the run (as for agy).
+- **Verified after the owner's login (22:16 UTC):** `codex login status` = "Logged in using ChatGPT". NEXUS
+  classification: route `chatgpt`. `codex doctor`: stored auth mode chatgpt, stored API key false, provider openai,
+  model default, sandbox restricted for file system and network.
+- **Not done yet:** the bounded real qualification task (next).

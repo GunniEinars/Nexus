@@ -458,7 +458,7 @@ try {
     const cardIndex = optionValues(importState).filter((option) => option.value !== "")
       .findIndex((option) => option.value === compareTo);
     record("capture opened in the gallery", await evaluate(pageOpenCaptureAt, cardIndex), `card index ${cardIndex}`);
-    const detail = await waitFor(pageDraftState, targetTask, (state) => (
+    const detail = await waitFor(pageDraftState, [targetTask], (state) => (
       state && state.present && state.capture === `Capture ${compareTo}` ? state : null
     ), 20000, "capture detail");
     const draft = detail.ok ? detail.value : null;
@@ -471,7 +471,7 @@ try {
     const setTask = await evaluate(pageSetSelect, TASK_SELECT, targetTask);
     record("task link selected", setTask.ok && setTask.value === targetTask,
       setTask.ok ? targetTask : setTask.why);
-    const linked = await waitFor(pageDraftState, targetTask, (state) => (
+    const linked = await waitFor(pageDraftState, [targetTask], (state) => (
       state && state.selected === targetTask && state.selectedText === targetTask ? state : null
     ), 10000, "task link shown");
     taskLink = linked.ok ? linked.value : null;

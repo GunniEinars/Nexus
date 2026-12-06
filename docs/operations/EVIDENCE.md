@@ -1145,3 +1145,39 @@ their tests now passing, and the legitimate paths kept:
     candidate, **not confirmed**;
   - the test prints the probe's output on failure, so a recurrence will show the cause.
   - **Status: open, unreproduced, not resolved.**
+
+## Native qualification drivers: first real runs (2026-12-06 22:03–22:12 UTC, DEC9 §4)
+
+- **Setup:**
+  - release build of canonical (`0111b79`: R8–R10 front end);
+  - dcc-auto's native lane through `qualify_w3_ui.py`, with the real supervisor and API on runtime `8aa4cbc5a983`;
+  - screenshots in `docs/design/screenshots/2026-12-06/qualification/`.
+
+| Driver | Requirement | Result |
+|---|---|---|
+| `goals_drive.mjs` | GL3 goal hierarchy, GL6 goal UI and limits | **PASS**: through the real UI it created a parent goal and a child goal (mandate APPR4, limits), checked the tree and the inspector's limits, checked that an invalid mandate is refused, then cancelled both |
+| `inspect_drive.mjs` | WS6 native element inspection (CDP) | **PASS**: screenshot point to element (DPR-aware), selector to node with `DOM.describeNode`, three named elements (sidebar Mission Control, health pill, first Connections card); non-read-only CDP methods refused by the allow-list |
+| `visual_import_drive.mjs` | WS2 import, before/after, task link | First run failed on a **driver defect** (`waitFor(fn, "R10B")` spread the id into characters), fixed. **PASS**: 36 checks and 5 screenshots; a non-image import was refused |
+| `preview_drive.mjs` | WS4 previews | First run failed on a **driver race** (it clicked the Previews tab before the inspector's tab bar had rendered), fixed. The second run reached Start: the API correctly refused, "task is not live for previews", because every recent task is MERGED. It needs a live task |
+| `files_drive.mjs` | WS5 file and worktree inspection | Tree and file shown. The before/after step failed because merged branches have identical before and after. It needs a live task |
+
+- **Live task for the last two:** QPV1, a small change to an existing file by the default DeepSeek team. It is held
+  when done, used for both drivers, then cancelled.
+- **dcc-auto configuration:** a `previews.web` entry (static server over the task's committed clone, run at Low by
+  the bound launcher, D89) added to its owner configuration for WS4 qualification.
+
+## Codex: owner login and route verification; dispatch integrated (2026-12-06 22:15–22:30 UTC, DEC9 §1)
+
+- **Login.** At the owner's request the principal engineer opened a visible PowerShell window running the official
+  flow, `codex.exe login` from `~\.nexus-tools\codex\0.174.0`. The owner signed in with ChatGPT; the principal
+  engineer did not authenticate. The SILENT watcher logged this window (22:15:43–44) as intentional and
+  owner-requested.
+- **Route.** `codex login status` reports "Logged in using ChatGPT" (22:16:13). `codex_adapter.auth_status` gives
+  `{'route': 'chatgpt', 'refusal': None}`. `codex doctor` (no inference) reports: auth configured, stored mode
+  chatgpt, **stored API key false**, provider openai, model default, sandbox restricted for file system and network.
+  Notes: Defender exclusions not verified (not changed: no workstation configuration change is authorized), and
+  ripgrep not found.
+- **Dispatch integrated (D96).** `tests/test_codex_dispatch.py`, 4 tests:
+  - the legitimate path, with argv checks, the prompt on stdin, no credential variables, the workspace done file
+    collected, and events ingested as `codex`;
+  - refusals for an API-key login, no login, an assignment not on the list, and a project without the route.

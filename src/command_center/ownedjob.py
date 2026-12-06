@@ -202,12 +202,13 @@ class OwnedJob:
         _ntdll.NtResumeProcess(h)
         return proc
 
-    def spawn_low(self, args: list[str], cwd: str, env: dict, stdout=None, inherit_console: bool = False):
+    def spawn_low(self, args: list[str], cwd: str, env: dict, stdout=None, inherit_console: bool = False, stdin=None):
         """Mode 1 (D73): start at Low integrity, suspended; assign to the job; resume. Returns a lowil.LowProcess
         (pid, poll, wait(timeout), kill). Unlike spawn(), a failed assignment terminates the child and raises: a Low
         agent must never run outside an owned job."""
         import lowil
-        proc = lowil.spawn_low(args, cwd=cwd, env=env, stdout=stdout, suspended=True, inherit_console=inherit_console)
+        proc = lowil.spawn_low(args, cwd=cwd, env=env, stdout=stdout, suspended=True, inherit_console=inherit_console,
+                               stdin=stdin)
         if not _k32.AssignProcessToJobObject(self.handle, wintypes.HANDLE(proc.handle)):
             proc.kill()
             proc.close()

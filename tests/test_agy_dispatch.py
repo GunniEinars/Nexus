@@ -20,7 +20,8 @@ AGY = [sys.executable, str(STUBS / "stub_agy.py")]
 def env_for(make_env, tmp_path, allowed=("deepseek", "stub", "antigravity")):
     rec = tmp_path / "agy-record.json"
     e = make_env(runtime={"allowed_worker_providers": list(allowed), "agy_command": AGY,
-                          "worker_env_allow": ["STUB_AGY_RECORD"]}, extra=SQLITE)
+                          "worker_env_allow": ["STUB_AGY_RECORD"],
+                          "agy_task_allowlist": ["AG1", "AG2", "AG3", "AG4", "AG5", "AGR"]}, extra=SQLITE)
     return e, rec
 
 
@@ -75,7 +76,8 @@ def test_agy_needs_project_authorization_and_an_agy_model(make_env, tmp_path, mo
     e.add(agy_task(e, "AG3"))
     e.drive(lambda: e.state_of("AG3") == "DISPATCH_FAILED", timeout=30)
     assert any("antigravity" in str(h) for h in e.tasks()["AG3"].get("history", []))
-    e2 = make_env(runtime={"allowed_worker_providers": ["deepseek", "stub", "antigravity"], "agy_command": AGY}, extra=SQLITE, sub="b")
+    e2 = make_env(runtime={"allowed_worker_providers": ["deepseek", "stub", "antigravity"], "agy_command": AGY,
+                           "agy_task_allowlist": ["AG4"]}, extra=SQLITE, sub="b")
     rec2 = tmp_path / "agy-record-b.json"
     e2.add(agy_task(e2, "AG4", model="deepseek/deepseek-flash"))
     e2.drive(lambda: e2.state_of("AG4") == "DISPATCH_FAILED", timeout=30)
@@ -84,7 +86,7 @@ def test_agy_needs_project_authorization_and_an_agy_model(make_env, tmp_path, mo
 
 def test_unknown_harness_is_refused(make_env, tmp_path):
     e, _ = env_for(make_env, tmp_path)
-    e.add(e.task("AG5", "done", harness="codex", model="gpt-x"))
+    e.add(e.task("AG5", "done", harness="pi", model="x"))  # pi is not integrated for dispatch (codex is, D96)
     e.drive(lambda: e.state_of("AG5") == "DISPATCH_FAILED", timeout=30)
     assert any("not integrated" in str(h) for h in e.tasks()["AG5"].get("history", []))
 
@@ -96,3 +98,27 @@ def test_agy_prompt_points_the_done_file_into_the_workspace(make_env, tmp_path):
     out = orch.agy_prompt(text, "AGX", tmp_path / "wt")
     assert done.as_posix() not in out and str(done) not in out
     assert out.count((tmp_path / "wt" / orch.AGY_DONE_NAME).as_posix()) == 2
+
+
+def test_agy_task_must_be_on_the_owners_allowlist(make_env, tmp_path, monkeypatch):
+    """D94: even with the provider allowed for the project, only owner-listed assignments run on agy."""
+    e, rec = env_for(make_env, tmp_path)
+    monkeypatch.setenv("STUB_AGY_RECORD", str(rec))
+    e.add(agy_task(e, "AGX"))                                  # not on agy_task_allowlist
+    e.drive(lambda: e.state_of("AGX") == "DISPATCH_FAILED", timeout=30)
+    assert any("not_authorized_for_task" in str(h) for h in e.tasks()["AGX"].get("history", []))
+    assert not rec.exists()
+
+
+def test_agy_quota_reserve_refuses_below_the_reserve_and_allows_above(make_env, tmp_path, monkeypatch):
+    """D94: default reserve 50% of the included weekly quota."""
+    e, rec = env_for(make_env, tmp_path)
+    monkeypatch.setenv("STUB_AGY_RECORD", str(rec))
+    monkeypatch.setenv("STUB_AGY_REMAINING", "40")
+    e.add(agy_task(e, "AGR"))
+    e.drive(lambda: e.state_of("AGR") == "DISPATCH_FAILED", timeout=30)
+    assert any("quota_reserve" in str(h) for h in e.tasks()["AGR"].get("history", []))
+    assert not rec.exists()
+    monkeypatch.setenv("STUB_AGY_REMAINING", "76")              # above the reserve: the legitimate path
+    assert orch.agy_gate(orch.config(), "AGR")["usage"].startswith("Gemini Models")
+

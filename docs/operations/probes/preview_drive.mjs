@@ -328,7 +328,8 @@ if (ws && checks.every((c) => c.ok)) {
       if (!task || task === "unknown") continue;
       const wanted = targetTask !== null ? task === targetTask : liveTasks.has(task);
       if (!wanted) continue;
-      await evaluate(pageOpenPreviewsTab);
+      // the inspector's tab bar renders after the run facts: wait for the Previews tab before clicking it
+      await waitFor(pageOpenPreviewsTab, [], (v) => (v === true ? v : null), 15000, "previews tab");
       const loaded = await waitFor(pagePreviews, [], (p) => (p && p.present && p.loading === false ? p : null), 20000, "previews panel");
       lastPanel = loaded.last;
       if (targetTask !== null) {
