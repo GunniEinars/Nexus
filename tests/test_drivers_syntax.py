@@ -1,0 +1,46 @@
+"""Syntax gate for the native-lane UI drivers (mission R8, WS4).
+
+Every driver listed in ``DRIVERS`` must exist and parse as an ECMAScript module. ``node --check`` only parses;
+it executes nothing and opens no socket. Each R8 task appends its driver here (R8A: ``preview_drive.mjs``).
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# One repository-relative path per driver. R8B and R8C append one entry each.
+DRIVERS = [
+    "docs/operations/probes/preview_drive.mjs",
+]
+
+
+def _node_major(node: str) -> int | None:
+    """Major version reported by ``node --version``; None when it cannot be read."""
+    try:
+        result = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    match = re.match(r"v(\d+)\.", result.stdout.strip())
+    return int(match.group(1)) if match else None
+
+
+@pytest.mark.parametrize("driver", DRIVERS, ids=lambda path: Path(path).stem)
+def test_driver_syntax(driver: str) -> None:
+    path = REPO_ROOT / driver
+    assert path.is_file(), f"driver is listed but does not exist: {driver}"
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not on PATH")
+    major = _node_major(node)
+    if major is None or major < 22:
+        pytest.skip(f"Node.js >= 22 is required; found {major if major is not None else 'unknown'}")
+    result = subprocess.run([node, "--check", str(path)], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, f"node --check failed for {driver}:\n{result.stderr or result.stdout}"
