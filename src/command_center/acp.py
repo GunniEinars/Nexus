@@ -13,6 +13,9 @@ Methods implemented
 * ``initialize`` — protocol version 1 negotiation and capability exchange. Client capabilities advertise
   **no** file-system or terminal support (both are refused; see below).
 * ``session/new`` — creates a session for ``cwd`` with no MCP servers and returns its ``sessionId``.
+* ``session/load`` — resumes an existing session for ``cwd`` by id. It is sent only when the ``initialize`` result
+  advertised ``agentCapabilities.loadSession: true``; otherwise the client raises without writing anything.
+  The id must be a bounded token string, so a malformed id can never reach the agent.
 * ``session/prompt`` — sends one text prompt and streams ``session/update`` notifications through ``on_event``
   until the agent responds with a ``stopReason``.
 * ``session/cancel`` — notification sent by :meth:`AcpClient.cancel`; the in-flight turn then ends with
@@ -102,6 +105,10 @@ _REFUSED_CLIENT_METHODS = frozenset({
 
 #: Provider-supplied enum-like values must be tokens (same rule as ``normalize.py``).
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+
+#: A session id is opaque but bounded; it is validated before it is ever written to the agent.
+_MAX_SESSION_ID_CHARS = 256
+_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:+/=-]{0,255}$")
 
 #: Maximum characters of a provider string copied into a content-free payload.
 _STR_CAP = 200
@@ -234,6 +241,33 @@ class AcpClient:
         session_id = result.get("sessionId") if isinstance(result, dict) else None
         if not isinstance(session_id, str) or not session_id:
             raise AcpError("session/new returned no sessionId")
+        self._ctx.session_id = session_id
+        return session_id
+
+    def load_session(self, session_id: str, cwd: str | None = None, *,
+                     timeout: float | None = None) -> str:
+        """Resume ``session_id`` for ``cwd`` via ``session/load`` and return the id.
+
+        The method is sent only when ``initialize`` advertised ``agentCapabilities.loadSession: true``; otherwise
+        :class:`AcpError` is raised before anything is written. ``session_id`` is validated as a bounded token string
+        before the call, so a malformed id is refused locally as a :class:`ValueError`.
+        """
+        if self.protocol_version is None:
+            raise AcpError("initialize() must be called before load_session()")
+        if self.agent_capabilities.get("loadSession") is not True:
+            raise AcpError(
+                "agent did not advertise agentCapabilities.loadSession; session/load was not sent")
+        if not isinstance(session_id, str) or not _SESSION_ID.match(session_id):
+            raise ValueError(
+                f"session_id must be a bounded token string (1..{_MAX_SESSION_ID_CHARS} characters)")
+        session_cwd = cwd if cwd is not None else self.cwd
+        if not isinstance(session_cwd, str) or not session_cwd:
+            raise ValueError("cwd must be a non-empty absolute path")
+        self._call("session/load", {
+            "sessionId": session_id,
+            "cwd": session_cwd,
+            "mcpServers": [],
+        }, timeout=timeout)
         self._ctx.session_id = session_id
         return session_id
 

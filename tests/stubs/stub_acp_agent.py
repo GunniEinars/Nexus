@@ -11,11 +11,18 @@ environment. Scenarios:
   ok            two message chunks, a plan, a tool call with two updates, a thought chunk, then ``end_turn``
   permission    asks ``session/request_permission``, then reports the outcome in an assistant message chunk
   cancel        streams chunks until ``session/cancel`` arrives, then answers ``cancelled``
+  stubborn      one chunk, then ignores ``session/cancel`` forever (bounds the runner's cancel grace)
   oversize      one chunk, then a single line larger than the client's default 1 MiB limit
   invalid       one chunk, one non-JSON line, one more chunk, then ``end_turn``
   crash         one chunk, then the agent process exits abruptly (exit code 3) mid-turn
-  hang          never answers the prompt (used to exercise the client response timeout)
+  hang          never answers the prompt; answers ``cancelled`` if the client cancels
   clientmethods asks ``fs/read_text_file`` and ``terminal/create`` and reports each JSON-RPC error code
+  loads         reports how many ``session/load`` requests have been received and whether this session was loaded
+
+Test-only stub switches (passed after the script, alongside the harness argv):
+
+  --no-load-session   advertise ``agentCapabilities.loadSession: false``
+  --malformed-prompt  answer ``session/prompt`` with an empty result (no ``stopReason``)
 """
 from __future__ import annotations
 
@@ -34,6 +41,11 @@ _WAITERS: dict[int, dict] = {}
 _WAITERS_LOCK = threading.Lock()
 _CANCEL: dict[str, threading.Event] = {}
 _STOP = threading.Event()
+_LOADS = 0
+_LOADED: set[str] = set()
+_ARGV = [str(arg) for arg in sys.argv[1:]]
+_LOAD_SESSION_CAPABLE = "--no-load-session" not in _ARGV and \
+    os.environ.get("STUB_ACP_LOAD_SESSION", "1") != "0"
 
 
 def _write(message: dict) -> bool:
@@ -172,6 +184,10 @@ def _run_prompt(request_id, session_id: str, scenario: str, cancelled: threading
             index += 1
             cancelled.wait(0.02)
         _result(request_id, {"stopReason": "cancelled" if cancelled.is_set() else "end_turn"})
+    elif scenario == "stubborn":
+        _chunk(session_id, "stubborn-1")
+        while not _STOP.is_set():  # deliberately ignores session/cancel
+            time.sleep(0.02)
     elif scenario == "oversize":
         _chunk(session_id, "before-oversize")
         huge = json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
@@ -200,6 +216,10 @@ def _run_prompt(request_id, session_id: str, scenario: str, cancelled: threading
         terminal = _request("terminal/create", {"sessionId": session_id, "command": "echo", "args": ["hi"]})
         _chunk(session_id, f"client-errors:fs={_error_code(fs)};terminal={_error_code(terminal)}")
         _result(request_id, {"stopReason": "end_turn"})
+    elif scenario == "loads":
+        _chunk(session_id, f"loads:{_LOADS}")
+        _chunk(session_id, "loaded:yes" if session_id in _LOADED else "loaded:no")
+        _result(request_id, {"stopReason": "end_turn"})
     else:
         _chunk(session_id, f"unknown-scenario:{scenario}")
         _result(request_id, {"stopReason": "end_turn"})
@@ -218,6 +238,7 @@ def _handle_prompt(message: dict) -> None:
 
 
 def main() -> int:
+    global _LOADS
     session_counter = 0
     for raw in _STDIN:
         line = raw.strip()
@@ -243,7 +264,7 @@ def main() -> int:
         if method == "initialize":
             _result(request_id, {
                 "protocolVersion": 1,
-                "agentCapabilities": {"loadSession": True,
+                "agentCapabilities": {"loadSession": _LOAD_SESSION_CAPABLE,
                                       "promptCapabilities": {"image": False, "audio": False,
                                                              "embeddedContext": False}},
                 "agentInfo": {"name": "stub-acp-agent", "version": "0.1.0"},
@@ -254,8 +275,20 @@ def main() -> int:
             session_id = f"stub-session-{session_counter}"
             _CANCEL.setdefault(session_id, threading.Event())
             _result(request_id, {"sessionId": session_id})
+        elif method == "session/load":
+            session_id = params.get("sessionId")
+            if not isinstance(session_id, str) or not session_id:
+                _error(request_id, -32602, "sessionId is required")
+            else:
+                _LOADS += 1
+                _LOADED.add(session_id)
+                _CANCEL.setdefault(session_id, threading.Event())
+                _result(request_id, {})
         elif method == "session/prompt":
-            _handle_prompt(message)
+            if "--malformed-prompt" in _ARGV:
+                _result(request_id, {})
+            else:
+                _handle_prompt(message)
         elif method == "session/cancel":
             event = _CANCEL.get(params.get("sessionId"))
             if event is not None:
