@@ -111,7 +111,7 @@ def ensure_dirs() -> None:
 # the installation config (outside <state>, which agents can write), never from <state>/config.json.
 OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
-                                  "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root"})
+                                  "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python"})
 
 
 def config() -> dict:
@@ -749,6 +749,8 @@ def low_worker_env(env: dict, ad: Path) -> dict:
             pass
     shim = agent_python_shims(ad)
     out["PATH"] = os.pathsep.join(S.extra_path + ([str(shim)] if shim else []) + path)
+    import agentpython
+    out.update(agentpython.runtime_env(config()))  # D83: the adopted runtime's test site; no user site, no bytecode
     return out
 
 
@@ -804,7 +806,17 @@ def agent_python_shims(ad: Path) -> Path | None:
     """Host-independent interpreter for Low agents: `python`, `python3` and `py` shims in the agent's own bin folder,
     pointing at the configured interpreter (`python`, else the running one). Adding the interpreter's folder to PATH
     instead could expose unrelated programs (for the Store Python, every WindowsApps alias)."""
-    exe = Path(S.python or sys.executable)
+    import agentpython
+    cfg = config()
+    adopted = agentpython.interpreter(cfg)
+    if cfg.get("agent_python") and adopted is None:
+        raise RuntimeError(f"agent_python {cfg['agent_python']!r} is configured but not provisioned; not started (D83)")
+    if adopted is not None:  # D83: never run a possibly modified runtime
+        v = agentpython.verify(adopted.parent)
+        if not v["ok"]:
+            raise RuntimeError(f"dedicated Python runtime failed verification ({'; '.join(v['problems'][:3])}); "
+                               "not started (D83)")
+    exe = adopted or Path(S.python or sys.executable)
     if not exe.is_file():
         return None
     b = ad / "bin"

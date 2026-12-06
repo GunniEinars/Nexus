@@ -100,12 +100,14 @@ def test_escapee_of_an_exited_launcher_is_still_found_by_pinning(tmp_path):
         assert pid
         launcher.wait(10)                                          # the launcher has exited
         info = job.track()
-        assert pid in job.pinned and job.pinned[pid][2] is True and info["escaped_alive"] >= 1
+        packaged = "WindowsApps" in sys.executable                  # Store Python escapes; a plain interpreter stays
+        assert pid in job.pinned and job.pinned[pid][2] is packaged
+        assert info["escaped_alive"] >= (1 if packaged else 0)
         opid = wait_pid(tmp_path / "outsider2.pid")
         assert opid not in job.pinned
         job.terminate()
         time.sleep(1.0)
-        assert not alive(pid) and job.escaped_terminated >= 1
+        assert not alive(pid) and job.escaped_terminated >= (1 if packaged else 0)
         assert alive(opid)
     finally:
         job.close()

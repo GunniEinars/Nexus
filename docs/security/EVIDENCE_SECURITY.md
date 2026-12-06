@@ -187,3 +187,19 @@ checks behave) from **OS or end-to-end evidence** (a boundary holds against the 
 - **Not yet observed:** survival across an actual end of the development session. The application-owned start (the
   desktop starting and restarting the API with breakaway, T8B) is awaiting integration. Supervisors do not start at
   logon, because autostart would need a registry or Task Scheduler change that is not authorized.
+
+## 2026-12-06 — dedicated CPython 3.14.10 runtime: provenance verified, provisioned, qualified (D83)
+
+- **Downloads (python.org):** `python-3.14.10-amd64.zip` (32,987,388 bytes, SHA-256 `cc28026a650970cc1570bb127312f1f9634eb67abfe157ae6ca1acbbc627d091`),
+  `.spdx.json`, `windows-3.14.10.json` (`47eb0a77a09048a88fae77428122c9190eff664dc14572152b249992bf9bd680`) with `.sigstore`, `.crt` and `.sig`, and
+  `index-windows.json` with `.cat`. 3.14.10 is the newest 3.14 release in the directory listing.
+- The release page lists the manifest's SHA-256 exactly.
+- **Sigstore:** {"identity": "hugo@python.org", "issuer": "https://github.com/login/oauth", "integrated_time": "2026-10-26T04:27:56+00:00", "fulcio": "https://fulcio.sigstore.dev", "log_index": 3479236403, "tree_size": 3357332475, "rekor": "https://rekor.sigstore.dev"}.
+  - Negative controls refused: a tampered artifact, the wrong identity, and a forged checkpoint.
+- `index-windows.json.cat`: Authenticode **Valid**, `CN=Python Software Foundation`, issued by Microsoft ID Verified
+  CS AOC CA 03.
+- **Binaries:** {'Valid CN=Python Software Foundation': 37, 'Valid CN=Microsoft Windows': 2, 'NotSigned': 6}.
+- **Test dependencies (PyPI, SHA-256 equal to PyPI's published digests):** pytest 9.1.1 `37a86b45efb9a47a…`; pluggy 1.6.0 `e920276dd6813095…`; iniconfig 2.3.1 `9121e2c1fdb35523…`; packaging 25.0 `29572ef2b1f17581…`; pygments 2.21.0 `2363c69b61c4a97c…`; colorama 0.4.6 `4f1d9991f5acc0ca…`.
+- **Job membership (the N6 reproduction):** dedicated runtime 16 of 16 runs in our job and terminated with it
+  (Medium and Low × cmd, start /b, PowerShell, nested). Store Python: all escaped and survived.
+- The full suite on 3.14.10 gave 549 of 550 (the expected behaviour change).

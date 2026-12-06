@@ -1616,3 +1616,46 @@ commit `867444aa`, MIT):
 - **Limitation (SECDEC §1):** under Option B the Medium principal can bypass this channel. It is narrow, validated
   and audited, but not binding. It becomes binding only with the principal at Low (Mode 1). Wiring the principal's
   launch to a broker is left until Mode 1 work resumes.
+
+## D83 — Dedicated CPython 3.14.10 runtime (owner mandate PYRT; research/python-runtime.md)
+
+- **`src/command_center/agentpython.py`** provisions, verifies and adopts the runtime, mirroring D79 agentgit. It
+  provides `fetch_and_verify`, `provision`, `make_testenv`, `verify`, `current`, `interpreter` and `runtime_env`.
+- **`src/command_center/sigstore_min.py`** is an offline Sigstore bundle verifier using the standard library plus the
+  already present `cryptography`. It checks the digest, the signature, the identity and issuer, the Fulcio chain, the
+  time window, the Rekor body binding, the RFC 6962 inclusion proof and the signed checkpoint.
+  - Limits: the trusted root is fetched over HTTPS from sigstore/root-signing, not through TUF, and its hash is
+    recorded. The signed entry timestamp is not checked; it is redundant with the proof plus the checkpoint.
+- **Provenance chain** (checked at provision time, no transcribed values):
+  1. the python.org release page lists the SHA-256 of `windows-3.14.10.json`;
+  2. that manifest is Sigstore-verified for `hugo@python.org` / `https://github.com/login/oauth` (python.org's 3.14 entry),
+     integrated `2026-10-26T04:27:56+00:00`, Rekor log index 3479236403;
+  3. the manifest and `index-windows.json` (whose catalogue is Authenticode-valid, signed by the PSF) both list
+     `python-3.14.10-amd64.zip` SHA-256 `cc28026a650970cc1570bb127312f1f9634eb67abfe157ae6ca1acbbc627d091`;
+  4. extracted binaries: {'Valid CN=Python Software Foundation': 37, 'Valid CN=Microsoft Windows': 2, 'NotSigned': 6}. The 6 unsigned files are pip's vendored distlib launcher stubs,
+     covered by the zip hash.
+- **Layout:**
+  - `~\.nexus-tools\python\3.14.10` holds 3334 files with the manifest, pre-compiled, labelled Medium
+    no-write-up.
+  - `~\.nexus-tools\python\3.14.10-test` is a protected site directory holding the hash-pinned test dependencies,
+    installed offline with `--require-hashes`: pytest 9.1.1 `37a86b45efb9a47a…`; pluggy 1.6.0 `e920276dd6813095…`; iniconfig 2.3.1 `9121e2c1fdb35523…`; packaging 25.0 `29572ef2b1f17581…`; pygments 2.21.0 `2363c69b61c4a97c…`; colorama 0.4.6 `4f1d9991f5acc0ca…`.
+  - It is **not a venv**: a Windows venv's `python.exe` is a redirector that starts the base interpreter as a child,
+    which broke pid-based ownership in qualification.
+- **Adoption** is an owner-authority key, `agent_python` (version or path). With it set, Low agents' `python`,
+  `python3` and `py` shims run the dedicated runtime with `PYTHONPATH` (test site), `PYTHONNOUSERSITE=1` and
+  `PYTHONDONTWRITEBYTECODE=1`. A key-file integrity check runs before every launch.
+  - A configured but missing or modified runtime refuses to start.
+  - **Rollback:** unset `agent_python`; tested.
+  - No automatic updates. The store Python is untouched; there is no registry or PATH change.
+- **Qualification (scratch, D80 sweep disabled):**
+  - The dedicated runtime stays **in our job in 8 of 8 N6 scenarios**: Medium and Low; cmd, `cmd start /b` with the
+    launcher exiting first, PowerShell, and nested chains. Every one was ended by `TerminateJobObject`.
+  - **Store Python control:** 8 of 8 escape and survive.
+  - The non-packaged interpreter therefore prevents the observed packaged-app escape mechanism. It is not
+    containment against hostile escapes (WMI, Task Scheduler, COM, parent spoofing), so the D80 pinning sweep stays.
+  - Runtime protection: Low writes to the runtime and the test site were denied, and the runtime still verifies.
+  - **Compatibility:** NEXUS's full suite on the base 3.14.10 interpreter plus the test site gave 549 of 550. The
+    one failure was the expected behaviour change (an "escapee" is now a job member); the test is now
+    interpreter-aware.
+- **Scope of adoption:** Low agents (workers, the sandbox, verification) when `agent_python` is configured. The
+  supervisor, API and CLI stay on their current interpreter (phase 2, after operational qualification).

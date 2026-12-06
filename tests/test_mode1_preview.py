@@ -218,3 +218,44 @@ def test_principal_sandbox_runs_task_code_at_low(make_env, tmp_path):
     assert "LOW" in r.stdout and "HAS-STUB-OUTPUT" in r.stdout and "DENIED" in r.stdout, r.stdout
     assert not target.exists()
     assert "[sandbox] commit" in r.stdout
+
+
+
+RUNTIME = Path.home() / ".nexus-tools" / "python" / "3.14.10"
+
+
+@pytest.mark.skipif(not (RUNTIME / "nexus-agent-python.json").is_file(), reason="dedicated runtime not provisioned on this host")
+def test_adopted_runtime_is_what_low_agents_run_and_rollback_restores(make_env, tmp_path):
+    """D83: with `agent_python` set, a Low agent's `python` is the dedicated runtime (not packaged, so its children stay
+    in the job) with the hash-pinned test site; unsetting it (rollback) restores the previous interpreter."""
+    import lowil
+    for adopted in (True, False):
+        rt = {"agent_python": "3.14.10"} if adopted else {}
+        make_env(runtime={"security_profile": "restricted-workers", "agents_root": str(tmp_path / "agents"),
+                          "msys_dlls": [str(tmp_path / "fake-git" / "usr" / "bin" / "msys-2.0.dll")], **rt},
+                 sub="on" if adopted else "off")
+        ad = tmp_path / ("ag-on" if adopted else "ag-off")
+        for sub in ("home", "tmp", "xdg"):
+            (ad / sub).mkdir(parents=True)
+        lowil.set_label(ad, "LW", no_write_up=True)
+        env = orch.low_worker_env(dict(__import__("os").environ), ad)
+        probe = ad / "v.py"
+        probe.write_text("import sys, pytest\nprint(sys.version.split()[0], pytest.__version__)\n", encoding="utf-8")
+        out = tmp_path / f"py-{adopted}.txt"
+        cmd = str(Path(env.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe")
+        with open(out, "w") as f:
+            p = lowil.spawn_low([cmd, "/c", "python", str(probe)],
+                                cwd=str(ad), env=env, stdout=f)
+            assert p.wait(60) == 0, out.read_text()
+            p.close()
+        ver = out.read_text().split()[0]
+        if adopted:
+            assert ver == "3.14.10" and env.get("PYTHONNOUSERSITE") == "1" and "3.14.10-test" in env.get("PYTHONPATH", "")
+        else:
+            assert ver != "3.14.10" or "WindowsApps" not in sys.executable
+
+
+def test_configured_but_missing_runtime_refuses(make_env, tmp_path):
+    m1_env(make_env, tmp_path, agent_python="9.9.9")
+    with pytest.raises(RuntimeError, match="not provisioned"):
+        orch.low_worker_env({}, tmp_path / "x")
