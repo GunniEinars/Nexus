@@ -313,6 +313,8 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
       if (draft.parent !== undefined) args.parent = draft.parent;
       // GL7/D87: forward the optional linked mandate; an unlinked goal omits the key entirely.
       if (draft.mandate !== undefined) args.mandate = draft.mandate;
+      // R4H/R4I: forward the optional validated limits; a goal with no entered limit omits the key entirely.
+      if (draft.limits !== undefined) args.limits = draft.limits;
       await submit("goal_create", args);
       // The new goal can itself become a parent, so reload the options for the next draft.
       setGoalsRefresh((n) => n + 1);
