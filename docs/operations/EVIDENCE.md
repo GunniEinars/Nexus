@@ -999,3 +999,21 @@ REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
 
 SD21 is now qualified for the mechanism. The promotion-architecture part of SD21 remains research only.
 
+## SILENT: visible console windows, attribution and root-cause fix (2026-12-06 ~19:00–19:05 UTC)
+
+- **Visible at the start:** a Windows Terminal window hosting `python3.12.exe`, whose parent is pid 37348, the
+  **local API** the principal engineer had restarted detached (`DETACHED_PROCESS`). The stable launcher's runtime
+  child got a new console, shown by Windows Terminal. **This is a NEXUS-managed path**; the desktop's own API start
+  used the same flags.
+- **PowerShell windows the owner saw:** most likely **development tooling of this session**. The principal
+  engineer's background watchers launched `powershell.exe` from Git Bash (no console) every 15 s between about
+  17:40 and 17:45 to watch the Antigravity app. The window watcher (`console_window_watch.ps1`) is itself launched
+  the same way. The NEXUS paths with the same mechanism were:
+  - git, cmd and probes started by a console-less supervisor or runner;
+  - the API's launcher child.
+- **Live reproduction:** with the old flags, the new native test produced a visible Windows Terminal window
+  (19:03:04, 19:03:33, seen by the watcher) and reported `grandchild_visible: True`. With the fix: the console is
+  hidden, the grandchild is hidden, and no new window appears (2/2).
+- **Fix:** D93; awaiting promotion.
+- **Native qualification with a real multi-agent mission:** follows after deployment. The watcher runs throughout
+  a live dcc-auto mission, and every new window is attributed.

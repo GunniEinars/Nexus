@@ -87,3 +87,12 @@ def test_unknown_harness_is_refused(make_env, tmp_path):
     e.add(e.task("AG5", "done", harness="codex", model="gpt-x"))
     e.drive(lambda: e.state_of("AG5") == "DISPATCH_FAILED", timeout=30)
     assert any("not integrated" in str(h) for h in e.tasks()["AG5"].get("history", []))
+
+
+def test_agy_prompt_points_the_done_file_into_the_workspace(make_env, tmp_path):
+    e, _ = env_for(make_env, tmp_path)
+    done = orch.DONE / "AGX.json"
+    text = f"2. Write the completion file `{done.as_posix()}` (JSON)\nor {done}\n"
+    out = orch.agy_prompt(text, "AGX", tmp_path / "wt")
+    assert done.as_posix() not in out and str(done) not in out
+    assert out.count((tmp_path / "wt" / orch.AGY_DONE_NAME).as_posix()) == 2

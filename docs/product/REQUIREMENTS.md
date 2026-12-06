@@ -167,6 +167,7 @@ Mandatory product acceptance gates (SEC §13). No production-readiness claim whi
 | SD26 | Integration backlog closed: dcc-auto deliverables reviewed, integrated into canonical, promoted and connected to the real application; the gap kept small (AUTH8 §4) | Partial: R4I, R5, R6 and R7B merged into canonical (73be849); promotion in progress |
 | SD27 | R8 integration and qualification mission: harness dispatch (ACP, agy, Codex, Pi readiness), workspace wiring and native qualification, goals, desktop native qualification; evidence per qualified row (AUTH8 §5, §7) | Active |
 | SD28 | Refreshed consolidated visual acceptance package (all listed sections, active and idle states, corrected and outstanding defects) (AUTH8 §8) | Open |
+| SD29 | Silent background execution (permanent): no visible console window or focus theft from any NEXUS-managed process; lifecycle and security controls preserved; output inside NEXUS; native qualification with a real multi-agent mission (SILENT) | Open |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 

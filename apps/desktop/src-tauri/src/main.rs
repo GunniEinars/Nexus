@@ -183,7 +183,9 @@ struct Launcher {
 }
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const DETACHED: u32 = 0x0000_0008 | 0x0000_0200; // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+// SILENT (D93): a hidden console of its own (CREATE_NO_WINDOW), not DETACHED_PROCESS. Without any console the API's
+// own console children (the DCC launcher's runtime process, git, probes) would each open a visible window.
+const DETACHED: u32 = 0x0000_0200; // CREATE_NEW_PROCESS_GROUP; combined with CREATE_NO_WINDOW below
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
 /// Creation flags for `api serve`: detached and windowless, plus breakaway when requested. Breakaway lets the API
