@@ -903,3 +903,20 @@ REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
   The observed failure was the **state.lock** window. The supervisor.pid fixes remain valid, but were not what
   occurred here.
 - **Open until confirmed:** A08 closes after a promotion run and repeated crash-injection runs pass with this fix.
+
+## A08 confirmation and runtime deploy (2026-12-06 ~16:12 UTC)
+
+- **Under load, with the fix:** the crash-injection test passed **20/20** (5 rounds × 4 concurrent copies), running
+  alongside a promotion.
+- **Promotion of `4137eadbe8c7`** (contains `4137ead`): **680 passed, 7 skipped**, with the extra concurrent load.
+- **Restarts onto the new runtime:**
+  - dcc-auto: supervisor 31364. A principal session (runner 4748) and the workers kept running; the lease is still
+    held.
+  - nexus-r6-units: supervisor 46924, idle.
+  - API: serving = promoted = `4137eadbe8c7`, `stale: false`.
+- **A08 status:**
+  - Root cause established: an empty `state.lock` left by a kill.
+  - Fixed and regression-tested; the regression test fails on the old code.
+  - Confirmed by one promotion run and 20 load runs.
+  - It stays under observation in every later promotion. Any recurrence now reports task state, registry fields and
+    events.
