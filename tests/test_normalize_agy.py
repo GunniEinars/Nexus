@@ -43,6 +43,17 @@ FAILURES_SEQUENCE = [
     "step.completed", "error.provider", "step.completed", "provider.unknown",
 ]
 
+STEP_MESSAGES_FIXTURE = FIXTURES / "agy_1.5.25_step_messages.jsonl"
+STEP_MESSAGES_PER_LINE = [
+    ["session.started"],
+    ["error.provider"],
+    ["message.final"],
+    ["step.completed"],
+    ["provider.unknown"],
+    ["error.provider"],
+    ["step.completed"],
+]
+
 BIG = "x" * 10_000
 
 
@@ -385,3 +396,145 @@ def test_real_1_5_25_event_envelope_normalizes_like_the_flat_fixture_shape():
         b = [(e["kind"], e["payload"]) for e in normalize_agy.normalize(wrapped, i, make_ctx())]
         assert a == b, (line, a, b)
         assert not any(k == "provider.unknown" for k, _ in b)
+
+
+# --------------------------------------------------------------------------------------- real step kinds (R10A)
+
+
+def test_step_messages_fixture_covers_enveloped_and_flat_lines():
+    ctx, per_line, all_events = normalize_file(STEP_MESSAGES_FIXTURE)
+    assert [[event["kind"] for event in events] for events in per_line] == STEP_MESSAGES_PER_LINE
+    assert all(event["source"] == "agy" for event in all_events)
+    assert all(contracts.validate(event) == [] for event in all_events)
+    assert ctx.session_id == load_lines(STEP_MESSAGES_FIXTURE)[0]["conversation_id"]
+    keys = [event["idempotency_key"] for event in all_events]
+    assert len(set(keys)) == len(keys)
+
+
+@pytest.mark.parametrize("obj,text,step,code", [
+    ({"event": "step_update",
+      "step_update": {"step_index": 1, "state": "ACTIVE", "step_type": "error_message",
+                      "text_delta": "ENV-ERROR-TEXT", "code": "E_AUTH_42"},
+      "conversation_id": "c1", "duration_seconds": 1.2}, "ENV-ERROR-TEXT", 1, "E_AUTH_42"),
+    ({"type": "step_update", "step_index": 2, "state": "DONE", "step_type": "error_message",
+      "text": "FLAT-ERROR-TEXT", "error_code": "E_FLAT"}, "FLAT-ERROR-TEXT", 2, "E_FLAT"),
+])
+def test_error_message_maps_to_error_provider_with_exact_payload(obj, text, step, code):
+    events = normalize_agy.normalize(obj, 1, make_ctx())
+    assert [event["kind"] for event in events] == ["error.provider"]
+    assert events[0]["payload"] == {"category": "provider_step_error", "step": step, "code": code}
+    assert text in events[0]["content"]
+    assert events[0]["visibility"] == "transcript"
+    assert contracts.validate(events[0]) == []
+
+
+@pytest.mark.parametrize("obj,text,step", [
+    ({"event": "step_update",
+      "step_update": {"step_index": 3, "state": "ACTIVE", "step_type": "system_message",
+                      "text": "ENV-SYSTEM-TEXT"},
+      "conversation_id": "c1", "duration_seconds": 0.4}, "ENV-SYSTEM-TEXT", 3),
+    ({"type": "step_update", "step_index": 4, "state": "ACTIVE", "step_type": "system_message",
+      "message": "FLAT-SYSTEM-TEXT"}, "FLAT-SYSTEM-TEXT", 4),
+])
+def test_system_message_maps_to_message_final_role_system(obj, text, step):
+    events = normalize_agy.normalize(obj, 1, make_ctx())
+    assert [event["kind"] for event in events] == ["message.final"]
+    assert events[0]["payload"] == {"role": "system", "chars": len(text), "step": step}
+    assert events[0]["content"] == text
+    assert contracts.validate(events[0]) == []
+
+
+def test_text_free_system_message_is_silent_active_and_completes_done():
+    active = normalize_agy.normalize(
+        {"type": "step_update", "step_index": 5, "state": "ACTIVE", "step_type": "system_message"},
+        1, make_ctx())
+    done = normalize_agy.normalize(
+        {"type": "step_update", "step_index": 5, "state": "DONE", "step_type": "system_message"},
+        2, make_ctx())
+    assert active == []
+    assert [event["kind"] for event in done] == ["step.completed"]
+    assert done[0]["payload"] == {"reason": "system_message"}
+
+
+def test_step_message_text_never_reaches_a_payload():
+    marker = "R10A-TEXT-MARKER-DO-NOT-PAYLOAD"
+    objs = [
+        {"type": "step_update", "step_index": 1, "state": "ACTIVE", "step_type": "error_message",
+         "text_delta": marker, "code": "E1"},
+        {"type": "step_update", "step_index": 2, "state": "ACTIVE", "step_type": "system_message",
+         "text": marker},
+        {"type": "step_update", "step_index": 3, "state": "DONE", "step_type": "error_message",
+         "error": marker},
+        {"event": "step_update",
+         "step_update": {"step_index": 4, "state": "DONE", "step_type": "system_message", "content": marker},
+         "conversation_id": "c1"},
+    ]
+    for line_no, obj in enumerate(objs, 1):
+        events = normalize_agy.normalize(obj, line_no, make_ctx())
+        assert events
+        for event in events:
+            assert marker not in json.dumps(event["payload"], ensure_ascii=False)
+            if event["kind"] in ("error.provider", "message.final"):
+                assert marker in event["content"]
+
+    # The fixture's invented texts must not leak into any payload either.
+    fixture_texts = {"STEP-ERROR-TEXT-NOT-IN-PAYLOAD", "SYSTEM-NOTICE-TEXT-NOT-IN-PAYLOAD"}
+    ctx = make_ctx()
+    for line_no, obj in enumerate(load_lines(STEP_MESSAGES_FIXTURE), 1):
+        for event in normalize_agy.normalize(obj, line_no, ctx):
+            serialized = json.dumps(event["payload"], ensure_ascii=False)
+            for text in fixture_texts:
+                assert text not in serialized
+
+
+@pytest.mark.parametrize("code_like,expected", [
+    ({"code": "E_AUTH_42"}, "E_AUTH_42"),
+    ({"error_code": "TIMEOUT"}, "TIMEOUT"),
+    ({"status": "RATE_LIMITED"}, "RATE_LIMITED"),
+    ({"error_code": 429}, "429"),
+    ({"error": {"code": "E_NESTED", "message": "boom"}}, "E_NESTED"),
+    ({"code": "a" * 64}, "a" * 64),
+    ({"code": "a" * 65}, "non_token"),
+    ({"code": "x" * 500}, "non_token"),
+    ({"code": 'has spaces "quotes"\nand a newline'}, "non_token"),
+    ({}, "unspecified"),
+])
+def test_error_code_is_a_sanitised_bounded_token(code_like, expected):
+    obj = {"type": "step_update", "step_index": 1, "state": "DONE", "step_type": "error_message",
+           "text": "STEP-ERROR-TEXT-NOT-IN-PAYLOAD", **code_like}
+    events = normalize_agy.normalize(obj, 1, make_ctx())
+    assert [event["kind"] for event in events] == ["error.provider"]
+    payload = events[0]["payload"]
+    assert payload["code"] == expected
+    assert len(payload["code"]) <= 64
+    assert "STEP-ERROR-TEXT-NOT-IN-PAYLOAD" not in json.dumps(payload, ensure_ascii=False)
+    assert contracts.validate(events[0]) == []
+
+
+def test_unknown_step_type_reports_content_free_shape():
+    marker = "UNKNOWN-STEP-MARKER-NOT-IN-SHAPE"
+    obj = {"type": "step_update", "step_index": 7, "state": "ACTIVE", "step_type": "tool_call_progress",
+           "future_field": marker, "count": 3}
+    events = normalize_agy.normalize(obj, 1, make_ctx())
+    assert [event["kind"] for event in events] == ["provider.unknown"]
+    payload = events[0]["payload"]
+    assert payload["provider_type"] == "step.tool_call_progress"
+    assert payload["shape"] == {
+        "count": "int", "future_field": "str", "state": "str",
+        "step_index": "int", "step_type": "str", "type": "str",
+    }
+    assert marker not in json.dumps(payload, ensure_ascii=False)
+    assert contracts.validate(events[0]) == []
+
+
+def test_oversize_unknown_step_drops_shape_but_still_emits():
+    obj = {"type": "step_update", "step_index": 1, "state": "ACTIVE", "step_type": "future_kind"}
+    for index in range(50):  # 50 distinct 200-char keys: keys fit after trimming, the shape cannot
+        obj[f"k{index:03d}" + "x" * 196] = "value"
+    events = normalize_agy.normalize(obj, 1, make_ctx())
+    assert [event["kind"] for event in events] == ["provider.unknown"]
+    payload = events[0]["payload"]
+    assert payload["provider_type"] == "step.future_kind"
+    assert "shape" not in payload
+    assert len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) <= contracts.MAX_PAYLOAD_BYTES
+    assert contracts.validate(events[0]) == []
