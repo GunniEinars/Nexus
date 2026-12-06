@@ -10,7 +10,8 @@ import { Loader2, RotateCcw } from "lucide-react";
 import type { Bridge } from "../api/bridge";
 import type { CommandKind, CommandRecord, ExecutionInfo, HostInfo, LocalModel, Snapshot } from "../api/types";
 import { isLocalWorkerModel, validateModelId, type Role } from "../connections/model";
-import { harnessAvailability } from "./ConnectionsView";
+import { summarizeHarness, type HarnessView } from "../connections/harnessStatus";
+import { harnessAvailability, type HarnessAvailabilityRow } from "./ConnectionsView";
 import "./TeamBuilder.css";
 
 const UNKNOWN = "unknown";
@@ -28,6 +29,138 @@ const BURST_MS = 500;
 
 const ROLES: Role[] = ["principal", "worker"];
 const ROLE_LABEL: Record<Role, string> = { principal: "Principal", worker: "Worker" };
+
+// ---------------------------------------------------------------------------------------------------------------
+// Harness/model gating (R8F, AUTH8 §5).
+//
+// A harness/model combination is offered only when it is both compatible and authorized. Kilo is offered with the
+// project's configured DeepSeek route (the only worker route this screen can read; there is no separate route
+// authorization field in the existing API responses). Claude Code is the existing qualified integration.
+// Antigravity is offered only when harnessStatus.ts reports a personal Google OAuth session and at least one
+// listed model. Codex stays disabled with "adapter not yet qualified" until the profile reports `qualified: true`.
+// The harness radios stay read-only: no harness-change command exists, so nothing in this section submits one.
+// ---------------------------------------------------------------------------------------------------------------
+const ANTIGRAVITY = "antigravity";
+const CODEX = "codex";
+const KILO = "kilo";
+const CLAUDE = "claude";
+const CLAUDE_HARNESS = "claude-code";
+const PERSONAL_GOOGLE_OAUTH = "personal_google_oauth";
+const DEEPSEEK_ROUTE_PREFIX = "deepseek/";
+const CODEX_UNQUALIFIED = "adapter not yet qualified";
+const KILO_NO_ROUTE = "route refused";
+const ANTIGRAVITY_NOT_FOUND = "not found";
+const ANTIGRAVITY_NOT_SIGNED_IN = "not signed in";
+const ANTIGRAVITY_ROUTE_REFUSED = "route refused";
+const ANTIGRAVITY_MODEL_NOT_LISTED = "model not listed";
+const ANTIGRAVITY_MODEL_ERROR = "model not listed for Antigravity on this computer";
+
+interface HarnessChoice {
+  key: string;
+  name: string;
+  /** Adapter id used by `execution.roles[role].harness`; null when NEXUS has no adapter for it. */
+  harness: string | null;
+  offered: boolean;
+  status: string;
+  tone: string;
+  researchPath: string | null;
+  /** A reason distinct from `status`, shown as its own line when the option is disabled. */
+  reason: string | null;
+  /** Model ids this harness may be used with, as reported; empty when the harness did not list any. */
+  models: string[];
+}
+
+/** The configured DeepSeek worker model, or null when the project has no authorized DeepSeek route. */
+function deepseekRoute(model: string | null | undefined): string | null {
+  if (typeof model !== "string") return null;
+  const trimmed = model.trim();
+  return trimmed.startsWith(DEEPSEEK_ROUTE_PREFIX) && trimmed.length > DEEPSEEK_ROUTE_PREFIX.length
+    ? trimmed
+    : null;
+}
+
+/** The first condition that keeps Antigravity unavailable, or null when it is offered. */
+function antigravityBlocker(view: HarnessView): string | null {
+  if (!view.installed) return ANTIGRAVITY_NOT_FOUND;
+  if (view.state === "refused") return ANTIGRAVITY_ROUTE_REFUSED;
+  if (view.state !== "signed_in") return ANTIGRAVITY_NOT_SIGNED_IN;
+  if (view.authRoute !== PERSONAL_GOOGLE_OAUTH) return ANTIGRAVITY_ROUTE_REFUSED;
+  if (view.models === null || view.models.length === 0) return ANTIGRAVITY_MODEL_NOT_LISTED;
+  return null;
+}
+
+function modelIds(view: HarnessView): string[] {
+  return view.models?.map((model) => model.id) ?? [];
+}
+
+function baseChoice(row: HarnessAvailabilityRow): HarnessChoice {
+  return {
+    key: row.key,
+    name: row.name,
+    harness: row.harness,
+    offered: false,
+    status: row.status,
+    tone: row.tone,
+    researchPath: row.researchPath,
+    reason: null,
+    models: [],
+  };
+}
+
+/** Build the role harness picture: enabled only for compatible and authorized harness/model combinations. */
+function harnessChoices(
+  host: HostInfo | null,
+  workerModel: string | null,
+  antigravity: HarnessView,
+  codex: HarnessView,
+): HarnessChoice[] {
+  const rows = harnessAvailability(host);
+  const antigravityEntryReported = host?.profile?.tools?.[ANTIGRAVITY] !== undefined;
+  const projectRoute = deepseekRoute(workerModel);
+  const antigravityReason = antigravityBlocker(antigravity);
+
+  return rows.map((row) => {
+    const base = baseChoice(row);
+    if (row.key === KILO) {
+      const offered = projectRoute !== null;
+      return {
+        ...base,
+        offered,
+        status: offered ? row.status : KILO_NO_ROUTE,
+        tone: offered ? row.tone : "amber",
+        models: offered && projectRoute !== null ? [projectRoute] : [],
+      };
+    }
+    if (row.key === CLAUDE) {
+      return { ...base, harness: CLAUDE_HARNESS, offered: true };
+    }
+    if (row.key === CODEX) {
+      const offered = codex.qualified;
+      return {
+        ...base,
+        offered,
+        status: offered ? "qualified" : CODEX_UNQUALIFIED,
+        tone: offered ? "emerald" : "amber",
+        models: offered ? modelIds(codex) : [],
+      };
+    }
+    if (row.key === ANTIGRAVITY) {
+      if (!antigravityEntryReported) {
+        // No measured entry: keep the discovery status and add the explicit blocker.
+        return { ...base, reason: ANTIGRAVITY_NOT_FOUND };
+      }
+      const offered = antigravityReason === null;
+      return {
+        ...base,
+        offered,
+        status: offered ? "available" : antigravityReason,
+        tone: offered ? "emerald" : "amber",
+        models: offered ? modelIds(antigravity) : [],
+      };
+    }
+    return base;
+  });
+}
 
 const RESTORE_DEFAULTS: { role: Role; value: string }[] = [
   { role: "principal", value: "medium" },
@@ -291,13 +424,25 @@ export function TeamBuilder({ bridge, projectId, submit }: {
   }
 
   const currentMax = snapshot?.configured.max_workers ?? null;
-  // R3D: one status picture shared with Connections. The rows are informational only because no
-  // harness-change command exists; nothing below calls submit().
-  const harnessChoices = harnessAvailability(host);
+  // R8F: the harness/model picture is derived from the existing host profile only. Kilo uses the project's
+  // configured DeepSeek worker model; the API has no separate route-authorization field.
+  const antigravity = summarizeHarness(ANTIGRAVITY, host?.profile?.tools?.[ANTIGRAVITY]);
+  const codex = summarizeHarness(CODEX, host?.profile?.tools?.[CODEX]);
+  const antigravityModels = modelIds(antigravity);
+  const projectWorkerModel = snapshot?.configured.worker_model ?? execution.roles.worker.model_configured;
+  const harnessOptions = harnessChoices(host, projectWorkerModel, antigravity, codex);
+
+  const roleHarness = (role: Role): string | null => execution.roles[role].harness;
+  const isAntigravityRole = (role: Role): boolean => {
+    const harness = roleHarness(role);
+    return harness !== null && (harness === ANTIGRAVITY || harness === antigravity.harnessId);
+  };
 
   const modelState = (role: Role) => {
     const trimmed = modelInput[role].trim();
-    const error = validateModelId(role, trimmed);
+    const error = isAntigravityRole(role)
+      ? (trimmed !== "" && antigravityModels.includes(trimmed) ? null : ANTIGRAVITY_MODEL_ERROR)
+      : validateModelId(role, trimmed);
     const current = execution.roles[role].model_configured;
     const unchanged = current !== null && trimmed === current.trim();
     return {
@@ -516,8 +661,8 @@ export function TeamBuilder({ bridge, projectId, submit }: {
         <div className="card-head">
           <div>
             <h2 className="card-title">Harness availability</h2>
-            <div className="card-sub">Kilo and Claude Code are the integrated harnesses today. The rest are shown
-              with the reason they are unavailable. Switching a role's harness is not yet supported.</div>
+            <div className="card-sub">Only combinations that are compatible and authorized are offered. Every
+              disabled option states its reason. Switching a role's harness is not yet supported.</div>
           </div>
         </div>
         <div className="tb-card-body tb-harness-body">
@@ -530,7 +675,7 @@ export function TeamBuilder({ bridge, projectId, submit }: {
                   Current: <span className="mono">{shown(currentHarness)}</span>
                 </p>
                 <ul className="tb-harness-list">
-                  {harnessChoices.map((row) => {
+                  {harnessOptions.map((row) => {
                     const isCurrent = row.harness !== null && currentHarness === row.harness;
                     return (
                       <li
@@ -538,14 +683,14 @@ export function TeamBuilder({ bridge, projectId, submit }: {
                         className="tb-harness-option"
                         data-harness={row.key}
                         data-current={isCurrent ? "true" : "false"}
-                        data-available={row.selectable ? "true" : "false"}
+                        data-available={row.offered ? "true" : "false"}
                       >
-                        <label className={`tb-harness-label${row.selectable ? "" : " is-disabled"}`}>
+                        <label className={`tb-harness-label${row.offered ? "" : " is-disabled"}`}>
                           <input
                             type="radio"
                             name={`tb-harness-${role}`}
                             checked={isCurrent}
-                            disabled={!row.selectable}
+                            disabled={!row.offered}
                             readOnly
                             onChange={() => undefined}
                             aria-label={`${row.name} for ${ROLE_LABEL[role].toLowerCase()}`}
@@ -554,6 +699,14 @@ export function TeamBuilder({ bridge, projectId, submit }: {
                           <span className={`state-chip tone-${row.tone}`}>{row.status}</span>
                           {isCurrent && <span className="state-chip tone-blue">current</span>}
                         </label>
+                        {row.offered && row.models.length > 0 && (
+                          <span className="tb-harness-models">
+                            Models: {row.models.map((model) => <code key={model}>{model}</code>)}
+                          </span>
+                        )}
+                        {!row.offered && row.reason !== null && row.reason !== row.status && (
+                          <span className="tb-harness-reason">{row.reason}</span>
+                        )}
                         {row.researchPath && (
                           <span className="tb-harness-path"><code>{row.researchPath}</code></span>
                         )}
