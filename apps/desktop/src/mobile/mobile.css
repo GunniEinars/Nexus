@@ -363,6 +363,55 @@
 .mt-goal-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .mt-goal-card .mt-card-title { display: block; }
 
+/* R8D: goal budget and limits parity with the desktop GoalInspector (R4H). Labels and values are untrusted text;
+   the label column can shrink and every value wraps, so nothing overflows a 390 px phone and no fixed width is used. */
+.mt-budget {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-sunken);
+  min-width: 0;
+  max-width: 100%;
+}
+.mt-budget-title {
+  margin: 0;
+  font-size: var(--t-micro);
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-muted);
+}
+.mt-budget-list {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: var(--s-1) var(--s-3);
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.mt-budget-row { display: contents; }
+.mt-budget-row dt {
+  color: var(--fg-faint);
+  font-size: var(--t-micro);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mt-budget-row dd {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--t-small);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.mt-budget-row dd.mt-mono { font-size: var(--t-micro); }
+.mt-budget-none { color: var(--fg-faint); font-style: italic; }
+.mt-budget-usage { border-top: 1px dashed var(--line-strong); padding-top: var(--s-2); }
+
 /* ---------------------------------------------------------------------------------------------- conversation */
 
 /* D6: the conversation is a viewport-bound column. The thread scrolls inside `.mt-main`, the composer stays pinned

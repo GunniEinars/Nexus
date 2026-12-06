@@ -8,7 +8,9 @@
 // text only.
 import { useEffect, useMemo, useState } from "react";
 import type { Goal, GoalCriterion, GoalsInfo } from "../api/types";
-import { goalTree, progressText, stateTone, type GoalNode } from "../goals/model";
+import {
+  goalTree, limitFields, progressText, stateTone, usageFields, type GoalNode,
+} from "../goals/model";
 import type { CommandReceipt } from "./client";
 import {
   ConfirmSheet, EmptyState, ErrorNotice, Loading, MobileSurface, ScreenHeader,
@@ -79,6 +81,52 @@ function criterionPlain(criterion: GoalCriterion): string {
 function isReviewable(goal: Goal, criterion: GoalCriterion): boolean {
   if (criterion.kind !== "owner_review" || criterion.state === "satisfied") return false;
   return goal.state !== "complete" && goal.state !== "cancelled";
+}
+
+/** Same accessible name desktop uses (`GoalInspector.titleOf`) so both surfaces address the block identically. */
+function goalTitle(goal: Goal): string {
+  return typeof goal.title === "string" && goal.title.trim() !== "" ? goal.title : "unknown";
+}
+
+/**
+ * R8D: limits and consumption parity with the desktop `GoalInspector` budget block (R4H/R4I), reusing the same
+ * `goals/model.ts` helpers, labels and "not reported by the API" wording. The mobile bundle may import the model
+ * helpers because that module imports only `../api/types` (no views, Tauri or desktop CSS).
+ *
+ * Decision for absent limits: the desktop shows a "No limits set" placeholder, while this task's spec says to show
+ * nothing for limits. The rows are therefore omitted when no limit is present (no placeholder), and the usage rows
+ * always render exactly as desktop does, stating "not reported by the API" for each missing field. Limit and usage
+ * values are untrusted gateway text, bounded by the model and rendered as React text only; CSS wraps them.
+ */
+function GoalBudget({ goal }: { goal: Goal }) {
+  const limits = limitFields(goal);
+  const usage = usageFields(goal);
+  const title = goalTitle(goal);
+  return (
+    <section className="mt-budget" aria-label={`Budget and limits for ${title}`}>
+      <h4 className="mt-budget-title">Budget and limits</h4>
+      {limits.length > 0 && (
+        <dl className="mt-budget-list">
+          {limits.map((field) => (
+            <div className="mt-budget-row" key={field.key} data-limit-key={field.key}>
+              <dt>{field.label}</dt>
+              <dd className="mt-mono">{field.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <dl className="mt-budget-list mt-budget-usage" aria-label={`Consumption for ${title}`}>
+        {usage.map((field) => (
+          <div className="mt-budget-row" key={field.key} data-usage-key={field.key}>
+            <dt>{field.label}</dt>
+            <dd className={field.value === null ? "mt-budget-none" : "mt-mono"}>
+              {field.value === null ? "not reported by the API" : field.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
 }
 
 export function GoalsScreen({ client, projectId, onBack, onPairAgain }: {
@@ -251,6 +299,8 @@ export function GoalsScreen({ client, projectId, onBack, onPairAgain }: {
                       {goal.blocked_reason && (
                         <p className="mt-warning" style={{ marginTop: "var(--s-2)" }}>{goal.blocked_reason}</p>
                       )}
+
+                      <GoalBudget goal={goal} />
 
                       {goal.criteria.length > 0 && (
                         <div aria-label={`Criteria for ${goal.goal_id}`}>

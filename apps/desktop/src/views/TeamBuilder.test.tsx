@@ -157,6 +157,59 @@ function renderTeam(bridge: FakeBridge, submit = vi.fn(async () => undefined)) {
   return { bridge, submit, ...view };
 }
 
+// R8F: measured Antigravity and Codex entries. `status` and `qualified` are not declared on HostTool yet, so the
+// fixtures are built as plain records and cast at the boundary; the component narrows them through harnessStatus.
+const AG_MODEL = "gemini-4-hydrogen-high";
+const AG_SIGNED_IN = {
+  state: "signed_in",
+  auth_route: "personal_google_oauth",
+  quota: [],
+  models: [{ id: AG_MODEL, label: "Gemini 4 Hydrogen (High)" }],
+  billing: {},
+};
+
+function antigravityTool(over: Record<string, unknown> = {}): HostTool {
+  return {
+    role: "harness",
+    found: [{ path: "C:/tools/agy.exe", auto_select: true, version: "1.5.25" }],
+    selected: "C:/tools/agy.exe",
+    harness: "antigravity",
+    adapter_manifest: true,
+    ...over,
+  } as unknown as HostTool;
+}
+
+function codexTool(over: Record<string, unknown> = {}): HostTool {
+  return {
+    role: "harness",
+    found: [{ path: "C:/tools/codex.exe", auto_select: true, version: "0.174.0" }],
+    selected: "C:/tools/codex.exe",
+    harness: "codex",
+    adapter_manifest: true,
+    ...over,
+  } as unknown as HostTool;
+}
+
+/** R8F: a discovered host carrying measured Antigravity and Codex entries next to the R3D harness picture. */
+function hostWithMeasuredHarnesses(over: {
+  antigravity?: Record<string, unknown>;
+  codex?: Record<string, unknown>;
+} = {}): HostInfo {
+  const base = hostWithHarnesses();
+  const profile = base.profile!;
+  return {
+    ...base,
+    profile: {
+      ...profile,
+      tools: {
+        ...profile.tools,
+        antigravity: antigravityTool(over.antigravity ?? { status: AG_SIGNED_IN }),
+        codex: codexTool(over.codex ?? {}),
+      },
+    },
+  } as unknown as HostInfo;
+}
+
 async function loaded() {
   await screen.findByLabelText("Principal model");
 }
@@ -503,5 +556,121 @@ describe("TeamBuilder harness availability (R3D)", () => {
     expect(within(card).getAllByText("unknown").length).toBeGreaterThan(0);
     expect((within(card).getByRole("radio", { name: "Claude Code for principal" }) as HTMLInputElement).disabled)
       .toBe(false);
+  });
+});
+
+// R8F: only compatible and authorized harness/model combinations are offered. The radios stay informational;
+// no harness-change command exists and no submit from this section may carry a `harness` field.
+describe("TeamBuilder harness/model gating (R8F)", () => {
+  async function harnessCard() {
+    return screen.findByRole("region", { name: "Harness availability" });
+  }
+
+  function radio(card: HTMLElement, name: string): HTMLInputElement {
+    return within(card).getByRole("radio", { name }) as HTMLInputElement;
+  }
+
+  it("offers Antigravity only when signed in on the personal Google OAuth route with a listed model", async () => {
+    renderTeam(makeBridge({ host: hostWithMeasuredHarnesses() }));
+    await loaded();
+
+    const card = await harnessCard();
+    expect(radio(card, "Antigravity for principal").disabled).toBe(false);
+    expect(within(card).getAllByText(AG_MODEL).length).toBeGreaterThan(0);
+  });
+
+  const failing = [
+    { name: "not signed in", entry: { status: { ...AG_SIGNED_IN, state: "not_signed_in" } }, reason: "not signed in" },
+    { name: "on a refused auth route", entry: { status: { ...AG_SIGNED_IN, auth_route: "api_key" } }, reason: "route refused" },
+    { name: "with no listed model", entry: { status: { ...AG_SIGNED_IN, models: [] } }, reason: "model not listed" },
+    { name: "not installed", entry: { found: [], selected: null, status: AG_SIGNED_IN }, reason: "not found" },
+  ];
+  for (const item of failing) {
+    it(`disables Antigravity with the reason "${item.reason}" when ${item.name}`, async () => {
+      renderTeam(makeBridge({ host: hostWithMeasuredHarnesses({ antigravity: item.entry }) }));
+      await loaded();
+
+      const card = await harnessCard();
+      expect(radio(card, "Antigravity for principal").disabled).toBe(true);
+      expect(within(card).getAllByText(item.reason).length).toBeGreaterThan(0);
+    });
+  }
+
+  it("disables Codex with \"adapter not yet qualified\" until the profile reports qualified", async () => {
+    const first = renderTeam(makeBridge({
+      host: hostWithMeasuredHarnesses({ codex: { found: [], selected: null } }),
+    }));
+    await loaded();
+
+    let card = await harnessCard();
+    expect(radio(card, "Codex for principal").disabled).toBe(true);
+    expect(within(card).getAllByText("adapter not yet qualified").length).toBeGreaterThan(0);
+    first.unmount();
+
+    renderTeam(makeBridge({
+      host: hostWithMeasuredHarnesses({
+        codex: { qualified: true, status: { state: "signed_in", auth_route: "chatgpt", models: [{ id: "gpt-5-codex" }] } },
+      }),
+    }));
+    await loaded();
+
+    card = await harnessCard();
+    expect(radio(card, "Codex for principal").disabled).toBe(false);
+    expect(within(card).queryByText("adapter not yet qualified")).toBeNull();
+  });
+
+  it("offers Kilo only with the project's authorized DeepSeek route", async () => {
+    renderTeam(makeBridge({
+      host: hostWithHarnesses(),
+      snapshots: {
+        p1: { ...SNAPSHOT, configured: { ...SNAPSHOT.configured, worker_model: "openrouter/x" } },
+      },
+    }));
+    await loaded();
+
+    const card = await harnessCard();
+    expect(radio(card, "Kilo for principal").disabled).toBe(true);
+    expect(within(card).getAllByText("route refused").length).toBeGreaterThan(0);
+    expect(radio(card, "Claude Code for principal").disabled).toBe(false);
+  });
+
+  it("refuses a model Antigravity does not list for an Antigravity role", async () => {
+    const bridge = makeBridge({
+      host: hostWithMeasuredHarnesses(),
+      execution: { p1: executionInfo({ harness: "antigravity", model_configured: "gemini-old" }) },
+    });
+    const submit = vi.fn(async (_kind: string, _args?: Record<string, unknown>) => undefined);
+    render(<TeamBuilder bridge={bridge} projectId="p1" submit={submit} />);
+    await loaded();
+
+    const input = screen.getByLabelText("Principal model");
+    const apply = screen.getByRole("button", { name: "Apply principal model" }) as HTMLButtonElement;
+
+    fireEvent.change(input, { target: { value: "gemini-unlisted" } });
+    expect(screen.getByText("model not listed for Antigravity on this computer")).toBeTruthy();
+    expect(apply.disabled).toBe(true);
+
+    fireEvent.change(input, { target: { value: AG_MODEL } });
+    expect(apply.disabled).toBe(false);
+    await act(async () => { fireEvent.click(apply); });
+
+    expect(submit).toHaveBeenCalledWith("set_model", { role: "principal", model: AG_MODEL });
+    const args = submit.mock.calls[0][1] as Record<string, unknown>;
+    expect("harness" in args).toBe(false);
+  });
+
+  it("keeps Claude Code and Kilo/DeepSeek as the defaults and never pre-selects Antigravity", async () => {
+    const { submit } = renderTeam(makeBridge({ host: hostWithMeasuredHarnesses() }));
+    await loaded();
+
+    const card = await harnessCard();
+    expect(radio(card, "Claude Code for principal").checked).toBe(true);
+    expect(radio(card, "Kilo for worker").checked).toBe(true);
+
+    const antigravity = radio(card, "Antigravity for principal");
+    expect(antigravity.disabled).toBe(false);
+    expect(antigravity.checked).toBe(false);
+    fireEvent.click(antigravity);
+    expect(submit).not.toHaveBeenCalled();
   });
 });

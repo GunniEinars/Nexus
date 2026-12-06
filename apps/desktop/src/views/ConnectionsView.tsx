@@ -8,6 +8,12 @@ import { Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import type { Bridge } from "../api/bridge";
 import type { HostInfo, HostProfile, HostTool, PendingDevice, RemoteConfirmResult } from "../api/types";
 import { hardwareSummary, harnessRows, runtimeRows, shortHostId, staleness, toolRows } from "../connections/model";
+import {
+  NOT_REPORTED,
+  OWNER_LOGIN_PATH,
+  summarizeHarness,
+  type HarnessView,
+} from "../connections/harnessStatus";
 import { Mono } from "../design/primitives";
 import "./ConnectionsView.css";
 
@@ -181,9 +187,12 @@ function Staleness({ host }: { host: HostInfo }) {
   );
 }
 
-function RediscoverButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
+function RediscoverButton({ busy, onClick, secondary = false }: {
+  busy: boolean; onClick: () => void; secondary?: boolean;
+}) {
   return (
-    <button type="button" className="btn primary cv-rediscover" onClick={onClick} disabled={busy} aria-busy={busy}>
+    <button type="button" className={`btn${secondary ? "" : " primary"} cv-rediscover`} onClick={onClick}
+            disabled={busy} aria-busy={busy}>
       {busy ? <Loader2 size={13} className="cv-spin" aria-hidden /> : <RefreshCw size={13} aria-hidden />}
       {busy ? "Discovering…" : "Rediscover"}
     </button>
@@ -492,6 +501,200 @@ function CodingHarnessesCard({ host }: { host: HostInfo | null }) {
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+/** R8E: the measured state of Antigravity and Codex, from the existing host profile. Untrusted text only. */
+function harnessStateTone(state: string): string {
+  if (state === "signed_in") return "emerald";
+  if (state === "not_signed_in") return "amber";
+  if (state === "refused") return "rose";
+  return "slate";
+}
+
+function ReportedOrMissing({ value, className }: { value: string; className?: string }) {
+  if (value === NOT_REPORTED) return <span className="unknown">{NOT_REPORTED}</span>;
+  return <span className={className}>{value}</span>;
+}
+
+function HarnessDetailBlock({ view }: { view: HarnessView }) {
+  const titleId = `cv-detail-${view.key}`;
+  return (
+    <section className="cv-detail" aria-labelledby={titleId} data-harness-detail={view.key}>
+      <div className="cv-detail-head">
+        <div className="cv-detail-title">
+          <h3 id={titleId} className="cv-detail-name">{view.name}</h3>
+          <div className="cv-detail-id">
+            <span className="cv-detail-label">Harness id</span>
+            <Mono>{view.harnessId}</Mono>
+          </div>
+        </div>
+      </div>
+      <dl className="cv-facts cv-detail-facts">
+        <div>
+          <dt>Auth state</dt>
+          <dd>
+            <span className={`state-chip tone-${harnessStateTone(view.state)}`}>{view.state}</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Installation</dt>
+          <dd>{view.installed ? "found" : "not found"}</dd>
+        </div>
+        <div>
+          <dt>Version</dt>
+          <dd><ReportedOrMissing value={view.version} /></dd>
+        </div>
+        <div className="cv-fact-wide">
+          <dt>Selected path</dt>
+          <dd>
+            {view.selectedPath !== null
+              ? <Mono title={view.selectedPath}>{view.selectedPath}</Mono>
+              : <span className="unknown">{NOT_REPORTED}</span>}
+          </dd>
+        </div>
+        <div>
+          <dt>Auth route</dt>
+          <dd><ReportedOrMissing value={view.authRoute} /></dd>
+        </div>
+        <div>
+          <dt>Billing authorized</dt>
+          <dd><ReportedOrMissing value={view.billingAuthorized} /></dd>
+        </div>
+        <div className="cv-fact-wide">
+          <dt>Billing enforced</dt>
+          <dd>
+            {!view.billingEnforcedReported
+              ? <span className="unknown">{NOT_REPORTED}</span>
+              : view.billingEnforced.length === 0
+                ? <span className="muted">none reported</span>
+                : (
+                  <ul className="cv-detail-enforced">
+                    {view.billingEnforced.map((rule) => <li key={rule}><Mono>{rule}</Mono></li>)}
+                  </ul>
+                )}
+          </dd>
+        </div>
+        <div>
+          <dt>Qualification</dt>
+          <dd>
+            <span className={`state-chip tone-${view.qualified ? "emerald" : "amber"}`}>
+              {view.qualificationText}
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt>Reasoning profiles</dt>
+          <dd>
+            {view.reasoningProfiles === null
+              ? <span className="unknown">{view.reasoningText}</span>
+              : view.reasoningProfiles.length === 0
+                ? <span className="muted">{view.reasoningText || "none reported"}</span>
+                : (
+                  <span className="cv-detail-profiles">
+                    {view.reasoningProfiles.map((profile) => <span className="state-chip tone-slate" key={profile}>{profile}</span>)}
+                  </span>
+                )}
+          </dd>
+        </div>
+        <div className="cv-fact-wide">
+          <dt>Security profile</dt>
+          <dd className="cv-detail-security"><ReportedOrMissing value={view.securityProfile} /></dd>
+        </div>
+      </dl>
+      <div className="cv-detail-block">
+        <h4 className="cv-subhead">Quota</h4>
+        {view.quota === null ? (
+          <p className="cv-detail-missing"><span className="unknown">{view.quotaText}</span></p>
+        ) : view.quota.length === 0 ? (
+          <p className="cv-detail-missing"><span className="muted">{view.quotaText || "none reported"}</span></p>
+        ) : (
+          <div className="cv-table-wrap">
+            <table className="cv-table cv-quota-table">
+              <thead>
+                <tr>
+                  <th scope="col">Pool</th>
+                  <th scope="col">Limit</th>
+                  <th scope="col">Remaining</th>
+                  <th scope="col">Resets (local)</th>
+                  <th scope="col">Resets (UTC)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.quota.map((pool, index) => (
+                  <tr key={`${pool.pool}\u0000${index}`}>
+                    <th scope="row" className="cv-row-name">{pool.pool}</th>
+                    <td><ReportedOrMissing value={pool.limit} /></td>
+                    <td className="num"><ReportedOrMissing value={pool.remainingText} /></td>
+                    <td>
+                      {pool.resetLocal === NOT_REPORTED
+                        ? <span className="unknown">{NOT_REPORTED}</span>
+                        : `${pool.resetLocal} local`}
+                    </td>
+                    <td>
+                      {pool.resetUtcText === NOT_REPORTED
+                        ? <span className="unknown">{NOT_REPORTED}</span>
+                        : `${pool.resetUtcText} UTC`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      <div className="cv-detail-block">
+        <h4 className="cv-subhead">Models</h4>
+        {view.models === null ? (
+          <p className="cv-detail-missing"><span className="unknown">{view.modelsText}</span></p>
+        ) : view.models.length === 0 ? (
+          <p className="cv-detail-missing"><span className="muted">{view.modelsText || "none reported"}</span></p>
+        ) : (
+          <ul className="cv-detail-models">
+            {view.models.map((model) => (
+              <li key={model.id}>
+                <Mono title={model.id}>{model.id}</Mono>
+                <span className="cv-detail-model-label"><ReportedOrMissing value={model.label} /></span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {view.ownerActions.length > 0 && (
+        <div className="cv-detail-actions">
+          <h4 className="cv-subhead">Owner actions</h4>
+          <ul>
+            {view.ownerActions.map((action) => <li key={action}>{action}</li>)}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function HarnessDetailCard({ profile, busy, onRediscover }: {
+  profile: HostProfile; busy: boolean; onRediscover: () => void;
+}) {
+  const views = (["antigravity", "codex"] as const)
+    .map((key) => summarizeHarness(key, profile.tools?.[key]));
+  return (
+    <section className="card cv-card" aria-label="Harness detail">
+      <div className="card-head">
+        <div>
+          <h2 className="card-title">Harness detail</h2>
+          <div className="card-sub">Measured auth, quota, models and qualification for Antigravity and Codex, from the
+            last discovery. NEXUS never installs, signs in or runs inference from this screen.</div>
+        </div>
+        <RediscoverButton busy={busy} onClick={onRediscover} secondary />
+      </div>
+      <div className="cv-detail-list">
+        {views.map((view) => <HarnessDetailBlock key={view.key} view={view} />)}
+      </div>
+      <p className="cv-note cv-detail-login">
+        Owner login steps: <code title={OWNER_LOGIN_PATH}>{OWNER_LOGIN_PATH}</code> — shown as text; nothing is opened
+        or run from here.
+      </p>
     </section>
   );
 }
@@ -848,6 +1051,7 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
       <PendingDevicesCard bridge={bridge} />
       <ComputerCard host={host} busy={busy} onRediscover={() => void rediscover()} />
       <CodingHarnessesCard host={host} />
+      <HarnessDetailCard profile={profile} busy={busy} onRediscover={() => void rediscover()} />
       <HarnessesCard profile={profile} />
       <RuntimesCard profile={profile} />
       <LocalModelsCard profile={profile} />

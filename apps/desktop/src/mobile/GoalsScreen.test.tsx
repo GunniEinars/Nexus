@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Goal, GoalCriterion, GoalsInfo } from "../api/types";
+import css from "./mobile.css?raw";
 import { MobileError, type CommandReceipt } from "./client";
 import type { MobileClientLike } from "./shared";
 import { GoalsScreen } from "./GoalsScreen";
@@ -274,3 +275,109 @@ describe("GoalsScreen", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 });
+
+describe("GoalsScreen budget and limits (R8D)", () => {
+  const budgetSection = () =>
+    screen.getByRole("region", { name: "Budget and limits for Ship goals" });
+
+  it("shows each present limit and each reported consumption value with the desktop labels", async () => {
+    const withUsage = {
+      ...goal({
+        limits: { max_continuations: 5, max_wall_hours: 2.5, deadline_utc: "2026-12-31T00:00:00Z" },
+      }),
+      continuations_used: 2,
+      continuation_cooldown_s: 900,
+      no_progress_limit: 3,
+      no_progress_streak: 1,
+      next_eligible_utc: "2026-12-31T01:00:00Z",
+    };
+    const { client } = setup({ schema: "v4", goals: [withUsage] });
+    render(<GoalsScreen client={client} projectId="p1" />);
+
+    await screen.findByText("Ship goals");
+    const section = budgetSection();
+
+    expect(within(section).getByText("Budget and limits")).toBeTruthy();
+    expect(within(section).getByText("Max continuations")).toBeTruthy();
+    expect(within(section).getByText("5")).toBeTruthy();
+    expect(within(section).getByText("Max wall hours")).toBeTruthy();
+    expect(within(section).getByText("2.5")).toBeTruthy();
+    expect(within(section).getByText("Deadline (UTC)")).toBeTruthy();
+    expect(within(section).getByText("2026-12-31T00:00:00Z")).toBeTruthy();
+
+    expect(within(section).getByText("Continuations used")).toBeTruthy();
+    expect(within(section).getByText("Continuation cooldown (s)")).toBeTruthy();
+    expect(within(section).getByText("900")).toBeTruthy();
+    expect(within(section).getByText("No-progress limit")).toBeTruthy();
+    expect(within(section).getByText("No-progress streak")).toBeTruthy();
+    expect(within(section).getByText("Next eligible (UTC)")).toBeTruthy();
+    expect(within(section).getByText("2026-12-31T01:00:00Z")).toBeTruthy();
+    expect(within(section).queryByText("not reported by the API")).toBeNull();
+  });
+
+  it("shows no limit rows when limits are absent and states each missing usage field", async () => {
+    const { client } = setup({ schema: "v4", goals: [goal({ limits: {} })] });
+    const { container } = render(<GoalsScreen client={client} projectId="p1" />);
+
+    await screen.findByText("Ship goals");
+    const section = budgetSection();
+
+    expect(container.querySelector('[data-limit-key]')).toBeNull();
+    expect(within(section).queryByText("Max continuations")).toBeNull();
+    // The task's absent-limits behaviour: omit the limit rows entirely rather than invent values.
+    expect(within(section).queryByText("No limits set")).toBeNull();
+    expect(within(section).getAllByText("not reported by the API")).toHaveLength(5);
+    for (const key of [
+      "continuations_used",
+      "continuation_cooldown_s",
+      "no_progress_limit",
+      "no_progress_streak",
+      "next_eligible_utc",
+    ]) {
+      expect(container.querySelector(`[data-usage-key="${key}"] dd`)?.textContent).toBe(
+        "not reported by the API",
+      );
+    }
+  });
+
+  it("renders untrusted limit and usage values as text in a 390 px container without fixed widths", async () => {
+    const malicious = '<img src=x onerror="alert(1)">' + "x".repeat(400);
+    const withUsage = {
+      ...goal({ limits: { max_tokens: malicious } }),
+      next_eligible_utc: malicious,
+    };
+    const { client } = setup({ schema: "v4", goals: [withUsage] });
+    const { container } = render(
+      <div style={{ width: 390 }}>
+        <GoalsScreen client={client} projectId="p1" />
+      </div>,
+    );
+
+    await screen.findByText("Ship goals");
+    const section = budgetSection();
+
+    // The value is text content, never parsed as markup; the model bounds it to MAX_SPEC_VALUE code points.
+    expect(container.querySelector("img")).toBeNull();
+    const limitText = section.querySelector('[data-limit-key="max_tokens"] dd')?.textContent ?? "";
+    const usageText = section.querySelector('[data-usage-key="next_eligible_utc"] dd')?.textContent ?? "";
+    expect(limitText.startsWith('<img src=x onerror="alert(1)">')).toBe(true);
+    expect(limitText.length).toBeLessThanOrEqual(300);
+    expect(usageText.startsWith('<img src=x onerror="alert(1)">')).toBe(true);
+    expect(usageText.length).toBeLessThanOrEqual(300);
+
+    // No element in the block sets a fixed width; the wrapping lives in mobile.css.
+    for (const el of [section, ...Array.from(section.querySelectorAll("*"))]) {
+      expect((el as HTMLElement).style.width).toBe("");
+    }
+    expect(section.className).toContain("mt-budget");
+    expect(section.querySelector(".mt-budget-list")).toBeTruthy();
+    expect(section.querySelector(".mt-budget-row dd")).toBeTruthy();
+    expect(css).toMatch(/\.mt-budget\s*\{[^}]*min-width:\s*0/s);
+    expect(css).toMatch(/\.mt-budget\s*\{[^}]*max-width:\s*100%/s);
+    expect(css).toMatch(/\.mt-budget-list\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*max-content\)\s+minmax\(0,\s*1fr\)/s);
+    expect(css).toMatch(/\.mt-budget-row dd\s*\{[^}]*min-width:\s*0/s);
+    expect(css).toMatch(/\.mt-budget-row dd\s*\{[^}]*overflow-wrap:\s*anywhere/s);
+    expect(css).toMatch(/\.mt-budget-row dt\s*\{[^}]*overflow-wrap:\s*anywhere/s);
+  });
+});
+
