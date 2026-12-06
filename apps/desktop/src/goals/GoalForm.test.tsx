@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { GoalDraft } from "./model";
+import { MANDATE_ERROR, type GoalDraft } from "./model";
 import type { Goal, TaskView } from "../api/types";
 import { GoalForm } from "./GoalForm";
 
@@ -249,4 +249,67 @@ describe("GoalForm — parent selection (R1B)", () => {
     }));
     expect(Object.prototype.hasOwnProperty.call(onSubmit.mock.calls[1][0], "parent")).toBe(false);
   });
+});
+
+// R3C: optional linked mandate (GL7 / D87), validated exactly like the backend.
+function mandateInput(): HTMLInputElement {
+  return screen.getByLabelText("Mandate") as HTMLInputElement;
+}
+
+function createButton(): HTMLButtonElement {
+  return screen.getByRole("button", { name: "Create goal" }) as HTMLButtonElement;
+}
+
+function fillValidDraft() {
+  fillBasics();
+  addCriterion();
+  fireEvent.change(screen.getByLabelText("Criterion 1 task"), { target: { value: "T1" } });
+}
+
+describe("GoalForm — mandate (R3C)", () => {
+  it.each(["PERSIST", "R2-X"])("sends the valid mandate %s as `mandate`", async (value) => {
+    const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+    renderForm(onSubmit);
+    fillValidDraft();
+    fireEvent.change(mandateInput(), { target: { value } });
+    expect(screen.queryByText(MANDATE_ERROR)).toBeNull();
+
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+      title: "Ship the goal", outcome: "The outcome is real", level: "mission",
+      criteria: [{ kind: "task_merged", spec: { task: "T1" } }], mandate: value,
+    }));
+  });
+
+  it("omits the mandate key entirely when the input is empty (not linked)", async () => {
+    const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+    renderForm(onSubmit);
+    fillValidDraft();
+    expect(mandateInput().value).toBe("");
+    fireEvent.click(createButton());
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const draft = onSubmit.mock.calls[0][0];
+    expect(Object.prototype.hasOwnProperty.call(draft, "mandate")).toBe(false);
+    expect(draft).toEqual({
+      title: "Ship the goal", outcome: "The outcome is real", level: "mission",
+      criteria: [{ kind: "task_merged", spec: { task: "T1" } }],
+    });
+  });
+
+  it.each(["persist", "1ABC", "A".repeat(33), "PERSIST X", " PERSIST", "PERSIST "])(
+    "shows an inline error and blocks submit for %s",
+    (value) => {
+      const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+      renderForm(onSubmit);
+      fillValidDraft();
+      fireEvent.change(mandateInput(), { target: { value } });
+
+      expect(createButton().disabled).toBe(true);
+      expect(mandateInput().getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByText(MANDATE_ERROR)).toBeTruthy();
+      fireEvent.click(createButton());
+      expect(onSubmit).not.toHaveBeenCalled();
+    },
+  );
 });

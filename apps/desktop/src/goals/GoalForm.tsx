@@ -7,7 +7,7 @@
 import { useRef, useState } from "react";
 import type { JSX } from "react";
 import type { CriterionKind, CriterionSpec, Goal, GoalLevel, TaskView } from "../api/types";
-import { validateGoalDraft, type GoalDraft } from "./model";
+import { isValidMandate, MANDATE_ERROR, validateGoalDraft, type GoalDraft } from "./model";
 import "./GoalInspector.css";
 
 interface Row {
@@ -55,11 +55,12 @@ function rowSpec(row: Row): CriterionSpec {
 }
 
 function buildDraft(title: string, outcome: string, level: GoalLevel, priority: string, parent: string,
-                    rows: Row[]): GoalDraft {
+                    mandate: string, rows: Row[]): GoalDraft {
   const draft: GoalDraft = { title, outcome, level, criteria: rows.map(rowSpec) };
   const raw = priority.trim();
   if (raw !== "") draft.priority = Number(raw);
   if (parent !== "") draft.parent = parent;
+  if (mandate !== "") draft.mandate = mandate;
   return draft;
 }
 
@@ -91,6 +92,7 @@ export function GoalForm(props: {
   const [outcome, setOutcome] = useState("");
   const [level, setLevel] = useState<GoalLevel>("mission");
   const [parent, setParent] = useState("");
+  const [mandate, setMandate] = useState("");
   const [priority, setPriority] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -100,8 +102,12 @@ export function GoalForm(props: {
   const inFlight = useRef(false);
 
   const options = parentOptions(goals, level);
-  const draft = buildDraft(title, outcome, level, priority, parent, rows);
+  const draft = buildDraft(title, outcome, level, priority, parent, mandate, rows);
   const errors = validateGoalDraft(draft);
+  // The mandate problem is shown inline beside its input; keep it out of the general error list so it is not
+  // printed twice. `errors` still blocks submission, and an empty mandate is not an error (not linked).
+  const mandateInvalid = mandate !== "" && !isValidMandate(mandate);
+  const formErrors = errors.filter((message) => message !== MANDATE_ERROR);
 
   const changeLevel = (next: GoalLevel) => {
     setLevel(next);
@@ -135,6 +141,7 @@ export function GoalForm(props: {
       setOutcome("");
       setLevel("mission");
       setParent("");
+      setMandate("");
       setPriority("");
       setRows([]);
     } catch (err) {
@@ -174,6 +181,16 @@ export function GoalForm(props: {
           <span>Priority (optional)</span>
           <input type="number" min={0} max={1000} step={1} value={priority}
                  onChange={(event) => setPriority(event.currentTarget.value)} />
+        </label>
+        <label className="gf-field gf-field-narrow">
+          <span>Mandate (optional)</span>
+          <input aria-label="Mandate" value={mandate} placeholder="PERSIST"
+                 aria-invalid={mandateInvalid}
+                 aria-describedby={mandateInvalid ? "gf-mandate-error" : undefined}
+                 onChange={(event) => setMandate(event.currentTarget.value)} />
+          {mandateInvalid && (
+            <small className="gf-hint gf-field-error" id="gf-mandate-error">{MANDATE_ERROR}</small>
+          )}
         </label>
       </div>
 
@@ -258,9 +275,9 @@ export function GoalForm(props: {
       )}
 
       {/* A pristine form is not an error (native check): Submit is simply disabled until the draft is valid. */}
-      {!(title === "" && outcome === "" && rows.length === 0) && errors.length > 0 && (
+      {!(title === "" && outcome === "" && rows.length === 0) && formErrors.length > 0 && (
         <ul className="gf-errors" aria-label="Goal form errors">
-          {errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}
+          {formErrors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}
         </ul>
       )}
 

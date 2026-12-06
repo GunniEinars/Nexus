@@ -48,6 +48,11 @@
 .gi-blocked strong { color: var(--rose); }
 .gi-depends { margin: 0; color: var(--fg-muted); font-size: var(--t-small); overflow-wrap: anywhere; }
 .gi-depends .mono { color: var(--fg); font-size: var(--t-micro); }
+.gi-spec { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-1) var(--s-3); margin: 0; }
+.gi-spec-row { display: contents; }
+.gi-spec-row dt { color: var(--fg-faint); font-size: var(--t-micro); }
+.gi-spec-row dd { margin: 0; color: var(--fg); font-size: var(--t-small); overflow-wrap: anywhere; }
+.gi-spec-row dd.mono { font-size: var(--t-micro); }
 .gi-pending { margin: 0; color: var(--blue); font-size: var(--t-small); font-weight: 550; }
 .gi-action-error { margin: 0; font-size: var(--t-small); }
 
@@ -118,6 +123,7 @@
 .gf-section-title { margin: 0; font-size: var(--t-small); font-weight: 650; text-transform: uppercase;
                     letter-spacing: 0.06em; color: var(--fg-muted); }
 .gf-hint { margin: 0; color: var(--fg-faint); font-size: var(--t-micro); }
+.gf-field-error { color: var(--rose); }
 .gf-criteria { display: flex; flex-direction: column; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
 .gf-criterion { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3);
                 border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-raised); }

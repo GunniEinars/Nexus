@@ -13,12 +13,17 @@ import {
   goalEventsToNotifications,
   goalProgress,
   goalTree,
+  isValidMandate,
+  MANDATE_ERROR,
+  MANDATE_RE,
   MAX_CRITERIA,
   MAX_GOAL_TEXT,
+  MAX_SPEC_VALUE,
   missionTextForGoal,
   newGoalId,
   planApprovalText,
   progressText,
+  specFields,
   stateTone,
   TASK_ID_RE,
   validateGoalDraft,
@@ -250,6 +255,69 @@ describe("validateGoalDraft", () => {
     expect(validateGoalDraft(base({ depends_on: [1 as unknown as string] }))).toContain(
       "depends_on must be goal ids",
     );
+  });
+});
+
+describe("mandate ids (GL7 / D87, R3C)", () => {
+  it("accepts uppercase ids and rejects anything else (exactly the backend pattern)", () => {
+    for (const ok of ["A", "PERSIST", "R2-X", "ABC-123-XYZ", "A" + "B".repeat(31)]) {
+      expect(MANDATE_RE.test(ok)).toBe(true);
+      expect(isValidMandate(ok)).toBe(true);
+    }
+    for (const bad of [
+      "", "persist", "1ABC", "-ABC", "A".repeat(33), "PERSIST X", "PERSIST ", " PERSIST", "A_B", "PERSIST\n",
+    ]) {
+      expect(MANDATE_RE.test(bad)).toBe(false);
+      expect(isValidMandate(bad)).toBe(false);
+    }
+    expect(isValidMandate(42)).toBe(false);
+    expect(isValidMandate(undefined)).toBe(false);
+  });
+
+  it("validates the optional draft mandate and keeps an absent one valid (D26 both paths)", () => {
+    expect(validateGoalDraft(base())).toEqual([]);
+    expect(validateGoalDraft(base({ mandate: "PERSIST" }))).toEqual([]);
+    expect(validateGoalDraft(base({ mandate: "R2-X" }))).toEqual([]);
+    for (const mandate of ["persist", "1ABC", "A".repeat(33), "PERSIST X", "PERSIST "]) {
+      expect(validateGoalDraft(base({ mandate }))).toContain(MANDATE_ERROR);
+    }
+  });
+});
+
+describe("specFields (GL7 / D87, R3C)", () => {
+  it("puts the linked mandate first as Mandate, then every other key sorted by key", () => {
+    const g = goal("G-1", { spec: { phase: "third-wave", mandate: "PERSIST", batch: 3 } });
+    expect(specFields(g)).toEqual([
+      { key: "mandate", label: "Mandate", value: "PERSIST" },
+      { key: "batch", label: "batch", value: "3" },
+      { key: "phase", label: "phase", value: "third-wave" },
+    ]);
+  });
+
+  it("returns nothing for an absent, empty or malformed spec", () => {
+    expect(specFields(goal("G-1", { spec: {} }))).toEqual([]);
+    expect(specFields({} as Goal)).toEqual([]);
+    expect(specFields(undefined)).toEqual([]);
+    expect(specFields(null)).toEqual([]);
+    expect(specFields({ spec: [] as unknown as Record<string, unknown> })).toEqual([]);
+  });
+
+  it("shows non-string values as bounded JSON text and leaves string values as plain text", () => {
+    const blob = { items: Array.from({ length: 200 }, (_, i) => `item-${i}`) };
+    const [field] = specFields(goal("G-1", { spec: { blob } }));
+    expect(field.value.startsWith("{")).toBe(true);
+    expect(Array.from(field.value).length).toBeLessThanOrEqual(MAX_SPEC_VALUE);
+    expect(field.value.length).toBeGreaterThan(0);
+
+    const note = "y".repeat(500);
+    expect(specFields(goal("G-1", { spec: { note } }))).toEqual([
+      { key: "note", label: "note", value: note },
+    ]);
+  });
+
+  it("keeps untrusted spec text as an unchanged plain string", () => {
+    const evil = "<img src=x onerror=alert(1)>";
+    expect(specFields(goal("G-1", { spec: { note: evil } }))[0].value).toBe(evil);
   });
 });
 
