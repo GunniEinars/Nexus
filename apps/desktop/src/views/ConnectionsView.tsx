@@ -19,7 +19,6 @@ const RESOURCE_NOTE = "These values are read-only here: edited on the host, not 
 const PENDING_TITLE = "Mobile devices awaiting confirmation";
 const PENDING_GUIDANCE = "Confirm only if the phone shows the same code";
 const PENDING_MISMATCH = "The code does not match this device";
-const PENDING_CLI_HINT = "You can also confirm on this computer with `dcc remote confirm`.";
 const PENDING_POLL_MS = 10_000;
 
 function errText(e: unknown): string {
@@ -183,7 +182,7 @@ function PendingDevicesCard({ bridge }: { bridge: Bridge }) {
             : (
               <>
                 <span>Could not confirm: {outcome.result.detail}</span>
-                <p>{PENDING_CLI_HINT}</p>
+                <p>You can also confirm on this computer with <code>dcc remote confirm</code>.</p>
               </>
             )}
         </div>
@@ -577,6 +576,7 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
   if (loading) {
     return (
       <div className="page-body cv-connections">
+        <PendingDevicesCard bridge={bridge} />
         <p className="cv-loading" role="status">
           <Loader2 size={14} className="cv-spin" aria-hidden /> Loading this computer…
         </p>
@@ -587,6 +587,7 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
   if (loadError) {
     return (
       <div className="page-body cv-connections">
+        <PendingDevicesCard bridge={bridge} />
         <section className="card cv-state-card">
           <p role="alert" className="cv-error">{loadError}</p>
           <button type="button" className="btn" onClick={() => void load()}>Retry</button>
@@ -598,6 +599,7 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
   if (!host) {
     return (
       <div className="page-body cv-connections">
+        <PendingDevicesCard bridge={bridge} />
         <section className="card cv-state-card">
           <p role="alert" className="cv-error">Host information is unavailable.</p>
           <button type="button" className="btn" onClick={() => void load()}>Retry</button>
@@ -611,6 +613,7 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
   if (!profile) {
     return (
       <div className="page-body cv-connections">
+        <PendingDevicesCard bridge={bridge} />
         <section className="card cv-empty">
           <RefreshCw size={26} aria-hidden className="cv-empty-icon" />
           <h2>{NOT_DISCOVERED}</h2>

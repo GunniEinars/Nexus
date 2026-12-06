@@ -422,7 +422,10 @@ describe("ConnectionsView pending mobile devices (G6h)", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not confirm: API unreachable: offline");
-    expect(alert.textContent).toContain("You can also confirm on this computer with `dcc remote confirm`.");
+    const code = within(alert).getByText("dcc remote confirm");
+    expect(code.tagName.toLowerCase()).toBe("code");
+    expect(alert.textContent).toContain("You can also confirm on this computer with dcc remote confirm.");
+    expect(alert.textContent).not.toContain("`");
   });
 
   it("hides the card when nothing is pending", async () => {
@@ -432,6 +435,40 @@ describe("ConnectionsView pending mobile devices (G6h)", () => {
     expect(screen.queryByRole("region", { name: PENDING_TITLE })).toBeNull();
     expect(screen.queryByText("Confirm only if the phone shows the same code")).toBeNull();
   });
+
+  it("shows pending devices before discovery and confirms them there", async () => {
+    const bridge = new FakeBridge({
+      projects: [], snapshots: {}, events: {},
+      host: hostInfo(null, { identity: null }),
+      remotePending: [PENDING_DEVICE],
+    });
+    render(<ConnectionsView bridge={bridge} />);
+
+    expect(await screen.findByText("This computer has not been discovered yet")).toBeTruthy();
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    expect(within(card).getByText("Pixel 9")).toBeTruthy();
+    expect(within(card).getByText("123456")).toBeTruthy();
+
+    openConfirm(card);
+    fireEvent.click(within(card).getByRole("button", { name: "Yes, confirm" }));
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe("Pixel 9 is confirmed");
+    expect(bridge.remoteConfirms).toHaveLength(1);
+  });
+
+  it("shows pending devices when host discovery fails", async () => {
+    const bridge = new FailingBridge();
+    bridge.pendingDevices.push(PENDING_DEVICE);
+    render(<ConnectionsView bridge={bridge} />);
+
+    expect(await screen.findByText("host unavailable")).toBeTruthy();
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    expect(within(card).getByText("Pixel 9")).toBeTruthy();
+    expect(within(card).getByText("123456")).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Confirm…" })).toBeTruthy();
+  });
+
 
   it("labels a device that has no name", async () => {
     render(<ConnectionsView bridge={pendingBridge([{ ...PENDING_DEVICE, name: null, projects: null }])} />);
