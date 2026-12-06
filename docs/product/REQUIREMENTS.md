@@ -152,6 +152,7 @@ Mandatory product acceptance gates (SEC §13). No production-readiness claim whi
 | SD11 | Dedicated runtime provisioned with verified provenance (manifest SHA-256 at download time, Sigstore, publisher signatures, dependency hashes, extracted binary integrity), protected, discoverable, with licence, integrity, dependency and qualification records and update/rollback (PYRT §1, §3) | Done (D83): provenance verified (release page, Sigstore, catalogue, signatures, PyPI hashes); protected; records; update/rollback |
 | SD12 | Runtime qualified before adoption: Medium/Low execution, job membership, nested ownership, cancellation, emergency stop, recovery, restricted workers, tests, broker, protection, discovery; N6 scenarios reproduced; adoption with tested rollback (PYRT §2) | Qualified (D83): Medium/Low, 16/16 in-job scenarios, protection, compatibility 549/550, broker, real Q6; adopted via agent_python with tested rollback |
 | SD13 | dlltool.exe Rust toolchain limitation researched; any further installation reported before proceeding (PYRT §5) | Resolved without installation: existing MSYS2 binutils on PATH for test builds; cargo test 4/4 |
+| SD14 | Persistent evidence-based development mission executed through NEXUS's own durable supervisor, principal, Goals and workers; continuation independent of the development conversation verified with evidence; honest limitation reporting (PERSIST) | P |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 
