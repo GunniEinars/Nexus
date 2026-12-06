@@ -1,0 +1,129 @@
+{
+  "schema": "nexus.exec-capabilities/1",
+  "qualified": false,
+  "harness": {
+    "id": "codex",
+    "executable": "codex",
+    "tested_version": null,
+    "draft": "not qualified",
+    "evidence": [
+      "docs/research/codex.md (accessed 2026-12-06): codex exec --json event schema and flags at rust-v0.174.0",
+      "docs/research/harnesses/codex-and-antigravity.md (accessed 2026-12-06): auth modes and exec interface",
+      "Codex is not installed on this workstation; no --help, --version, login or provider call was run"
+    ]
+  },
+  "roles": [
+    "worker"
+  ],
+  "qualification": {
+    "status": "not_qualified",
+    "reason": "Documentation/source-derived draft only. Phase 0 (installed --help/--version) and Phase 1 (owner-authorized ChatGPT-plan turn) have not run.",
+    "required_before_dispatch": [
+      "codex detect reports the pinned version",
+      "codex login status reports the chatgpt route",
+      "model_reasoning_effort is in the model's supportedReasoningEfforts list",
+      "the Windows sandbox and cancellation behaviour are observed natively"
+    ]
+  },
+  "invocation": {
+    "command": [
+      "codex",
+      "exec",
+      "--json",
+      "--sandbox",
+      "workspace-write",
+      "-m",
+      "<model>",
+      "-c",
+      "model_reasoning_effort=<effort>",
+      "--cd",
+      "<worktree>",
+      "-"
+    ],
+    "prompt": "stdin",
+    "prompt_flag": "-",
+    "resume_command": [
+      "codex",
+      "exec",
+      "--json",
+      "--sandbox",
+      "workspace-write",
+      "-m",
+      "<model>",
+      "-c",
+      "model_reasoning_effort=<effort>",
+      "--cd",
+      "<worktree>",
+      "resume",
+      "<thread_id>",
+      "-"
+    ],
+    "ephemeral_flag": "--ephemeral",
+    "options_precede_resume": true,
+    "forbidden_flags": [
+      "--dangerously-bypass-approvals-and-sandbox",
+      "--dangerously-bypass-hook-trust",
+      "--yolo",
+      "--full-auto",
+      "--danger-full-access"
+    ]
+  },
+  "auth": {
+    "required_route": "chatgpt",
+    "refused_routes": [
+      "api_key"
+    ],
+    "refusal": "api_key_route_not_authorized",
+    "detection": {
+      "command": [
+        "codex",
+        "login",
+        "status"
+      ],
+      "success": "exit 0 and the output names ChatGPT",
+      "credential_contents_read": false,
+      "file_existence_check": "not used for route classification"
+    }
+  },
+  "environment": {
+    "strip": [
+      "OPENAI_API_KEY",
+      "CODEX_API_KEY",
+      "OPENAI_BASE_URL"
+    ],
+    "adds": []
+  },
+  "controls": {
+    "reasoning_effort": {
+      "kind": "config_override",
+      "cli": "-c model_reasoning_effort=<value>",
+      "values": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+        "persistent",
+        "custom"
+      ],
+      "values_source": "codex-rs ReasoningEffort at rust-v0.174.0; a model may accept only a subset",
+      "nexus_validation": "exact enum token; never translated",
+      "default": {
+        "value": "medium",
+        "meaning": "source enum default; the provider/model may report another default via model/list"
+      },
+      "confirmation": {
+        "effective_value": "none",
+        "evidence": "exec --json reports reasoning_output_tokens, never the active effort"
+      }
+    }
+  },
+  "cancellation": {
+    "mechanism": "NEXUS-owned job object (D34)",
+    "graceful_in_band": false,
+    "note": "exec installs a Ctrl-C handler; there is no documented in-band cancel command for headless exec."
+  }
+}
