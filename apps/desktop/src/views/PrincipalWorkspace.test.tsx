@@ -235,6 +235,37 @@ describe("principal workspace (Signal 2)", () => {
     expect("parent" in (second.calls[0].args ?? {})).toBe(false);
   });
 
+  it("forwards the entered mandate with goal_create and omits the key when the input is empty", async () => {
+    const first = setup();
+    fillGoalForm();
+    fireEvent.change(screen.getByLabelText("Mandate"), { target: { value: "PERSIST" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create goal" })); });
+
+    expect(first.calls[0].kind).toBe("goal_create");
+    expect(first.calls[0].args).toMatchObject({ mandate: "PERSIST" });
+    expect(first.calls[1].kind).toBe("owner_message");   // the mandate must not disturb the mission handoff
+    cleanup();
+
+    const second = setup();
+    fillGoalForm();
+    expect((screen.getByLabelText("Mandate") as HTMLInputElement).value).toBe("");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create goal" })); });
+
+    expect(second.calls[0].kind).toBe("goal_create");
+    expect("mandate" in (second.calls[0].args ?? {})).toBe(false);   // an unlinked goal omits the key
+  });
+
+  it("keeps Create goal disabled and sends no command for an invalid mandate (D26 refused path)", async () => {
+    const { calls } = setup();
+    fillGoalForm();
+    fireEvent.change(screen.getByLabelText("Mandate"), { target: { value: "persist" } });
+
+    const create = screen.getByRole("button", { name: "Create goal" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    fireEvent.click(create);
+    expect(calls).toEqual([]);
+  });
+
   it("sends no mission when goal_create is rejected", async () => {
     const submit = vi.fn(async (kind: CommandKind, _args?: Record<string, unknown>) => {
       if (kind === "goal_create") throw new Error("goal denied");

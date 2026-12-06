@@ -311,6 +311,8 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
       if (draft.depends_on !== undefined) args.depends_on = draft.depends_on;
       // R1F: the command contract names this `parent`; the supervisor maps it to `parent_id`. Never send `parent_id`.
       if (draft.parent !== undefined) args.parent = draft.parent;
+      // GL7/D87: forward the optional linked mandate; an unlinked goal omits the key entirely.
+      if (draft.mandate !== undefined) args.mandate = draft.mandate;
       await submit("goal_create", args);
       // The new goal can itself become a parent, so reload the options for the next draft.
       setGoalsRefresh((n) => n + 1);
