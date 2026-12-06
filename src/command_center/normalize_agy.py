@@ -25,6 +25,20 @@ Local decisions (also recorded in ``reports/R4E.md``):
 * ``result.response`` is not copied: the documented ``agent_response.text_delta`` steps already stream the same text.
 * A result ``status`` of ``RUNNING`` emits no step event; every other documented terminal status maps to
   ``step.completed`` (and ``error.provider`` for ``ERROR``/``INVALID``).
+
+Real step kinds (NEXUS ``provider.unknown`` records from agy 1.5.25, R10A). The contract has no dedicated kinds for
+these, so they map onto existing ones instead of adding kinds:
+
+* ``step_type == "error_message"`` -> ``error.provider`` with category ``provider_step_error``, the step index and a
+  short payload-safe ``code`` token taken from a code-like field (``code``, ``error_code``, ``status``, then
+  ``error.code``/``error.status``); ``"unspecified"`` when none exists. Message text goes only to ``content``.
+* ``step_type == "system_message"`` -> ``message.final`` with role ``system``, the character count and the step index;
+  text goes to ``content``. A text-free ACTIVE step emits nothing, a DONE one emits
+  ``step.completed {"reason": "system_message"}`` (the same pattern as ``agent_response``).
+
+Text-location assumption (R10A): where a real line carries its message text is not known, and raw transcripts must
+not be read. A non-empty string is accepted, in order, from ``text_delta``, ``text``, ``message``, ``content``, then
+``error.message`` or a string ``error``. This is an assumption to confirm against a future captured run.
 """
 from __future__ import annotations
 
@@ -46,6 +60,12 @@ MAX_KEYS = 50
 
 #: Documentation-derived enum-like provider values that may appear in a payload as a token.
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+
+#: Step text fields, in the order R10A accepts them; ``error.message``/string ``error`` are checked afterwards.
+_STEP_TEXT_FIELDS = ("text_delta", "text", "message", "content")
+
+#: Step fields that may carry a short error code, in priority order (``error.code`` is a final fallback).
+_CODE_FIELDS = ("code", "error_code", "status")
 
 _DOCUMENTED_STATUSES = {"SUCCESS", "ERROR", "CANCELED", "INTERRUPTED", "INVALID", "WAITING", "RUNNING"}
 
@@ -180,11 +200,34 @@ def _normalize_step_update(obj: dict, ctx: contracts.RunContext, events: list[di
             _emit(events, ctx, "step.completed", line_no, {"reason": "user_input"})
         return
 
+    if step_type == "error_message":
+        # No contract kind exists for a provider step error; ``error.provider`` is the closest. The message text is
+        # visible model/provider output, so it goes only to ``content`` and never into the payload.
+        text = _step_text(obj)
+        _emit(events, ctx, "error.provider", line_no,
+              {"category": "provider_step_error", "step": _step_index(obj), "code": _error_code(obj)},
+              content=_truncate(text) if text else None)
+        return
+
+    if step_type == "system_message":
+        # No contract kind exists for a system message; ``message.final`` with role ``system`` is the closest.
+        text = _step_text(obj)
+        if text:
+            _emit(events, ctx, "message.final", line_no,
+                  {"role": "system", "chars": len(text), "step": _step_index(obj)}, content=_truncate(text))
+        elif done:
+            _emit(events, ctx, "step.completed", line_no, {"reason": "system_message"})
+        return
+
     if isinstance(step_type, str) and step_type:
         provider_type = f"step.{_type_token(step_type)}"
     else:
         provider_type = "step.missing"
-    _emit(events, ctx, "provider.unknown", line_no, _unknown_payload(provider_type, _bounded_keys(obj)))
+    payload = _unknown_payload(provider_type, _bounded_keys(obj))
+    payload["shape"] = _shape(obj)  # key names and value types only (never values)
+    if _payload_bytes(payload) > contracts.MAX_PAYLOAD_BYTES:
+        payload.pop("shape")
+    _emit(events, ctx, "provider.unknown", line_no, payload)
 
 
 # --------------------------------------------------------------------------------------------------------- usage
@@ -269,6 +312,55 @@ def _call_id(obj: dict) -> str:
     if isinstance(index, str) and index:
         return _clip(f"step-{index}")
     return "step-unknown"
+
+
+def _step_text(obj: dict) -> str:
+    """R10A assumption: accept step text from any plausible real-line field, in a fixed order."""
+    for field in _STEP_TEXT_FIELDS:
+        value = obj.get(field)
+        if isinstance(value, str) and value:
+            return value
+    error = obj.get("error")
+    if isinstance(error, str) and error:
+        return error
+    if isinstance(error, dict):
+        message = error.get("message")
+        if isinstance(message, str) and message:
+            return message
+    return ""
+
+
+def _step_index(obj: dict) -> int | None:
+    """The step index as an ``int`` for a payload, or ``None`` when absent/not an int."""
+    index = obj.get("step_index")
+    if isinstance(index, bool) or not isinstance(index, int):
+        return None
+    return index
+
+
+def _error_code(obj: dict) -> str:
+    """A short payload-safe code from a code-like field; ``"unspecified"`` when none exists."""
+    for field in _CODE_FIELDS:
+        token = _code_token(obj.get(field))
+        if token:
+            return token
+    error = _as_dict(obj.get("error"))
+    for field in ("code", "status"):
+        token = _code_token(error.get(field))
+        if token:
+            return token
+    return "unspecified"
+
+
+def _code_token(value: object) -> str | None:
+    """Sanitise a provider code-like value to a bounded token, or ``None`` when it is not usable."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        value = str(value)
+    if not isinstance(value, str) or not value:
+        return None
+    return _type_token(value)
 
 
 def _error_content(obj: dict) -> str | None:
