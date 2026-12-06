@@ -160,3 +160,44 @@ def test_stale_pid_file_held_open_by_another_reader_does_not_crash_startup(make_
         sup.wait(30)
         err.close()
     e.wait_runners_gone()
+
+
+def test_empty_state_lock_left_by_a_kill_does_not_wedge_the_project(make_env):
+    """A08 root cause, observed 2026-12-06 in a promotion run with full diagnostics: the supervisor was killed between
+    creating state.lock (O_EXCL) and writing its owner, leaving an EMPTY state.lock. Nobody could ever take the lock
+    again (an empty lock was never considered stale), so every later supervisor timed out and task C5 stayed RUNNING
+    although its run had ended with a done file. Locks are now created complete (`create_exclusive`), and an empty
+    remnant older than 2 s is stale."""
+    e = make_env(extra=SQLITE)
+    e.add(e.task("L1", "done 1"))
+    orch.ensure_dirs()
+    lock = orch.STATE / "state.lock"
+    lock.write_text("", encoding="utf-8")                              # exactly the file the failed run left behind
+    old = time.time() - 30
+    os.utime(lock, (old, old))
+    sup, err = _start_logged(e, "sup-lock")
+    try:
+        end = time.time() + 60
+        while time.time() < end and e.state_of("L1") != "WORKER_DONE":
+            time.sleep(0.3)
+        assert e.state_of("L1") == "WORKER_DONE", (sup.poll(), (orch.STATE.parent / "sup-lock.stderr").read_text())
+    finally:
+        sup.kill()
+        sup.wait(30)
+        err.close()
+    e.wait_runners_gone()
+
+
+def test_create_exclusive_is_complete_or_absent_and_events_skip_remnants(make_env):
+    e = make_env(extra=SQLITE)
+    orch.ensure_dirs()
+    p = orch.STATE / "x.lock"
+    assert orch.create_exclusive(p, "123 456")
+    assert p.read_text() == "123 456"
+    assert not orch.create_exclusive(p, "789 0")                      # exclusive: the holder's record is kept
+    assert p.read_text() == "123 456"
+    assert not list(orch.STATE.glob(".x.lock.*.tmp"))                  # no private file left behind
+    orch.EVENTS.mkdir(parents=True, exist_ok=True)
+    (orch.EVENTS / "20260101T000000-T-x-1.json").write_text("", encoding="utf-8")   # remnant of an older runtime
+    eid = orch.emit("probe_event", "T", note="n")
+    assert any(ev["id"] == eid for ev in orch.pending_events())        # the remnant never blocks reading events

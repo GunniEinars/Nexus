@@ -1903,3 +1903,16 @@ That design is extended as follows.
   - `test_pid_file_left_empty_by_a_kill_does_not_block_restart`;
   - `test_stale_pid_file_held_open_by_another_reader_does_not_crash_startup`;
   - the existing `test_stale_pid_file_never_blocks_restart_but_a_live_supervisor_does`.
+
+### D91 addendum — every exclusive lock or record file is created complete
+
+The root cause of the observed A08 failure was an **empty `state.lock`**: a kill between `O_EXCL` create and write.
+`StateLock` treated it as held forever, and every later supervisor timed out (EVIDENCE, 2026-12-06 ~15:50).
+
+- `orch.create_exclusive(path, text)` is the single primitive for exclusive files: write a private
+  `.<name>.<pid>-<thread>-<n>.tmp`, `os.link` it to the name (which fails if the name exists), then delete the
+  private file. Used by `StateLock`, `supervisor.pid`, `emit` (both paths) and `heavy_acquire`.
+- Empty or unparseable lock or record files older than 2 s are remnants of older runtimes and are stale.
+- `pending_events` skips unparseable event files instead of failing the tick.
+- `api.pid` already recovers from an empty file (ValueError path), and the host.json lock expires by age. Both are
+  left unchanged.

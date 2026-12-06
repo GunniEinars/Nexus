@@ -866,3 +866,40 @@ REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
   that this was the cause of that specific run. It is the only mechanism found that matches the symptom. The
   improved failure report (`22b01bf`) will show task state, history fields and events if it recurs. A08 stays open
   until a promotion run passes with the fix in place and the reproduction runs stay clean.
+
+## A08 crash-recovery failure: root cause established (2026-12-06 ~15:50 UTC)
+
+- **Second occurrence, with full diagnostics.** Promotion of snapshot `ef856511e644`, which already contained the
+  supervisor.pid fix, was refused: 677 passed, 1 failed. The test reported `C5: RUNNING, attempts 1`, with a
+  `dispatched` event at 15:34:53 and nothing after it.
+- **Evidence from the test's state folder** (`pytest-40437`; run records, registry, events and lock files only, no
+  logs):
+  - C5's run record shows `exit_code 0` and an end time of 15:34:56. The done file exists. The runner pid and start
+    time were recorded correctly. **The work finished; only the bookkeeping did not.**
+  - `supervisor.json` `last_tick` is 15:34:56. `supervisor_started` events stop at 15:34:53 (5 of 7 starts). The
+    supervisors started after that never ticked.
+  - **`state.lock` is EMPTY (0 bytes), created at 15:34:56.41.** The supervisor was killed between `os.open(O_EXCL)`
+    and `os.write`.
+  - `StateLock` treated an unparseable lock as held and waited until its timeout. So every later supervisor exited
+    with "state.lock held", and the project was wedged until someone removed the file.
+- **Root cause:** a create-then-write window in exclusive lock files. It is the same defect class as supervisor.pid
+  (D91), but in the lock taken on **every tick**, which is why a kill hits it far more often. The same window existed
+  in `emit`, where an empty event file would make `pending_events` raise on every tick, and in `heavy_acquire`,
+  where an empty heavy lane lock is never released.
+- **Fix (D91, extended):**
+  - `orch.create_exclusive()` writes a private file and hard-links it into place, so the file is complete or absent
+    at every instant. It is used by StateLock, supervisor.pid, both `emit` paths and the heavy lane lock.
+  - An empty or garbled lock older than 2 s, a remnant of an older runtime, is stale.
+  - `pending_events` skips unparseable remnants.
+  - Temp names are unique per thread and call; the first version collided under three concurrent threads, which
+    `test_concurrent_emits_of_same_kind_are_never_dropped` caught.
+- **Regression evidence:**
+  - `test_empty_state_lock_left_by_a_kill_does_not_wedge_the_project` recreates the exact file left behind. **It
+    fails on the previous code** ("state.lock held for >2 s") and passes with the fix.
+  - `test_create_exclusive_is_complete_or_absent_and_events_skip_remnants`.
+  - The two supervisor.pid reproductions.
+  - Crash-injection and supervisor tests: 29 passed after the fix (one flaky failure, fixed as described above).
+- **Correction:** the earlier statement that the supervisor.pid window was "the only mechanism found" is superseded.
+  The observed failure was the **state.lock** window. The supervisor.pid fixes remain valid, but were not what
+  occurred here.
+- **Open until confirmed:** A08 closes after a promotion run and repeated crash-injection runs pass with this fix.

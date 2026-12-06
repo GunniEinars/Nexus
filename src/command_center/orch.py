@@ -198,6 +198,38 @@ def unlink_retry(path: Path, seconds: float = 5.0) -> None:
             time.sleep(0.05)
 
 
+_EXCL_SEQ: dict = {}
+
+
+def create_exclusive(path: Path, text: str) -> bool:
+    """Create `path` holding `text`, exclusively and atomically: the text is written to a private file which is then
+    hard-linked to `path` (`os.link` fails if the name exists). The file is never visible empty or partial, whatever
+    instant this process is killed at (A08 root cause, D91: a kill between an O_EXCL create and its write left an
+    empty state.lock that no one could ever take again). Returns False if `path` already exists."""
+    import itertools
+    import threading
+    path = Path(path)
+    n = next(_EXCL_SEQ.setdefault("c", itertools.count()))  # unique per call: threads share pid and clock ticks
+    tmp = path.with_name(f".{path.name}.{os.getpid()}-{threading.get_ident()}-{n}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        os.link(tmp, path)
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        unlink_retry(tmp)
+
+
+def _remnant(path: Path, grace: float = 2.0) -> bool:
+    """An empty or unparseable lock/record older than `grace` seconds: written by an older runtime that was killed
+    between create and write. Records created by `create_exclusive` are never in that state."""
+    try:
+        return time.time() - path.stat().st_mtime > grace
+    except FileNotFoundError:
+        return True
+
+
 def write_json_atomic(path: Path, data: dict) -> None:
     """Readers (dcc, the API) poll some files while the supervisor rewrites them; never expose a truncated
     file (torn read found by stress testing, DECISIONS D24)."""
@@ -223,26 +255,26 @@ class StateLock:
         path = self.path
         deadline = time.time() + S.state_lock_timeout_seconds
         while True:
-            try:
-                self.fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self.fd, f"{os.getpid()} {proc_start(os.getpid())}".encode())
+            if create_exclusive(path, f"{os.getpid()} {proc_start(os.getpid())}"):
                 _LOCK["held"] = True
                 return self
-            except FileExistsError:
-                try:
-                    pid, start = path.read_text().split()
-                    if not alive(int(pid), int(start)):
-                        unlink_retry(path)
-                        continue
-                except (ValueError, OSError):
-                    pass
-                if time.time() > deadline:
-                    raise SystemExit(f"state.lock held for >{S.state_lock_timeout_seconds:g} s")
-                time.sleep(0.2)
+            try:
+                pid, start = path.read_text().split()
+                if not alive(int(pid), int(start)):
+                    unlink_retry(path)
+                    continue
+            except ValueError:  # empty/garbled: a remnant of a kill mid-write (older runtime), never a holder
+                if _remnant(path):
+                    unlink_retry(path)
+                    continue
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise SystemExit(f"state.lock held for >{S.state_lock_timeout_seconds:g} s")
+            time.sleep(0.2)
 
     def __exit__(self, *a):
         _LOCK["held"] = False
-        os.close(self.fd)
         unlink_retry(self.path)
 
 
@@ -957,12 +989,9 @@ def emit(kind: str, task_id: str, *, once: tuple[str, str] | None = None, **data
     EVENTS.mkdir(parents=True, exist_ok=True)
     if once is not None:
         eid = f"{once[0]}-{task_id}-{kind}-{once[1]}"
-        try:
-            fd = os.open(EVENTS / f"{eid}.json", os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
+        body = json.dumps({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, indent=2)
+        if not create_exclusive(EVENTS / f"{eid}.json", body):
             return eid
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, f, indent=2)
         if S.event_store:
             record(lambda: [_legacy_event(eid, kind, task_id, data)])
         return eid
@@ -970,16 +999,12 @@ def emit(kind: str, task_id: str, *, once: tuple[str, str] | None = None, **data
     stamp = datetime.now().strftime('%Y%m%dT%H%M%S')
     for _ in range(1000):  # concurrent emitters (threads, processes) can compute the same id: take the next seq
         eid = f"{stamp}-{task_id}-{kind}-{seq}"
-        path = EVENTS / f"{eid}.json"
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        body = json.dumps({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, indent=2)
+        if create_exclusive(EVENTS / f"{eid}.json", body):
             break
-        except FileExistsError:
-            seq += 1
+        seq += 1
     else:
         raise RuntimeError(f"could not allocate an event id for {kind}/{task_id}")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, f, indent=2)
     if S.event_store:
         record(lambda: [_legacy_event(eid, kind, task_id, data)])
     return eid
@@ -1000,7 +1025,10 @@ def pending_events() -> list[dict]:
     _need()
     out = []
     for p in sorted(EVENTS.glob("*.json")):
-        ev = json.loads(p.read_text(encoding="utf-8"))
+        try:
+            ev = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:  # an empty remnant written by an older runtime killed mid-write: never block the tick
+            continue
         if not ev.get("acked"):
             out.append(ev)
     return out
@@ -1087,12 +1115,8 @@ def heavy_acquire(package: str, summary: str, pid: int, lock: Path | None = None
     lock.parent.mkdir(parents=True, exist_ok=True)
     if not _lane_queue_admits(package, lock):
         return False
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
+    if not create_exclusive(lock, f"{package} {now()} {summary}\npid={pid} pid_start={proc_start(pid)}\n"):
         return False
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(f"{package} {now()} {summary}\npid={pid} pid_start={proc_start(pid)}\n")
     _lane_queue_done(package, lock)
     return True
 
@@ -2780,42 +2804,37 @@ def supervise(max_ticks: int | None = None) -> None:
             sqlite_authority()  # migrate the registry once, under the lock (D35)
             recover_commands()
     me = STATE / "supervisor.pid"
-    # Exclusive and complete (DECISIONS D15; A08 root cause 2026-12-06): the record is written to a private file and
-    # hard-linked into place, which fails if the name exists. supervisor.pid therefore never exists empty or half
+    # Exclusive and complete (DECISIONS D15, D91): `create_exclusive` never leaves supervisor.pid empty or half
     # written. (Before, a kill between create and write left an empty file that made every restart within 10 s
-    # refuse, so a crash-restart sequence could end with no supervisor.) An empty or unparseable record can only be
-    # a remnant and is stale. Reads and deletes retry transient sharing violations (D24) instead of crashing startup.
-    mine = STATE / f"supervisor.pid.{os.getpid()}"
-    mine.write_text(f"{os.getpid()} {proc_start(os.getpid())}", encoding="utf-8")
-    try:
-        for _ in range(5):
+    # refuse.) An empty or unparseable record older than 2 s is a remnant of an older runtime and is stale. Reads and
+    # deletes retry transient sharing violations (D24) instead of crashing startup.
+    record = f"{os.getpid()} {proc_start(os.getpid())}"
+    for _ in range(10):
+        if create_exclusive(me, record):
+            break
+        text = None
+        for _r in range(40):
             try:
-                os.link(mine, me)
+                text = me.read_text(encoding="utf-8")
                 break
-            except FileExistsError:
-                text = None
-                for _r in range(40):
-                    try:
-                        text = me.read_text(encoding="utf-8")
-                        break
-                    except FileNotFoundError:
-                        text = ""
-                        break
-                    except PermissionError:
-                        time.sleep(0.05)
-                if text is None:
-                    raise SystemExit("supervisor.pid stays unreadable; refusing")
-                try:
-                    pid, start = text.split()
-                    if alive(int(pid), None if start == "None" else int(start)):
-                        raise SystemExit(f"supervisor already running (pid {pid})")
-                except ValueError:
-                    pass  # empty or garbled: a remnant, never a record in progress
-                unlink_retry(me)  # stale: its process is gone
-        else:
-            raise SystemExit("could not create supervisor.pid")
-    finally:
-        unlink_retry(mine)
+            except FileNotFoundError:
+                text = ""
+                break
+            except PermissionError:
+                time.sleep(0.05)
+        if text is None:
+            raise SystemExit("supervisor.pid stays unreadable; refusing")
+        try:
+            pid, start = text.split()
+            if alive(int(pid), None if start == "None" else int(start)):
+                raise SystemExit(f"supervisor already running (pid {pid})")
+        except ValueError:
+            if not _remnant(me):
+                time.sleep(0.5)
+                continue
+        unlink_retry(me)  # stale: its process is gone
+    else:
+        raise SystemExit("could not create supervisor.pid")
     emit("supervisor_started", "SUPERVISOR", pid=os.getpid())
     n = 0
     try:
