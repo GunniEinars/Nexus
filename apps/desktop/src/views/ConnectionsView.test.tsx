@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeBridge } from "../api/bridge";
 import type { ControlAction } from "../api/bridge";
-import type { HostInfo, HostProfile, HostTool, HostToolCandidate } from "../api/types";
+import type { HostInfo, HostProfile, HostTool, HostToolCandidate, PendingDevice } from "../api/types";
 import { ConnectionsView } from "./ConnectionsView";
 
 const GPU_NOTE = "AdapterRAM from Win32_VideoController is capped at 4 GB by the API; not a VRAM measurement";
@@ -332,3 +332,179 @@ describe("ConnectionsView local models (D64)", () => {
     expect(within(card).getByText("untested")).toBeTruthy();
   });
 });
+
+// G6h/D84: pending mobile devices. Every device string is untrusted display text.
+const PENDING_TITLE = "Mobile devices awaiting confirmation";
+const PENDING_DEVICE: PendingDevice = {
+  device_id: "dev-0123456789",
+  name: "Pixel 9",
+  projects: ["proj-alpha"],
+  redeemed_utc: "2026-12-06T06:00:00Z",
+  confirmation_code: "123456",
+};
+
+function pendingBridge(devices: PendingDevice[]): FakeBridge {
+  return new FakeBridge({
+    projects: [], snapshots: {}, events: {}, host: hostInfo(baseProfile()), remotePending: devices,
+  });
+}
+
+function openConfirm(card: HTMLElement): void {
+  fireEvent.click(within(card).getByRole("button", { name: "Confirm…" }));
+}
+
+describe("ConnectionsView pending mobile devices (G6h)", () => {
+  it("lists a pending device with its name, redeem time, projects, code and the guidance", async () => {
+    render(<ConnectionsView bridge={pendingBridge([PENDING_DEVICE])} />);
+
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    expect(within(card).getByText("Pixel 9")).toBeTruthy();
+    expect(within(card).getByText("2026-12-06T06:00:00Z")).toBeTruthy();
+    expect(within(card).getByText("Projects: proj-alpha")).toBeTruthy();
+    expect(within(card).getByText("123456")).toBeTruthy();
+    expect(within(card).getByText("Confirm only if the phone shows the same code")).toBeTruthy();
+
+    // The card is the first card in the view so a waiting phone is not buried.
+    const cards = document.querySelectorAll(".cv-card");
+    expect(cards[0]?.getAttribute("aria-label")).toBe(PENDING_TITLE);
+  });
+
+  it("requires the inline confirmation step before calling confirm", async () => {
+    const bridge = pendingBridge([PENDING_DEVICE]);
+    render(<ConnectionsView bridge={bridge} />);
+
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    openConfirm(card);
+    expect(bridge.remoteConfirms).toHaveLength(0);
+    expect(within(card).getByText("Confirm Pixel 9 with code 123456?")).toBeTruthy();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    expect(bridge.remoteConfirms).toHaveLength(0);
+    expect(within(card).getByRole("button", { name: "Confirm…" })).toBeTruthy();
+  });
+
+  it("confirms, records the call and leaves the device gone with a success message", async () => {
+    const bridge = pendingBridge([PENDING_DEVICE]);
+    render(<ConnectionsView bridge={bridge} />);
+
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    openConfirm(card);
+    fireEvent.click(within(card).getByRole("button", { name: "Yes, confirm" }));
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe("Pixel 9 is confirmed");
+    expect(bridge.remoteConfirms).toEqual([{ deviceId: PENDING_DEVICE.device_id, code: "123456" }]);
+    await waitFor(() => expect(screen.queryByRole("region", { name: PENDING_TITLE })).toBeNull());
+  });
+
+  it("shows exactly the wrong-code message on a mismatch", async () => {
+    const bridge = pendingBridge([PENDING_DEVICE]);
+    bridge.remoteConfirmError = { outcome: "mismatch", detail: "HTTP 409: no pending device with that id and code" };
+    render(<ConnectionsView bridge={bridge} />);
+
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    openConfirm(card);
+    fireEvent.click(within(card).getByRole("button", { name: "Yes, confirm" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("The code does not match this device");
+    expect(bridge.remoteConfirms).toHaveLength(1);
+  });
+
+  it("shows a failure with the CLI fallback hint", async () => {
+    const bridge = pendingBridge([PENDING_DEVICE]);
+    bridge.remoteConfirmError = { outcome: "failed", detail: "API unreachable: offline" };
+    render(<ConnectionsView bridge={bridge} />);
+
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    openConfirm(card);
+    fireEvent.click(within(card).getByRole("button", { name: "Yes, confirm" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not confirm: API unreachable: offline");
+    const code = within(alert).getByText("dcc remote confirm");
+    expect(code.tagName.toLowerCase()).toBe("code");
+    expect(alert.textContent).toContain("You can also confirm on this computer with dcc remote confirm.");
+    expect(alert.textContent).not.toContain("`");
+  });
+
+  it("hides the card when nothing is pending", async () => {
+    render(<ConnectionsView bridge={pendingBridge([])} />);
+    await screen.findByText("Studio PC");
+
+    expect(screen.queryByRole("region", { name: PENDING_TITLE })).toBeNull();
+    expect(screen.queryByText("Confirm only if the phone shows the same code")).toBeNull();
+  });
+
+  it("shows pending devices before discovery and confirms them there", async () => {
+    const bridge = new FakeBridge({
+      projects: [], snapshots: {}, events: {},
+      host: hostInfo(null, { identity: null }),
+      remotePending: [PENDING_DEVICE],
+    });
+    render(<ConnectionsView bridge={bridge} />);
+
+    expect(await screen.findByText("This computer has not been discovered yet")).toBeTruthy();
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    expect(within(card).getByText("Pixel 9")).toBeTruthy();
+    expect(within(card).getByText("123456")).toBeTruthy();
+
+    openConfirm(card);
+    fireEvent.click(within(card).getByRole("button", { name: "Yes, confirm" }));
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe("Pixel 9 is confirmed");
+    expect(bridge.remoteConfirms).toHaveLength(1);
+  });
+
+  it("shows pending devices when host discovery fails", async () => {
+    const bridge = new FailingBridge();
+    bridge.pendingDevices.push(PENDING_DEVICE);
+    render(<ConnectionsView bridge={bridge} />);
+
+    expect(await screen.findByText("host unavailable")).toBeTruthy();
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    expect(within(card).getByText("Pixel 9")).toBeTruthy();
+    expect(within(card).getByText("123456")).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Confirm…" })).toBeTruthy();
+  });
+
+
+  it("labels a device that has no name", async () => {
+    render(<ConnectionsView bridge={pendingBridge([{ ...PENDING_DEVICE, name: null, projects: null }])} />);
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    expect(within(card).getByText("Unnamed device")).toBeTruthy();
+  });
+
+  it("picks up a newly pending device on the 10 s refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      const bridge = pendingBridge([]);
+      render(<ConnectionsView bridge={bridge} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.queryByRole("region", { name: PENDING_TITLE })).toBeNull();
+
+      bridge.pendingDevices.push({
+        ...PENDING_DEVICE, device_id: "dev-abcdef0123", name: "New phone", confirmation_code: "654321",
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+
+      const card = screen.getByRole("region", { name: PENDING_TITLE });
+      expect(within(card).getByText("New phone")).toBeTruthy();
+      expect(within(card).getByText("654321")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders a hostile device name as literal text, never HTML", async () => {
+    const { container } = render(
+      <ConnectionsView bridge={pendingBridge([{ ...PENDING_DEVICE, name: HOSTILE, projects: [HOSTILE] }])} />,
+    );
+    const card = await screen.findByRole("region", { name: PENDING_TITLE });
+    expect(within(card).getByText(HOSTILE)).toBeTruthy();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("[onerror]")).toBeNull();
+  });
+});
