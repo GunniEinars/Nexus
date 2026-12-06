@@ -29,6 +29,14 @@ const item = (seq: number, kind: string, role: string, extra: Partial<Conversati
   ...ev(seq, kind, { actor_role: role }), content: null, trust: null, ...extra,
 } as ConversationItem);
 
+function makeGoal(over: Partial<Goal> & Pick<Goal, "goal_id" | "level" | "title">): Goal {
+  return {
+    parent_id: null, outcome: "Outcome", state: "active", priority: 50, responsible: "owner", spec: {}, limits: {},
+    created_by: "owner", created_utc: "2026-12-05T10:00:00Z", updated_utc: "2026-12-05T10:00:00Z",
+    completed_utc: null, blocked_reason: null, version: 1, criteria: [], depends_on: [], ...over,
+  };
+}
+
 function setup(opts: {
   snap?: Partial<Snapshot>; conversation?: ConversationPage; events?: DccEvent[]; goals?: GoalsInfo;
 } = {}) {
@@ -190,6 +198,41 @@ describe("principal workspace (Signal 2)", () => {
       }),
     });
     expect(screen.getByText(/accepted by NEXUS/)).toBeTruthy();
+  });
+
+  it("offers the project's higher-level goals as parent options in the goal form", async () => {
+    const project = makeGoal({ goal_id: "G-PROJ", level: "project", title: "Ship the program" });
+    const mission = makeGoal({ goal_id: "G-MSN", level: "mission", title: "Ship auth" });
+    setup({ goals: { schema: "v4", goals: [project, mission] } });
+    fireEvent.click(screen.getByRole("button", { name: "Goal" }));
+
+    // The form defaults to level "mission", so only the project goal is strictly higher and may be a parent.
+    expect(await screen.findByRole("option", { name: /Ship the program/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Ship auth/ })).toBeNull();
+    expect((screen.getByLabelText("Parent goal") as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  it("sends the chosen parent with goal_create and omits the parent key when none is chosen", async () => {
+    const project = makeGoal({ goal_id: "G-PROJ", level: "project", title: "Ship the program" });
+
+    const first = setup({ goals: { schema: "v4", goals: [project] } });
+    fillGoalForm();
+    await screen.findByRole("option", { name: /Ship the program/ });
+    fireEvent.change(screen.getByLabelText("Parent goal"), { target: { value: "G-PROJ" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create goal" })); });
+
+    expect(first.calls[0].kind).toBe("goal_create");
+    expect(first.calls[0].args).toMatchObject({ parent: "G-PROJ" });
+    expect("parent_id" in (first.calls[0].args ?? {})).toBe(false);   // the wire contract uses `parent`
+    cleanup();
+
+    const second = setup({ goals: { schema: "v4", goals: [project] } });
+    fillGoalForm();
+    await screen.findByRole("option", { name: /Ship the program/ });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create goal" })); });
+
+    expect(second.calls[0].kind).toBe("goal_create");
+    expect("parent" in (second.calls[0].args ?? {})).toBe(false);
   });
 
   it("sends no mission when goal_create is rejected", async () => {
