@@ -709,3 +709,15 @@ un-20261205T082852`.
   `cargo test` gives 4 passed, 0 failed.
 - The MSYS2 installation's provenance was not re-verified here (pre-existing on the workstation). It is used only
   for developer test builds at Medium.
+
+## Mobile gateway re-qualification after T6, T8 and D84, 2026-12-06 07:30 UTC — 18/18
+
+- Runtime `e191d8cf1869`; supervisors and API restarted on it (API health `stale: false`).
+- `docs/operations/probes/qualify_mobile_gateway.py`, loopback only, against the real dcc-auto supervisor:
+  **18/18 PASS.**
+  - Disabled by default 503; app shell with CSP.
+  - **G6f:** the device-bound code matched `dcc remote pending`, and a wrong confirmation code was refused.
+  - Pending device 401; host proof and ES256 host key; project scoping; signed responses; fresh-nonce key proof.
+  - Remote snapshot (47 tasks); emergency pause executed by the supervisor (`issued_by=device:…`); standard resume
+    refused without confirmation (428) and executed with it; restricted command 403; revoked device 401.
+  - Remote access disabled again (503). Afterwards `dcc remote status` shows `enabled: false`.
