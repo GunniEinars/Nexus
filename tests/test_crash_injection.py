@@ -49,7 +49,14 @@ def test_supervisor_survives_repeated_hard_kills_with_exactly_once_effects(make_
             if all(s == "WORKER_DONE" for s in states.values()):
                 break
             time.sleep(0.5)
-        assert all(e.state_of(t["id"]) == "WORKER_DONE" for t in tasks), {t["id"]: e.state_of(t["id"]) for t in tasks}
+        stuck = {t["id"]: e.state_of(t["id"]) for t in tasks if e.state_of(t["id"]) != "WORKER_DONE"}
+        if stuck:                                                    # a string message: pytest truncates dict reprs
+            reg = orch.load_tasks()
+            detail = {tid: {k: reg.get(tid, {}).get(k) for k in ("state", "attempts", "pid", "pid_start",
+                                                                  "dispatch_pending", "last_error")}
+                      for tid in stuck}
+            pytest.fail("not finished: " + json.dumps(detail, default=str) + " events: "
+                        + json.dumps([ev for tid in stuck for ev in e.events(None, tid)][-20:], default=str))
     finally:
         sup.kill()
         sup.wait(30)
