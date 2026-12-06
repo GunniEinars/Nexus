@@ -275,6 +275,23 @@ export interface VisualImage {
   data_url: string;           // data:image/png;base64,... (CSP allows img-src data:)
 }
 
+// ---------------------------------------------------------------- remote mobile devices (G6h, D84)
+/** A phone that redeemed a pairing link and waits for the owner to confirm its device-bound code (D84).
+ *  Every string is untrusted display data: render as text, never HTML. */
+export interface PendingDevice {
+  device_id: string;                 // dev-<10 hex>
+  name: string | null;
+  projects: string[] | null;
+  redeemed_utc: string | null;
+  confirmation_code: string;         // 6 digits, bound to this device
+}
+
+/** The outcome of a confirm attempt. `confirmed` carries the device that left the pending list; every other
+ *  outcome carries the error text (already bounded) for display. The call never rejects. */
+export type RemoteConfirmResult =
+  | { outcome: "confirmed"; device_id: string }
+  | { outcome: "mismatch" | "invalid" | "rate_limited" | "failed"; detail: string };
+
 // ---------------------------------------------------------------- file / worktree inspection (WS5, D70)
 export type TaskRef = "branch" | "base";
 export interface TaskTreeEntry { name: string; path: string; type: "dir" | "file"; size: number | null; }

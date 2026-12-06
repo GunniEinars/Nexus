@@ -1,0 +1,138 @@
+// G6h/D84: the pending-device bridge. The Tauri command `api_remote_confirm` is the only POST route the desktop
+// has for this; its error convention is the same as `api_post_command` (`HTTP <code>: <body>`).
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+import { invoke } from "@tauri-apps/api/core";
+import { FakeBridge, TauriBridge } from "./bridge";
+import type { PendingDevice } from "./types";
+
+const DEVICE: PendingDevice = {
+  device_id: "dev-0123456789",
+  name: "Pixel 9",
+  projects: ["proj-alpha"],
+  redeemed_utc: "2026-12-06T06:00:00Z",
+  confirmation_code: "123456",
+};
+
+const CONFIRM_OK = JSON.stringify({ device_id: DEVICE.device_id, status: "active", confirmed_by: "desktop" });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("TauriBridge remote pending", () => {
+  it("parses the pending list from GET /v1/remote/pending", async () => {
+    const mockInvoke = vi.mocked(invoke);
+    mockInvoke.mockResolvedValue(JSON.stringify({ pending: [DEVICE] }));
+
+    await expect(new TauriBridge().remotePending()).resolves.toEqual([DEVICE]);
+    expect(mockInvoke).toHaveBeenCalledWith("api_get", { path: "/v1/remote/pending" });
+  });
+
+  it("resolves an empty list when an older API has no pending route (404)", async () => {
+    vi.mocked(invoke).mockRejectedValue("HTTP 404: not found");
+    await expect(new TauriBridge().remotePending()).resolves.toEqual([]);
+  });
+
+  it("propagates any other pending error", async () => {
+    vi.mocked(invoke).mockRejectedValue("HTTP 500: boom");
+    await expect(new TauriBridge().remotePending()).rejects.toBe("HTTP 500: boom");
+  });
+});
+
+describe("TauriBridge remote confirm", () => {
+  it("invokes api_remote_confirm with the device and code and maps 200 to confirmed", async () => {
+    const mockInvoke = vi.mocked(invoke);
+    mockInvoke.mockResolvedValue(CONFIRM_OK);
+
+    await expect(new TauriBridge().remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code))
+      .resolves.toEqual({ outcome: "confirmed", device_id: DEVICE.device_id });
+    expect(mockInvoke).toHaveBeenCalledWith("api_remote_confirm", {
+      deviceId: DEVICE.device_id, confirmationCode: DEVICE.confirmation_code,
+    });
+  });
+
+  it("maps an HTTP 409 rejection to mismatch", async () => {
+    vi.mocked(invoke).mockRejectedValue('HTTP 409: {"error": "no pending device with that id and code"}');
+    await expect(new TauriBridge().remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code))
+      .resolves.toMatchObject({ outcome: "mismatch" });
+  });
+
+  it("maps an HTTP 400 rejection to invalid", async () => {
+    vi.mocked(invoke).mockRejectedValue("HTTP 400: bad request");
+    await expect(new TauriBridge().remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code))
+      .resolves.toMatchObject({ outcome: "invalid" });
+  });
+
+  it("maps an HTTP 429 rejection to rate_limited", async () => {
+    vi.mocked(invoke).mockRejectedValue("HTTP 429: too many commands");
+    await expect(new TauriBridge().remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code))
+      .resolves.toMatchObject({ outcome: "rate_limited" });
+  });
+
+  it("maps any other rejection to failed with the message", async () => {
+    vi.mocked(invoke).mockRejectedValue("API unreachable: connection refused");
+    await expect(new TauriBridge().remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code))
+      .resolves.toEqual({ outcome: "failed", detail: "API unreachable: connection refused" });
+  });
+
+  it("truncates a long failure detail to 300 characters", async () => {
+    vi.mocked(invoke).mockRejectedValue("x".repeat(500));
+    const result = await new TauriBridge().remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code);
+    expect(result.outcome).toBe("failed");
+    expect("detail" in result ? result.detail.length : -1).toBe(300);
+  });
+
+  it("rejects a malformed device id or code locally without invoking", async () => {
+    const bridge = new TauriBridge();
+    const cases: [string, string][] = [
+      ["dev-XYZ", "123456"],
+      ["device-0123456789", "123456"],
+      [DEVICE.device_id, "12ab56"],
+      [DEVICE.device_id, "12345"],
+      [DEVICE.device_id, "1234567"],
+    ];
+    for (const [id, code] of cases) {
+      await expect(bridge.remoteConfirm(id, code)).resolves.toMatchObject({ outcome: "invalid" });
+    }
+    expect(vi.mocked(invoke)).not.toHaveBeenCalled();
+  });
+
+  it("resolves a successful body that does not report the device id", async () => {
+    vi.mocked(invoke).mockResolvedValue("not json");
+    await expect(new TauriBridge().remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code))
+      .resolves.toEqual({ outcome: "confirmed", device_id: DEVICE.device_id });
+  });
+});
+
+describe("FakeBridge remote pending", () => {
+  it("returns copies of the seeded devices and records a confirmed removal", async () => {
+    const bridge = new FakeBridge({
+      projects: [], snapshots: {}, events: {}, remotePending: [DEVICE],
+    });
+    const list = await bridge.remotePending();
+    expect(list).toEqual([DEVICE]);
+    expect(list[0]).not.toBe(DEVICE);
+
+    await expect(bridge.remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code))
+      .resolves.toEqual({ outcome: "confirmed", device_id: DEVICE.device_id });
+    await expect(bridge.remotePending()).resolves.toEqual([]);
+    expect(bridge.remoteConfirms).toEqual([{ deviceId: DEVICE.device_id, code: DEVICE.confirmation_code }]);
+  });
+
+  it("resolves mismatch for a wrong code and keeps the device", async () => {
+    const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {}, remotePending: [DEVICE] });
+    await expect(bridge.remoteConfirm(DEVICE.device_id, "000000")).resolves.toMatchObject({ outcome: "mismatch" });
+    await expect(bridge.remotePending()).resolves.toHaveLength(1);
+  });
+
+  it("allows a test to force an outcome", async () => {
+    const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {}, remotePending: [DEVICE] });
+    bridge.remoteConfirmError = { outcome: "rate_limited", detail: "slow down" };
+    await expect(bridge.remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code))
+      .resolves.toEqual({ outcome: "rate_limited", detail: "slow down" });
+    await expect(bridge.remotePending()).resolves.toHaveLength(1);
+  });
+});

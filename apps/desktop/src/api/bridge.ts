@@ -1,8 +1,8 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
-  GoalsInfo, HostInfo, ProjectSummary, Snapshot, TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture,
-  VisualImage } from "./types";
+  GoalsInfo, HostInfo, PendingDevice, ProjectSummary, RemoteConfirmResult, Snapshot, TaskDiff, TaskFile, TaskRef,
+  TaskTree, VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -42,6 +42,13 @@ export interface Bridge {
   taskFile(projectId: string, taskId: string, path: string, ref?: TaskRef): Promise<TaskFile | null>;
   /** Goals with criteria and supervisor-measured evidence (D53). Read-only; completion is never a command. */
   goals(projectId: string): Promise<GoalsInfo>;
+  /** Mobile devices that redeemed a pairing link and wait for confirmation, each with the code its phone shows
+   *  (D84). Read-only; names, projects and ids are untrusted display data. A missing route (older API) resolves
+   *  to an empty list. */
+  remotePending(): Promise<PendingDevice[]>;
+  /** Confirm a pending device after comparing the code the phone shows (D84). Never rejects: HTTP errors are
+   *  mapped to an outcome the view can render. A malformed id or code is rejected locally without a request. */
+  remoteConfirm(deviceId: string, code: string): Promise<RemoteConfirmResult>;
   /** Visual captures and their feedback, newest first (D58). Read-only; window titles are untrusted. */
   visualCaptures(projectId: string): Promise<VisualCapture[]>;
   /** One stored PNG of a capture: the original (file omitted) or an annotated variant listed in its feedback.
@@ -56,6 +63,10 @@ const ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const TASK_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 export const CAPTURE_ID_RE = /^V-\d{8}T\d{6}-[0-9a-f]{4}$/;
 const CAPTURE_FILE_RE = /^V-\d{8}T\d{6}-[0-9a-f]{4}(\.fb\d{1,4})?\.png$/;
+/** D84: the pending-device id and the 6-digit device-bound confirmation code accepted by the API. */
+export const DEVICE_ID_RE = /^dev-[0-9a-f]{10}$/;
+export const CONFIRMATION_CODE_RE = /^[0-9]{6}$/;
+const REMOTE_DETAIL_MAX = 300;
 
 export function assertProjectId(id: string): string {
   if (!ID_RE.test(id)) throw new Error(`invalid project id: ${id}`);
@@ -181,6 +192,40 @@ export class TauriBridge implements Bridge {
     return this.getOrNull<TaskFile>(`/v1/projects/${assertProjectId(projectId)}/tasks/${encodeURIComponent(taskId)}/file?${q}`);
   }
 
+  async remotePending(): Promise<PendingDevice[]> {
+    const body = await this.getOrNull<{ pending: PendingDevice[] }>("/v1/remote/pending");
+    return body?.pending ?? [];
+  }
+
+  /** G6h: the webview has no generic POST command (Tauri's `api_post_command` is bound to project commands), so
+   *  the desktop confirm goes through the dedicated `api_remote_confirm` command. Its error convention matches
+   *  `api_post_command`: the response body text on 2xx, `HTTP <code>: <body>` on an HTTP error, another string
+   *  otherwise (unknown command, unreachable API). Unknown command therefore maps to `failed`, never to a crash. */
+  async remoteConfirm(deviceId: string, code: string): Promise<RemoteConfirmResult> {
+    if (!DEVICE_ID_RE.test(deviceId) || !CONFIRMATION_CODE_RE.test(code)) {
+      return { outcome: "invalid", detail: "device_id and a 6-digit confirmation_code are required" };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    try {
+      const text = await invoke<string>("api_remote_confirm", { deviceId, confirmationCode: code });
+      let confirmedId = deviceId;
+      try {
+        const body = JSON.parse(text) as { device_id?: unknown };
+        if (typeof body?.device_id === "string") confirmedId = body.device_id;
+      } catch {
+        // The API always answers JSON; an unexpected body still means the request succeeded.
+      }
+      return { outcome: "confirmed", device_id: confirmedId };
+    } catch (err) {
+      const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      const detail = message.slice(0, REMOTE_DETAIL_MAX);
+      if (message.startsWith("HTTP 409:")) return { outcome: "mismatch", detail };
+      if (message.startsWith("HTTP 400:")) return { outcome: "invalid", detail };
+      if (message.startsWith("HTTP 429:")) return { outcome: "rate_limited", detail };
+      return { outcome: "failed", detail };
+    }
+  }
+
   async visualCaptures(projectId: string): Promise<VisualCapture[]> {
     return (await this.get<{ captures: VisualCapture[] }>(`/v1/projects/${assertProjectId(projectId)}/visual`)).captures;
   }
@@ -263,7 +308,32 @@ export class FakeBridge implements Bridge {
                              execution?: Record<string, ExecutionInfo>; diffs?: Record<string, TaskDiff>;
                              visual?: Record<string, VisualCapture[]>; images?: Record<string, VisualImage>;
                              goals?: Record<string, GoalsInfo>; host?: HostInfo;
-                             trees?: Record<string, TaskTree>; files?: Record<string, TaskFile> }) {}
+                             trees?: Record<string, TaskTree>; files?: Record<string, TaskFile>;
+                             remotePending?: PendingDevice[] }) {
+    this.pendingDevices = (data.remotePending ?? []).map((d) => ({ ...d }));
+  }
+
+  /** Mutable pending list: a successful confirm removes the device; a test may push a device for a poll. */
+  pendingDevices: PendingDevice[];
+  /** Every confirm attempt, in order. */
+  remoteConfirms: { deviceId: string; code: string }[] = [];
+  /** Test helper: force an outcome (e.g. a mismatch or a transport failure) instead of the code check. */
+  remoteConfirmError: RemoteConfirmResult | null = null;
+
+  async remotePending(): Promise<PendingDevice[]> {
+    return this.pendingDevices.map((d) => ({ ...d }));
+  }
+
+  async remoteConfirm(deviceId: string, code: string): Promise<RemoteConfirmResult> {
+    this.remoteConfirms.push({ deviceId, code });
+    if (this.remoteConfirmError) return this.remoteConfirmError;
+    const i = this.pendingDevices.findIndex((d) => d.device_id === deviceId);
+    if (i < 0 || this.pendingDevices[i].confirmation_code !== code) {
+      return { outcome: "mismatch", detail: "confirmation code does not match" };
+    }
+    this.pendingDevices.splice(i, 1);
+    return { outcome: "confirmed", device_id: deviceId };
+  }
 
   submitted: { projectId: string; kind: CommandKind; args: Record<string, unknown>; commandId: string }[] = [];
 
