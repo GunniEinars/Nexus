@@ -315,8 +315,23 @@
   cursor: pointer;
 }
 .mt-project:hover { background: var(--bg-hover); }
-.mt-project-name { font-size: var(--t-heading); color: var(--fg-strong); font-weight: 600; margin: 0; }
-.mt-project-id { color: var(--fg-muted); font-size: var(--t-small); font-family: var(--font-mono); }
+/* D11: name above, slug on its own muted line. A long name is clamped to two lines with an ellipsis; `title`
+   on the element keeps the full name reachable. */
+.mt-project-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.mt-project-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--t-heading);
+  color: var(--fg-strong);
+  font-weight: 600;
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.mt-project-id { display: block; color: var(--fg-muted); font-size: var(--t-small); font-family: var(--font-mono); max-width: 100%; overflow-wrap: anywhere; }
 
 /* ---------------------------------------------------------------------------------------------- home cards */
 
@@ -350,7 +365,18 @@
 
 /* ---------------------------------------------------------------------------------------------- conversation */
 
-.mt-thread { display: flex; flex-direction: column; gap: var(--s-3); }
+/* D6: the conversation is a viewport-bound column. The thread scrolls inside `.mt-main`, the composer stays pinned
+   above the fixed bottom navigation, and the document itself does not scroll away from either. */
+.mt-app.is-chat { height: 100dvh; min-height: 0; overflow: hidden; }
+.mt-app.is-chat .mt-main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: calc(var(--mt-nav-h) + var(--s-4) + env(safe-area-inset-bottom));
+}
+
+.mt-thread { display: flex; flex-direction: column; gap: var(--s-3); width: 100%; }
 .mt-turn {
   max-width: 92%;
   padding: var(--s-3) var(--s-4);
@@ -359,14 +385,23 @@
   background: var(--bg-panel);
   color: var(--fg);
   line-height: var(--lh-reading);
+  overflow-wrap: anywhere;
 }
 .mt-turn.is-owner { align-self: flex-end; background: var(--brand-softer); border-color: var(--line-glow); }
 .mt-turn.is-principal { align-self: flex-start; }
-.mt-turn-who { font-size: var(--t-micro); text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-muted); margin-bottom: var(--s-1); }
+.mt-turn-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-1); }
+.mt-turn-who { font-size: var(--t-micro); text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-muted); }
 .mt-turn.is-owner .mt-turn-who { color: var(--brand-ink); }
+.mt-turn-time { flex: none; color: var(--fg-muted); font-size: var(--t-micro); font-variant-numeric: tabular-nums; }
 .mt-turn .md { font-size: var(--t-reading); }
+.mt-thread-end { width: 100%; height: 1px; }
 
-.mt-composer { position: sticky; bottom: calc(var(--mt-nav-h) + var(--s-2) + env(safe-area-inset-bottom)); }
+.mt-composer {
+  position: sticky;
+  bottom: calc(var(--mt-nav-h) + var(--s-2) + env(safe-area-inset-bottom));
+  z-index: 5;
+  background: var(--bg-panel);
+}
 .mt-segment { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-pill); overflow: hidden; }
 .mt-segment button {
   min-height: var(--mt-touch);

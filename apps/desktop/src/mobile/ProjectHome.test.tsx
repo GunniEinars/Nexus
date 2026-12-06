@@ -37,14 +37,26 @@ function setup(
   const command = vi.fn(async (_pid: string, _kind: string, _args: Record<string, unknown>, _opts?: { confirmed?: boolean }) => receipt);
   const get = vi.fn(async (path: string) => {
     if (path.endsWith("/snapshot")) return snap;
-    if (path.includes("/events")) return { events };
+    if (path.includes("/events")) {
+      const query = new URLSearchParams(path.split("?")[1] ?? "");
+      const after = Number(query.get("after") ?? 0);
+      const limit = Number(query.get("limit") ?? 200);
+      const page = events
+        .filter((entry) => entry.seq > after)
+        .sort((a, b) => a.seq - b.seq)
+        .slice(0, limit);
+      return { events: page };
+    }
     if (path.includes("/conversation")) {
-      const mission = events.find((e) => e.kind === "owner.instruction");
-      return {
-        items: mission ? [{ ...mission, content: mission.payload.text as string, trust: "untrusted" }] : [],
-        next_after: mission?.seq ?? 0,
-        messages: [],
-      };
+      const query = new URLSearchParams(path.split("?")[1] ?? "");
+      const after = Number(query.get("after") ?? 0);
+      const limit = Number(query.get("limit") ?? 500);
+      const missions = events
+        .filter((e) => e.kind === "owner.instruction" && e.seq > after)
+        .sort((a, b) => a.seq - b.seq)
+        .slice(0, limit)
+        .map((e) => ({ ...e, content: e.payload.text as string, trust: "untrusted" }));
+      return { items: missions, next_after: missions.length ? missions[missions.length - 1].seq : after, messages: [] };
     }
     throw new Error(`unexpected path ${path}`);
   });
@@ -75,6 +87,49 @@ describe("ProjectHome", () => {
     expect(screen.getByText("deepseek/flash")).toBeTruthy();
     expect(screen.getByText(/T2 failed/)).toBeTruthy();
     expect(screen.getByText("T3")).toBeTruthy();
+  });
+
+  it("shows the current mission's title and state", async () => {
+    const mission = event(3, "owner.instruction", {
+      actor_role: "owner", payload: { mode: "mission", text: "# R2 mobile mission\n\nDetails follow." },
+    });
+    const { client } = setup([mission, event(4, "task.transition", { task_id: "T3", payload: { to_state: "MERGED" } })]);
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+
+    expect(await screen.findByText("R2 mobile mission")).toBeTruthy();
+    expect(screen.getByText("Current mission")).toBeTruthy();
+    expect(screen.getAllByText(/Developing · 1 worker/).length).toBeGreaterThan(0);
+  });
+
+  it("says No active mission only when the rule finds none", async () => {
+    const { client } = setup([event(4, "task.transition", { task_id: "T3", payload: { to_state: "MERGED" } })]);
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+
+    expect(await screen.findByText("No active mission")).toBeTruthy();
+  });
+
+  it("does not treat a message-mode instruction alone as a mission", async () => {
+    const message = event(3, "owner.instruction", {
+      actor_role: "owner", payload: { mode: "message", text: "# Just a chat message" },
+    });
+    const { client } = setup([message]);
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+
+    expect(await screen.findByText("No active mission")).toBeTruthy();
+    expect(screen.queryByText("Just a chat message")).toBeNull();
+  });
+
+  it("finds a current mission older than the previous 200-event window", async () => {
+    const mission = event(3, "owner.instruction", {
+      actor_role: "owner", payload: { mode: "mission", text: "# Older mission still current" },
+    });
+    const filler = Array.from({ length: 300 }, (_, index) => event(index + 4, "usage.observed"));
+    const busy: Snapshot = { ...snapshot, head_seq: 303 };
+    const { client } = setup([mission, ...filler], busy);
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+
+    // The old code fetched only head_seq - 200 = 103.., which excludes sequence 3.
+    expect(await screen.findByText("Older mission still current")).toBeTruthy();
   });
 
   it("shows a running worker's branch on its own muted monospace line", async () => {

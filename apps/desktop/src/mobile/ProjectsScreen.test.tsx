@@ -73,4 +73,28 @@ describe("ProjectsScreen", () => {
     const row = await screen.findByRole("button", { name: /Project One/ });
     expect(row.className).toContain("mt-touch");
   });
+
+  it("renders the name and the slug as separate elements, with the slug muted", async () => {
+    const name = "dcc-auto (integration clone) with a deliberately long project name";
+    const { client } = setup(async () => ({ projects: [project("dcc-auto", name, true)] }));
+    render(<ProjectsScreen client={client} onOpen={vi.fn()} />);
+
+    const nameEl = await screen.findByText(name);
+    const slugEl = screen.getByText("dcc-auto");
+
+    // Separate elements on separate lines: neither contains the other and both share the text column.
+    expect(nameEl).not.toBe(slugEl);
+    expect(nameEl.contains(slugEl)).toBe(false);
+    expect(slugEl.contains(nameEl)).toBe(false);
+    expect(nameEl.parentElement).toBe(slugEl.parentElement);
+    expect(nameEl.parentElement?.className).toContain("mt-project-text");
+
+    // The full name survives the two-line clamp in `title`.
+    expect(nameEl.getAttribute("title")).toBe(name);
+
+    // The slug is its own muted line (block-level, muted token class and the project-id style).
+    expect(slugEl.tagName).toBe("SPAN");
+    expect(slugEl.className).toContain("mt-project-id");
+    expect(slugEl.className).toContain("mt-muted");
+  });
 });
