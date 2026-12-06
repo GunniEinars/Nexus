@@ -259,3 +259,15 @@ def test_configured_but_missing_runtime_refuses(make_env, tmp_path):
     m1_env(make_env, tmp_path, agent_python="9.9.9")
     with pytest.raises(RuntimeError, match="not provisioned"):
         orch.low_worker_env({}, tmp_path / "x")
+
+
+
+def test_prompt_uses_the_agents_python_not_the_supervisors(make_env, tmp_path):
+    """Q5 finding: the rendered prompt named the supervisor's interpreter ({PYTHON}); a Low agent must use its own
+    `python` shim (the adopted runtime), so the supervisor's interpreter path is rewritten."""
+    m1_env(make_env, tmp_path)
+    sup = Path(orch.S.python or sys.executable)
+    text = f"Heavy lane: `{sup.as_posix()} orch.py heavy acquire`; also \"{sup}\" -m pytest"
+    out = orch.mode1_prompt(text, {"id": "T1", "worktree": "C:/x/wt"}, tmp_path / "a")
+    assert str(sup) not in out and sup.as_posix() not in out
+    assert "python orch.py heavy acquire" in out and "python -m pytest" in out

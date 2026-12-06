@@ -530,6 +530,9 @@ def mode1_prompt(text: str, task: dict, ad: Path) -> str:
     for old, new in pairs:
         for o in {str(old), Path(old).as_posix(), str(Path(old))}:
             text = text.replace(o, Path(new).as_posix())
+    sup_py = Path(S.python or sys.executable)  # D83: the agent's `python` is its shim (the adopted runtime when set)
+    for o in {str(sup_py), sup_py.as_posix()}:
+        text = text.replace(f'"{o}"', "python").replace(o, "python")
     client = (Path(__file__).resolve().parent / "broker.ps1").as_posix()
     return text + (
         "\n\n## Restricted run (NEXUS restricted-workers profile)\n\nYou run at Low integrity: the supervisor's files are neither "
