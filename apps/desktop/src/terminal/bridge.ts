@@ -70,6 +70,9 @@ export interface TerminalBridge {
   resize(sessionId: string, cols: number, rows: number): Promise<void>;
   /** Idempotent close; the session stays listed until it reports ended. */
   close(sessionId: string): Promise<void>;
+  /** Close every session of one project with one profile and resolve with how many were closed (D90 emergency
+   *  stop closes `task-low` only; `owner` sessions are never closed by a project stop). */
+  closeProject(projectId: string, profile: TerminalProfile): Promise<number>;
   /** Close every session (desktop exit / explicit owner action). */
   closeAll(): Promise<void>;
   /** Surviving sessions, state as reported. No reattachment is implied. */
@@ -142,6 +145,11 @@ export class TauriTerminalBridge implements TerminalBridge {
     await invoke("terminal_close", { sessionId });
   }
 
+  async closeProject(projectId: string, profile: TerminalProfile): Promise<number> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<number>("terminal_close_project", { projectId, profile });
+  }
+
   async closeAll(): Promise<void> {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("terminal_close_all");
@@ -167,6 +175,7 @@ export class FakeTerminalBridge implements TerminalBridge {
   writes: { sessionId: string; data: string; bytes: number }[] = [];
   resizes: { sessionId: string; cols: number; rows: number }[] = [];
   closes: string[] = [];
+  closeProjectCalls: { projectId: string; profile: TerminalProfile }[] = [];
   closeAllCalls = 0;
   listCalls = 0;
   sessions: TerminalSessionInfo[];
@@ -216,6 +225,16 @@ export class FakeTerminalBridge implements TerminalBridge {
   async close(sessionId: string): Promise<void> {
     this.closes.push(sessionId);
     this.sessions = this.sessions.map((s) => (s.session_id === sessionId ? { ...s, state: "ended" } : s));
+  }
+
+  async closeProject(projectId: string, profile: TerminalProfile): Promise<number> {
+    this.closeProjectCalls.push({ projectId, profile });
+    const closed = this.sessions.filter((s) => s.project_id === projectId && s.profile === profile);
+    const ids = new Set(closed.map((s) => s.session_id));
+    this.sessions = this.sessions.map((s) => (ids.has(s.session_id) ? { ...s, state: "ended" } : s));
+    // The Rust side emits exit/closed for every session it ends; the view learns the state from these events.
+    for (const session of closed) this.emit({ session_id: session.session_id, kind: "closed" });
+    return closed.length;
   }
 
   async closeAll(): Promise<void> {

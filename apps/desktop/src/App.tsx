@@ -314,7 +314,7 @@ export function App({ bridge }: { bridge: Bridge }) {
         {selected ? (
           <>
             <DrawerSection title="Owner controls" hint="every action is a durable command">
-              <OwnerControls bridge={bridge} projectId={selected} snapshot={snap} submit={submit} />
+              <OwnerControls bridge={bridge} projectId={selected} snapshot={snap} submit={submit} terminal={terminalBridge} />
             </DrawerSection>
             <DrawerSection title="Recent commands" hint="accepted is not executed">
               {tracked.length ? <CommandLog tracked={tracked} /> : <p className="muted">No commands sent in this session.</p>}

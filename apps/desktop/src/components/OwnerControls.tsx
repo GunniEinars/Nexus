@@ -4,6 +4,7 @@ import { OctagonX, Pause, Play, Power, Square, Waves } from "lucide-react";
 import type { Bridge } from "../api/bridge";
 import { newCommandId } from "../api/bridge";
 import type { CommandKind, CommandRecord, CommandState, Snapshot } from "../api/types";
+import type { TerminalBridge } from "../terminal/bridge";
 
 export interface Tracked {
   commandId: string;
@@ -17,6 +18,16 @@ export interface Tracked {
 }
 
 export const TERMINAL = new Set(["succeeded", "failed", "rejected", "error"]);
+
+/** What `submit` resolves with: the inbox receipt state, `"error"` when the API threw, `null` when no project. */
+export type CommandOutcome = CommandState | "error" | null;
+
+/** `submit` keeps returning void for existing fire-and-forget callers, but resolves with the receipt state where a
+ *  caller needs it (an emergency stop closes task sandboxes only when the stop was accepted, D90). */
+export interface SubmitCommand {
+  (kind: CommandKind, args?: Record<string, unknown>): void;
+  (kind: CommandKind, args?: Record<string, unknown>): Promise<CommandOutcome>;
+}
 
 /** Submit a command and follow it to a terminal state (polling the inbox). */
 export function useCommands(bridge: Bridge, projectId: string | null, supervisorRunning: boolean) {
@@ -39,19 +50,22 @@ export function useCommands(bridge: Bridge, projectId: string | null, supervisor
     return () => { if (timer.current) clearInterval(timer.current); };
   }, [bridge, projectId, tracked, supervisorRunning]);
 
-  async function submit(kind: CommandKind, args: Record<string, unknown> = {}) {
-    if (!projectId) return;
+  async function submit(kind: CommandKind, args: Record<string, unknown> = {}): Promise<CommandOutcome> {
+    if (!projectId) return null;
     const commandId = newCommandId();
     setTracked((p) => [{ commandId, projectId, kind, state: "submitting" as const, detail: "submitting…", changedAt: Date.now() }, ...p].slice(0, 20));
     try {
       const r = await bridge.command(projectId, kind, args, commandId);
       setTracked((p) => p.map((t) => t.commandId === commandId ? { ...t, state: r.state, detail: r.note, changedAt: Date.now() } : t));
+      return r.state;
     } catch (e) {
       setTracked((p) => p.map((t) => t.commandId === commandId ? { ...t, state: "error", detail: String(e), changedAt: Date.now() } : t));
+      return "error";
     }
   }
-  // Only the selected project's commands are shown; others keep being followed in the background.
-  return { tracked: tracked.filter((t) => t.projectId === projectId), submit };
+  // Only the selected project's commands are shown; others keep being followed in the background. The cast preserves
+  // `void` for the many fire-and-forget callers while `OwnerControls` awaits the receipt state.
+  return { tracked: tracked.filter((t) => t.projectId === projectId), submit: submit as SubmitCommand };
 }
 
 function summarize(r: Record<string, unknown>): string {
@@ -59,12 +73,21 @@ function summarize(r: Record<string, unknown>): string {
   return Object.entries(r).filter(([, v]) => typeof v !== "object").map(([k, v]) => `${k}: ${v}`).join(" · ") || "done";
 }
 
-export function OwnerControls({ bridge, projectId, snapshot, submit }: {
+/** An accepted stop is anything the API did not refuse or fail; `null`/`void` means it was never submitted. */
+function stopAccepted(outcome: CommandOutcome | void): boolean {
+  return typeof outcome === "string" && outcome !== "rejected" && outcome !== "failed" && outcome !== "error";
+}
+
+export function OwnerControls({ bridge, projectId, snapshot, submit, terminal }: {
   bridge: Bridge; projectId: string; snapshot: Snapshot | null;
-  submit: (kind: CommandKind, args?: Record<string, unknown>) => void;
+  submit: (kind: CommandKind, args?: Record<string, unknown>) => void | Promise<CommandOutcome>;
+  /** App injects the terminal bridge (D90): an accepted emergency stop closes this project's task sandboxes only. */
+  terminal?: TerminalBridge;
 }) {
   const [confirm, setConfirm] = useState<null | "stop" | "emergency_stop">(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [closedCount, setClosedCount] = useState<number | null>(null);
+  const [closeError, setCloseError] = useState<string | null>(null);
   const running = !!snapshot?.supervisor.running;
   const paused = !!snapshot?.supervisor.paused;
 
@@ -74,7 +97,29 @@ export function OwnerControls({ bridge, projectId, snapshot, submit }: {
     setBusy(null);
   }
 
+  // The closed count is a short notice, like the command toasts; the tracked command keeps its own state.
+  useEffect(() => {
+    if (closedCount === null || closedCount === 0) return;
+    const t = setTimeout(() => setClosedCount(null), 6000);
+    return () => clearTimeout(t);
+  }, [closedCount]);
+
+  async function confirmCommand(kind: "stop" | "emergency_stop") {
+    setConfirm(null);
+    setClosedCount(null);
+    setCloseError(null);
+    const outcome = await submit(kind);
+    // Only an accepted emergency stop may close sessions, and only `task-low`: owner shells are the owner's own.
+    if (kind !== "emergency_stop" || !terminal || !stopAccepted(outcome)) return;
+    try {
+      setClosedCount(await terminal.closeProject(projectId, "task-low"));
+    } catch (err) {
+      setCloseError(`Could not close task sandbox terminals: ${String(err)}`);
+    }
+  }
+
   return (
+    <>
     <div className="controls" role="toolbar" aria-label="Owner controls">
       {!running && (
         <button className="btn primary" onClick={() => lifecycle("supervisor_start")} disabled={busy !== null}
@@ -101,11 +146,18 @@ export function OwnerControls({ bridge, projectId, snapshot, submit }: {
       {confirm !== null && (
         <span className="confirm" role="alertdialog" aria-label="Confirm">
           {confirm === "stop" ? "Stop the supervisor?" : "Cancel all running work and stop?"}
-          <button className="btn danger" onClick={() => { submit(confirm); setConfirm(null); }} autoFocus>Confirm</button>
+          <button className="btn danger" onClick={() => void confirmCommand(confirm)} autoFocus>Confirm</button>
           <button className="btn ghost" onClick={() => setConfirm(null)}>Keep running</button>
         </span>
       )}
     </div>
+    {closedCount !== null && closedCount > 0 && (
+      <p className="muted small" role="status">
+        {closedCount === 1 ? "1 task sandbox terminal closed" : `${closedCount} task sandbox terminals closed`}
+      </p>
+    )}
+    {closeError && <p className="error small" role="alert">{closeError}</p>}
+    </>
   );
 }
 
