@@ -96,9 +96,10 @@ sandbox.
     true; `CDP connected` false (`fetch failed`); exit 1. The temporary output dir was removed.
   - `node docs/operations/probes/mobile_gallery_drive.mjs 1 ./.r9a-smoke dcc-auto 1` → same guard result, exit 1.
 - `env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest tests/test_drivers_syntax.py -q` →
-  `5 passed in 0.58s`, exit 0.
-- `env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest -q` →
-  `1343 passed, 6 xfailed, 1 warning in 555.29s (0:09:15)`, exit 0.
+  `5 passed in 0.64s`, exit 0.
+- `env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest -q` (final head) →
+  `1343 passed, 6 xfailed in 517.13s (0:08:37)`, exit 0. (An earlier identical run took 555.29s and also printed
+  the known `SyntaxWarning` at `tests/test_profiles.py:143`; no test failed in either run.)
 
 ### Heavy lane
 
@@ -123,4 +124,5 @@ python docs/operations/probes/mobile_gallery.py <out dir> dcc-auto
   `Harness detail` + `Harnesses` cards specifically, a second screenshot/step would be needed.
 - The terminal owner session is closed through the product UI (`×` → `Confirm`); the driver does not and must not
   terminate any process by pid.
-- The Python suite printed the known `SyntaxWarning` in `tests/test_profiles.py:143`; no test failed.
+- The final-head whole-suite run printed no warning; an earlier identical run printed the known `SyntaxWarning` in
+  `tests/test_profiles.py:143`. No test failed.
