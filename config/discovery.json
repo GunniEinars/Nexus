@@ -1,6 +1,6 @@
 {
   "schema": "nexus.discovery/1",
-  "_comment": "Where NEXUS looks for tools on ANY Windows computer (D59). Patterns expand %VAR% environment variables and * globs. Only .exe files are auto-selected; script shims (.cmd/.bat/.ps1) are reported but never launched automatically. Owners add locations in <data root>/config.json under \"discovery\": {tool: {\"patterns\": [...]}} — those are searched first.",
+  "_comment": "Where NEXUS looks for tools on ANY Windows computer (D59). Patterns expand %VAR% environment variables and * globs. Only .exe files are auto-selected; script shims (.cmd/.bat/.ps1) are reported but never launched automatically. Owners add locations in <data root>/config.json under \"discovery\": {tool: {\"patterns\": [...]}} \u2014 those are searched first.",
   "tools": {
     "claude": {
       "role": "harness",
@@ -37,6 +37,7 @@
         "codex"
       ],
       "patterns": [
+        "%USERPROFILE%/.nexus-tools/codex/*/codex.exe",
         "%APPDATA%/npm/codex.cmd",
         "%USERPROFILE%/.codex/bin/codex.exe"
       ]
@@ -107,6 +108,17 @@
         "%LOCALAPPDATA%/Microsoft/WinGet/Packages/ggml.llamacpp_*/llama-server.exe",
         "%USERPROFILE%/.lmstudio/extensions/backends/llama.cpp-win-x86_64-avx2-*/llama-server.exe",
         "%LOCALAPPDATA%/Programs/Ollama/lib/ollama/llama-server.exe"
+      ]
+    },
+    "agy": {
+      "role": "harness",
+      "harness": "antigravity",
+      "which": [
+        "agy"
+      ],
+      "patterns": [
+        "%USERPROFILE%/.nexus-tools/agy/*/agy.exe",
+        "%LOCALAPPDATA%/agy/bin/agy.exe"
       ]
     }
   }

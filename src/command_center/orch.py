@@ -1004,13 +1004,21 @@ def agy_gate(cfg: dict) -> dict:
     in the verified shape, and agy's own auth record must show the personal consumer route with no Cloud quota
     project. Any doubt refuses (the dispatch fails with the reason; nothing billed can start)."""
     import agy_adapter
+    import secrets
     env = agy_adapter.child_env(dict(os.environ))
+    # agy writes its auth record to its log, not to stderr: point the log at a private file for this one call, read
+    # only authMethod/quotaProject from it, and delete it at once (it also names the account).
+    log = STATE / f".agy-gate-{secrets.token_hex(6)}.log"
     try:
-        r = subprocess.run([*agy_command(cfg), "usage"], capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", env=env, timeout=120, stdin=subprocess.DEVNULL, creationflags=0x08000000)
+        r = subprocess.run([*agy_command(cfg), "--log-file", str(log), "usage"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=env, timeout=120, stdin=subprocess.DEVNULL,
+                           creationflags=0x08000000)
+        evidence = r.stderr + "\n" + (log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(f"agy: entitlement_unverified ({type(exc).__name__})") from None
-    why = agy_adapter.entitlement_check(lambda _a: (r.returncode, r.stdout)) or agy_adapter.auth_evidence_refusal(r.stderr)
+    finally:
+        unlink_retry(log)
+    why = agy_adapter.entitlement_check(lambda _a: (r.returncode, r.stdout)) or agy_adapter.auth_evidence_refusal(evidence)
     if why:
         raise RuntimeError(f"agy: {why}; not dispatched (AUTH8 §1)")
     return {"usage": r.stdout.strip()[:200], "checked": now()}

@@ -86,7 +86,7 @@ def test_discover_writes_a_profile_without_running_anything(tmp_path):
     prof = host.discover(tmp_path, probe_versions=False, probe_runtimes=False, rules_file=rules)
     assert prof["host_id"] == host.identity(tmp_path)["host_id"]
     assert prof["tools"]["kilo"] == {"role": "harness", "found": [], "selected": None, "harness": "kilo",
-                                     "adapter_manifest": True}
+                                     "adapter_manifest": True, "qualified": True}
     assert "service" not in prof["tools"]["ollama"]
     assert json.loads((tmp_path / "host-profile.json").read_text(encoding="utf-8"))["host_id"] == prof["host_id"]
     assert any("not found" in line for line in host.summary(prof))
@@ -111,3 +111,51 @@ def test_g17_version_probes_run_at_low_in_an_owned_job(monkeypatch):
     assert v and v.startswith("Python 3.")
     assert calls and calls[0][1] == "--version"
 
+
+
+# ---- D92 (AUTH8 §3): harness status for Connections, measured and never invented ----
+
+AGY_USAGE = ("I1206 server_oauth.go:221] applyAuthResult: email=someone@example.invalid, authMethod=consumer, quotaProject=\n"
+             "Gemini Models\tWeekly Limit Remaining\t100%\t2026-12-13T17:37:53Z\n")
+AGY_MODELS = "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"
+
+
+def _fake_probe(outputs):
+    def run(path, timeout, args=("--version",), real_profile=False, agy_log=False):
+        assert real_profile                                   # status probes see the owner's sign-in state
+        return outputs[tuple(args)]
+    return run
+
+
+def test_antigravity_status_is_measured_and_never_carries_the_account(monkeypatch):
+    monkeypatch.setattr(host, "_run_version_probe", _fake_probe({("usage",): (0, AGY_USAGE), ("models",): (0, AGY_MODELS)}))
+    s = host.harness_status("antigravity", "C:/x/agy.exe")
+    assert s["state"] == "signed_in" and s["auth_route"] == "personal_google_oauth"
+    assert s["quota"] == [{"pool": "Gemini Models", "limit": "Weekly Limit Remaining", "remaining_pct": 100.0,
+                           "resets_utc": "2026-12-13T17:37:53Z"}]
+    assert [m["id"] for m in s["models"]] == ["gemini-4-hydrogen-high", "gemini-4-hydrogen-low"]
+    assert s["reasoning_profiles"] == ["high", "low"]
+    assert "example.invalid" not in json.dumps(s) and "email" not in json.dumps(s)
+
+
+def test_antigravity_cloud_project_or_signed_out_is_reported_not_hidden(monkeypatch):
+    usage = AGY_USAGE.replace("quotaProject=", "quotaProject=my-project")
+    monkeypatch.setattr(host, "_run_version_probe", _fake_probe({("usage",): (0, usage), ("models",): (0, "")}))
+    assert host.harness_status("antigravity", "a.exe")["auth_route"] == "refused_non_personal_or_cloud_project"
+    monkeypatch.setattr(host, "_run_version_probe", _fake_probe(
+        {("usage",): (1, "error getting token source: You are not logged into Antigravity."), ("models",): (1, "")}))
+    s = host.harness_status("antigravity", "a.exe")
+    assert s["state"] == "not_signed_in" and s["quota"] == [] and s["models"] == []
+
+
+@pytest.mark.parametrize("text,state,route", [
+    ("Not logged in", "not_signed_in", "none"),
+    ("Logged in using ChatGPT", "signed_in", "chatgpt"),
+    ("Logged in using an API key - sk-***", "refused", "api_key_route_not_authorized"),
+    ("something new", "unknown", "unknown"),
+])
+def test_codex_login_status_classification(monkeypatch, text, state, route):
+    monkeypatch.setattr(host, "_run_version_probe", _fake_probe({("login", "status"): (0, text)}))
+    s = host.harness_status("codex", "C:/x/codex.exe")
+    assert (s["state"], s["auth_route"]) == (state, route)
+    assert s["quota"] is None and s["models"] is None          # not measurable without a session: unknown, not invented

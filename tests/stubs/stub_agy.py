@@ -12,11 +12,14 @@ import subprocess
 import sys
 
 args = sys.argv[1:]
+log_file = None
+if args[:1] == ["--log-file"]:  # agy writes its auth record to the log file, not stderr (verified 1.5.25)
+    log_file, args = args[1], args[2:]
 if args[:1] == ["usage"]:
     print(f"Gemini Models\tWeekly Limit Remaining\t{os.environ.get('STUB_AGY_REMAINING', '100')}%\t2026-12-13T17:37:53Z")
     print(f"I1206 server_oauth.go:221] applyAuthResult: email=stub@example.invalid, "
           f"authMethod={os.environ.get('STUB_AGY_AUTH', 'consumer')}, quotaProject={os.environ.get('STUB_AGY_PROJECT', '')}",
-          file=sys.stderr)
+          file=open(log_file, "w", encoding="utf-8") if log_file else sys.stderr)
     sys.exit(int(os.environ.get("STUB_AGY_USAGE_RC", "0")))
 
 rec = os.environ.get("STUB_AGY_RECORD")
