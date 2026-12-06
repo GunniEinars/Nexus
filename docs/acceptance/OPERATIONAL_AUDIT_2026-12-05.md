@@ -9,6 +9,29 @@
 > The class counts in the summary predate this update.
 
 
+> **Update 2026-12-06 10:05 UTC (NEXUS principal, owner mandate PERSIST §6): full scoreboard, 119 classified rows**
+> (97 product rows + 22 security rows SG1–SG8, SD1–SD14).
+>
+> | Class | Product (97) | Security (22) | Total | % |
+> |---|---|---|---|---|
+> | Operationally qualified | 26 | 12 | 38 | 31.9% |
+> | Implemented, awaiting qualification | 23 | 1 | 24 | 20.2% |
+> | Partial | 27 | 8 | 35 | 29.4% |
+> | Not started | 8 | 0 | 8 | 6.7% |
+> | Owner-blocked | 13 | 1 | 14 | 11.8% |
+> | Host-blocked | 0 | 0 | 0 | 0% |
+>
+> Changed today:
+> - A08 now partial (crash-injection suite, D86).
+> - Stale-API indicator now implemented.
+> - OP8 and the architecture review are now owner-action (instructions ready).
+> - GL3, U1, WS3 and WS4 now partial (mission R1).
+> - GL7 now implemented (D87).
+> - SD14 (persistent mission) is partial: active with evidence, but continuation across the end of a conversation is
+>   not yet observed.
+>
+> The per-row classes below are authoritative.
+
 > **Update 2026-12-06 (NEXUS principal): security acceptance scoreboard.** Security requirements added since this
 > audit: SG1–SG8 (SEC) and SD1–SD13 (SECDEC, N6R, PYRT). Statuses are in REQUIREMENTS.md; per-finding classification
 > is in `SECURITY_REREVIEW_PACKAGE_2026-12-06.md`.
@@ -127,7 +150,7 @@ repair; no new run is needed.
 | M04 §7 | Recovery of durable commands across a restart | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §4: `recovery-cmd-2` was accepted during the outage, not executed (priority stayed 50), then executed after the restart (50 → 70). (updated 2026-12-05 evening) |
 | M04 §7, OP3 | Worker timeout and stall handling | IMPLEMENTED-NEEDS-EVIDENCE | D34 limits. The R4† watch-mode incident predates them. **Missing:** a real run where the wall-clock or stall limit fires. |
 | OP3 | Owned cancellation | COMPLETE-QUALIFIED† | Mission 03†: "owned job terminated… IDE's own Kilo processes untouched". The D61 run (current EVIDENCE) also cancelled through the owned Job Object. |
-| A08, A12 | Crash-injection suite; native process lifecycle | NOT-STARTED | Matrix: "no crash-injection suite"; A12 "native lifecycle never exercised". |
+| A08, A12 | Crash-injection suite; native process lifecycle | PARTIAL | A08 implemented (D86): `tests/test_crash_injection.py` kills a real supervisor process 6× during live (stub) work; 3 crash-consistency bugs found and fixed; 5/5 runs green. A12 native lifecycle not exercised. (2026-12-06) |
 | OP9, R6h | Locked workstation, sleep and reboot | OWNER-ACTION | Roadmap R6h: "Startup entries and power settings only with owner approval". **Action:** the owner approves a lock/sleep test window. |
 
 ## Area 5: API recovery
@@ -135,7 +158,7 @@ repair; no new run is needed.
 | Req | Requirement | Class | Evidence / what is missing |
 |---|---|---|---|
 | — | Restart a stale local API onto the promoted runtime | COMPLETE-QUALIFIED | EVIDENCE "W3 UI native end-to-end", 2026-12-05: "The local API was a stale runtime… The API was restarted through its STOP file". Also R6† defect 6. |
-| — | The desktop shows which runtime the API runs, and that a newer one was promoted | NOT-STARTED | R6† follow-up. The deploy procedure now restarts the API by hand (CLAUDE.md). No API-runtime field was found in `api.py` (it reports the supervisor's runtime only). |
+| — | The desktop shows which runtime the API runs, and that a newer one was promoted | IMPLEMENTED-NEEDS-EVIDENCE | T7B/T7C integrated: `/v1/health` `runtime` live-verified (`stale: false`, EVIDENCE 2026-12-05/06); desktop warning and T8B restart not yet observed natively. (2026-12-06) |
 | V07 | API unreachable, then recovered, while the desktop is open | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §3: native 5/5, offline card after 4 s, recovered through the app button in 5 s; screenshots `nexus-api-recovery-*`. (updated 2026-12-05 evening) |
 
 ## Area 6: Project isolation
@@ -175,9 +198,9 @@ repair; no new run is needed.
 
 | Req | Requirement | Class | Evidence / what is missing |
 |---|---|---|---|
-| OP8, M04 §10, A14 | Security and reliability review with independent reviewers and adversarial tests (all 19 M04 §10 topics) | NOT-STARTED | REQUIREMENTS OP8: P. A14 PART: "privacy guard unit tests; no injection/IPC tests". No review report exists in `docs/`. |
+| OP8, M04 §10, A14 | Security and reliability review with independent reviewers and adversarial tests (all 19 M04 §10 topics) | OWNER-ACTION | Re-review package (SECURITY_REREVIEW_PACKAGE_2026-12-06.md), reviewer instructions (INDEPENDENT_REVIEW_INSTRUCTIONS.md) and OS-level adversarial suites ready; the independent review must be started by the owner in a separate session. (2026-12-06) |
 | MB2 (partial) | Gateway refusals against the real supervisor | COMPLETE-QUALIFIED | EVIDENCE "Mobile path re-qualification…", 17/17: pending, revoked and restricted refused; signed responses. This covers the gateway only. |
-| — | Independent architecture qualification | NOT-STARTED | No independent reviewer pass is recorded. |
+| — | Independent architecture qualification | OWNER-ACTION | Covered by the same independent review (instructions prepared). (2026-12-06) |
 
 ## Area 10: Cross-workstation portability (HOST, D59)
 
@@ -197,8 +220,8 @@ repair; no new run is needed.
 | GL2, GL5 | Goals over the lifecycle; completion only on objective evidence | COMPLETE-QUALIFIED | EVIDENCE "Real goal completed through the evidence gate": G-plan-visibility, merge + ancestry verified for PH1–PH3, complete at 17:25:13Z. (updated 2026-12-05 evening) |
 | GL4 | Safe continuation (opt-in) | IMPLEMENTED-NEEDS-EVIDENCE | I, S. **Missing:** a bounded real run with `goal_continuation` on, showing one activation per continuation and the no-progress block. |
 | GL6 | Chat/Plan/Goal UI, Goals panel, notifications | PARTIAL | G4 native 6/6 plus the Plan mode used end to end through the app (Approve plan). A goal was created through the CLI, not the UI; budgets are not surfaced. (updated 2026-12-05 evening) |
-| GL3 | Full goal hierarchy | NOT-STARTED | P. |
-| GL7 | Goals survive compaction, client closure and recovery | NOT-STARTED | P. |
+| GL3 | Full goal hierarchy | PARTIAL | R1B (goal tree API + desktop tree, parent selection) merged on dcc-auto (mission R1, D86 run); R1F wiring in review; not yet integrated into canonical or natively checked. (2026-12-06) |
+| GL7 | Goals survive compaction, client closure and recovery | IMPLEMENTED-NEEDS-EVIDENCE | D87: goals in SQLite + durable goal brief in every principal activation + mandate link; unit-tested; awaiting an observed session renewal/compaction with a live goal. (2026-12-06) |
 | GL8 | Goals never change effort, provider or spend | IMPLEMENTED-NEEDS-EVIDENCE | I by construction. Would be confirmed by the GL2 run's execution records. |
 | GL9 | Native Codex Goals | OWNER-ACTION | Depends on U3. **Action:** Codex login through an existing ChatGPT entitlement (DEC2 §3); no billed API. |
 
@@ -208,7 +231,7 @@ repair; no new run is needed.
 |---|---|---|---|
 | UN2 (Claude Code, Kilo) | Qualified harnesses | COMPLETE-QUALIFIED† | Probes k1–k3 and c1–c3† (PROVIDER_CAPABILITIES); R1–R6†. |
 | OP4 | Kilo ACP in-band cancel and `session/load` | COMPLETE-QUALIFIED† | ACP†: "293 ms… 425 ms… `session/load`… history replayed". |
-| U1 | ACP worker adapter in the product | NOT-STARTED | No ACP client in `src/command_center` (only the probe `kilo_acp_cancel_probe.py`). |
+| U1 | ACP worker adapter in the product | PARTIAL | R1D: ACP client `acp.py` + research note against a stub agent (mission R1), awaiting review; not yet integrated into harness selection. (2026-12-06) |
 | U3 | Codex, Antigravity | NOT-STARTED | DEC2 §3: investigate existing-entitlement authentication. Discovery lists `codex` if present. No adapter. An owner login may follow. |
 | UN5 | IDE integrations (discover editors; open project, file or diff) | NOT-STARTED | P. |
 | UN6 | Connections workspace | PARTIAL | Native 8/8 (EVIDENCE 2026-12-05, W5). Authentication, readiness and qualification: P. |
@@ -222,8 +245,8 @@ repair; no new run is needed.
 | WS1 | Inline diffs and line notes | IMPLEMENTED-NEEDS-EVIDENCE | Native render screenshot `nexus-diff-inspector-integrated-1920x1080.png`; no EVIDENCE entry. **Missing:** an end-to-end run, as in A05 (UI). |
 | WS2 | Native capture, annotation, feedback to the principal | COMPLETE-QUALIFIED | EVIDENCE "W3 native capture qualification", 7/7, and "W3 UI native end-to-end", 9/9 ("delivered to the dcc-auto principal"). |
 | WS2 (rest) | Import of external screenshots; before/after; task linking acceptance | PARTIAL | REQUIREMENTS: "import of external screenshots P". No before/after run is recorded. |
-| WS3 | Visual regression | NOT-STARTED | P (V2). |
-| WS4 | Per-task application previews | NOT-STARTED | P (W4). |
+| WS3 | Visual regression | PARTIAL | R1C visual-regression harness merged on dcc-auto (synthetic PNG tests); baselines from native captures not yet taken; not integrated in canonical. (2026-12-06) |
+| WS4 | Per-task application previews | PARTIAL | R1A previews backend merged on dcc-auto; R1E API/panel running; Low-integrity launcher binding (principal engineer) pending. (2026-12-06) |
 | WS5 | Integrated terminal | NOT-STARTED | Deferred in the roadmap. LAI §12 lists it again. |
 | WS5 | File and worktree inspection | PARTIAL | D70 read-only tree and file API through git with tests; UI delegated (mission W6); no native run yet. (updated 2026-12-05 evening) |
 | WS5 | Conversation checkpoints | NOT-STARTED | P. |
