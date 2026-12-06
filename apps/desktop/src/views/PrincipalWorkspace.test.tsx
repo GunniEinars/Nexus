@@ -266,6 +266,39 @@ describe("principal workspace (Signal 2)", () => {
     expect(calls).toEqual([]);
   });
 
+  it("forwards the entered limits with goal_create and omits the key when no limit is entered", async () => {
+    const deadline = "2999-12-31T23:59:59Z";
+
+    const first = setup();
+    fillGoalForm();
+    fireEvent.change(screen.getByLabelText("Max continuations"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Deadline (UTC)"), { target: { value: deadline } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create goal" })); });
+
+    expect(first.calls[0].kind).toBe("goal_create");
+    expect(first.calls[0].args?.limits).toEqual({ max_continuations: 5, deadline_utc: deadline });   // exactly the entered limits
+    expect(first.calls[1].kind).toBe("owner_message");   // limits must not disturb the mission handoff
+    cleanup();
+
+    const second = setup();
+    fillGoalForm();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create goal" })); });
+
+    expect(second.calls[0].kind).toBe("goal_create");
+    expect("limits" in (second.calls[0].args ?? {})).toBe(false);   // no limit entered omits the key, never {}
+  });
+
+  it("keeps Create goal disabled and sends no command for an invalid limit (D26 refused path)", async () => {
+    const { calls } = setup();
+    fillGoalForm();
+    fireEvent.change(screen.getByLabelText("Max continuations"), { target: { value: "0" } });
+
+    const create = screen.getByRole("button", { name: "Create goal" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    fireEvent.click(create);
+    expect(calls).toEqual([]);
+  });
+
   it("sends no mission when goal_create is rejected", async () => {
     const submit = vi.fn(async (kind: CommandKind, _args?: Record<string, unknown>) => {
       if (kind === "goal_create") throw new Error("goal denied");
