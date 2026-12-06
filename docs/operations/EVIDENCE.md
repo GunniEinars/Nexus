@@ -721,3 +721,24 @@ un-20261205T082852`.
   - Remote snapshot (47 tasks); emergency pause executed by the supervisor (`issued_by=device:…`); standard resume
     refused without confirmation (428) and executed with it; restricted command 403; revoked device 401.
   - Remote access disabled again (503). Afterwards `dcc remote status` shows `enabled: false`.
+
+## Visual checkpoint, active state, 2026-12-06 10:25–10:45 UTC (owner mandate PERSIST §7)
+
+- **When:** during the live persistent mission (R2 running: workers R2D and R2WC building, principal working). The
+  desktop shows "2 workers", "51/59 integrated" and the current mission R2.
+- **Desktop:** a fresh native release build at `09b368c` (vite build, then `cargo build --release`, 4 min 33 s).
+  `qualify_w3_ui.py dcc-auto … gallery_drive.mjs` on the native lane with a loopback CDP port: **14 screens** in
+  `docs/design/screenshots/2026-12-06/checkpoint-active/` (Mission Control, Team, Activity, Plan, Runs & review,
+  Visual feedback, Quality, Projects, Connections, Team Builder, Settings, and Principal in Chat, Plan and Goal
+  modes). Instance closed gracefully (`closed`), lane released, PASS.
+- **Mobile:** `mobile_gallery.py` (headless Edge at 390×844, real loopback gateway, real G6f pairing confirmed with
+  the device-bound code from `dcc remote pending`, then revoked; remote access disabled again): **7 screens** in
+  `…/checkpoint-active-mobile/` (pairing, pairing code with the T9B guidance, projects, project home,
+  conversation, controls, goals).
+- **Findings:**
+  - **The mobile bundle is a separate deploy step.** The first mobile capture showed the pre-T9B pairing text,
+    because the gateway serves `apps/desktop/dist-mobile/`. After `npm run build:mobile` the guidance appears.
+    Deploying mobile changes requires `npm run build:mobile`.
+  - **The Mission Control headline** shows a delegated mission's provenance preface ("Delegated mission R2
+    (principal-authored…") instead of a short title. Cosmetic; queued.
+- **Idle-state set:** to follow when the missions are idle. Owner visual acceptance remains open.

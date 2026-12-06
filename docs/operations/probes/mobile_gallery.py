@@ -70,7 +70,8 @@ try:
         time.sleep(1)
     if not dev:
         raise SystemExit("device did not pair")
-    print(dcc("remote", "confirm", dev, pairing["confirmation_code"]).strip())
+    code = {d["device_id"]: d["confirmation_code"] for d in json.loads(dcc("remote", "pending"))}[dev]  # G6f/D84
+    print(dcc("remote", "confirm", dev, code).strip())
     out, err = drive.communicate(timeout=300)
     print(out.strip(), err.strip()[-500:])
 finally:
