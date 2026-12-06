@@ -6,10 +6,15 @@ target's websocket with a small RFC 6455 client built on the standard library, a
 methods in :data:`ALLOWED_METHODS`.  There is no ``Runtime.evaluate``, no ``Input.*``, no
 ``DOM.set*``/``remove*`` and no ``Page.navigate``: the allow-list is checked before a message is sent.
 
+The same transport is reused by ``visual_regression.py`` for a native WebView2 capture.  That caller
+passes its own (still explicit) allow-list through :class:`CdpConnection`; ``Page.navigate`` is only
+reachable through a guard that accepts a same-origin hash change.
+
 Usage::
 
     python cdp_inspect.py --port 9222 --x 640 --y 360
     python cdp_inspect.py --port 9222 --target PAGE_ID --x 640 --y 360 --json
+    python cdp_inspect.py --port 9222 --selector "button#save" --json
 
 Exit codes: 0 the element was described, 2 connection/protocol/refusal error.
 
@@ -44,8 +49,12 @@ import urllib.parse
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 MAX_HTTP_BYTES = 4 * 1024 * 1024
 MAX_STRING = 2000
+MAX_SELECTOR = 2000
 MAX_AX_PROPERTIES = 64
 MAX_ATTRIBUTES = 256
+MAX_TRAVERSAL_DEPTH = 8
+MAX_FRAMES = 16
+MAX_SHADOW_ROOTS = 32
 MAX_HANDSHAKE_BYTES = 64 * 1024
 WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost"})
@@ -58,7 +67,9 @@ ALLOWED_METHODS = frozenset(
         "DOM.getDocument",
         "DOM.getNodeForLocation",
         "DOM.describeNode",
+        "DOM.querySelector",
         "DOM.getBoxModel",
+        "Page.getLayoutMetrics",
         "Accessibility.enable",
         "Accessibility.disable",
         "Accessibility.getPartialAXTree",
@@ -470,30 +481,41 @@ def _parse_http_head(head: bytes) -> tuple[str, dict]:
 
 
 # --------------------------------------------------------------------------------------------- CDP
-def ensure_allowed(method: str) -> None:
-    """Raise :class:`MethodNotAllowed` unless ``method`` is read-only and allow-listed."""
-    if not isinstance(method, str) or method not in ALLOWED_METHODS:
+def ensure_allowed(method: str, allowed=None) -> None:
+    """Raise :class:`MethodNotAllowed` unless ``method`` is in the explicit allow-list.
+
+    ``allowed`` defaults to :data:`ALLOWED_METHODS`.  ``visual_regression`` passes its own set and a
+    guard for the one method (``Page.navigate``) whose parameters need a second check.
+    """
+    methods = ALLOWED_METHODS if allowed is None else allowed
+    if not isinstance(method, str) or method not in methods:
         raise MethodNotAllowed(f"CDP method {method!r} is not in the read-only allow-list")
 
 
 class CdpConnection:
-    """JSON-RPC over :class:`WebSocket`, restricted to :data:`ALLOWED_METHODS`."""
+    """JSON-RPC over :class:`WebSocket`, restricted to an explicit method allow-list."""
 
-    def __init__(self, websocket: WebSocket, *, timeout: float | None = None):
+    def __init__(self, websocket: WebSocket, *, timeout: float | None = None, allowed=None, guard=None):
         self._websocket = websocket
         self._next_id = 1
         self._closed = False
+        self._allowed = ALLOWED_METHODS if allowed is None else frozenset(allowed)
+        self._guard = guard
         if timeout is not None:
             self._websocket.set_timeout(timeout)
 
     @classmethod
-    def connect(cls, url: str, *, timeout: float = 10.0, max_message: int = MAX_MESSAGE_BYTES):
-        return cls(WebSocket.connect(url, timeout=timeout, max_message=max_message), timeout=timeout)
+    def connect(cls, url: str, *, timeout: float = 10.0, max_message: int = MAX_MESSAGE_BYTES,
+                allowed=None, guard=None):
+        return cls(WebSocket.connect(url, timeout=timeout, max_message=max_message), timeout=timeout,
+                   allowed=allowed, guard=guard)
 
     def build_message(self, method: str, params: dict | None = None, *, request_id: int | None = None) -> dict:
-        ensure_allowed(method)
+        ensure_allowed(method, self._allowed)
         if params is not None and not isinstance(params, dict):
             raise CdpError("CDP params must be a JSON object")
+        if self._guard is not None:
+            self._guard(method, params or {})
         return {
             "id": self._next_id if request_id is None else request_id,
             "method": method,
@@ -535,6 +557,83 @@ class CdpConnection:
             return
         self._closed = True
         self._websocket.close()
+
+
+# --------------------------------------------------------------------------------------------- mapping
+def _finite(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _viewport_dict(metrics, key: str) -> dict:
+    value = metrics.get(key) if isinstance(metrics, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def layout_mapping(metrics) -> dict:
+    """Derive the CSS viewport size, device-pixel ratio and scroll offset from ``Page.getLayoutMetrics``.
+
+    Chromium reports both device-pixel (``layoutViewport``/``visualViewport``) and CSS-pixel
+    (``cssLayoutViewport``/``cssVisualViewport``) metrics.  The device-pixel ratio is the ratio of
+    the two layout-viewport widths, which keeps this probe free of ``Runtime.evaluate``.  Older
+    builds without the ``css*`` fields fall back to the legacy values and a ratio of 1.0.
+
+    The scroll offset is the CSS page position of the visual viewport (``pageX``/``pageY``), which
+    is what a screenshot of a scrolled document needs in order to map back to a page coordinate.
+    """
+    css_layout = _viewport_dict(metrics, "cssLayoutViewport") or _viewport_dict(metrics, "layoutViewport")
+    device_layout = _viewport_dict(metrics, "layoutViewport")
+    css_visual = _viewport_dict(metrics, "cssVisualViewport") or _viewport_dict(metrics, "visualViewport")
+
+    width = _finite(css_layout.get("clientWidth"))
+    height = _finite(css_layout.get("clientHeight"))
+    if width is None or width <= 0 or height is None or height <= 0:
+        raise CdpError("Page.getLayoutMetrics returned no usable CSS viewport size")
+
+    ratio = 1.0
+    device_width = _finite(device_layout.get("clientWidth"))
+    if device_width is not None and device_width > 0:
+        candidate = device_width / width
+        if math.isfinite(candidate) and candidate > 0:
+            ratio = candidate
+
+    scroll_x = _finite(css_visual.get("pageX"))
+    scroll_y = _finite(css_visual.get("pageY"))
+    return {
+        "width": width,
+        "height": height,
+        "device_pixel_ratio": ratio,
+        "scroll_x": scroll_x if scroll_x is not None else 0.0,
+        "scroll_y": scroll_y if scroll_y is not None else 0.0,
+    }
+
+
+def screenshot_to_viewport(x_px, y_px, *, device_pixel_ratio, scroll_x=0.0, scroll_y=0.0) -> dict:
+    """Pure mapping from a screenshot pixel to a CSS point, using DPR and the scroll offset.
+
+    Screenshot pixels are device pixels, so divide by ``device_pixel_ratio``.  ``scroll_x`` and
+    ``scroll_y`` are the CSS page offsets of the capture origin (``cssVisualViewport.pageX/pageY``
+    from :func:`layout_mapping`); they are added so the result is a page coordinate.  For a capture
+    of the currently visible viewport that will be fed to ``DOM.getNodeForLocation`` (which takes
+    viewport-relative CSS coordinates), pass zero for the scroll offsets.
+    """
+    x_value = _finite(x_px)
+    y_value = _finite(y_px)
+    scroll_x_value = _finite(scroll_x)
+    scroll_y_value = _finite(scroll_y)
+    ratio = _finite(device_pixel_ratio)
+    if x_value is None:
+        raise CdpError("screenshot x must be a finite number")
+    if y_value is None:
+        raise CdpError("screenshot y must be a finite number")
+    if scroll_x_value is None:
+        raise CdpError("scroll_x must be a finite number")
+    if scroll_y_value is None:
+        raise CdpError("scroll_y must be a finite number")
+    if ratio is None or ratio <= 0:
+        raise CdpError("device_pixel_ratio must be a positive finite number")
+    return {"x": x_value / ratio + scroll_x_value, "y": y_value / ratio + scroll_y_value}
 
 
 # --------------------------------------------------------------------------------------------- inspection
@@ -641,6 +740,103 @@ def _ax_view(result, backend_id, limit: int) -> dict:
     }
 
 
+def _node_reference(raw) -> dict | None:
+    """Return the strongest node reference (backend id preferred) for a raw DOM node."""
+    if not isinstance(raw, dict):
+        return None
+    backend_id = raw.get("backendNodeId")
+    if not isinstance(backend_id, bool) and isinstance(backend_id, int):
+        return {"backendNodeId": backend_id}
+    node_id = raw.get("nodeId")
+    if not isinstance(node_id, bool) and isinstance(node_id, int):
+        return {"nodeId": node_id}
+    return None
+
+
+def _first_element_child(raw):
+    children = raw.get("children") if isinstance(raw, dict) else None
+    if not isinstance(children, list):
+        return None
+    for child in children:
+        if isinstance(child, dict) and child.get("nodeType") == 1:
+            return child
+    return None
+
+
+def _shadow_root_view(root) -> dict:
+    shadow_type = root.get("shadowRootType")
+    inspectable = shadow_type != "closed"
+    view = {
+        "type": _bounded_text(shadow_type) if isinstance(shadow_type, str) else None,
+        "inspectable": inspectable,
+        "node_name": _bounded_text(root.get("nodeName")),
+    }
+    if not inspectable:
+        view["reason"] = "closed shadow root is not inspectable"
+    return view
+
+
+def _walk_context(connection, raw_node, reference, context, *, depth: int = 0, seen=None):
+    """Collect iframe and shadow-root context for the node returned by the hit test.
+
+    ``DOM.getNodeForLocation`` normally returns the deepest element Chromium exposes.  When it
+    returns a container instead (a document or an open shadow root), continue through the first
+    element child so the caller still receives an element.  Shadow roots below a hit host are
+    described with ``pierce``; a closed root is recorded as not inspectable and is never entered.
+    """
+    if depth > MAX_TRAVERSAL_DEPTH or not isinstance(raw_node, dict):
+        return raw_node, reference
+    if seen is None:
+        seen = set()
+
+    roots = raw_node.get("shadowRoots")
+    if isinstance(roots, list):
+        for root in roots[:MAX_SHADOW_ROOTS]:
+            if not isinstance(root, dict):
+                continue
+            if len(context["shadow_roots"]) < MAX_SHADOW_ROOTS:
+                context["shadow_roots"].append(_shadow_root_view(root))
+            if root.get("shadowRootType") == "closed":
+                context["closed_shadow_root"] = True
+
+    if raw_node.get("nodeType") == 9 and raw_node.get("documentURL") is not None:
+        if len(context["frames"]) < MAX_FRAMES:
+            context["frames"].append(
+                {
+                    "url": _bounded_text(raw_node.get("documentURL")),
+                    "frame_id": _bounded_text(raw_node.get("frameId")) or context.get("frame_id"),
+                    "node_name": _bounded_text(raw_node.get("nodeName")),
+                }
+            )
+    content = raw_node.get("contentDocument")
+    if isinstance(content, dict) and content:
+        if len(context["frames"]) < MAX_FRAMES:
+            context["frames"].append(
+                {
+                    "url": _bounded_text(content.get("documentURL")),
+                    "frame_id": _bounded_text(content.get("frameId")),
+                    "node_name": _bounded_text(content.get("nodeName")),
+                }
+            )
+
+    container = raw_node.get("nodeType") in (9, 11) or raw_node.get("shadowRootType") in ("open", "closed")
+    if not container or raw_node.get("shadowRootType") == "closed":
+        return raw_node, reference
+    child = _first_element_child(raw_node)
+    if child is None:
+        return raw_node, reference
+    child_reference = _node_reference(child) or reference
+    key = tuple(sorted(child_reference.items()))
+    if key in seen:
+        return raw_node, reference
+    seen.add(key)
+    return _walk_context(connection, child, child_reference, context, depth=depth + 1, seen=seen)
+
+
+def _empty_context() -> dict:
+    return {"frames": [], "shadow_roots": [], "closed_shadow_root": False}
+
+
 class ElementInspector:
     """Runs the fixed read-only inspection sequence over an injectable connection."""
 
@@ -659,6 +855,43 @@ class ElementInspector:
         except CdpError:
             pass
 
+    def query_selector(self, selector: str) -> dict:
+        """Look up one element by CSS selector with the read-only DOM methods.
+
+        ``DOM.querySelector`` is read-only and runs against the document returned by
+        ``DOM.getDocument``; a miss (nodeId 0) is reported rather than raised.  Selectors are
+        bounded, and an empty selector is refused before anything is sent.
+        """
+        if not isinstance(selector, str):
+            raise CdpError("CSS selector must be a string")
+        selector = selector.strip()
+        if not selector:
+            raise CdpError("CSS selector must not be empty")
+        if len(selector) > MAX_SELECTOR:
+            raise CdpError("CSS selector exceeds the size limit")
+        self.request("DOM.enable")
+        try:
+            document = self.request("DOM.getDocument", {"depth": 0})
+            root = document.get("root") if isinstance(document, dict) else None
+            root_id = root.get("nodeId") if isinstance(root, dict) else None
+            if isinstance(root_id, bool) or not isinstance(root_id, int):
+                raise ProtocolError("DOM.getDocument returned no root node id")
+            match = self.request("DOM.querySelector", {"nodeId": root_id, "selector": selector})
+            matched_id = match.get("nodeId") if isinstance(match, dict) else None
+            if isinstance(matched_id, bool) or not isinstance(matched_id, int):
+                matched_id = 0
+            if matched_id == 0:
+                return {"selector": selector, "found": False, "node": None}
+            described = self.request("DOM.describeNode", {"nodeId": matched_id, "depth": 0})
+            raw_node = described.get("node") if isinstance(described, dict) else None
+            return {
+                "selector": selector,
+                "found": True,
+                "node": _node_view(raw_node, matched_id, self.max_string),
+            }
+        finally:
+            self._quiet("DOM.disable")
+
     def inspect(self, x: float, y: float) -> dict:
         if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
             raise CdpError("point x must be a finite number")
@@ -671,7 +904,9 @@ class ElementInspector:
             accessibility_enabled = True
             # Establish the document before resolving a point; node ids belong to this document.
             self.request("DOM.getDocument", {"depth": 0})
-            location = self.request("DOM.getNodeForLocation", {"x": x, "y": y})
+            location = self.request(
+                "DOM.getNodeForLocation", {"x": x, "y": y, "includeUserAgentShadowDOM": False}
+            )
             if not isinstance(location, dict):
                 raise ProtocolError("DOM.getNodeForLocation returned no object")
             backend_id = location.get("backendNodeId")
@@ -685,8 +920,11 @@ class ElementInspector:
             reference = (
                 {"backendNodeId": backend_id} if backend_id is not None else {"nodeId": node_id}
             )
-            described = self.request("DOM.describeNode", {**reference, "depth": 0})
+            described = self.request("DOM.describeNode", {**reference, "depth": 1, "pierce": True})
             raw_node = described.get("node") if isinstance(described, dict) else None
+            context = _empty_context()
+            context["frame_id"] = _bounded_text(location.get("frameId"))
+            raw_node, reference = _walk_context(self.connection, raw_node, reference, context)
             node = _node_view(raw_node, backend_id, self.max_string)
             try:
                 box_result = self.request("DOM.getBoxModel", dict(reference))
@@ -708,7 +946,12 @@ class ElementInspector:
                     "properties": [],
                     "error": _bounded_text(str(exc), self.max_string),
                 }
-            result = {"node": node, "box_model": box, "accessibility": accessibility}
+            result = {
+                "node": node,
+                "box_model": box,
+                "accessibility": accessibility,
+                "context": context,
+            }
             if box_error is not None:
                 result["box_error"] = box_error
             return result
@@ -732,8 +975,20 @@ def run_inspection(connection, target: dict, x: float, y: float, *, max_string: 
         "node": facts["node"],
         "box_model": facts["box_model"],
         "accessibility": facts["accessibility"],
+        "context": facts["context"],
         **({"box_error": facts["box_error"]} if "box_error" in facts else {}),
     }
+
+
+def run_query(connection, target: dict, selector: str, *, max_string: int = MAX_STRING) -> dict:
+    """Look up one element by CSS selector over an already-connected client."""
+    if not isinstance(target, dict):
+        raise CdpError("CDP target must be an object")
+    websocket_url = target.get("webSocketDebuggerUrl")
+    if websocket_url is not None:
+        validate_websocket_url(websocket_url)
+    facts = ElementInspector(connection, max_string=max_string).query_selector(selector)
+    return {"target": _target_view(target), **facts}
 
 
 def inspect_port(
@@ -764,6 +1019,30 @@ def inspect_port(
         connection.close()
 
 
+def query_port(
+    port: int,
+    selector: str,
+    *,
+    target_id: str | None = None,
+    host: str = "127.0.0.1",
+    timeout: float = 10.0,
+    max_message: int = MAX_MESSAGE_BYTES,
+) -> dict:
+    """List targets, connect to the page target's websocket and look up one CSS selector."""
+    validate_host(host)
+    _validate_port(port)
+    targets = fetch_targets(host, port, timeout=timeout)
+    target = pick_target(targets, target_id)
+    websocket = WebSocket.connect(
+        target["webSocketDebuggerUrl"], timeout=timeout, max_message=max_message
+    )
+    connection = CdpConnection(websocket, timeout=timeout)
+    try:
+        return run_query(connection, target, selector)
+    finally:
+        connection.close()
+
+
 # --------------------------------------------------------------------------------------------- CLI
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
@@ -771,15 +1050,26 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--port", type=int, required=True, help="loopback CDP port (e.g. 9222)")
     parser.add_argument("--target", help="page target id (default: first page target)")
-    parser.add_argument("--x", type=float, required=True, help="CSS pixel x in the main frame viewport")
-    parser.add_argument("--y", type=float, required=True, help="CSS pixel y in the main frame viewport")
+    parser.add_argument("--x", type=float, help="CSS pixel x in the main frame viewport")
+    parser.add_argument("--y", type=float, help="CSS pixel y in the main frame viewport")
+    parser.add_argument("--selector", help="CSS selector to look up instead of a point")
     parser.add_argument("--json", action="store_true", help="emit compact single-line JSON")
     parser.add_argument("--timeout", type=float, default=10.0, help="connection/read timeout in seconds")
     args = parser.parse_args(argv)
-    try:
-        result = inspect_port(
+    if args.selector is not None:
+        if args.x is not None or args.y is not None:
+            parser.error("--selector cannot be combined with --x/--y")
+        action = lambda: query_port(  # noqa: E731
+            args.port, args.selector, target_id=args.target, timeout=args.timeout
+        )
+    else:
+        if args.x is None or args.y is None:
+            parser.error("inspection needs --x and --y (or --selector)")
+        action = lambda: inspect_port(  # noqa: E731
             args.port, x=args.x, y=args.y, target_id=args.target, timeout=args.timeout
         )
+    try:
+        result = action()
     except CdpError as exc:
         print(
             json.dumps(
