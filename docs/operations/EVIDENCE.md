@@ -773,3 +773,96 @@ un-20261205T082852`.
 - **Services restarted:**
   - dcc-auto and nexus-r6-units supervisors restarted on it, with no tasks in flight and the lease free;
   - the API was restarted detached; `/v1/health` reports serving = promoted = `22b01bf21d5c`, `stale: false`.
+
+## Correction to the idle-state visual checkpoint entry (2026-12-06)
+
+The idle entry above says "R3B fixed" under "Defects from the active set, re-checked". That claim is too strong. The
+two R3B defects came from the **2026-12-05** checkpoint, and the 2026-12-06 active mobile set already showed the
+fixed style. So the 2026-12-06 sets show the fixed state, **not a before/after**. The visual acceptance index records
+this as item D14.
+
+## Owner mandate APPR4: dependencies, mission R4, terminal backend, agy, crash-recovery root cause (2026-12-06)
+
+**Mandate.** Recorded verbatim (`docs/product/mandates/2026-12-06-APPR4-…`); registered in MANDATES and
+REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
+
+**Terminal dependencies (decision #15).**
+- `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and `conpty` =0.7.0 were verified and pinned in committed
+  lockfiles (`1e9f4a9`). Record: `docs/security/SUPPLY_CHAIN_TERMINAL_2026-12-06.md`.
+- npm: integrity equals the registry, registry signatures verified, no transitive dependencies, no provenance
+  attestation. crates.io: checksum verified; the dependency tree is windows-rs only; the source was reviewed.
+- vitest 713+1 skipped, tsc clean, cargo check ok.
+- dcc-auto was synced with `npm ci --ignore-scripts`.
+
+**Mission R4 (persistent execution).**
+- Mission `docs/plan/missions/2026-12-06-R4-terminal-harnesses-workspace.md`; goal `G-R4-engineering` created
+  (command `goal-r4-create` succeeded; state `active`).
+- Delivered to dcc-auto as M-20261206T150045741.
+- The dcc-auto principal registered R4A–R4H. By about 15:12 UTC: R4A, R4B and R4C RUNNING (dispatched 15:05,
+  15:05 and 15:11; the three-worker cap), and R4D–R4H READY in the durable queue.
+
+**Terminal backend (principal; D90).**
+- New `apps/desktop/src-tauri/src/terminal.rs` and Tauri commands `terminal_open`, `terminal_write`,
+  `terminal_resize`, `terminal_close`, `terminal_close_project`, `terminal_close_all` and `terminal_list`, accepted
+  from the main window only. All sessions close when the main window is destroyed.
+- Low task sandbox: `src/command_center/terminal_host.py` (`dcc terminal-host`). `lowil.spawn_low` and
+  `OwnedJob.spawn_low` gained `inherit_console`. `lowpreview` gained shared `prepare_clone`, `low_env` and
+  `remove_tree`; the latter also fixes the read-only-pack cleanup of previews.
+- **Native qualification with a real ConPTY and PowerShell** (`cargo test`, 14/14):
+  - output arrives;
+  - input reaches the shell;
+  - resize works;
+  - `exit 3` is reported as exit code 3;
+  - a `PING -t` started by the shell runs while the session is open and **is ended by the session's job on
+    close**, with no TerminateProcess on the shell;
+  - closing on request (and per project/profile, as emergency stop does) ends the session;
+  - writes after the end are refused, and close is idempotent.
+- `tests/test_terminal_host.py`, 6 passed:
+  - the task-sandbox shell runs at **Low** in a clone of the committed HEAD;
+  - writing to the trusted worktree is denied;
+  - `DEEPSEEK_API_KEY` is not passed;
+  - the exit code is propagated;
+  - the clone is removed;
+  - bad ids are refused.
+- **Not yet qualified:** the desktop UI end to end (R4A front end pending), and the task-low session through the
+  real desktop and API.
+
+**Antigravity `agy` 1.5.25 (decision #16).**
+- The official manifest still names 1.5.25 with the research note's SHA-512.
+- The binary was downloaded, the SHA-512 matched, and Authenticode is **Valid** (Google LLC, DigiCert, timestamped).
+- Installed user-local at `~\.nexus-tools\agy\1.5.25\agy.exe`, labelled Medium no-write-up. Not on PATH; neither
+  the installer nor `agy install` was run.
+- Only `--version` (1.5.25) and `--help` were run, with auto-update disabled. **No login and no inference.**
+- Record: `docs/security/SUPPLY_CHAIN_ANTIGRAVITY_2026-12-06.md`. Owner login steps:
+  `docs/operations/OWNER_LOGIN_HARNESSES.md`.
+- Codex is not installed, and its installation is not authorized; it is reported as needing an owner decision.
+
+**Crash-recovery intermittent failure (APPR4 §5).**
+- **Observed once:** promotion of `2ef3d50439b4`. Two of six tasks were not WORKER_DONE after 150 s, and pytest
+  truncated the detail.
+- **Reproduction attempts:**
+  - 24 runs of the test under 4× concurrency (6 rounds × 4 parallel copies): 0 failures;
+  - two full-suite runs from a copy of runtime `22b01bf21d5c` (promotion conditions): both passed (670 each);
+  - so plain load does not reproduce it.
+- **Code analysis of the restart path** found two defects in the single-instance lock (`supervise`). Either one
+  leaves a restart sequence with **no running supervisor**, which is exactly the observed symptom (tasks
+  unfinished with nothing failing):
+  1. supervisor.pid was created first and written second. A kill in between left an empty file, and **every
+     restart within 10 s refused** ("supervisor.pid is being created by another process"). The test's six restarts
+     all happen within about 10 s.
+  2. Removing a stale supervisor.pid used a plain `unlink`, and the read had no retry. A transient sharing
+     violation (a reader or scanner holding the file open, more likely under full-suite load; the same class as
+     `a6519f0`) **crashed the starting supervisor**.
+- **Both were reproduced deterministically** before the fix:
+  - `test_pid_file_left_empty_by_a_kill_does_not_block_restart` failed with `supervisor.pid is being created by
+    another process; refusing`;
+  - `test_stale_pid_file_held_open_by_another_reader_does_not_crash_startup` failed with a startup traceback.
+- **Fix (D91):**
+  - the record is written to a private file and hard-linked into place, so it is never empty;
+  - an empty or garbled record is stale;
+  - reads and deletes retry sharing violations.
+- After the fix all four crash-injection tests pass, including the original and the live-supervisor refusal.
+- **Residual risk, stated honestly:** the promotion failure's own diagnostics were truncated, so it cannot be proven
+  that this was the cause of that specific run. It is the only mechanism found that matches the symptom. The
+  improved failure report (`22b01bf`) will show task state, history fields and events if it recurs. A08 stays open
+  until a promotion run passes with the fix in place and the reproduction runs stay clean.

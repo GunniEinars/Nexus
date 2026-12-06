@@ -674,10 +674,16 @@ def main(argv: list[str] | None = None) -> int:
     a1.add_argument("--origin", action="append", default=[], help="extra allowed Origin (e.g. a dev server)")
     a1.add_argument("--max-seconds", type=float, default=None)
     apx.add_parser("stop")
+    th = sub.add_parser("terminal-host", help="D90: Low task-sandbox shell inside the desktop's pseudo console")
+    th.add_argument("project"); th.add_argument("task")
     ns = ap.parse_args(argv)
 
     if ns.cmd == "probe":
         print(json.dumps(probe(), indent=2))
+    elif ns.cmd == "terminal-host":
+        import terminal_host
+        refuse_inside_worker("start a terminal host")
+        return terminal_host.main([ns.project, ns.task])
     elif ns.cmd == "host":
         import host
         if ns.op == "show":

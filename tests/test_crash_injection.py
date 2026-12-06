@@ -103,3 +103,60 @@ def test_stale_pid_file_never_blocks_restart_but_a_live_supervisor_does(make_env
     finally:
         sup.kill()
         sup.wait(30)
+
+
+def _start_logged(e, name):
+    """Like start_supervisor, but stderr goes to a file so a refusal or crash at startup is visible."""
+    env = dict(os.environ, ADCC_CONFIG=str(e.config_file))
+    for k in ("ADCC_TASK_ID", "ADCC_ROLE"):
+        env.pop(k, None)
+    err = open(orch.STATE.parent / f"{name}.stderr", "w", encoding="utf-8")
+    return subprocess.Popen([sys.executable, str(SRC / "orch.py"), "supervise"], env=env, stdout=subprocess.DEVNULL,
+                            stderr=err, creationflags=0x08000000), err
+
+
+def test_pid_file_left_empty_by_a_kill_does_not_block_restart(make_env):
+    """A08 root cause (2026-12-06): a supervisor killed between creating supervisor.pid and writing it left an empty
+    file; every restart within 10 s refused ("being created by another process"), so a crash-restart sequence could
+    end with no supervisor at all. The record is now created complete (hard link of a written file), so an empty or
+    unparseable record can only be a remnant and is treated as stale."""
+    e = make_env(extra=SQLITE)
+    e.add(e.task("P1", "done 1"))
+    orch.ensure_dirs()
+    (orch.STATE / "supervisor.pid").write_text("", encoding="utf-8")   # the state a kill in that window leaves
+    sup, err = _start_logged(e, "sup-empty")
+    try:
+        end = time.time() + 60
+        while time.time() < end and e.state_of("P1") != "WORKER_DONE":
+            time.sleep(0.3)
+        assert e.state_of("P1") == "WORKER_DONE", (sup.poll(), (orch.STATE.parent / "sup-empty.stderr").read_text())
+    finally:
+        sup.kill()
+        sup.wait(30)
+        err.close()
+    e.wait_runners_gone()
+
+
+def test_stale_pid_file_held_open_by_another_reader_does_not_crash_startup(make_env):
+    """A08 root cause (2026-12-06): removing a stale supervisor.pid while another process (a scanner, `dcc status`)
+    holds it open without delete sharing raised PermissionError and killed the starting supervisor. The delete is
+    now retried (D24)."""
+    import threading
+    e = make_env(extra=SQLITE)
+    e.add(e.task("P2", "done 1"))
+    orch.ensure_dirs()
+    me = orch.STATE / "supervisor.pid"
+    me.write_text("4294967292 1", encoding="utf-8")                   # a dead supervisor's record
+    f = open(me, "r", encoding="utf-8")                               # no FILE_SHARE_DELETE: delete fails meanwhile
+    threading.Timer(2.0, f.close).start()
+    sup, err = _start_logged(e, "sup-held")
+    try:
+        end = time.time() + 60
+        while time.time() < end and e.state_of("P2") != "WORKER_DONE":
+            time.sleep(0.3)
+        assert e.state_of("P2") == "WORKER_DONE", (sup.poll(), (orch.STATE.parent / "sup-held.stderr").read_text())
+    finally:
+        sup.kill()
+        sup.wait(30)
+        err.close()
+    e.wait_runners_gone()

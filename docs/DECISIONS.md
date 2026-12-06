@@ -1886,3 +1886,20 @@ That design is extended as follows.
   - continuation qualification;
   - visual acceptance index;
   - native baselines and inspector qualification runs.
+
+## D91 — Supervisor single-instance record is created complete (A08 root cause, 2026-12-06)
+
+- **Before:** `supervise` created `supervisor.pid` with `O_EXCL` and then wrote it. A kill between the two left an
+  empty file. The "unreadable/empty and younger than 10 s" branch treated that as a contender still writing and
+  refused, so every restart within 10 s exited. Separately, a stale record was removed with a plain `unlink`, so a
+  transient sharing violation crashed startup.
+- **Now:**
+  - the record (`pid start`) is written to `supervisor.pid.<pid>` and **hard-linked** to `supervisor.pid`. `os.link`
+    fails if the name exists, so exclusivity is kept (D15) and the record is never visible incomplete;
+  - an empty or unparseable record is therefore a remnant and treated as stale;
+  - reads retry `PermissionError` for up to about 2 s; deletes use `unlink_retry` (D24);
+  - a live record (pid plus creation time) still refuses a second supervisor.
+- **Tests** (`tests/test_crash_injection.py`; both reproduced the failures before the fix, D26):
+  - `test_pid_file_left_empty_by_a_kill_does_not_block_restart`;
+  - `test_stale_pid_file_held_open_by_another_reader_does_not_crash_startup`;
+  - the existing `test_stale_pid_file_never_blocks_restart_but_a_live_supervisor_does`.

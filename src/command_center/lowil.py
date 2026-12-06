@@ -175,9 +175,10 @@ def resolve_exe(name: str) -> str:
 
 
 def spawn_low(argv: list[str], cwd: str | None = None, env: dict | None = None, stdout=None, stderr=None,
-              suspended: bool = False, stdin=None) -> LowProcess:
+              suspended: bool = False, stdin=None, inherit_console: bool = False) -> LowProcess:
     """Start argv at Low integrity. stdin/stdout/stderr may be open file objects or raw Windows handles (ints);
-    they are made inheritable for the child."""
+    they are made inheritable for the child. `inherit_console` attaches the child to the caller's console instead of
+    a hidden one (D90: the Low terminal shell inside the owner's pseudo console)."""
     import msvcrt
     a, k = _api()
     tok = low_token()
@@ -203,7 +204,7 @@ def spawn_low(argv: list[str], cwd: str | None = None, env: dict | None = None, 
         if env is not None:
             block = "".join(f"{kk}={vv}\0" for kk, vv in sorted(env.items(), key=lambda x: x[0].upper())) + "\0"
             envblock = ctypes.create_unicode_buffer(block, len(block))
-        flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | (CREATE_SUSPENDED if suspended else 0)
+        flags = (0 if inherit_console else CREATE_NO_WINDOW) | CREATE_UNICODE_ENVIRONMENT |             (CREATE_SUSPENDED if suspended else 0)
         if not a.CreateProcessAsUserW(tok, exe, cmdline, None, None, inherit, flags,
                                       ctypes.cast(envblock, ctypes.c_void_p) if envblock is not None else None,
                                       cwd, ctypes.byref(si), ctypes.byref(pi)):

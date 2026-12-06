@@ -8,6 +8,8 @@
 //   api_unsubscribe(stream)
 //   api_post_command, dcc_control (supervisor/API lifecycle) and dcc_project (onboarding: validate, register,
 //   archive, restore, list — D42) through the DCC launcher with validated arguments
+//   terminal_open/write/resize/close/close_project/close_all/list — the owner's integrated terminal (D90; terminal.rs),
+//   accepted from the `main` window only; never reachable through the API, the gateway or MCP
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
@@ -19,7 +21,9 @@ use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
+
+mod terminal;
 
 #[derive(Deserialize, Clone)]
 struct Endpoint {
@@ -468,10 +472,75 @@ fn api_unsubscribe(streams: State<Streams>, stream: String) {
     }
 }
 
+/// D90: terminal commands are accepted from the main window only (no other window or webview can attach).
+fn main_window_only(window: &tauri::Window) -> Result<(), String> {
+    if window.label() == "main" { Ok(()) } else { Err("terminal commands are accepted from the main window only".into()) }
+}
+
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+fn terminal_open(window: tauri::Window, app: tauri::AppHandle, terms: State<'_, terminal::Terminals>,
+                 project_id: String, task_id: Option<String>, profile: String, cols: u16, rows: u16)
+                 -> Result<terminal::SessionInfo, String> {
+    main_window_only(&window)?;
+    terms.open(terminal::window_sink(app), terminal::OpenRequest { project_id, task_id, profile, cols, rows })
+}
+
+#[tauri::command]
+fn terminal_write(window: tauri::Window, terms: State<'_, terminal::Terminals>, session_id: String, data: String)
+                  -> Result<(), String> {
+    main_window_only(&window)?;
+    terms.write(&session_id, &data)
+}
+
+#[tauri::command]
+fn terminal_resize(window: tauri::Window, terms: State<'_, terminal::Terminals>, session_id: String, cols: u16,
+                   rows: u16) -> Result<(), String> {
+    main_window_only(&window)?;
+    terms.resize(&session_id, cols, rows)
+}
+
+#[tauri::command]
+fn terminal_close(window: tauri::Window, terms: State<'_, terminal::Terminals>, session_id: String)
+                  -> Result<(), String> {
+    main_window_only(&window)?;
+    terms.close(&session_id)
+}
+
+/// Emergency stop for a project closes its task sandboxes (D90); owner sessions are closed only on request.
+#[tauri::command]
+fn terminal_close_project(window: tauri::Window, terms: State<'_, terminal::Terminals>, project_id: String,
+                          profile: Option<String>) -> Result<usize, String> {
+    main_window_only(&window)?;
+    if !valid_project(&project_id) || profile.as_deref().map_or(false, |p| p != "owner" && p != "task-low") {
+        return Err("invalid request".into());
+    }
+    Ok(terms.close_where(Some(&project_id), profile.as_deref()))
+}
+
+#[tauri::command]
+fn terminal_close_all(window: tauri::Window, terms: State<'_, terminal::Terminals>) -> Result<usize, String> {
+    main_window_only(&window)?;
+    Ok(terms.close_where(None, None))
+}
+
+#[tauri::command]
+fn terminal_list(window: tauri::Window, terms: State<'_, terminal::Terminals>)
+                 -> Result<Vec<terminal::SessionInfo>, String> {
+    main_window_only(&window)?;
+    Ok(terms.list())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Streams::default())
-        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, api_subscribe, api_unsubscribe])
+        .manage(terminal::Terminals::default())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().state::<terminal::Terminals>().close_where(None, None);
+            }
+        })
+        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list])
         .run(tauri::generate_context!())
         .expect("error while running the Development Command Center");
 }

@@ -58,6 +58,43 @@ def _owner_msys_dlls() -> list[str]:
     return []
 
 
+def prepare_clone(data_root: Path, cwd: Path, root: Path) -> Path:
+    """Clone the committed HEAD of `cwd` at Medium into staging under the labelled data root, move it to
+    `<root>/<id>/repo` and label `<root>/<id>` Low. Returns the folder `<root>/<id>` (with `home` and `tmp`)."""
+    import lowil
+    pid = secrets.token_hex(6)
+    stage = Path(data_root) / "api" / "preview-staging" / pid
+    stage.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "clone", "-q", "--no-local", "--no-hardlinks", str(cwd), str(stage)], check=True,
+                   capture_output=True, creationflags=0x08000000, timeout=300)
+    folder = Path(root) / pid
+    for sub in ("home", "tmp"):
+        (folder / sub).mkdir(parents=True, exist_ok=True)
+    for i in range(50):
+        try:
+            os.replace(stage, folder / "repo")
+            break
+        except PermissionError:
+            if i == 49:
+                raise
+            time.sleep(0.1 * (1 + i // 10))
+    lowil.set_label(folder, "LW", no_write_up=True)
+    return folder
+
+
+def low_env(folder: Path, extra: dict[str, str]) -> dict[str, str]:
+    """Minimal environment for Low execution in `folder`: no credentials (names containing KEY, TOKEN, SECRET or
+    PASSWORD are dropped), per-folder home, AppData and TEMP."""
+    home = folder / "home"
+    env = {k: v for k, v in os.environ.items() if k.upper() in ENV_KEEP}
+    env.update({k: v for k, v in extra.items() if k.upper() not in ("USERPROFILE", "HOME", "APPDATA",
+                                                                    "LOCALAPPDATA", "TEMP", "TMP")
+                and not any(s in k.upper() for s in ("KEY", "TOKEN", "SECRET", "PASSWORD"))})
+    env.update(USERPROFILE=str(home), HOME=str(home), APPDATA=str(home / "AppData" / "Roaming"),
+               LOCALAPPDATA=str(home / "AppData" / "Local"), TEMP=str(folder / "tmp"), TMP=str(folder / "tmp"))
+    return env
+
+
 def make_launcher(data_root: Path, previews_root: Path | None = None, msys_dlls: list[str] | None = None):
     """The launcher for `previews.PreviewManager` (argv, cwd = trusted task worktree, env) -> handle."""
     import lowil
@@ -66,34 +103,12 @@ def make_launcher(data_root: Path, previews_root: Path | None = None, msys_dlls:
     previews_root = Path(previews_root) if previews_root else Path.home() / ".nexus-agents" / "_previews"
 
     def launch(argv: list[str], cwd: Path, env: dict[str, str]) -> LowPreviewHandle:
-        pid = secrets.token_hex(6)
-        stage = data_root / "api" / "preview-staging" / pid
-        stage.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", "-q", "--no-local", "--no-hardlinks", str(cwd), str(stage)], check=True,
-                       capture_output=True, creationflags=0x08000000, timeout=300)
-        folder = previews_root / pid
-        for sub in ("home", "tmp"):
-            (folder / sub).mkdir(parents=True, exist_ok=True)
-        for i in range(50):
-            try:
-                os.replace(stage, folder / "repo")
-                break
-            except PermissionError:
-                if i == 49:
-                    raise
-                time.sleep(0.1 * (1 + i // 10))
-        lowil.set_label(folder, "LW", no_write_up=True)
-        home = folder / "home"
-        low_env = {k: v for k, v in os.environ.items() if k.upper() in ENV_KEEP}
-        low_env.update({k: v for k, v in env.items() if k.upper() not in ("USERPROFILE", "HOME", "APPDATA",
-                                                                          "LOCALAPPDATA", "TEMP", "TMP")
-                        and not any(s in k.upper() for s in ("KEY", "TOKEN", "SECRET", "PASSWORD"))})
-        low_env.update(USERPROFILE=str(home), HOME=str(home), APPDATA=str(home / "AppData" / "Roaming"),
-                       LOCALAPPDATA=str(home / "AppData" / "Local"), TEMP=str(folder / "tmp"), TMP=str(folder / "tmp"))
+        folder = prepare_clone(data_root, cwd, previews_root)
         guard = lowil.MsysNamespaceGuard(_owner_msys_dlls() if msys_dlls is None else msys_dlls)
         job = ownedjob.OwnedJob()
         try:
-            proc = job.spawn_low([lowil.resolve_exe(argv[0]), *argv[1:]], cwd=str(folder / "repo"), env=low_env)
+            proc = job.spawn_low([lowil.resolve_exe(argv[0]), *argv[1:]], cwd=str(folder / "repo"),
+                                 env=low_env(folder, env))
         except BaseException:
             job.close()
             guard.close()
@@ -103,6 +118,30 @@ def make_launcher(data_root: Path, previews_root: Path | None = None, msys_dlls:
     return launch
 
 
+def remove_tree(path: Path) -> bool:
+    """Remove a clone folder: git pack files are read-only (cleared first), and a just-finished process can hold a
+    handle briefly (bounded retry). Returns whether the folder is gone."""
+    import stat
+
+    def clear_readonly(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        except FileNotFoundError:
+            pass
+    for i in range(30):
+        if not Path(path).exists():
+            return True
+        try:
+            shutil.rmtree(path, onerror=clear_readonly)
+        except OSError:
+            pass
+        if not Path(path).exists():
+            return True
+        time.sleep(0.1 * (1 + i // 10))
+    return False
+
+
 def cleanup(handle: LowPreviewHandle) -> None:
     """Remove a terminated preview's folder (best effort)."""
-    shutil.rmtree(handle.folder, ignore_errors=True)
+    remove_tree(handle.folder)

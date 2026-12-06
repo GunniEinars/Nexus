@@ -2780,27 +2780,42 @@ def supervise(max_ticks: int | None = None) -> None:
             sqlite_authority()  # migrate the registry once, under the lock (D35)
             recover_commands()
     me = STATE / "supervisor.pid"
-    for _ in range(3):  # exclusive create: two simultaneous starts cannot both win (DECISIONS D15)
-        try:
-            fd = os.open(me, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
+    # Exclusive and complete (DECISIONS D15; A08 root cause 2026-12-06): the record is written to a private file and
+    # hard-linked into place, which fails if the name exists. supervisor.pid therefore never exists empty or half
+    # written. (Before, a kill between create and write left an empty file that made every restart within 10 s
+    # refuse, so a crash-restart sequence could end with no supervisor.) An empty or unparseable record can only be
+    # a remnant and is stale. Reads and deletes retry transient sharing violations (D24) instead of crashing startup.
+    mine = STATE / f"supervisor.pid.{os.getpid()}"
+    mine.write_text(f"{os.getpid()} {proc_start(os.getpid())}", encoding="utf-8")
+    try:
+        for _ in range(5):
             try:
-                pid, start = me.read_text().split()
-                if alive(int(pid), None if start == "None" else int(start)):
-                    raise SystemExit(f"supervisor already running (pid {pid})")
-            except (ValueError, OSError):
-                try:  # unreadable/empty: another supervisor may be writing it right now
-                    if time.time() - me.stat().st_mtime < 10:
-                        raise SystemExit("supervisor.pid is being created by another process; refusing")
-                except FileNotFoundError:
-                    continue
-            me.unlink(missing_ok=True)  # stale: its process is gone
-            continue
-        with os.fdopen(fd, "w") as f:
-            f.write(f"{os.getpid()} {proc_start(os.getpid())}")
-        break
-    else:
-        raise SystemExit("could not create supervisor.pid")
+                os.link(mine, me)
+                break
+            except FileExistsError:
+                text = None
+                for _r in range(40):
+                    try:
+                        text = me.read_text(encoding="utf-8")
+                        break
+                    except FileNotFoundError:
+                        text = ""
+                        break
+                    except PermissionError:
+                        time.sleep(0.05)
+                if text is None:
+                    raise SystemExit("supervisor.pid stays unreadable; refusing")
+                try:
+                    pid, start = text.split()
+                    if alive(int(pid), None if start == "None" else int(start)):
+                        raise SystemExit(f"supervisor already running (pid {pid})")
+                except ValueError:
+                    pass  # empty or garbled: a remnant, never a record in progress
+                unlink_retry(me)  # stale: its process is gone
+        else:
+            raise SystemExit("could not create supervisor.pid")
+    finally:
+        unlink_retry(mine)
     emit("supervisor_started", "SUPERVISOR", pid=os.getpid())
     n = 0
     try:
