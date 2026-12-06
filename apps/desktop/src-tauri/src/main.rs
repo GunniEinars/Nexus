@@ -134,6 +134,45 @@ fn api_remote_confirm(device_id: String, confirmation_code: String) -> Result<St
     }
 }
 
+/// R1E/D89: start or stop a task preview (the API runs it at Low integrity from a committed clone). Validation mirrors
+/// the server: project id like `valid_project`, task id `[A-Za-z0-9_.-]{1,64}`, name `[a-z0-9][a-z0-9_-]{0,31}`.
+fn valid_preview_args(task_id: &str, name: &str, action: &str) -> bool {
+    let t = task_id.as_bytes();
+    let n = name.as_bytes();
+    (1..=64).contains(&t.len())
+        && t.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        && task_id != "."
+        && task_id != ".."
+        && (1..=32).contains(&n.len())
+        && (n[0].is_ascii_lowercase() || n[0].is_ascii_digit())
+        && n.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+        && matches!(action, "start" | "stop")
+}
+
+#[tauri::command(async)]
+fn api_preview_control(project_id: String, task_id: String, name: String, action: String) -> Result<String, String> {
+    if !valid_project(&project_id) || !valid_preview_args(&task_id, &name, &action) {
+        return Err("HTTP 400: invalid preview request".into());
+    }
+    let ep = endpoint()?;
+    let url = format!("{}/v1/projects/{}/tasks/{}/previews/{}", ep.url, project_id, task_id, name);
+    let auth = format!("Bearer {}", ep.token);
+    let resp = if action == "start" {
+        ureq::post(&url)
+            .set("Authorization", &auth)
+            .set("Content-Type", "application/json")
+            .timeout(Duration::from_secs(120))
+            .send_string("{}")
+    } else {
+        ureq::delete(&url).set("Authorization", &auth).timeout(Duration::from_secs(30)).call()
+    };
+    match resp {
+        Ok(r) => r.into_string().map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(code, r)) => Err(format!("HTTP {code}: {}", r.into_string().unwrap_or_default())),
+        Err(e) => Err(format!("API unreachable: {e}")),
+    }
+}
+
 #[derive(Deserialize)]
 struct Launcher {
     python: String,
@@ -432,7 +471,7 @@ fn api_unsubscribe(streams: State<Streams>, stream: String) {
 fn main() {
     tauri::Builder::default()
         .manage(Streams::default())
-        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, dcc_control, dcc_project, api_subscribe, api_unsubscribe])
+        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, api_subscribe, api_unsubscribe])
         .run(tauri::generate_context!())
         .expect("error while running the Development Command Center");
 }
@@ -474,6 +513,18 @@ mod tests {
         assert!(!valid_project("A"));
         assert!(!valid_project("../x"));
         assert!(!valid_project("Dcc"));
+    }
+
+    #[test]
+    fn preview_args_validation() {
+        assert!(valid_preview_args("R1E", "web", "start"));
+        assert!(valid_preview_args("t-1.x", "app_2", "stop"));
+        assert!(!valid_preview_args("..", "web", "start"));
+        assert!(!valid_preview_args("R1E", "Web", "start"));
+        assert!(!valid_preview_args("R1E", "-web", "start"));
+        assert!(!valid_preview_args("R1E", "web", "restart"));
+        assert!(!valid_preview_args("a/b", "web", "start"));
+        assert!(!valid_preview_args("", "web", "start"));
     }
 
     #[test]
