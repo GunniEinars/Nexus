@@ -73,8 +73,8 @@ Repository state at preparation:
 | G15a | `mobile_gallery` probe ends Edge with `Popen.terminate` | **Fully remediated** | D72 batch 2 (owned job) | — | — | — | all |
 | G15b | `qualify_w3_capture` hardcodes a user path | **Fully remediated** | D72 batch 2 | — | — | — | all |
 | G16 | DevTools port during qualification lets any local process attach | **Accepted** | Qualification-only use, bounded | — | — | Present while a qualification run is active | qualification |
-| G17 | Host discovery executes discovered `.exe --version` | **Outstanding** | — | — | — | Discovered executables run at Medium | all |
-| G18 | Native PID tree uses parent ids; only the root is checked | **Outstanding** | (the N6 pinning technique, D80, is the planned approach) | — | — | Parent-id walk without pinning in `native.py` | all |
+| G17 | Host discovery executes discovered `.exe --version` | **Fully remediated** | D85: probes at Low in an owned job, minimal environment | `test_host::test_g17_version_probes_run_at_low_in_an_owned_job` | git and Kilo probed live at Low | — | all |
+| G18 | Native PID tree uses parent ids; only the root is checked | **Fully remediated** | D85: creation-time validation of every child, root start checked | `tests/test_native_tree.py` (3) | — | — | all |
 | G19 | No TODO markers | n/a (observation) | — | — | — | — | — |
 | G20 | Supply-chain residuals (caret ranges, unpinned pytest) | **Partially mitigated** | Agent runtime: pytest and dependencies hash-pinned from PyPI (D83); agent Git copy verified (D79); CPython runtime verified by Sigstore (D83) | `test_agentgit.py` | EVIDENCE_SECURITY 2026-12-06 | npm caret ranges and Cargo lockfile policy are not yet audited; the Store-Python development environment is unpinned | all |
 
@@ -129,7 +129,7 @@ Repository state at preparation:
 
 - N1, G1, G2, N4 and G11 against Medium agents. These need the principal at Low with brokered owner authority, or
   Mode 2.
-- G12, G17 and G18 outstanding.
+- G12 outstanding.
 - G6h desktop UI (T9).
 - Supply-chain audit of npm and Cargo (G20).
 - Real development-session-end survival (SD7).
