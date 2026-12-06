@@ -181,6 +181,51 @@ describe("GoalInspector — tree and criteria", () => {
   });
 });
 
+describe("GoalInspector — goal spec fields (R3C)", () => {
+  it("shows the linked mandate as monospace and every other spec field as labelled text", async () => {
+    const goal = makeGoal("G1", {
+      title: "Spec goal",
+      spec: { mandate: "PERSIST", phase: "third-wave", batch: 3 },
+    });
+    const { container } = renderInspector(makeBridge([goal]));
+    await screen.findByText("Spec goal");
+
+    const el = container.querySelector<HTMLElement>('[data-goal-id="G1"]')!;
+    expect(within(el).getByText("Mandate")).toBeTruthy();
+    const mandate = el.querySelector<HTMLElement>('[data-spec-key="mandate"] dd')!;
+    expect(mandate.textContent).toBe("PERSIST");
+    expect(mandate.className).toContain("mono");
+
+    expect(el.querySelector<HTMLElement>('[data-spec-key="phase"] dt')?.textContent).toBe("phase");
+    expect(el.querySelector<HTMLElement>('[data-spec-key="phase"] dd')?.textContent).toBe("third-wave");
+    expect(el.querySelector<HTMLElement>('[data-spec-key="batch"] dt')?.textContent).toBe("batch");
+    expect(el.querySelector<HTMLElement>('[data-spec-key="batch"] dd')?.textContent).toBe("3");
+  });
+
+  it("shows no spec block for an empty or absent spec (D26 refused path)", async () => {
+    const goal = makeGoal("G1", { title: "No spec goal", spec: {} });
+    const { container } = renderInspector(makeBridge([goal]));
+    await screen.findByText("No spec goal");
+    expect(container.querySelector(".gi-spec")).toBeNull();
+    expect(screen.queryByText("Mandate")).toBeNull();
+  });
+
+  it("renders spec values as text: no HTML and no links built from them", async () => {
+    const goal = makeGoal("G1", {
+      title: "Untrusted spec goal",
+      spec: { mandate: "PERSIST", note: MALICIOUS, url: "https://example.test/x" },
+    });
+    const { container } = renderInspector(makeBridge([goal]));
+    await screen.findByText("Untrusted spec goal");
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector(".gi-spec a")).toBeNull();
+    const el = container.querySelector<HTMLElement>('[data-goal-id="G1"]')!;
+    expect(el.querySelector<HTMLElement>('[data-spec-key="note"] dd')?.textContent).toBe(MALICIOUS);
+    expect(el.querySelector<HTMLElement>('[data-spec-key="url"] dd')?.textContent).toBe("https://example.test/x");
+  });
+});
+
 describe("GoalInspector — commands", () => {
   it("sends owner_review accept with a note and reject without one", async () => {
     const goal = makeGoal("G1", {

@@ -10,6 +10,16 @@ export const TASK_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 export const MAX_GOAL_TEXT = 4000;
 export const MAX_CRITERIA = 50;
 
+/**
+ * GL7/D87: a goal may link one enduring mandate. The id format mirrors the backend's
+ * `re.fullmatch(r"[A-Z][A-Z0-9-]{0,31}", mandate)` (e.g. PERSIST or R2-X). Linked, not merged.
+ */
+export const MANDATE_RE = /^[A-Z][A-Z0-9-]{0,31}$/;
+/** One user-facing message for both the form's inline error and `validateGoalDraft`. */
+export const MANDATE_ERROR = "Mandate must be an uppercase id such as PERSIST";
+/** Non-string spec values are shown as JSON, bounded so an untrusted blob cannot flood the inspector. */
+export const MAX_SPEC_VALUE = 300;
+
 const LEVELS: GoalLevel[] = ["project", "mission", "worker", "task"];
 const SHA256_RE = /^[0-9a-fA-F]{64}$/;
 /** A mission message is capped below the backend's 20000-character owner_message limit. */
@@ -27,6 +37,11 @@ export interface GoalDraft {
   depends_on?: string[];
   /** R1B: the chosen parent goal id; the caller forwards it as `parent` in `goal_create` args. */
   parent?: string;
+  /**
+   * GL7/D87: the optional linked mandate id. The caller forwards it as `mandate` in `goal_create` args; an
+   * unlinked goal omits the key entirely (the supervisor stores it as `goal.spec.mandate`).
+   */
+  mandate?: string;
 }
 
 export interface GoalProgress {
@@ -64,6 +79,11 @@ function truncateCp(s: string, max: number): string {
 
 function pad(value: number, width: number): string {
   return String(value).padStart(width, "0");
+}
+
+/** True only for an exact uppercase mandate id (no trimming: " PERSIST" and "PERSIST " are refused). */
+export function isValidMandate(value: unknown): value is string {
+  return typeof value === "string" && MANDATE_RE.test(value);
 }
 
 /**
@@ -169,7 +189,58 @@ export function validateGoalDraft(draft: GoalDraft): string[] {
     errs.push("parent must be a goal id");
   }
 
+  if (d.mandate !== undefined && !isValidMandate(d.mandate)) {
+    errs.push(MANDATE_ERROR);
+  }
+
   return errs;
+}
+
+export interface SpecField {
+  /** Raw spec key; also the React key and the inspector's `data-spec-key` hook. */
+  key: string;
+  /** Display label: "Mandate" for the linked mandate, otherwise the key itself. */
+  label: string;
+  /** Plain display text. Non-string values are JSON and bounded to `MAX_SPEC_VALUE` code points. */
+  value: string;
+}
+
+function specText(value: unknown): string {
+  if (typeof value === "string") return value;
+  let text: string;
+  try {
+    const json = JSON.stringify(value);
+    text = json === undefined ? String(value) : json;
+  } catch {
+    text = String(value);
+  }
+  return truncateCp(text, MAX_SPEC_VALUE);
+}
+
+/**
+ * GL7/D87 display helper: the goal's `spec` as labelled plain text. The linked mandate comes first as
+ * "Mandate"; every other key follows in sorted order (key -> value). An absent, non-object or empty spec
+ * returns []. Values are display text only: the caller must render them as React text, never as HTML or links.
+ */
+export function specFields(
+  goal: Goal | { spec?: Record<string, unknown> | null } | null | undefined,
+): SpecField[] {
+  const spec = goal && typeof goal === "object" ? (goal as { spec?: unknown }).spec : undefined;
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return [];
+  const record = spec as Record<string, unknown>;
+  const fields: SpecField[] = [];
+  if (
+    Object.prototype.hasOwnProperty.call(record, "mandate") &&
+    record.mandate !== undefined &&
+    record.mandate !== null &&
+    record.mandate !== ""
+  ) {
+    fields.push({ key: "mandate", label: "Mandate", value: specText(record.mandate) });
+  }
+  for (const key of Object.keys(record).filter((name) => name !== "mandate").sort()) {
+    fields.push({ key, label: key, value: specText(record[key]) });
+  }
+  return fields;
 }
 
 export function goalProgress(goal: Goal): GoalProgress {
