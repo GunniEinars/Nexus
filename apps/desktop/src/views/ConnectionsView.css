@@ -3,9 +3,8 @@
 .cv-connections { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
 
 /* ---------- header ---------- */
-.cv-topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-4); flex-wrap: wrap; }
-.cv-topbar-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.cv-topbar-title { font-size: var(--t-micro); text-transform: uppercase; letter-spacing: 0.12em; color: var(--fg-faint); font-weight: 650; }
+/* The discovery age and Rediscover live in the This-computer card header (D12). */
+.cv-computer-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-3); flex-wrap: wrap; min-width: 0; }
 .cv-staleness { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-width: 0; }
 .cv-staleness .state-chip { height: 24px; padding: 0 10px; font-size: var(--t-small); }
 .cv-stale-label { font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--amber); }
@@ -36,6 +35,8 @@
 .cv-facts > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .cv-facts dt { font-size: var(--t-micro); text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg-faint); font-weight: 600; }
 .cv-facts dd { margin: 0; color: var(--fg-strong); font-size: var(--t-body); overflow-wrap: anywhere; }
+/* The OS string wraps at spaces only (D12); every other fact keeps the generic break-anywhere rule. */
+.cv-facts dd.cv-os { overflow-wrap: normal; word-break: normal; }
 .cv-fact-wide { grid-column: 1 / -1; }
 .cv-hostid { display: flex; align-items: baseline; gap: var(--s-2); flex-wrap: wrap; }
 .cv-hostid .mono { font-size: var(--t-small); color: var(--fg-strong); }

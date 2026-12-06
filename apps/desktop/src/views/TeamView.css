@@ -1,7 +1,9 @@
 /* Team — live AI engineering team (SIGNAL_2.md §6). Tokens only: every colour, size and duration comes from
    design/tokens.css. Animation only for live events (.tc-pulse, .tc-ping); steady states are static. */
 
-.team-view { display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-2) var(--s-7) var(--s-7); min-height: 100%; }
+/* D13: the view and its cards fit their content; no 100% height stretches an empty area below the graph or the
+   at-rest card. The topology canvas keeps the height its own layout computes (teamLayout.teamTopology). */
+.team-view { display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-2) var(--s-7) var(--s-7); }
 
 /* ---------- strip ---------- */
 .team-strip { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3) var(--s-5); flex-wrap: wrap; }

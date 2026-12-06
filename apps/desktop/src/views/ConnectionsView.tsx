@@ -335,13 +335,22 @@ function PendingDevicesCard({ bridge }: { bridge: Bridge }) {
   );
 }
 
-function ComputerCard({ host }: { host: HostInfo }) {
+/** The computer's own name, or nothing: the card title already says "This computer". */
+function computerName(profile: HostProfile, host: HostInfo): string | null {
+  const name = (profile.name ?? host.identity?.name ?? "").trim();
+  if (name === "" || name.toLowerCase() === "unknown" || name.toLowerCase() === "this computer") return null;
+  return name;
+}
+
+function ComputerCard({ host, busy, onRediscover }: {
+  host: HostInfo; busy: boolean; onRediscover: () => void;
+}) {
   const profile = host.profile;
   if (!profile) return null;
   const hw = hardwareSummary(profile);
   if (!hw) return null;
 
-  const name = profile.name ?? host.identity?.name ?? "unknown";
+  const name = computerName(profile, host);
   const resources = host.identity?.resources;
 
   return (
@@ -349,7 +358,11 @@ function ComputerCard({ host }: { host: HostInfo }) {
       <div className="card-head">
         <div>
           <h2 className="card-title" id="cv-computer-title">This computer</h2>
-          <div className="card-sub">{name}</div>
+          {name && <div className="card-sub">{name}</div>}
+        </div>
+        <div className="cv-computer-actions">
+          <Staleness host={host} />
+          <RediscoverButton busy={busy} onClick={onRediscover} />
         </div>
       </div>
       <dl className="cv-facts">
@@ -362,7 +375,7 @@ function ComputerCard({ host }: { host: HostInfo }) {
         </div>
         <div>
           <dt>Operating system</dt>
-          <dd>{shown(hw.os)}</dd>
+          <dd className="cv-os">{shown(hw.os)}</dd>
         </div>
         <div>
           <dt>Machine</dt>
@@ -469,7 +482,7 @@ function CodingHarnessesCard({ host }: { host: HostInfo | null }) {
                   )}
                   {row.researchPath && (
                     <div className="cv-harness-research">
-                      Research note: <code>{row.researchPath}</code>
+                      Research note: <code title={row.researchPath}>{row.researchPath}</code>
                     </div>
                   )}
                   {!row.note && !row.researchPath && <span className="muted">—</span>}
@@ -831,16 +844,9 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
 
   return (
     <div className="page-body cv-connections">
-      <header className="cv-topbar">
-        <div className="cv-topbar-main">
-          <span className="cv-topbar-title">Last discovery</span>
-          <Staleness host={host} />
-        </div>
-        <RediscoverButton busy={busy} onClick={() => void rediscover()} />
-      </header>
       {rediscoverError && <p role="alert" className="cv-error">{rediscoverError}</p>}
       <PendingDevicesCard bridge={bridge} />
-      <ComputerCard host={host} />
+      <ComputerCard host={host} busy={busy} onRediscover={() => void rediscover()} />
       <CodingHarnessesCard host={host} />
       <HarnessesCard profile={profile} />
       <RuntimesCard profile={profile} />
