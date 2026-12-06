@@ -7,7 +7,18 @@
 import { useRef, useState } from "react";
 import type { JSX } from "react";
 import type { CriterionKind, CriterionSpec, Goal, GoalLevel, TaskView } from "../api/types";
-import { isValidMandate, MANDATE_ERROR, validateGoalDraft, type GoalDraft } from "./model";
+import {
+  isValidMandate,
+  LIMIT_KEYS,
+  LIMIT_LABELS,
+  MAX_LIMIT_INTEGER,
+  MAX_WALL_HOURS,
+  MANDATE_ERROR,
+  validateGoalDraft,
+  type GoalDraft,
+  type GoalLimits,
+  type LimitKey,
+} from "./model";
 import "./GoalInspector.css";
 
 interface Row {
@@ -37,6 +48,45 @@ function newRow(key: number): Row {
   return { key, kind: "task_merged", task: "", path: "", sha256: "", name: "", question: "" };
 }
 
+/** R4H: every accepted limit key has one optional text input; empty means "not set". */
+type LimitInputs = Record<LimitKey, string>;
+
+function emptyLimitInputs(): LimitInputs {
+  return {
+    max_continuations: "",
+    max_activations: "",
+    max_worker_runs: "",
+    max_tokens: "",
+    max_wall_hours: "",
+    deadline_utc: "",
+    max_correction_cycles: "",
+  };
+}
+
+/** Numeric limit fields rendered as `<input type="number">`; `deadline_utc` is a separate timestamp input. */
+const NUMERIC_LIMIT_KEYS: Exclude<LimitKey, "deadline_utc">[] = [
+  "max_continuations",
+  "max_activations",
+  "max_worker_runs",
+  "max_tokens",
+  "max_wall_hours",
+  "max_correction_cycles",
+];
+
+/**
+ * R4H: build `goal_create.limits` from the inputs. Empty fields are omitted, so an all-empty form produces no
+ * `limits` key at all. Values are parsed but not validated here: `validateGoalDraft` owns the rules and blocking.
+ */
+function buildLimits(inputs: LimitInputs): GoalLimits | undefined {
+  const limits: Record<string, number | string> = {};
+  for (const key of LIMIT_KEYS) {
+    const raw = inputs[key].trim();
+    if (raw === "") continue;
+    limits[key] = key === "deadline_utc" ? raw : Number(raw);
+  }
+  return Object.keys(limits).length > 0 ? (limits as unknown as GoalLimits) : undefined;
+}
+
 function rowSpec(row: Row): CriterionSpec {
   switch (row.kind) {
     case "task_merged":
@@ -55,12 +105,14 @@ function rowSpec(row: Row): CriterionSpec {
 }
 
 function buildDraft(title: string, outcome: string, level: GoalLevel, priority: string, parent: string,
-                    mandate: string, rows: Row[]): GoalDraft {
+                    mandate: string, limits: LimitInputs, rows: Row[]): GoalDraft {
   const draft: GoalDraft = { title, outcome, level, criteria: rows.map(rowSpec) };
   const raw = priority.trim();
   if (raw !== "") draft.priority = Number(raw);
   if (parent !== "") draft.parent = parent;
   if (mandate !== "") draft.mandate = mandate;
+  const parsedLimits = buildLimits(limits);
+  if (parsedLimits !== undefined) draft.limits = parsedLimits;
   return draft;
 }
 
@@ -94,6 +146,7 @@ export function GoalForm(props: {
   const [parent, setParent] = useState("");
   const [mandate, setMandate] = useState("");
   const [priority, setPriority] = useState("");
+  const [limitInputs, setLimitInputs] = useState<LimitInputs>(emptyLimitInputs);
   const [rows, setRows] = useState<Row[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -102,12 +155,13 @@ export function GoalForm(props: {
   const inFlight = useRef(false);
 
   const options = parentOptions(goals, level);
-  const draft = buildDraft(title, outcome, level, priority, parent, mandate, rows);
+  const draft = buildDraft(title, outcome, level, priority, parent, mandate, limitInputs, rows);
   const errors = validateGoalDraft(draft);
   // The mandate problem is shown inline beside its input; keep it out of the general error list so it is not
   // printed twice. `errors` still blocks submission, and an empty mandate is not an error (not linked).
   const mandateInvalid = mandate !== "" && !isValidMandate(mandate);
   const formErrors = errors.filter((message) => message !== MANDATE_ERROR);
+  const limitsEmpty = LIMIT_KEYS.every((key) => limitInputs[key].trim() === "");
 
   const changeLevel = (next: GoalLevel) => {
     setLevel(next);
@@ -129,6 +183,10 @@ export function GoalForm(props: {
     setRows((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   };
 
+  const updateLimit = (key: LimitKey, value: string) => {
+    setLimitInputs((prev) => ({ ...prev, [key]: value }));
+  };
+
   const submit = async () => {
     if (inFlight.current || busy || submitting || errors.length > 0) return;
     inFlight.current = true;
@@ -143,6 +201,7 @@ export function GoalForm(props: {
       setParent("");
       setMandate("");
       setPriority("");
+      setLimitInputs(emptyLimitInputs());
       setRows([]);
     } catch (err) {
       setSubmitError(errorText(err));
@@ -198,6 +257,37 @@ export function GoalForm(props: {
         <span>Outcome</span>
         <textarea rows={3} value={outcome} onChange={(event) => setOutcome(event.currentTarget.value)} />
       </label>
+
+      {/* R4H: optional budgets. Empty fields are omitted from `limits`; the server still owns enforcement. */}
+      <fieldset className="gf-limits">
+        <legend>Budget and limits (optional)</legend>
+        <div className="gf-row">
+          {NUMERIC_LIMIT_KEYS.map((key) => (
+            <label className="gf-field gf-field-narrow" key={key}>
+              <span>{LIMIT_LABELS[key]}</span>
+              <input
+                aria-label={LIMIT_LABELS[key]}
+                type="number"
+                min={key === "max_wall_hours" ? undefined : 1}
+                max={key === "max_wall_hours" ? MAX_WALL_HOURS : MAX_LIMIT_INTEGER}
+                step={key === "max_wall_hours" ? "any" : 1}
+                value={limitInputs[key]}
+                onChange={(event) => updateLimit(key, event.currentTarget.value)}
+              />
+            </label>
+          ))}
+          <label className="gf-field">
+            <span>{LIMIT_LABELS.deadline_utc}</span>
+            <input
+              aria-label={LIMIT_LABELS.deadline_utc}
+              value={limitInputs.deadline_utc}
+              placeholder="2026-12-31T23:59:59Z"
+              onChange={(event) => updateLimit("deadline_utc", event.currentTarget.value)}
+            />
+            <small className="gf-hint">ISO-8601 UTC, in the future</small>
+          </label>
+        </div>
+      </fieldset>
 
       <div className="gf-criteria-head">
         <h3 className="gf-section-title">Criteria</h3>
@@ -275,7 +365,7 @@ export function GoalForm(props: {
       )}
 
       {/* A pristine form is not an error (native check): Submit is simply disabled until the draft is valid. */}
-      {!(title === "" && outcome === "" && rows.length === 0) && formErrors.length > 0 && (
+      {!(title === "" && outcome === "" && rows.length === 0 && limitsEmpty) && formErrors.length > 0 && (
         <ul className="gf-errors" aria-label="Goal form errors">
           {formErrors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}
         </ul>
