@@ -74,17 +74,17 @@ audit; no provider, app or worker log was touched.
 >
 > | Class | 09:57 | Now | % now |
 > |---|---|---|---|
-> | Operationally qualified | 38 | 39 | 32.8% |
-> | Implemented, awaiting qualification | 24 | 29 | 24.4% |
+> | Operationally qualified | 38 | 40 | 33.6% |
+> | Implemented, awaiting qualification | 24 | 28 | 23.5% |
 > | Partial | 35 | 31 | 26.1% |
 > | Not started | 8 | 8 | 6.7% |
 > | Owner-blocked | 14 | 12 | 10.1% |
 > | Host-blocked | 0 | 0 | 0% |
 >
 > Changed:
+> - WS5 terminal is now qualified (was owner-blocked): native desktop end to end passed.
 > - SD14 is now qualified: continuation after a development turn ended was observed for R1–R3 and R6.
 > - Now implemented, awaiting qualification:
->   - WS5 terminal (was owner-blocked);
 >   - WS4 previews (was partial);
 >   - GL3 (was partial);
 >   - GL6 (was partial);
@@ -289,7 +289,7 @@ repair; no new run is needed.
 | WS2 (rest) | Import of external screenshots; before/after; task linking acceptance | IMPLEMENTED-NEEDS-EVIDENCE | R4G: external PNG/JPEG import (10 MB cap), before/after comparison and task linking, with vitest coverage. No native run yet. (2026-12-06 STATUS5) |
 | WS3 | Visual regression | PARTIAL | R1C harness integrated. Native attach mode is task R4F (queued); the principal then captures the native baselines. (2026-12-06 APPR4) |
 | WS4 | Per-task application previews | IMPLEMENTED-NEEDS-EVIDENCE | R1A/R1E backend, API and panel. The Low launcher is bound in `api.serve` (D89; the test proves Low integrity, the committed clone and the denied trusted write) and the Tauri `api_preview_control` command exists. No native start/stop run from the desktop yet. (2026-12-06 STATUS5) |
-| WS5 | Integrated terminal | IMPLEMENTED-NEEDS-EVIDENCE | APPR4 dependencies verified and pinned. Backend natively qualified (cargo, real ConPTY). Front end R4A, emergency-stop wiring R6A. **Native desktop end to end** (`terminal_drive.mjs`): the owner session is Medium in the registered checkout with no provider key; the task sandbox is Low (S-1-16-4096) in a clone with no provider key, and its write to the trusted worktree is denied; Close all ends both. The one failing check (the Low clone is left behind after a console close) has its fix committed (`25b02cf`) and awaits the promoted rerun. (2026-12-06 STATUS5) |
+| WS5 | Integrated terminal | COMPLETE-QUALIFIED | APPR4 dependencies verified and pinned. Backend qualified natively (cargo, real ConPTY: I/O, resize, exit code, job ends descendants). Front end R4A, emergency-stop wiring R6A (dcc-auto). **Native desktop end to end PASS** (`terminal_drive.mjs`, runtime `50b7f0bcfe0f`): the owner session is Medium in the registered checkout with no provider key; the task sandbox is Low (S-1-16-4096) in a clone with no provider key; its write to the trusted worktree is denied; Close all ends both sessions and the Low clone is removed. Screenshots in `docs/design/screenshots/2026-12-06/terminal-native/`. (2026-12-06 STATUS5) |
 | WS5 | File and worktree inspection | PARTIAL | D70 read-only tree and file API through git with tests; UI delegated (mission W6); no native run yet. (updated 2026-12-05 evening) |
 | WS5 | Conversation checkpoints | PARTIAL | Anchor mode approved by APPR4 §4 interpretation (D90). Implementation is task R4C (running on dcc-auto); the principal wires the store v5 migration and owner-only commands. (2026-12-06 APPR4) |
 | A0-7 | Persistent principal sessions (exact continuation) | COMPLETE-QUALIFIED† | A0-7; session `92eae73a…` carried across R3, R4 and R5†. |

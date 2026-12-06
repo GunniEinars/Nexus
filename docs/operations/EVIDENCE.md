@@ -920,3 +920,30 @@ REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
   - Confirmed by one promotion run and 20 load runs.
   - It stays under observation in every later promotion. Any recurrence now reports task state, registry fields and
     events.
+
+## Integrated terminal: native desktop end to end PASS (2026-12-06 ~17:20 UTC)
+
+- **Setup:**
+  - runtime `50b7f0bcfe0f`, promoted (939 passed); supervisors and API restarted onto it (`stale: false`);
+  - native release build of canonical with `terminal.rs`;
+  - driver `docs/operations/probes/terminal_drive.mjs` through `qualify_w3_ui.py` on dcc-auto's native lane (CDP
+    on loopback; lane released afterwards).
+- **Owner terminal:**
+  - `Medium Mandatory Level (S-1-16-8192)`;
+  - cwd `C:\Users\goe\.dcc\work\dcc-auto` (the registered checkout);
+  - `DEEPSEEK_API_KEY` absent;
+  - banner "OWNER TERMINAL" shown.
+- **Task sandbox for R4D:**
+  - banner "NEXUS task sandbox | Low integrity | … clone of r4d-codex-adapter at 456e772";
+  - `Low Mandatory Level (S-1-16-4096)`;
+  - cwd `~\.nexus-agents\_terminals\765b00f79799\repo`;
+  - `DEEPSEEK_API_KEY` absent;
+  - `Set-Content` into the trusted worktree `wt-r4d-codex-adapter` was **denied**, and the file does not exist.
+- **Close all (confirmed):** both sessions ended, and **the Low clone was removed**. The startup sweep also removed
+  three clones left by the earlier runs (before the console-close fix).
+- **Defects found and fixed during these runs:**
+  1. The owner terminal refused dcc-auto's registered checkout inside the data root.
+  2. The Low clone was left behind after a console close (Python exits on CTRL_CLOSE_EVENT without `finally`).
+  3. Two driver flaws: markers matched the echoed command, and the Close-all detection was wrong.
+- **Screenshots:** `docs/design/screenshots/2026-12-06/terminal-native/` (owner-medium, task-sandbox-low, closed).
+
