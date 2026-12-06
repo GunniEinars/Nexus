@@ -149,6 +149,9 @@ Mandatory product acceptance gates (SEC §13). No production-readiness claim whi
 | SD8 | Re-review package: every finding with classification, remediation, commits, unit and operational evidence, limitations and applicable profiles (SECDEC §8) | P |
 | SD9 | N6 ownership: job-member handle pinning, notifications registered before execution, periodic discovery backstop, validated escapee tracking, safe termination and handle cleanup; qualified on the reproduced scenarios incl. an exited launcher; unrelated processes untouched (N6R §1) | P |
 | SD10 | Dedicated non-packaged Python runtime: research and recommend exact runtime, version, source and approach (official, portable, uv-managed) before any installation authorization (N6R §2) | P |
+| SD11 | Dedicated runtime provisioned with verified provenance (manifest SHA-256 at download time, Sigstore, publisher signatures, dependency hashes, extracted binary integrity), protected, discoverable, with licence, integrity, dependency and qualification records and update/rollback (PYRT §1, §3) | P |
+| SD12 | Runtime qualified before adoption: Medium/Low execution, job membership, nested ownership, cancellation, emergency stop, recovery, restricted workers, tests, broker, protection, discovery; N6 scenarios reproduced; adoption with tested rollback (PYRT §2) | P |
+| SD13 | dlltool.exe Rust toolchain limitation researched; any further installation reported before proceeding (PYRT §5) | P |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 
