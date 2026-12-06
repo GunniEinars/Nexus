@@ -379,8 +379,9 @@ function pageScrollToChange(paths) {
   const panel = document.getElementById("ri-panel-changes");
   if (!panel) return { ok: false, why: "the Changes panel is not present" };
   const wanted = Array.isArray(paths) ? paths : [paths];
+  const exactLabels = new Set(wanted.map((path) => `Changes for ${path}`));
   const sections = [...panel.querySelectorAll("section.dv-section")];
-  let section = sections.find((node) => wanted.includes(node.getAttribute("aria-label")));
+  let section = sections.find((node) => exactLabels.has(node.getAttribute("aria-label")));
   if (!section) {
     section = sections.find((node) => wanted.some((path) => (node.getAttribute("aria-label") || "").includes(path)));
   }
