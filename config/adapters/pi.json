@@ -1,0 +1,221 @@
+{
+  "schema": "nexus.exec-capabilities/1",
+  "qualified": false,
+  "draft_note": "Documentation-derived draft for mission R7 task R7A (2026-12-06). Pi is not installed on this workstation and no Pi run was made; every value comes from the pinned v1.8.0 docs and docs/research/lightweight-harnesses.md. Not qualified for dispatch until a bounded owner-authorized probe passes.",
+  "harness": {
+    "id": "pi",
+    "executable": "pi",
+    "source": "earendil-works/pi",
+    "tag": "v1.8.0",
+    "commit": "867444aa64f64a5dd69efe74a620530fa5fd37ea",
+    "tested_version": null,
+    "docs_version_reference": "1.8.0",
+    "upstream_docs": [
+      "https://raw.githubusercontent.com/earendil-works/pi/v1.8.0/packages/coding-agent/docs/cli.md",
+      "https://raw.githubusercontent.com/earendil-works/pi/v1.8.0/packages/coding-agent/docs/json.md",
+      "https://raw.githubusercontent.com/earendil-works/pi/v1.8.0/packages/coding-agent/docs/message-types.md",
+      "https://raw.githubusercontent.com/earendil-works/pi/v1.8.0/packages/coding-agent/docs/environment-variables.md",
+      "https://raw.githubusercontent.com/earendil-works/pi/v1.8.0/packages/coding-agent/docs/providers.md"
+    ],
+    "evidence": [
+      "docs/research/lightweight-harnesses.md §2 (Pi 1.8.0 identity, JSONL, no permission layer, exit 0 on error/abort)",
+      "docs/research/harnesses/lightweight-harness-source-study.md §2.8-§2.9 and §5 (event mapping, launch sketch, safety denies)",
+      "Upstream docs fetched 2026-12-06 at tag v1.8.0: --mode json reads piped stdin as the first prompt; --thinking values; --tools; --agent-dir; --no-mcp; --offline",
+      "Pi is not installed on this workstation; no --help, --version or provider call was run"
+    ]
+  },
+  "roles": [
+    "worker"
+  ],
+  "invocation": {
+    "command": [
+      "pi",
+      "--mode",
+      "json",
+      "--provider",
+      "<provider>",
+      "--model",
+      "<model>",
+      "--offline",
+      "--no-approve",
+      "--no-context-files",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-extensions",
+      "--no-mcp",
+      "--no-themes",
+      "--tools",
+      "read,bash,edit,write"
+    ],
+    "prompt": "stdin",
+    "prompt_flag": null,
+    "cwd": "process working directory (Pi documents no --cd; the launcher must start Pi in the task worktree)",
+    "optional_flags": [
+      "--thinking off|minimal|low|medium|high|xhigh|max",
+      "--agent-dir <dir>",
+      "--session-dir <dir>",
+      "--session-id <id>",
+      "--no-session",
+      "--system-prompt <path>",
+      "--provider <provider> before --model"
+    ],
+    "forbidden_flags": [
+      "-a",
+      "--approve",
+      "--yolo",
+      "--auto-approve",
+      "--always-approve",
+      "--dangerously-skip-permissions",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "--danger-full-access",
+      "--full-auto",
+      "--allow-all",
+      "--no-permission"
+    ]
+  },
+  "routes": {
+    "authorized_cloud": [
+      "deepseek"
+    ],
+    "authorized_local": [
+      "ollama",
+      "lmstudio",
+      "llamacpp",
+      "llama.cpp",
+      "local"
+    ],
+    "refusal_reasons": [
+      "missing_model",
+      "provider_required",
+      "missing_route",
+      "route_not_authorized"
+    ],
+    "note": "route_check(model, routes) refuses a bare model id and any provider outside these lists. DeepSeek must be present in the caller's route table with the existing route/API-key authorization; local models must be present and not explicitly refused."
+  },
+  "environment": {
+    "strip": [
+      "OPENAI_API_KEY",
+      "CODEX_API_KEY",
+      "GEMINI_API_KEY",
+      "GOOGLE_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "DEEPSEEK_API_KEY",
+      "OPENROUTER_API_KEY",
+      "AGY_ADC_AUTH",
+      "ANT_LING_API_KEY",
+      "NVIDIA_API_KEY",
+      "COPILOT_GITHUB_TOKEN",
+      "MISTRAL_API_KEY",
+      "GROQ_API_KEY",
+      "CEREBRAS_API_KEY",
+      "XAI_API_KEY",
+      "AI_GATEWAY_API_KEY",
+      "ZAI_API_KEY",
+      "ZAI_CODING_CN_API_KEY",
+      "OPENCODE_API_KEY",
+      "RADIUS_API_KEY",
+      "TYPESAFE_API_KEY",
+      "HF_TOKEN",
+      "FIREWORKS_API_KEY",
+      "TOGETHER_API_KEY",
+      "BASETEN_API_KEY",
+      "KIMI_API_KEY",
+      "META_API_KEY",
+      "MINIMAX_API_KEY",
+      "MINIMAX_CN_API_KEY",
+      "MOONSHOT_API_KEY",
+      "QWEN_TOKEN_PLAN_TEAM_API_KEY",
+      "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+      "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+      "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+      "XIAOMI_API_KEY",
+      "XIAOMI_TOKEN_PLAN_CN_API_KEY",
+      "XIAOMI_TOKEN_PLAN_AMS_API_KEY",
+      "XIAOMI_TOKEN_PLAN_SGP_API_KEY",
+      "ANTHROPIC_OAUTH_TOKEN",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_FEDERATION_RULE_ID",
+      "ANTHROPIC_ORGANIZATION_ID",
+      "ANTHROPIC_IDENTITY_TOKEN_FILE",
+      "ANTHROPIC_SERVICE_ACCOUNT_ID",
+      "ANTHROPIC_WORKSPACE_ID",
+      "AZURE_OPENAI_API_KEY",
+      "AZURE_OPENAI_BASE_URL",
+      "AZURE_OPENAI_RESOURCE_NAME",
+      "AZURE_OPENAI_DEPLOYMENT_NAME_MAP",
+      "AZURE_OPENAI_API_VERSION",
+      "AWS_PROFILE",
+      "AWS_ACCESS_KEY_ID",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_SESSION_TOKEN",
+      "AWS_BEARER_TOKEN_BEDROCK",
+      "AWS_REGION",
+      "AWS_DEFAULT_REGION",
+      "AWS_WEB_IDENTITY_TOKEN_FILE",
+      "AWS_CONTAINER_CREDENTIALS_*",
+      "CLOUDFLARE_API_KEY",
+      "CLOUDFLARE_ACCOUNT_ID",
+      "CLOUDFLARE_GATEWAY_ID",
+      "GOOGLE_CLOUD_API_KEY",
+      "GOOGLE_CLOUD_PROJECT",
+      "GCLOUD_PROJECT",
+      "GOOGLE_CLOUD_LOCATION",
+      "GOOGLE_APPLICATION_CREDENTIALS",
+      "OPENAI_BASE_URL",
+      "ANTHROPIC_BASE_URL"
+    ],
+    "adds": []
+  },
+  "controls": {
+    "thinking": {
+      "kind": "cli_flag",
+      "cli": "--thinking",
+      "values": [
+        "off",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "values_source": "docs/cli.md at v1.8.0 (Models); values are clamped to the model's capabilities by Pi",
+      "nexus_validation": "exact documented token; never translated",
+      "default": {
+        "value": null,
+        "meaning": "flag omitted; Pi uses the model/provider default"
+      },
+      "confirmation": {
+        "effective_value": "unknown",
+        "evidence": "the JSON stream reports thinking content but no effective thinking level field"
+      }
+    },
+    "tools": {
+      "kind": "cli_flag",
+      "cli": "--tools <comma-separated allowlist>",
+      "default": [
+        "read",
+        "bash",
+        "edit",
+        "write"
+      ],
+      "nexus_validation": "every entry must be a documented built-in tool; arbitrary tokens are refused"
+    }
+  },
+  "cancellation": {
+    "mechanism": "rpc_abort",
+    "note": "In-band abort is documented for --mode rpc ({type:\"abort\"} then agent_settled{aborted:true}); this one-shot JSON adapter has no in-band cancel. The supervisor's Job Object (D34) remains the boundary.",
+    "confirm_event": "agent_settled.aborted",
+    "fallback": "job_object"
+  },
+  "qualification": {
+    "status": "not_qualified",
+    "reason": "Documentation/source-derived draft only. Phase 0 (installed --help/--version) and Phase 1 (owner-authorized probe) have not run.",
+    "required_before_dispatch": [
+      "pi detect reports the pinned version",
+      "route_check accepts the configured DeepSeek route or the local endpoint",
+      "the JSON stream is captured and the normalizer fixtures are replaced with captured output",
+      "the NEXUS-owned guard extension and Job Object cancellation are observed natively"
+    ]
+  }
+}

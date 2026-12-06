@@ -4,7 +4,7 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import {
-  ArrowDown, Check, CheckCheck, ChevronRight, CircleAlert, Clock, PanelRightClose, PanelRightOpen, Send, Wrench,
+  ArrowDown, Check, CheckCheck, ChevronRight, CircleAlert, Clock, Copy, PanelRightClose, PanelRightOpen, Send, Wrench,
 } from "lucide-react";
 import type { Bridge } from "../api/bridge";
 import type {
@@ -12,7 +12,7 @@ import type {
 } from "../api/types";
 import { AgentMark, Mono, Timestamp } from "../design/primitives";
 import { principalWorking } from "../shell/status";
-import { CopyButton, SafeMarkdown } from "../principal/markdown";
+import { CopyButton, SafeMarkdown, copyText } from "../principal/markdown";
 import { ContextPanel } from "../principal/ContextPanel";
 import "./PrincipalWorkspace.css";
 import { ExecutionControl } from "../principal/ExecutionControl";
@@ -74,6 +74,9 @@ type Mode = "chat" | "plan" | "goal";
 const MODE_LABELS: Record<Mode, string> = { chat: "Chat", plan: "Plan", goal: "Goal" };
 const PLAN_HELP = "The principal proposes a plan (tasks, scopes, risks, verification) and does not start work until you approve it.";
 const EXECUTE_DIRECT_HELP = "Skips the plan: the principal plans, dispatches and integrates right away.";
+const GOAL_HELP = "Define a goal; completion is decided by the evidence gate.";
+/** Shown when the last activation recorded no observed model; the text itself is the full hover value (D8). */
+const OBSERVED_MODEL_PENDING = "model observed on next activation";
 
 const STARTERS: { title: string; text: string; mode: "chat" | "plan" }[] = [
   { title: "Status report", mode: "chat",
@@ -109,6 +112,37 @@ const reducedMotion = () => {
 };
 const pageKey = (p: ConversationPage) =>
   `${p.next_after}|${p.items.length}|${p.items[p.items.length - 1]?.seq ?? ""}|${p.messages.map((m) => `${m.message_id}:${m.state}`).join(",")}`;
+
+const COPY_FEEDBACK_MS = 1800;
+
+/**
+ * Compact icon copy control for values that can be truncated (D8). It copies only on an explicit click and shows
+ * brief text feedback; a refused clipboard shows "Copy failed" without disturbing the value or the rest of the view.
+ */
+export function InlineCopy({ text, label, className = "" }: { text: string; label: string; className?: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  async function run() {
+    const ok = await copyText(text);
+    setState(ok ? "copied" : "failed");
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), COPY_FEEDBACK_MS);
+  }
+  return (
+    <span className={`pw-copy ${className}`}>
+      <button type="button" className={`icon-btn pw-copy-btn ${state}`} aria-label={label}
+              title={state === "failed" ? "Clipboard unavailable" : label} onClick={() => void run()}>
+        {state === "copied" ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+      </button>
+      {state !== "idle" && (
+        <span className={`pw-copy-note ${state === "failed" ? "is-failed" : "is-copied"}`} role="status" aria-live="polite">
+          {state === "copied" ? "Copied" : "Copy failed"}
+        </span>
+      )}
+    </span>
+  );
+}
 
 export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, submit, events = [] }: {
   bridge: Bridge; projectId: string; snapshot: Snapshot | null; liveTick: number;
@@ -313,6 +347,8 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
       if (draft.parent !== undefined) args.parent = draft.parent;
       // GL7/D87: forward the optional linked mandate; an unlinked goal omits the key entirely.
       if (draft.mandate !== undefined) args.mandate = draft.mandate;
+      // R4H/R4I: forward the optional validated limits; a goal with no entered limit omits the key entirely.
+      if (draft.limits !== undefined) args.limits = draft.limits;
       await submit("goal_create", args);
       // The new goal can itself become a parent, so reload the options for the next draft.
       setGoalsRefresh((n) => n + 1);
@@ -415,7 +451,16 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
           <div className="pw-bar-meta">
             <span className="pw-bar-title">Conversation</span>
             {turns.length > 0 && <span className="pw-bar-sub">{page.messages.length} owner message{page.messages.length === 1 ? "" : "s"}
-              {lastSession?.session_id ? <> · session <Mono title={lastSession.session_id}>{lastSession.session_id.slice(0, 8)}</Mono></> : null}</span>}
+              {lastSession?.session_id ? (
+                <> · session <Mono title={lastSession.session_id}>{lastSession.session_id.slice(0, 8)}</Mono>
+                  <InlineCopy text={lastSession.session_id} label="Copy session id" /></>
+              ) : null}
+              {lastSession ? (
+                <> · model <Mono title={lastSession.model ?? OBSERVED_MODEL_PENDING}>{lastSession.model ?? OBSERVED_MODEL_PENDING}</Mono>
+                  {lastSession.model && <InlineCopy text={lastSession.model} label="Copy model id" />}</>
+              ) : (
+                <> · model <Mono title={OBSERVED_MODEL_PENDING}>{OBSERVED_MODEL_PENDING}</Mono></>
+              )}</span>}
           </div>
           {working && <span className="state-chip tone-violet live pw-bar-chip">Principal working</span>}
           <button type="button" className="icon-btn" onClick={toggleSide} aria-expanded={sideOpen} aria-controls="pw-context"
@@ -513,7 +558,7 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
               </label>
             )}
             {mode === "goal" && (
-              <span className="pw-mode-note">Define a goal; completion is decided by the evidence gate.</span>
+              <span className="pw-mode-note" title={GOAL_HELP}>{GOAL_HELP}</span>
             )}
           </div>
 
@@ -539,7 +584,7 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
               <div className="composer-actions pw-composer-row">
                 <ExecutionControl bridge={bridge} projectId={projectId} role="principal" submit={submit} refreshKey={liveTick} />
                 <span className={`pw-hint ${sendState.kind === "error" ? "is-error" : sendState.kind === "sent" ? "is-sent" : ""}`}
-                      aria-live="polite">{hint}</span>
+                      title={hint} aria-live="polite">{hint}</span>
                 <span className="pw-kbd" aria-hidden><kbd className="kbd">Ctrl</kbd><kbd className="kbd">Enter</kbd></span>
                 <button className={`btn primary pw-send ${sendState.kind === "sent" ? "is-sent" : ""}`} type="submit"
                         disabled={!text.trim() || sendState.kind === "sending"}>
@@ -609,7 +654,7 @@ const TurnView = memo(function TurnView({ t, delivery }: { t: Turn; delivery: Ow
         <header className="pw-answer-head">
           <AgentMark role="principal" size={26} />
           <span className="pw-answer-name">Principal</span>
-          {t.model && <span className="pw-answer-model"><Mono>{t.model}</Mono></span>}
+          {t.model && <span className="pw-answer-model"><Mono title={t.model}>{t.model}</Mono></span>}
           <span className="pw-answer-time"><Timestamp iso={t.at} /></span>
           <CopyButton text={t.text} label="Copy answer" className="pw-answer-copy" />
         </header>

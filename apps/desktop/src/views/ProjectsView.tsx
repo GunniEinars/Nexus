@@ -75,9 +75,9 @@ export function ProjectsView({ projects, selected, bridge, onOpen, defaults }: {
                   {p.supervisor.running ? (p.supervisor.paused ? "running · dispatch paused" : "running") : "not running"}</dd></div>
                 <div><dt>Base branch</dt><dd>{p.base_branch ?? <span className="unknown">unknown</span>}</dd></div>
                 <div><dt>Events</dt><dd className="num">{p.head_seq ?? <span className="unknown">unknown</span>}</dd></div>
-                <div><dt>Runtime</dt><dd>{p.supervisor.runtime ? <Mono>{p.supervisor.runtime.slice(0, 12)}</Mono> : <span className="unknown">none</span>}</dd></div>
+                <div><dt>Runtime</dt><dd>{p.supervisor.runtime ? <Mono title={p.supervisor.runtime}>{p.supervisor.runtime.slice(0, 12)}</Mono> : <span className="unknown">none</span>}</dd></div>
               </dl>
-              <div className="proj-repo" title={p.repo ?? undefined}><FolderGit2 size={14} aria-hidden /> <Mono>{p.repo ?? "repository unknown"}</Mono></div>
+              <div className="proj-repo" title={p.repo ?? undefined}><FolderGit2 size={14} aria-hidden /> <Mono title={p.repo ?? undefined}>{p.repo ?? "repository unknown"}</Mono></div>
               <footer className="proj-actions">
                 <button className={`btn ${p.supervisor.running ? "primary" : ""}`} onClick={() => onOpen(p.id)}>Open</button>
                 {!p.supervisor.running && <button className="btn" onClick={() => bridge.control("supervisor_start", p.id)}><Play size={13} aria-hidden /> Start supervisor</button>}
@@ -103,7 +103,7 @@ export function ProjectsView({ projects, selected, bridge, onOpen, defaults }: {
           <h3 className="card-title">Archived</h3>
           {archived.map((a) => (
             <div key={a.id} className="proj-archived-row">
-              <Mono>{a.id}</Mono><span className="muted">{a.name ?? ""}</span><Mono>{a.repo}</Mono>
+              <Mono>{a.id}</Mono><span className="muted">{a.name ?? ""}</span><Mono title={a.repo}>{a.repo}</Mono>
               <button className="btn" onClick={() => registry("restore", a.id)} disabled={busy !== null}><ArchiveRestore size={13} aria-hidden /> Restore</button>
             </div>
           ))}

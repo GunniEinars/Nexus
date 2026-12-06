@@ -14,6 +14,19 @@
 .pw-bar-sub { font-size: var(--t-small); color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; }
 .pw-bar-sub .mono { font-size: var(--t-micro); }
 
+/* D8: compact copy control for ids shown next to their full-value title. */
+.pw-copy { display: inline-flex; align-items: center; gap: 4px; flex: none; vertical-align: middle; }
+.pw-bar-sub .pw-copy { margin-left: 2px; }
+.pw-copy-btn.icon-btn { width: 20px; height: 20px; flex: none; vertical-align: middle; color: var(--fg-faint);
+                        border-radius: var(--r-sm); }
+.pw-copy-btn.icon-btn:hover { color: var(--fg-strong); background: var(--bg-hover); }
+.pw-copy-btn.icon-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pw-copy-btn.icon-btn.copied { color: var(--emerald); }
+.pw-copy-btn.icon-btn.failed { color: var(--amber); }
+.pw-copy-note { font-size: var(--t-micro); font-weight: 600; white-space: nowrap; }
+.pw-copy-note.is-copied { color: var(--emerald); }
+.pw-copy-note.is-failed { color: var(--amber); }
+
 .pw .pw-scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--s-6) var(--s-7) var(--s-8); display: block;
                  scrollbar-gutter: stable; }
 .pw-thread { width: var(--pw-measure); margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-5); }
@@ -177,7 +190,9 @@
                   border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent); font-size: var(--t-small); }
 
 /* ---------- floating composer ---------- */
-.pw-dock { position: relative; padding: 0 var(--s-7) var(--s-5); }
+/* D10: the dock is a flex sibling of the scrolling thread, never an overlay. Its height is capped per form below, so
+   the conversation keeps its scroll area and the last message stays fully visible at the bottom. */
+.pw-dock { position: relative; flex: none; padding: 0 var(--s-7) var(--s-5); }
 .pw-dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: var(--s-6); background: var(--grad-fade); pointer-events: none; }
 .pw-jump { position: absolute; left: 50%; bottom: calc(100% + var(--s-2)); transform: translateX(-50%); z-index: 2; display: inline-flex; align-items: center;
            gap: 6px; height: 30px; padding: 0 var(--s-3); border-radius: var(--r-pill); border: 1px solid var(--line-strong); background: var(--bg-overlay);
@@ -206,14 +221,14 @@
 .pw-exec-direct { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-small); color: var(--fg-muted); cursor: pointer; }
 .pw-exec-direct input { accent-color: var(--blue); }
 .pw-mode-note { font-size: var(--t-small); color: var(--fg-faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pw-goal-dock { width: var(--pw-measure); margin: 0 auto; max-height: 48vh; overflow: auto; padding: var(--s-3) var(--s-4);
+.pw-goal-dock { width: var(--pw-measure); margin: 0 auto; max-height: 48vh; min-height: 0; overflow: auto; padding: var(--s-3) var(--s-4);
                 border: 1px solid var(--line-strong); border-radius: var(--r-xl); background: var(--bg-panel);
                 box-shadow: var(--shadow-card); display: flex; flex-direction: column; gap: var(--s-3); }
 .pw-goal-status { margin: 0; font-size: var(--t-small); color: var(--emerald); line-height: 1.45; }
 .pw-goal-mission { padding: var(--s-3); border-radius: var(--r-md); background: var(--amber-soft);
                    border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent); }
 .pw-goal-mission p { margin: 0 0 var(--s-2); font-size: var(--t-small); color: var(--fg); line-height: 1.45; }
-.pw-hint { flex: 1; min-width: 0; color: var(--fg-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pw-hint { flex: 1; min-width: 0; color: var(--fg-faint); white-space: normal; overflow-wrap: anywhere; }
 .pw-hint.is-sent { color: var(--emerald); }
 .pw-hint.is-error { color: var(--rose); white-space: normal; }
 .pw-kbd { display: inline-flex; gap: 3px; flex: none; }

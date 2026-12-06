@@ -79,6 +79,101 @@ export interface PairResult {
   status: string;
 }
 
+/** One page of conversation-style items as the gateway returns it: ascending by sequence, plus the resume cursor. */
+export interface ConversationPageLike<T> {
+  items: T[];
+  next_after: number;
+}
+
+export interface ConversationTailOptions {
+  /** Newest event sequence the project knows (`snapshot.head_seq`). Null/0 means unknown: page from the start. */
+  headSeq?: number | null;
+  /** Items requested per call; the gateway caps a conversation page at 1000. */
+  pageSize?: number;
+  /** Hard bound on requests, so a broken or stalled cursor cannot hang the screen. */
+  maxPages?: number;
+}
+
+/**
+ * Load the **latest** conversation items, newest included, with bounded requests.
+ *
+ * D6 (R5) root cause: the conversation endpoint only pages forward (`after` + `next_after`, ascending), and the old
+ * screen walked it from sequence 0 with a fixed budget of 20 x 500 = 10,000 items. Once a project's principal/owner
+ * history exceeded that budget (every principal tool event also counts), the walk stopped inside the oldest 10,000
+ * items and never reached the current mission, so both checkpoints showed the same five early messages.
+ *
+ * The newest item's sequence is found instead of replaying history: with `snapshot.head_seq` as the upper bound, a
+ * one-item probe walks backwards exponentially until a window is non-empty, then a binary search finds the largest
+ * cursor whose page is non-empty. The item just after that cursor is the newest, so one page back from it returns the
+ * latest messages. An unknown head falls back to a bounded forward walk (the previous behaviour).
+ */
+export async function collectConversationTail<T>(
+  page: (after: number, limit: number) => Promise<ConversationPageLike<T>>,
+  options: ConversationTailOptions = {},
+): Promise<T[]> {
+  const pageSize = Math.max(1, options.pageSize ?? 1000);
+  const maxRequests = Math.max(2, options.maxPages ?? 48);
+  const knownHead = typeof options.headSeq === "number" && options.headSeq > 0 ? options.headSeq : null;
+
+  // No snapshot: keep the forward walk, but bound it so a stalled cursor cannot hang the screen.
+  if (knownHead === null) {
+    const items: T[] = [];
+    let after = 0;
+    for (let request = 0; request < maxRequests; request++) {
+      const chunk = await page(after, pageSize);
+      items.push(...chunk.items);
+      const advanced = typeof chunk.next_after === "number" ? chunk.next_after : after;
+      if (chunk.items.length < pageSize || advanced <= after) break;
+      after = advanced;
+    }
+    return items;
+  }
+
+  let requests = 0;
+  const probe = async (after: number) => {
+    requests += 1;
+    return page(after, 1);
+  };
+
+  // Nothing is newer than `head`, so that cursor is known empty. Walk backwards until a window has an item.
+  let step = pageSize;
+  let nonEmpty = Math.max(0, knownHead - step);
+  let empty = knownHead;
+  let found = await probe(nonEmpty);
+  while (found.items.length === 0 && nonEmpty > 0 && requests < maxRequests) {
+    empty = nonEmpty;
+    step *= 2;
+    nonEmpty = Math.max(0, knownHead - step);
+    found = await probe(nonEmpty);
+  }
+  if (found.items.length === 0) return [];
+
+  // Binary search the largest cursor with a non-empty page; the item at cursor + 1 is the newest conversation item.
+  let low = nonEmpty; // non-empty (just probed)
+  let high = empty;   // empty
+  while (low + 1 < high && requests < maxRequests) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = await probe(mid);
+    if (candidate.items.length > 0) low = mid;
+    else high = mid;
+  }
+
+  // A window of at most `pageSize` event sequences holds at most `pageSize` items, so one page back from the newest
+  // includes it without replaying the history.
+  const items: T[] = [];
+  let after = Math.max(0, low + 1 - pageSize);
+  for (;;) {
+    const chunk = await page(after, pageSize);
+    requests += 1;
+    items.push(...chunk.items);
+    const advanced = typeof chunk.next_after === "number" ? chunk.next_after : after;
+    if (chunk.items.length < pageSize || advanced <= after || advanced >= knownHead) break;
+    if (requests >= maxRequests) break;
+    after = advanced;
+  }
+  return items;
+}
+
 export interface MobileClientOptions {
   baseUrl?: string;
   fetch?: typeof fetch;

@@ -4,6 +4,7 @@
 // IndexedDB object-store round trip is covered by an explicit `it.skip` below instead.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  collectConversationTail,
   hostKeyId,
   hostProof,
   MobileClient,
@@ -613,6 +614,65 @@ describe("refusals that are not revocations (D63, owner-decisions #7; G7/T6B)", 
       .rejects.toMatchObject({ kind: "forbidden" });
     expect((await storage.load())?.deviceId).toBe(before?.deviceId);
     expect(await client(storage, denied.fn).needsRepair()).toBe(true);
+  });
+});
+
+describe("collectConversationTail (D6 freshness)", () => {
+  it("loads the newest item from a long history instead of stopping in the oldest page", async () => {
+    const all = Array.from({ length: 25_000 }, (_, i) => ({ seq: i + 1 }));
+    const calls: { after: number; limit: number }[] = [];
+    const page = async (after: number, limit: number) => {
+      calls.push({ after, limit });
+      const items = all.filter((x) => x.seq > after).slice(0, limit);
+      return { items, next_after: items.length ? items[items.length - 1].seq : after };
+    };
+    const out = await collectConversationTail(page, { headSeq: 25_000, pageSize: 1000, maxPages: 48 });
+
+    expect(out[out.length - 1].seq).toBe(25_000); // the newest message is included
+    const finalPage = calls.filter((call) => call.limit === 1000).pop();
+    expect(finalPage?.after).toBe(24_000);         // a tail window, not sequence 0
+    expect(calls.length).toBeLessThanOrEqual(48);  // and stays bounded
+  });
+
+  it("finds a sparse newest item far from the head", async () => {
+    const all = Array.from({ length: 3_000 }, (_, i) => ({ seq: i + 1 }));
+    const page = async (after: number, limit: number) => {
+      const items = all.filter((x) => x.seq > after).slice(0, limit);
+      return { items, next_after: items.length ? items[items.length - 1].seq : after };
+    };
+    const out = await collectConversationTail(page, { headSeq: 100_000, pageSize: 1000, maxPages: 48 });
+    expect(out[out.length - 1].seq).toBe(3_000);
+  });
+
+  it("returns nothing when the conversation is empty", async () => {
+    const page = async (after: number) => ({ items: [], next_after: after });
+    const out = await collectConversationTail(page, { headSeq: 5_000, pageSize: 1000 });
+    expect(out).toEqual([]);
+  });
+
+  it("pages from the start when the head sequence is unknown and stops on a short page", async () => {
+    const calls: number[] = [];
+    const page = async (after: number, limit: number) => {
+      calls.push(after);
+      const items = [{ seq: 1 }, { seq: 2 }, { seq: 3 }]
+        .filter((x) => x.seq > after)
+        .slice(0, limit);
+      return { items, next_after: items.length ? items[items.length - 1].seq : after };
+    };
+    const out = await collectConversationTail(page, { headSeq: null, pageSize: 1000 });
+    expect(calls[0]).toBe(0);
+    expect(out.map((x) => x.seq)).toEqual([1, 2, 3]);
+  });
+
+  it("stops when the cursor does not advance", async () => {
+    let calls = 0;
+    const page = async () => {
+      calls += 1;
+      return { items: Array.from({ length: 1000 }, () => ({ seq: 5 })), next_after: 5 };
+    };
+    await collectConversationTail(page, { headSeq: null, pageSize: 1000, maxPages: 10 });
+    // One page advances the cursor to 5; the next sees the same cursor and stops instead of looping.
+    expect(calls).toBe(2);
   });
 });
 

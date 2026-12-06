@@ -27,21 +27,23 @@
 .vv-gallery { display: flex; flex-direction: column; gap: var(--s-3); }
 .vv-gallery-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
 .vv-gallery-title { margin: 0; font-size: var(--t-heading); color: var(--fg-strong); }
+/* D9: cards fit their content (no forced 100% height), so the review pill is never pushed past the card edge. */
 .vv-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-           gap: var(--s-3); }
-.vv-card { display: flex; flex-direction: column; gap: var(--s-2); width: 100%; height: 100%; padding: var(--s-3); text-align: left;
-           border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--grad-card), var(--bg-panel);
-           color: var(--fg); font: inherit; cursor: pointer; box-shadow: var(--shadow-card); }
+           gap: var(--s-3); align-items: start; }
+.vv-card { display: flex; flex-direction: column; gap: var(--s-2); width: 100%; height: auto; min-height: 0; padding: var(--s-3);
+           text-align: left; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--grad-card), var(--bg-panel);
+           color: var(--fg); font: inherit; cursor: pointer; box-shadow: var(--shadow-card); overflow: visible; }
 .vv-card:hover { border-color: var(--line-strong); background: var(--bg-hover); }
 .vv-card.is-selected { border-color: var(--blue); box-shadow: var(--glow-blue); }
 .vv-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .vv-card-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.vv-card-title { color: var(--fg-strong); font-weight: 600; overflow-wrap: anywhere; }
+.vv-card-title { color: var(--fg-strong); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .vv-card-label { color: var(--fg-muted); font-size: var(--t-small); overflow-wrap: anywhere; }
 .vv-card-meta { display: flex; flex-wrap: wrap; gap: 2px var(--s-2); color: var(--fg-muted); font-size: var(--t-small); }
 .vv-card-meta time { font-variant-numeric: tabular-nums; }
 .vv-card-meta .mono { font-size: var(--t-micro); }
-.vv-review { align-self: flex-start; }
+/* The state pill keeps its full width on one line and never shrinks into the card edge. */
+.vv-review { align-self: flex-start; flex: none; max-width: 100%; white-space: nowrap; }
 
 .vv-thumb { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--r-md);
             border: 1px solid var(--line); background: var(--bg-sunken); }

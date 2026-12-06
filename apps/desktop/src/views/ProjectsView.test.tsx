@@ -65,6 +65,15 @@ describe("projects onboarding (D42)", () => {
     expect(screen.getByText("not a git repository")).toBeTruthy();                           // back on the checks
   });
 
+  it("shows the full project and temp-folder path in title when the card truncates it (D8)", () => {
+    const temp = "C:\\Users\\x\\AppData\\Local\\Temp\\claude\\c--Users-goe-dcc";
+    const p = { ...proj, id: "tmp", name: "Temp project", repo: temp };
+    render(<ProjectsView projects={[p]} selected="alpha" bridge={bridge()} onOpen={() => undefined} />);
+    const value = screen.getByText(temp, { selector: ".mono" });
+    expect(value.getAttribute("title")).toBe(temp);
+    expect(value.closest(".proj-repo")?.getAttribute("title")).toBe(temp);
+  });
+
   it("archives only after confirmation and only when the supervisor is stopped", async () => {
     const b = bridge();
     const running = { ...proj, id: "live", name: "Live", supervisor: { ...sup, running: true, pid: 1 } };

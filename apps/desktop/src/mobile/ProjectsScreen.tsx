@@ -57,9 +57,11 @@ export function ProjectsScreen({ client, onOpen, onPairAgain }: {
               return (
                 <li key={project.id}>
                   <button type="button" className="mt-project mt-touch" onClick={() => onOpen(project.id)}>
-                    <span className="mt-row-main">
-                      <span className="mt-project-name">{name}</span>
-                      <span className="mt-project-id">{project.id}</span>
+                    {/* D11: the name and the slug are separate elements; the slug is its own muted line and the
+                        full name is always available in `title` even when the two-line clamp adds an ellipsis. */}
+                    <span className="mt-row-main mt-project-text">
+                      <span className="mt-project-name" title={name}>{name}</span>
+                      <span className="mt-project-id mt-muted">{project.id}</span>
                     </span>
                     <span className={`mt-state mt-tone-${state.tone}`}>
                       <span className="mt-dot" aria-hidden />

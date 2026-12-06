@@ -11,7 +11,7 @@ const R2 = "Delegated mission R2 (principal-authored by the NEXUS principal engi
 describe("missionTitle", () => {
   it("strips the delegated-mission provenance at the last `):`", () => {
     const { title, provenance } = missionTitle(R2);
-    expect(title).toBe("workspace and harness groundwork.");
+    expect(title).toBe("Workspace and harness groundwork.");
     expect(provenance).toBe(
       "Delegated mission R2 (principal-authored by the NEXUS principal engineer; this is NOT an owner mandate — it executes owner mandate PERSIST, second wave)",
     );
@@ -20,7 +20,7 @@ describe("missionTitle", () => {
 
   it("uses the last `):` when the first line has more than one", () => {
     const { title, provenance } = missionTitle("Delegated mission (note): first part (wave): the real title");
-    expect(title).toBe("the real title");
+    expect(title).toBe("The real title");
     expect(provenance).toBe("Delegated mission (note): first part (wave)");
   });
 
@@ -41,10 +41,19 @@ describe("missionTitle", () => {
     const exact = missionTitle(`Delegated mission (x): ${"a".repeat(120)}`).title;
     expect(exact).toHaveLength(120);
     expect(exact.endsWith("…")).toBe(false);
+    expect(exact).toBe(`A${"a".repeat(119)}`);
 
     const capped = missionTitle(`Delegated mission (x): ${"a".repeat(130)}`).title;
     expect(capped).toHaveLength(120);
-    expect(capped).toBe(`${"a".repeat(119)}…`);
+    expect(capped).toBe(`A${"a".repeat(118)}…`);
+  });
+
+  it("capitalises only a lowercase first letter and leaves every other start and the rest unchanged (D2)", () => {
+    expect(missionTitle("Delegated mission (x): lowercase first").title).toBe("Lowercase first");
+    expect(missionTitle("Delegated mission (x): Lowercase rest KEPT").title).toBe("Lowercase rest KEPT");
+    expect(missionTitle("Delegated mission (x): 3 failures remain").title).toBe("3 failures remain");
+    expect(missionTitle("Delegated mission (x): (parenthetical) start").title).toBe("(parenthetical) start");
+    expect(missionTitle("Delegated mission (x):  lower then spaces").title).toBe("Lower then spaces");
   });
 
   it("returns an empty title for empty or whitespace-only input", () => {
@@ -130,7 +139,7 @@ describe("Mission Control hero title", () => {
   it("shows the short mission title and the provenance in muted text", async () => {
     renderMission(R2);
 
-    expect(await screen.findByRole("heading", { level: 2, name: "workspace and harness groundwork." })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 2, name: "Workspace and harness groundwork." })).toBeTruthy();
     const provenance = await screen.findByText(
       "Delegated mission R2 (principal-authored by the NEXUS principal engineer; this is NOT an owner mandate — it executes owner mandate PERSIST, second wave)",
     );
