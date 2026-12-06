@@ -42,7 +42,9 @@ import contracts
 
 # R2D's write scope excludes ``contracts.py``, but the frozen source set has no Codex entry, so every envelope
 # this module builds would fail validation. Register the provider source additively at import time; the follow-up
-# registry integration must move this one line into ``contracts.SOURCES`` (recorded in reports/R2D.md).
+# registry integration must move this one line into ``contracts.SOURCES`` (recorded in reports/R2D.md). R4D keeps
+# the stopgap because ``contracts.py`` is still protected; the principal must still wire the source and
+# ``normalize.NORMALIZERS`` (see reports/R4D.md).
 contracts.SOURCES.add("codex")
 
 #: Maximum characters copied into a payload from an unconstrained provider string.

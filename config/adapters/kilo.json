@@ -82,5 +82,28 @@
       "session_default_observed": "low",
       "warning": "ACP sessions start at low; NEXUS must set the owner's effort explicitly (D48)"
     }
+  },
+  "transports": {
+    "headless": {
+      "argv": [
+        "run",
+        "--format",
+        "json"
+      ],
+      "per_run": [
+        "--dir",
+        "<worktree>",
+        "-m",
+        "<model>"
+      ],
+      "source": "orch.py worker launch",
+      "qualified": "2026-12-04 (EVIDENCE: Kilo 7.8.40 run/resume probes)"
+    },
+    "acp": {
+      "argv": [
+        "acp"
+      ],
+      "qualified": false
+    }
   }
 }

@@ -53,6 +53,20 @@
 .gi-spec-row dt { color: var(--fg-faint); font-size: var(--t-micro); }
 .gi-spec-row dd { margin: 0; color: var(--fg); font-size: var(--t-small); overflow-wrap: anywhere; }
 .gi-spec-row dd.mono { font-size: var(--t-micro); }
+/* R4H: budget and limits. Limits and consumption are plain text rows; a missing consumption field is stated. */
+.gi-budget { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) var(--s-3);
+             border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-sunken); }
+.gi-budget-title { margin: 0; font-size: var(--t-micro); font-weight: 650; text-transform: uppercase;
+                   letter-spacing: 0.05em; color: var(--fg-muted); }
+.gi-budget-empty { margin: 0; color: var(--fg-faint); font-size: var(--t-small); font-style: italic; }
+.gi-budget-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-1) var(--s-3);
+                 margin: 0; }
+.gi-budget-row { display: contents; }
+.gi-budget-row dt { color: var(--fg-faint); font-size: var(--t-micro); }
+.gi-budget-row dd { margin: 0; color: var(--fg); font-size: var(--t-small); overflow-wrap: anywhere; }
+.gi-budget-row dd.mono { font-size: var(--t-micro); }
+.gi-budget-none { color: var(--fg-faint); font-style: italic; }
+.gi-budget-usage { border-top: 1px dashed var(--line-strong); padding-top: var(--s-2); }
 .gi-pending { margin: 0; color: var(--blue); font-size: var(--t-small); font-weight: 550; }
 .gi-action-error { margin: 0; font-size: var(--t-small); }
 
@@ -119,6 +133,10 @@
   background: var(--bg-canvas); color: var(--fg); font-size: var(--t-small);
 }
 .gf-field textarea { resize: vertical; }
+/* R4H: optional budget fields; the legend is a plain section label. */
+.gf-limits { display: flex; flex-direction: column; gap: var(--s-2); margin: 0; padding: var(--s-3);
+             border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-raised); }
+.gf-limits legend { padding: 0 var(--s-1); color: var(--fg-muted); font-size: var(--t-small); font-weight: 650; }
 .gf-criteria-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
 .gf-section-title { margin: 0; font-size: var(--t-small); font-weight: 650; text-transform: uppercase;
                     letter-spacing: 0.06em; color: var(--fg-muted); }

@@ -20,6 +20,64 @@ export const MANDATE_ERROR = "Mandate must be an uppercase id such as PERSIST";
 /** Non-string spec values are shown as JSON, bounded so an untrusted blob cannot flood the inspector. */
 export const MAX_SPEC_VALUE = 300;
 
+/**
+ * R4H: the keys `goal_create.limits` accepts, mirroring `LIMIT_KEYS` in `src/command_center/commands.py`
+ * exactly. The server refuses any other key, so the form must never send one and the validation helper must
+ * refuse it too. `deadline_utc` is a timestamp; every other key is a count.
+ */
+export const LIMIT_KEYS = [
+  "max_continuations",
+  "max_activations",
+  "max_worker_runs",
+  "max_tokens",
+  "max_wall_hours",
+  "deadline_utc",
+  "max_correction_cycles",
+] as const;
+
+export type LimitKey = (typeof LIMIT_KEYS)[number];
+
+/** Bounded so a limit field cannot express an absurd count (R4H); the supervisor still owns enforcement. */
+export const MAX_LIMIT_INTEGER = 1_000_000;
+export const MAX_WALL_HOURS = 8760;
+
+export const LIMIT_LABELS: Record<LimitKey, string> = {
+  max_continuations: "Max continuations",
+  max_activations: "Max activations",
+  max_worker_runs: "Max worker runs",
+  max_tokens: "Max tokens",
+  max_wall_hours: "Max wall hours",
+  deadline_utc: "Deadline (UTC)",
+  max_correction_cycles: "Max correction cycles",
+};
+
+/** The typed shape the form builds and the caller forwards as `goal_create.limits`. */
+export interface GoalLimits {
+  max_continuations?: number;
+  max_activations?: number;
+  max_worker_runs?: number;
+  max_tokens?: number;
+  /** May be fractional (hours), positive and at most `MAX_WALL_HOURS`. */
+  max_wall_hours?: number;
+  /** An ISO-8601 UTC timestamp in the future, e.g. "2026-12-31T23:59:59Z". */
+  deadline_utc?: string;
+  max_correction_cycles?: number;
+}
+
+/**
+ * R4H: consumption is not part of the current API `Goal` payload (`api/types.ts` is not ours to change). These
+ * optional fields are read defensively when a future/other API provides them; absent means "not reported".
+ */
+export interface GoalUsage {
+  continuations_used?: unknown;
+  continuation_cooldown_s?: unknown;
+  no_progress_limit?: unknown;
+  no_progress_streak?: unknown;
+  next_eligible_utc?: unknown;
+}
+
+export type GoalWithUsage = Goal & GoalUsage;
+
 const LEVELS: GoalLevel[] = ["project", "mission", "worker", "task"];
 const SHA256_RE = /^[0-9a-fA-F]{64}$/;
 /** A mission message is capped below the backend's 20000-character owner_message limit. */
@@ -42,6 +100,11 @@ export interface GoalDraft {
    * unlinked goal omits the key entirely (the supervisor stores it as `goal.spec.mandate`).
    */
   mandate?: string;
+  /**
+   * R4H: optional budget limits. The caller forwards this as `limits` in `goal_create` args; a goal with no
+   * entered limit omits the key entirely (the server refuses an unknown key).
+   */
+  limits?: GoalLimits;
 }
 
 export interface GoalProgress {
@@ -145,6 +208,68 @@ function criterionErrors(criterion: CriterionSpec, i: number): string[] {
   return errs;
 }
 
+/** Exact ISO-8601 UTC form with an optional fractional second; local times and offsets are not UTC. */
+const DEADLINE_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$/;
+
+/**
+ * R4H: a deadline must be a real calendar instant in UTC. Compared component by component because
+ * `Date.parse` silently rolls over impossible dates such as 2026-02-30.
+ */
+function deadlineMs(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = DEADLINE_RE.exec(value);
+  if (match === null) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return null;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  if (day < 1 || day > days) return null;
+  return Date.UTC(year, month - 1, day, hour, minute, second);
+}
+
+/**
+ * R4H: validate an optional `limits` object. Unknown keys are refused like the server (`commands.py`
+ * `LIMIT_KEYS`); integer limits are positive and at most `MAX_LIMIT_INTEGER`; `max_wall_hours` is a positive
+ * number at most `MAX_WALL_HOURS`; `deadline_utc` is an ISO-8601 UTC timestamp in the future. An absent or empty
+ * object is valid. `now` is injectable so the future test is deterministic.
+ */
+export function validateLimits(limits: unknown, now: Date = new Date()): string[] {
+  if (limits === undefined) return [];
+  if (limits === null || typeof limits !== "object" || Array.isArray(limits)) {
+    return ["limits must be an object"];
+  }
+  const record = limits as Record<string, unknown>;
+  const errs: string[] = [];
+  for (const key of Object.keys(record).sort()) {
+    if (!(LIMIT_KEYS as readonly string[]).includes(key)) errs.push(`unknown limit '${key}'`);
+  }
+  const nowMs = now.getTime();
+  for (const key of LIMIT_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const value = record[key];
+    if (key === "deadline_utc") {
+      const ms = deadlineMs(value);
+      if (ms === null || !(ms > nowMs)) {
+        errs.push("deadline_utc must be an ISO-8601 UTC timestamp in the future");
+      }
+    } else if (key === "max_wall_hours") {
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > MAX_WALL_HOURS) {
+        errs.push(`max_wall_hours must be a positive number at most ${MAX_WALL_HOURS}`);
+      }
+    } else if (
+      typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > MAX_LIMIT_INTEGER
+    ) {
+      errs.push(`${key} must be a positive integer at most 1,000,000`);
+    }
+  }
+  return errs;
+}
+
 /**
  * Mirrors commands.validate for `goal_create` plus `_validate_criteria`. Returns human-readable errors; an empty
  * array means the draft is acceptable. Text length is counted in Unicode code points like Python `len`.
@@ -192,6 +317,9 @@ export function validateGoalDraft(draft: GoalDraft): string[] {
   if (d.mandate !== undefined && !isValidMandate(d.mandate)) {
     errs.push(MANDATE_ERROR);
   }
+
+  // R4H: validate optional limits with the same rules the form uses; the server still refuses unknown keys.
+  if (d.limits !== undefined) errs.push(...validateLimits(d.limits));
 
   return errs;
 }
@@ -241,6 +369,81 @@ export function specFields(
     fields.push({ key, label: key, value: specText(record[key]) });
   }
   return fields;
+}
+
+export interface BudgetField {
+  /** Raw limit key; also the React key and the inspector's `data-limit-key` hook. */
+  key: string;
+  /** Human-readable label from `LIMIT_LABELS` (unknown keys keep the raw key). */
+  label: string;
+  /** Bounded plain display text; never HTML. */
+  value: string;
+}
+
+function isPresent(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
+}
+
+/** R4H: unlike `specFields` (which leaves strings untouched), budget values are always bounded, including strings. */
+function boundedText(value: unknown): string {
+  return truncateCp(typeof value === "string" ? value : specText(value), MAX_SPEC_VALUE);
+}
+
+/**
+ * R4H: the goal's `limits` as labelled display text, in `LIMIT_KEYS` order, followed by any unknown key that a
+ * store somehow contains (sorted by key). An absent, non-object or empty `limits` returns []. Values are display
+ * text only: the caller must render them as React text, never as HTML or links.
+ */
+export function limitFields(
+  goal: Goal | { limits?: Record<string, unknown> | null } | null | undefined,
+): BudgetField[] {
+  const limits = goal && typeof goal === "object" ? (goal as { limits?: unknown }).limits : undefined;
+  if (limits === null || typeof limits !== "object" || Array.isArray(limits)) return [];
+  const record = limits as Record<string, unknown>;
+  const fields: BudgetField[] = [];
+  const known = new Set<string>(LIMIT_KEYS);
+  for (const key of LIMIT_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(record, key) && isPresent(record[key])) {
+      fields.push({ key, label: LIMIT_LABELS[key], value: boundedText(record[key]) });
+    }
+  }
+  for (const key of Object.keys(record).filter((name) => !known.has(name)).sort()) {
+    if (isPresent(record[key])) fields.push({ key, label: key, value: boundedText(record[key]) });
+  }
+  return fields;
+}
+
+export const USAGE_FIELDS: { key: keyof GoalUsage; label: string }[] = [
+  { key: "continuations_used", label: "Continuations used" },
+  { key: "continuation_cooldown_s", label: "Continuation cooldown (s)" },
+  { key: "no_progress_limit", label: "No-progress limit" },
+  { key: "no_progress_streak", label: "No-progress streak" },
+  { key: "next_eligible_utc", label: "Next eligible (UTC)" },
+];
+
+export interface UsageField {
+  /** Raw optional field name; also the React key and the inspector's `data-usage-key` hook. */
+  key: keyof GoalUsage;
+  label: string;
+  /** Bounded display text, or null when the API did not report the field. */
+  value: string | null;
+}
+
+/**
+ * R4H: consumption fields read defensively from an optional goal payload. The current API does not send them, so
+ * every value is null and the inspector says "not reported by the API". A value is never derived or guessed: a
+ * present value is rendered as bounded plain text. `0` and `false` count as present.
+ */
+export function usageFields(
+  goal: Goal | GoalUsage | Record<string, unknown> | null | undefined,
+): UsageField[] {
+  const record =
+    goal && typeof goal === "object" ? (goal as Record<string, unknown>) : ({} as Record<string, unknown>);
+  return USAGE_FIELDS.map(({ key, label }) => ({
+    key,
+    label,
+    value: isPresent(record[key]) ? boundedText(record[key]) : null,
+  }));
 }
 
 export function goalProgress(goal: Goal): GoalProgress {
