@@ -263,8 +263,8 @@ describe("ConnectionsView", () => {
     const age = within(card).getByTestId("cv-staleness");
     expect(age.textContent).toMatch(/discovered \d+ (hours?|days?) ago/);
     expect(within(card).getByRole("button", { name: "Rediscover" })).toBeTruthy();
-    // No second discovery path elsewhere on the page.
-    expect(screen.getAllByRole("button", { name: "Rediscover" })).toHaveLength(1);
+    // The harness detail reuses this same handler (R8E): a second control, one discovery path.
+    expect(screen.getAllByRole("button", { name: "Rediscover" })).toHaveLength(2);
   });
 
   it("shows the discovery age and a stale warning for an old profile", async () => {
@@ -287,7 +287,8 @@ describe("ConnectionsView", () => {
     render(<ConnectionsView bridge={bridge} />);
     await screen.findByText("Old name");
 
-    const button = screen.getByRole("button", { name: "Rediscover" }) as HTMLButtonElement;
+    const button = within(screen.getByRole("region", { name: "This computer" }))
+      .getByRole("button", { name: "Rediscover" }) as HTMLButtonElement;
     fireEvent.click(button);
     fireEvent.click(button);
 
@@ -309,7 +310,8 @@ describe("ConnectionsView", () => {
     render(<ConnectionsView bridge={bridge} />);
     await screen.findByText("Studio PC");
 
-    fireEvent.click(screen.getByRole("button", { name: "Rediscover" }));
+    fireEvent.click(within(screen.getByRole("region", { name: "This computer" }))
+      .getByRole("button", { name: "Rediscover" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("launcher refused discovery");
@@ -742,6 +744,147 @@ describe("ConnectionsView coding harnesses (R3D)", () => {
     expect(container.querySelector("[onerror]")).toBeNull();
   });
 });
+
+// R8E: measured per-harness detail for Antigravity and Codex (AUTH8 §3). Fixture values from the mission
+// (real host data, 2026-12-06). `status`/`qualified` are not in the HostTool type yet, so the fixtures assert.
+const ANTIGRAVITY_PATH = "C:/Users/owner/.nexus-tools/agy/1.5.25/agy.exe";
+const CODEX_PATH = "C:/Users/owner/.nexus-tools/codex/codex.exe";
+const ANTIGRAVITY_STATUS = {
+  state: "signed_in",
+  auth_route: "personal_google_oauth",
+  quota: [{
+    pool: "Gemini Models",
+    limit: "Weekly Limit Remaining",
+    remaining_pct: 100.0,
+    resets_utc: "2026-12-13T18:23:41Z",
+  }],
+  models: [{ id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" }],
+  reasoning_profiles: ["high", "low", "medium", "xhigh"],
+  billing: { authorized: "personal Google OAuth", enforced: ["useG1Credits:false per session"] },
+};
+const CODEX_STATUS = {
+  state: "not_signed_in",
+  auth_route: "none",
+  quota: null,
+  models: null,
+  notes: "Codex is not installed; installing it needs an owner decision.",
+  billing: { authorized: "unknown", enforced: [] },
+};
+
+function harnessDetailProfile(): HostProfile {
+  return baseProfile({
+    tools: {
+      antigravity: {
+        role: "harness",
+        found: [candidate(ANTIGRAVITY_PATH, { version: "1.5.25" })],
+        selected: ANTIGRAVITY_PATH,
+        harness: "antigravity",
+        adapter_manifest: false,
+        qualified: true,
+        status: ANTIGRAVITY_STATUS,
+      } as HostTool,
+      codex: {
+        role: "harness",
+        found: [candidate(CODEX_PATH, { version: "0.174.0" })],
+        selected: CODEX_PATH,
+        harness: "codex",
+        adapter_manifest: false,
+        qualified: false,
+        status: CODEX_STATUS,
+      } as HostTool,
+    },
+  });
+}
+
+describe("ConnectionsView per-harness detail (R8E)", () => {
+  it("renders Antigravity and Codex from the fixture host profile", async () => {
+    render(<ConnectionsView bridge={makeBridge(hostInfo(harnessDetailProfile()))} />);
+
+    const card = await screen.findByRole("region", { name: "Harness detail" });
+    const antigravity = within(card).getByRole("region", { name: "Antigravity" });
+    expect(within(antigravity).getByText("signed_in")).toBeTruthy();
+    expect(within(antigravity).getByText("personal_google_oauth")).toBeTruthy();
+    expect(within(antigravity).getByText("1.5.25")).toBeTruthy();
+    expect(within(antigravity).getByText(ANTIGRAVITY_PATH)).toBeTruthy();
+    expect(within(antigravity).getByText("qualified")).toBeTruthy();
+    expect(within(antigravity).getByText(
+      "Runs at Low integrity under restricted-workers (verified 2026-12-06)",
+    )).toBeTruthy();
+
+    // Quota: pool, limit, remaining and the reset in both local time and UTC.
+    expect(within(antigravity).getByText("Gemini Models")).toBeTruthy();
+    expect(within(antigravity).getByText("Weekly Limit Remaining")).toBeTruthy();
+    expect(within(antigravity).getByText("100%")).toBeTruthy();
+    expect(within(antigravity).getByText("2026-12-13 18:23 UTC")).toBeTruthy();
+    expect(within(antigravity).getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} local$/)).toBeTruthy();
+
+    // Models and reasoning profiles.
+    expect(within(antigravity).getByText("gemini-4-hydrogen-high")).toBeTruthy();
+    expect(within(antigravity).getByText("Gemini 4 Hydrogen (High)")).toBeTruthy();
+    expect(within(antigravity).getByText("xhigh")).toBeTruthy();
+
+    // Billing.
+    expect(within(antigravity).getByText("personal Google OAuth")).toBeTruthy();
+    expect(within(antigravity).getByText("useG1Credits:false per session")).toBeTruthy();
+
+    // Codex before login: the documented owner action, and no session for quota or models.
+    const codex = within(card).getByRole("region", { name: "Codex" });
+    expect(within(codex).getByText("not_signed_in")).toBeTruthy();
+    expect(within(codex).getByText(/sign in: see docs\/operations\/OWNER_LOGIN_HARNESSES\.md/)).toBeTruthy();
+    expect(within(codex).getAllByText("not reported without a session")).toHaveLength(2);
+    expect(within(codex).getByText("Not yet qualified")).toBeTruthy();
+    expect(within(codex).getByText("draft, not yet qualified")).toBeTruthy();
+
+    // The login path is plain text; nothing is opened and no install or sign-in control exists.
+    const loginPath = within(card).getByText("docs/operations/OWNER_LOGIN_HARNESSES.md");
+    expect(loginPath.tagName.toLowerCase()).toBe("code");
+    expect(card.querySelector("a")).toBeNull();
+    expect(within(card).queryByRole("button", { name: /install|sign in|log in/i })).toBeNull();
+  });
+
+  it("calls host_discover once from the harness-detail Rediscover control, without a second path", async () => {
+    const bridge = new RecordingBridge(hostInfo(harnessDetailProfile()), hostInfo(harnessDetailProfile()));
+    render(<ConnectionsView bridge={bridge} />);
+
+    const card = await screen.findByRole("region", { name: "Harness detail" });
+    const button = within(card).getByRole("button", { name: "Rediscover" }) as HTMLButtonElement;
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    expect(bridge.controls).toHaveLength(1);
+    expect(bridge.controls[0].action).toBe("host_discover");
+    expect(button.disabled).toBe(true);
+
+    await act(async () => { bridge.release(); });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(bridge.controls).toHaveLength(1);
+  });
+
+  it("shows not reported for missing detail fields rather than guessing", async () => {
+    const profile = baseProfile({ tools: {} });
+    render(<ConnectionsView bridge={makeBridge(hostInfo(profile))} />);
+
+    const card = await screen.findByRole("region", { name: "Harness detail" });
+    const antigravity = within(card).getByRole("region", { name: "Antigravity" });
+    expect(within(antigravity).getAllByText("not reported").length).toBeGreaterThan(0);
+    expect(within(antigravity).getByText("not found")).toBeTruthy();
+    expect(within(antigravity).getByText("install (owner decision)")).toBeTruthy();
+
+    // Untrusted status text (if any) is never turned into markup.
+    const { container } = render(<ConnectionsView bridge={makeBridge(hostInfo(baseProfile({
+      tools: {
+        antigravity: {
+          role: "harness", found: [], selected: null,
+          status: { state: HOSTILE, auth_route: HOSTILE, quota: [], models: [], billing: {} },
+        } as unknown as HostTool,
+      },
+    })))} />);
+    expect(await screen.findAllByText(HOSTILE)).not.toHaveLength(0);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("[onerror]")).toBeNull();
+  });
+});
+
 
 describe("harnessAvailability (R3D pure status function)", () => {
   it("returns the documented static rows in display order", () => {
