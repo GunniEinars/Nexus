@@ -1,0 +1,103 @@
+{
+  "schema": "nexus.exec-capabilities/1",
+  "qualified": false,
+  "draft_note": "Documentation-derived draft for mission R4 task R4E (2026-12-06). The `agy` CLI is not installed on this workstation and no Antigravity stream was captured; every value comes from docs/research/antigravity.md (sources antigravity.google/docs/cli/*) and D90. Not qualified for dispatch until a bounded owner-authorized Phase 0/1 probe passes.",
+  "harness": {
+    "id": "antigravity",
+    "executable": "agy",
+    "tested_version": null,
+    "docs_version_reference": "1.5.25 (official windows_amd64.json auto-updater manifest, 2026-12-06)",
+    "self_update": "Record `agy --version` every run; set AGY_CLI_DISABLE_AUTO_UPDATE=true for the child. Refuse an unqualified version.",
+    "evidence": [
+      "https://antigravity.google/docs/cli/headless.md (event names, flags, exit codes)",
+      "https://antigravity.google/docs/cli/acp.md and https://antigravity.google/docs/ide/extensions/acp.md (ACP v1, cancel, resume)",
+      "https://antigravity.google/docs/cli/reference.md and https://antigravity.google/docs/cli/commands/effort.md (model/effort/mode)",
+      "https://antigravity.google/docs/cli/troubleshooting.md (AGY_CLI_DISABLE_AUTO_UPDATE)",
+      "https://antigravity.google/docs/install.md, /docs/plans.md, /terms (auth route, credits, overages, terms)",
+      "docs/research/antigravity.md §5-§8 (2026-12-06)"
+    ]
+  },
+  "roles": ["worker"],
+  "auth": {
+    "required_mode": "oauth-personal",
+    "forbidden_modes": ["gemini-api-key", "agent-platform", "oauth-business", "adc"],
+    "store": "OS keyring (Windows Credential Manager); shared across Antigravity App/CLI/IDEs per the docs. NEXUS never reads it.",
+    "check": "route_check(settings, env) is a pure dict check: personal OAuth selected, login positively indicated, no Gemini key/modelProvider gemini, no ADC, useG1Credits false, AI-credit overages not Always.",
+    "failure_signals": {
+      "headless": "authentication required",
+      "acp": "error code -32000 (Authentication required)"
+    },
+    "strip_env": [
+      "GEMINI_API_KEY",
+      "GOOGLE_API_KEY",
+      "AGY_ADC_AUTH",
+      "GOOGLE_GEMINI_BASE_URL",
+      "GOOGLE_CLOUD_PROJECT",
+      "GOOGLE_CLOUD_QUOTA_PROJECT",
+      "GOOGLE_CLOUD_LOCATION"
+    ],
+    "forbidden_settings": {
+      "modelProvider": "must not be gemini (Gemini API key route is billed separately)",
+      "useG1Credits": "must not be true (purchased AI credits are consumed after quota)",
+      "AI Credit Overages": "must not be Always/enabled"
+    }
+  },
+  "transports": {
+    "headless": {
+      "qualified": false,
+      "command": ["agy"],
+      "input_format": "stream-json",
+      "output_format": "stream-json",
+      "required_flags": ["--output-format stream-json", "--print-timeout <n>s"],
+      "arguments": {
+        "prompt": "-p <prompt>",
+        "model": "--model <slug>",
+        "effort": "--effort low|medium|high|xhigh|max",
+        "mode": "--mode accept-edits|auto|plan (omit for default)",
+        "resume": "--conversation <conversation_id>"
+      },
+      "events": ["init", "step_update", "result"],
+      "step_types": ["user_input", "agent_response", "tool", "checkpoint"],
+      "statuses": ["SUCCESS", "ERROR", "CANCELED", "INTERRUPTED", "INVALID", "WAITING", "RUNNING"],
+      "usage": "result.usage is cumulative per session: input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens",
+      "cancel": "none in band (control_request is rejected with ERROR and exit 2); Job Object fallback only (D34). Closing stdin is not a cancel.",
+      "forbidden_flags": ["--dangerously-skip-permissions"]
+    },
+    "acp": {
+      "qualified": false,
+      "command": ["agy", "acp"],
+      "protocol_version": 1,
+      "cancel": "session/cancel (documented behaviour; exact JSON method name inferred from the ACP standard)",
+      "resume": "session/load or session/resume (history is not replayed)",
+      "reasoning_effort": {
+        "config_option": "Thinking level",
+        "values": ["Low", "Medium", "High", "Extra", "Max"],
+        "warning": "set explicitly at session start (D48 lesson)"
+      },
+      "notes": "Third-party models are documented for specific IDEs, so a NEXUS ACP client likely sees Gemini models only. Unqualified until a real ACP probe."
+    }
+  },
+  "controls": {
+    "reasoning_effort": {
+      "kind": "session_flag",
+      "cli": "--effort",
+      "values": ["low", "medium", "high", "xhigh", "max"],
+      "values_note": "Per model: most offer low/medium/high; xhigh only where documented (Neon/Hydrogen); max only where the model publishes it; Orchestrator is not adjustable.",
+      "model_slug_overlap": "Model slugs may embed effort; build_argv rejects a slug whose embedded effort conflicts with --effort.",
+      "default": {"value": null, "meaning": "flag omitted: the persisted /effort default in settings, else the model default"},
+      "scope": "invocation (does not change the saved default)",
+      "change_in_session": "next_activation (headless); ACP thinking-level option for a live session",
+      "requires_restart": false,
+      "invalid_value_behavior": "cli_error",
+      "confirmation": {"effective_value": "unknown", "evidence": "usage has thinking_tokens but no effort field"}
+    }
+  },
+  "terms": {
+    "permitted": "running the unmodified harness through supported interfaces: headless mode, ACP, or as a tool/subagent from another harness",
+    "forbidden": "reading OAuth tokens and calling Google endpoints directly; repurposing the harness as a raw model proxy; sharing/pooling entitlements"
+  },
+  "qualification": {
+    "phase0": "pending (agy not installed)",
+    "phase1": "pending (needs owner authorization)"
+  }
+}

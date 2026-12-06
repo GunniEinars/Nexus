@@ -1,0 +1,8 @@
+{"type":"init","conversation_id":"conv-0001","cwd":"C:\\work\\synthetic","model":"gemini-4-hydrogen-high","permission_mode":"accept-edits"}
+{"type":"step_update","step_index":0,"state":"ACTIVE","step_type":"user_input"}
+{"type":"step_update","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"I will inspect the file."}
+{"type":"step_update","step_index":1,"state":"DONE","step_type":"agent_response"}
+{"type":"step_update","step_index":2,"state":"ACTIVE","step_type":"tool","tool_info":{"name":"read_file","parameters":{"path":"src/example.py","content":"TOOL-INPUT-NEVER-COPIED"}}}
+{"type":"step_update","step_index":2,"state":"DONE","step_type":"tool","tool_info":{"name":"read_file","parameters":{"path":"src/example.py"},"output":"TOOL-OUTPUT-NEVER-COPIED","error":null}}
+{"type":"step_update","step_index":3,"state":"DONE","step_type":"checkpoint"}
+{"type":"result","conversation_id":"conv-0001","status":"SUCCESS","response":"RESULT-RESPONSE-NOT-COPIED","usage":{"input_tokens":1200,"output_tokens":300,"thinking_tokens":40,"cache_read_tokens":800,"total_tokens":2340}}
