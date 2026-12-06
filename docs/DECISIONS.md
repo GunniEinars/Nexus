@@ -1766,3 +1766,20 @@ commit `867444aa`, MIT):
     detached supervisor and needs no conversation, but it has not been seen spanning one.
   - Promotion, integration into canonical, and the binding of previews and ACP to Low execution remain principal-
     engineer actions, done when this conversation is active.
+
+## D89 — Previews run at Low integrity from a committed clone (WS4; R1A/R1E)
+
+- `src/command_center/lowpreview.py` provides the launcher that the API binds at startup (`api.serve`, Windows).
+  For each start it:
+  - clones the task worktree's **committed HEAD** at Medium into a staging folder under the labelled data root;
+  - moves the clone into `~\.nexus-agents\_previews\<id>\repo` and labels the folder Low;
+  - starts argv **at Low** inside an owned job, with a minimal environment: no credentials (variables containing
+    KEY, TOKEN, SECRET or PASSWORD are dropped), and a per-preview home, AppData and TEMP;
+  - holds the msys guard.
+  - `terminate()` ends the whole job, escapees included (D80).
+- The trusted worktree is never executed in or written to, and uncommitted changes are not previewed.
+- Test `tests/test_lowpreview.py`, legitimate and denied paths together:
+  - the preview serves on loopback, reports Low integrity, and sees the committed file;
+  - its write into the trusted worktree is denied, and the uncommitted file is absent;
+  - termination closes the port.
+- The desktop's Start and Stop need a Tauri command (dcc-auto open question #13), which follows separately.

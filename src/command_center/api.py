@@ -43,6 +43,7 @@ records the outcome. A 202 never means "executed".
 from __future__ import annotations
 
 import json
+import sys
 import logging
 import math
 import os
@@ -1215,6 +1216,9 @@ def serve(data_root: Path, port: int = 0, origins: tuple[str, ...] = DEFAULT_ORI
         f.write(f"{os.getpid()} {orch.proc_start(os.getpid())}")
     (api_dir / "STOP").unlink(missing_ok=True)
     srv = ApiServer(data_root, port, origins=origins)
+    if sys.platform == "win32":  # D89: previews of task code run only at Low integrity from a committed clone
+        import lowpreview
+        srv.preview_launcher = lowpreview.make_launcher(Path(data_root))
     ep = api_dir / "endpoint.json"
     ep.write_text(json.dumps({"url": srv.url, "token": srv.token, "pid": os.getpid(), "api_version": API_VERSION,
                               "started_utc": _utc()}), encoding="utf-8")
