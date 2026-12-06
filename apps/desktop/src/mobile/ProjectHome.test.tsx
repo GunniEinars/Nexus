@@ -181,7 +181,7 @@ describe("ProjectHome", () => {
     await screen.findByText("Recent integrations");
 
     const href = `/app/p/${encodeURIComponent("p / 1")}/goals`;
-    expect(container.querySelectorAll("a")).toHaveLength(1);
+    expect(container.querySelectorAll("a")).toHaveLength(2);
 
     const link = screen.getByRole("link", { name: /Goals/ });
     expect(link.getAttribute("href")).toBe(href);
@@ -201,6 +201,25 @@ describe("ProjectHome", () => {
 
     // The old raw link line is gone.
     expect(screen.queryByText("inspect · pause · resume · review")).toBeNull();
+  });
+
+  it("renders the Usage card as one link to the usage screen", async () => {
+    const { client } = setup();
+    const { container } = render(<ProjectHome client={client} projectId="p / 1" projectName="Project One" />);
+    await screen.findByText("Recent integrations");
+
+    const href = `/app/p/${encodeURIComponent("p / 1")}/usage`;
+    expect(container.querySelectorAll("a")).toHaveLength(2);
+
+    const link = screen.getByRole("link", { name: /Usage/ });
+    expect(link.getAttribute("href")).toBe(href);
+    expect(link.className).toContain("mt-card");
+    expect(link.className).toContain("mt-goal-card");
+    expect(link.className).toContain("mt-touch");
+    expect(within(link).getByText("Usage")).toBeTruthy();
+    expect(within(link).getByText("Today's tokens and reported cost")).toBeTruthy();
+    expect(link.textContent).toBe("Usage Today's tokens and reported cost");
+    expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("sends exactly one emergency_stop after a one-second hold", async () => {

@@ -153,6 +153,12 @@ describe("matchRoute", () => {
     expect(matchRoute("/app/p/BAD/goals")).toEqual({ name: "projects" });
     expect(matchRoute("/app/p/alpha/goals/extra")).toEqual({ name: "projects" });
   });
+
+  it("matches the usage route and still falls back from an invalid id (D26)", () => {
+    expect(matchRoute("/app/p/alpha/usage")).toEqual({ name: "usage", projectId: "alpha" });
+    expect(matchRoute("/app/p/BAD/usage")).toEqual({ name: "projects" });
+    expect(matchRoute("/app/p/alpha/usage/extra")).toEqual({ name: "projects" });
+  });
 });
 
 describe("takePairFragment", () => {
