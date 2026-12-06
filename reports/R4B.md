@@ -49,13 +49,21 @@ Additive only; every pre-existing key/value is unchanged. Added:
 
 ```json
 "transports": {
-  "headless": {"command": ["kilo", "acp"]},
+  "headless": {
+    "argv": ["run", "--format", "json"],
+    "per_run": ["--dir", "<worktree>", "-m", "<model>"],
+    "source": "orch.py worker launch",
+    "qualified": "2026-12-04 (EVIDENCE: Kilo 7.8.40 run/resume probes)"
+  },
   "acp": {"argv": ["acp"], "qualified": false}
 }
 ```
 
-The file had no explicit `headless` block, so per the task the existing invocation key (`acp.command`) was copied
-under `transports.headless` and the original remains at `acp.command`.
+`headless` describes Kilo's real non-interactive worker invocation as `runworker()` builds it in
+`src/command_center/orch.py` (`[*worker_command, "run", "--format", "json", "--dir", <worktree>, "-m", <model>, ...]`);
+`per_run` lists the values NEXUS supplies for each run. The qualification reference is the
+`docs/operations/EVIDENCE.md` "Probes 2026-12-04 (provider qualification)" entry (Kilo 7.8.40 run/resume).
+`transports.acp` is unchanged. The file now ends with a newline.
 
 ### Test stub (`tests/stubs/stub_acp_agent.py`)
 
@@ -80,8 +88,10 @@ Extended the existing R1D stub (it lives in this worktree, so it is the one name
 - **Malformed wire input vs. malformed response.** Invalid JSON *lines* remain the R1D behaviour: skipped and
   counted, so the turn can continue. A malformed *response* (missing `stopReason`, missing `sessionId`) is reported
   in `error`. This satisfies "no crash, error reported" without turning a recoverable line into a failed turn.
-- **`transports.headless` copies `acp.command`.** There is no separate headless invocation metadata in the file, and
-  the task's fallback says to copy the existing invocation keys.
+- **`transports.headless` describes Kilo's real headless worker invocation, not `kilo acp`.** The first attempt
+  copied `acp.command` because the file had no headless block; principal review corrected the spec. The block now
+  mirrors `orch.runworker()` (`run --format json`, plus per-run `--dir <worktree> -m <model>`) and cites the
+  2026-12-04 run/resume probes in `docs/operations/EVIDENCE.md`. `transports.acp` is unchanged.
 - **No lifecycle events added.** The task says the normalized kinds `acp.py` already maps go to `on_event`; emitting
   extra `session.started`/`session.resumed` events was not required and would change event sequences for callers.
 
@@ -107,33 +117,26 @@ Extended the existing R1D stub (it lives in this worktree, so it is the one name
 - oversize line: error returned plus `error.provider`/`oversize_message` event;
 - overall timeout: error returned, transport closed, bounded wall time;
 - injected launcher failure: `OSError` reported, no exception;
-- `kilo.json` still has its original keys/values plus the additive `transports` block.
+- `kilo.json` keeps the five original top-level keys byte-for-byte (schema, harness, roles, controls, acp), keeps
+  `transports.acp` exactly as specified, and describes the real headless invocation in `transports.headless`
+  (`argv == ["run", "--format", "json"]`).
 
 ## Commands and results
 
 Run from the worktree root with `DCC_DATA_ROOT`, `ADCC_ROLE` and `ADCC_TASK_ID` unset.
 
-- `python -m pytest tests/test_acp.py tests/test_acp_runner.py -q` — **27 passed**, 0 failed, 0 skipped, 0 errors;
-  exit 0 (3.82 s, then re-run after the line-ending normalization: 27 passed in 3.65 s, exit 0).
-- `python -m pytest -q` (whole suite) — **732 passed, 2 failed**, 0 skipped, 0 errors; **exit 1**; 539.47 s
-  (8:59). Failures:
-  - `tests/test_crash_injection.py::test_supervisor_survives_repeated_hard_kills_with_exactly_once_effects`
-    (`AssertionError: ('C0', 0, 1)` on dispatch accounting);
-  - `tests/test_mode1_preview.py::test_adopted_runtime_is_what_low_agents_run_and_rollback_restores`
-    (`The system cannot execute the specified program.`).
-- Re-running each failing test alone on the same head:
-  - `python -m pytest "tests/test_crash_injection.py::test_supervisor_survives_repeated_hard_kills_with_exactly_once_effects" -q`
-    — **1 passed**; exit 0; 13.43 s.
-  - `python -m pytest "tests/test_mode1_preview.py::test_adopted_runtime_is_what_low_agents_run_and_rollback_restores" -q`
-    — **1 passed**; exit 0; 2.74 s.
+- `python -m pytest tests/test_acp_runner.py -q` (after the manifest correction) — **12 passed**, 0 failed,
+  0 skipped, 0 errors; exit 0; 1.98 s.
+- `python -m pytest -q` (whole suite, after the manifest correction) — **734 passed**, 0 failed, 0 skipped,
+  0 errors; **exit 0**; 538.10 s (8:58).
 
-The two failures are in modules untouched by R4B (crash injection and the adopted-runtime preview), are recorded in
-the repository as intermittent, and both pass on an isolated rerun. The whole-suite exit code is nevertheless 1 and
-is not reported as green.
+For context, the earlier R4B handback's whole-suite run reported two intermittent failures in untouched modules
+(crash injection and the adopted-runtime preview); both passed on isolated reruns, and the corrected run above is
+fully green.
 
-The heavy-lane acquire command from the preamble was attempted exactly as given and was refused by the environment's
-privacy guard ("recursive enumeration of the user profile root (inside a script the command runs)"); it was not
-retried or worked around, so the whole suite ran without the heavy lane and took ~9 minutes.
+The heavy-lane acquire command from the preamble was attempted again, exactly as given, and was refused by the
+environment's privacy guard ("recursive enumeration of the user profile root (inside a script the command runs)"); it
+was not worked around, so the whole suite ran without the heavy lane and took ~9 minutes.
 
 ## Limitations / open questions
 

@@ -188,21 +188,76 @@ def test_launcher_failure_is_reported_not_raised():
     assert result["stop_reason"] is None
 
 
+#: Snapshot of the five manifest keys that existed before R4B added ``transports`` (byte-for-byte values).
+ORIGINAL_TOP_LEVEL = {
+    "schema": "nexus.exec-capabilities/1",
+    "harness": {
+        "id": "kilo",
+        "tested_version": "7.8.40",
+        "evidence": [
+            "kilo run --help (7.8.40): --variant model variant (provider-specific reasoning effort)",
+            "kilocode@4f54b94 packages/opencode/src/provider/transform.ts variants() (source read for 7.8.43; "
+            "inferred for 7.8.40)",
+            "docs/research/execution-profiles/capability-matrix.md \u00a72 Kilo + DeepSeek",
+        ],
+    },
+    "roles": ["worker"],
+    "controls": {
+        "reasoning_effort": {
+            "kind": "harness_variant",
+            "cli": "--variant",
+            "models": {
+                "deepseek/deepseek-flash": {
+                    "values": ["low", "medium", "high"],
+                    "provider_effective": {"low": "low", "medium": "high", "high": "high"},
+                    "warnings": {"medium": "DeepSeek maps medium to high"},
+                    "default": {
+                        "value": None,
+                        "meaning": "flag omitted: DeepSeek default (thinking enabled, effort high)",
+                    },
+                }
+            },
+            "scope": "turn",
+            "change_in_session": "next_attempt",
+            "requires_restart": False,
+            "invalid_value_behavior": "silently_ignored",
+            "confirmation": {
+                "effective_value": "none",
+                "evidence": "Kilo step_finish reports reasoning tokens, never the effort",
+            },
+        }
+    },
+    "acp": {
+        "command": ["kilo", "acp"],
+        "protocol_version": 1,
+        "qualified": "2026-12-05 (EVIDENCE: Kilo native cancellation over ACP)",
+        "cancel": {
+            "method": "session/cancel",
+            "result": "stopReason=cancelled",
+            "measured_latency_ms": [293, 425],
+            "remote_stop_confirmed": False,
+        },
+        "resume": {"method": "session/load", "retains": ["model", "effort", "history"]},
+        "reasoning_effort": {
+            "config_id": "effort",
+            "category": "thought_level",
+            "values": ["low", "high", "max"],
+            "session_default_observed": "low",
+            "warning": "ACP sessions start at low; NEXUS must set the owner's effort explicitly (D48)",
+        },
+    },
+}
+
+
 def test_kilo_manifest_keeps_original_keys_and_adds_transports():
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
 
     assert set(manifest) == {"schema", "harness", "roles", "controls", "acp", "transports"}
-    assert manifest["schema"] == "nexus.exec-capabilities/1"
-    assert manifest["harness"]["id"] == "kilo"
-    assert manifest["harness"]["tested_version"] == "7.8.40"
-    assert manifest["roles"] == ["worker"]
-    assert manifest["controls"]["reasoning_effort"]["cli"] == "--variant"
-    # the original ACP block is unchanged
-    assert manifest["acp"]["command"] == ["kilo", "acp"]
-    assert manifest["acp"]["protocol_version"] == 1
-    assert manifest["acp"]["cancel"]["method"] == "session/cancel"
-    assert manifest["acp"]["resume"]["method"] == "session/load"
-    assert manifest["acp"]["reasoning_effort"]["config_id"] == "effort"
-    # the additive transport metadata
+    assert {key: manifest[key] for key in ORIGINAL_TOP_LEVEL} == ORIGINAL_TOP_LEVEL
+    # the additive transport metadata: ACP is unchanged, headless is Kilo's real run invocation
     assert manifest["transports"]["acp"] == {"argv": ["acp"], "qualified": False}
-    assert manifest["transports"]["headless"] == {"command": ["kilo", "acp"]}
+    headless = manifest["transports"]["headless"]
+    assert headless["argv"] == ["run", "--format", "json"]
+    assert headless["per_run"] == ["--dir", "<worktree>", "-m", "<model>"]
+    assert headless["source"] == "orch.py worker launch"
+    assert headless["qualified"] == "2026-12-04 (EVIDENCE: Kilo 7.8.40 run/resume probes)"

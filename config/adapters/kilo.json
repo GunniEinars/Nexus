@@ -85,10 +85,19 @@
   },
   "transports": {
     "headless": {
-      "command": [
-        "kilo",
-        "acp"
-      ]
+      "argv": [
+        "run",
+        "--format",
+        "json"
+      ],
+      "per_run": [
+        "--dir",
+        "<worktree>",
+        "-m",
+        "<model>"
+      ],
+      "source": "orch.py worker launch",
+      "qualified": "2026-12-04 (EVIDENCE: Kilo 7.8.40 run/resume probes)"
     },
     "acp": {
       "argv": [
