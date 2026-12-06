@@ -337,15 +337,11 @@ def test_checkpoint_locator_accepts_the_legitimate_transcript(conn, repo, transc
     assert locator["exists_at_capture"] is True and locator["path"] == str(transcript)
 
 
-@pytest.mark.xfail(strict=True, reason="defect: checkpoints.create_anchor, transcript_path='a\\x00b', an embedded "
-                                       "NUL reaches os.stat and raises ValueError instead of CheckpointRefused")
 def test_checkpoint_locator_nul_byte_is_a_stable_refusal(conn, repo, transcript):
     with pytest.raises(cp.CheckpointRefused):
         make(conn, repo, transcript, transcript_path="a\x00b")
 
 
-@pytest.mark.xfail(strict=True, reason="defect: checkpoints.create_anchor, '..' / 'NUL' / 'CON', accepted as a "
-                                       "transcript locator because only os.stat success is checked, not a regular file")
 @pytest.mark.parametrize("locator", ["..", "NUL", "CON"])
 def test_checkpoint_locator_refuses_directories_and_devices(conn, repo, transcript, tmp_path, monkeypatch, locator):
     monkeypatch.chdir(tmp_path)
