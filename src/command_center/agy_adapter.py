@@ -37,6 +37,16 @@ MODES = ("accept-edits", "auto", "plan", "default")
 #: Forbidden by D90/APPR4: ``--dangerously-skip-permissions`` approves every tool and must never be passed.
 DANGEROUS_FLAG = "--dangerously-skip-permissions"
 
+#: Principal hardening from the verified 1.5.25 `--help` (docs/security/SUPPLY_CHAIN_ANTIGRAVITY_2026-12-06.md):
+#: remote agents are a different execution and billing surface, remote control exposes this machine, and update or
+#: install would change the verified binary or the owner's environment.
+FORBIDDEN_FLAGS = frozenset({DANGEROUS_FLAG, "--remote-agent", "--remote-control"})
+FORBIDDEN_SUBCOMMANDS = frozenset({"update", "install", "remote-control", "mic-serve"})
+
+#: Every NEXUS run forces purchased-credit use off for the session only (`--settings` is never saved), whatever the
+#: owner's saved settings say.
+SESSION_SETTINGS = '{"useG1Credits": false}'
+
 #: Auto-update opt-out documented in antigravity.md §4/§14 (the CLI otherwise self-updates in the background).
 AUTO_UPDATE_ENV = "AGY_CLI_DISABLE_AUTO_UPDATE"
 
@@ -115,7 +125,7 @@ def build_argv(model: str, effort: str, *, mode: str = "accept-edits", print_tim
     argv += ["--output-format", "stream-json", "--model", model, "--effort", effort]
     if mode != "default":
         argv += ["--mode", mode]
-    argv += ["--print-timeout", f"{print_timeout_s}s"]
+    argv += ["--print-timeout", f"{print_timeout_s}s", "--settings", SESSION_SETTINGS]
     _assert_no_dangerous_flag(argv)
     return argv
 
@@ -139,13 +149,44 @@ def _embedded_effort(model: str) -> str | None:
 
 
 def _reject_dangerous_value(value: str) -> None:
-    if value == DANGEROUS_FLAG:
-        raise ValueError(f"{DANGEROUS_FLAG} may never be passed to agy")
+    if value.split("=", 1)[0] in FORBIDDEN_FLAGS:
+        raise ValueError(f"{value.split('=', 1)[0]} may never be passed to agy")
 
 
 def _assert_no_dangerous_flag(argv: list[str]) -> None:
-    if DANGEROUS_FLAG in argv:
-        raise ValueError(f"{DANGEROUS_FLAG} may never be passed to agy")
+    for i, a in enumerate(argv):
+        if i > 0 and argv[i - 1] == "-p":
+            continue  # the prompt itself is a value, already checked by _reject_dangerous_value
+        if a.split("=", 1)[0] in FORBIDDEN_FLAGS:
+            raise ValueError(f"{a.split('=', 1)[0]} may never be passed to agy")
+    if len(argv) > 1 and argv[1] in FORBIDDEN_SUBCOMMANDS:
+        raise ValueError(f"agy {argv[1]} is never run by NEXUS")
+
+
+def entitlement_check(run) -> str | None:
+    """`agy usage` (no inference) through an injected runner `run(argv) -> (returncode, stdout)`. Fails closed: the
+    run is refused unless the output positively shows remaining quota. The 1.5.25 output format has not been seen
+    yet (no login on this host), so until the principal engineer has inspected real output and updated
+    `_usage_remaining`, every result is `entitlement_unverified` (APPR4 §2: refuse when entitlements cannot be
+    verified)."""
+    try:
+        code, out = run(["agy", "usage"])
+    except Exception:  # noqa: BLE001 - any failure to verify is a refusal
+        return "entitlement_unverified"
+    if code != 0:
+        low = (out or "").lower()
+        if "authentication required" in low or "not logged in" in low or "sign in" in low:
+            return "not_logged_in"
+        return "entitlement_unverified"
+    remaining = _usage_remaining(out or "")
+    if remaining is None:
+        return "entitlement_unverified"
+    return None if remaining > 0 else "entitlement_exhausted"
+
+
+def _usage_remaining(text: str) -> float | None:
+    """Remaining quota parsed from `agy usage`; None while the format is unverified (see entitlement_check)."""
+    return None
 
 
 # ----------------------------------------------------------------------------------------------------- child_env
