@@ -759,3 +759,17 @@ un-20261205T082852`.
   - **R3A fixed.** The Mission Control headline is now the short mission title, and the provenance text is muted.
   - **R3B fixed.** The mobile Goals card uses the standard row style, not raw underlined monospace.
 - **Owner visual acceptance** of both sets remains open.
+
+## Runtime deploy with mission R3, 2026-12-06 12:19 UTC
+
+- **The first promotion was refused.** Snapshot `2ef3d50439b4` failed one test:
+  `test_crash_injection::test_supervisor_survives_repeated_hard_kills_with_exactly_once_effects` (669 passed, 1 failed).
+  Two of six tasks were not WORKER_DONE within 150 s. pytest truncated the state dictionary, so the cause could not be
+  seen. The test passed 3/3 when run alone (10–17 s).
+- **Diagnostics added (`22b01bf`).** On failure the test now reports, for each unfinished task, its registry fields
+  (state, attempts, pid, pid_start, dispatch_pending, last_error) and its events. **This remains an open intermittent
+  A08 observation, not a resolved one.**
+- **Snapshot `22b01bf21d5c` promoted:** 670 passed, 7 skipped.
+- **Services restarted:**
+  - dcc-auto and nexus-r6-units supervisors restarted on it, with no tasks in flight and the lease free;
+  - the API was restarted detached; `/v1/health` reports serving = promoted = `22b01bf21d5c`, `stale: false`.
