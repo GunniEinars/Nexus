@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import type { Bridge } from "../api/bridge";
 import type { CommandKind, Goal, GoalCriterion, GoalState, GoalsInfo, GoalTreeInfo, TaskView } from "../api/types";
-import { criteriaProgressText, goalNodesFromServerTree, goalTree, stateTone, type GoalNode } from "./model";
+import { criteriaProgressText, goalNodesFromServerTree, goalTree, specFields, stateTone, type GoalNode } from "./model";
 import "./GoalInspector.css";
 
 const POLL_MS = 5_000;
@@ -388,6 +388,7 @@ export function GoalInspector(props: {
     const saving = draft !== null ? editArgs(goal, draft) : null;
     const pauseReason = pauseReasons[id] ?? "";
     const criteria = Array.isArray(goal.criteria) ? goal.criteria : [];
+    const spec = specFields(goal);
 
     return (
       <li className="gi-goal-item" key={id}>
@@ -411,6 +412,17 @@ export function GoalInspector(props: {
             <span className="gi-progress">{criteriaProgressText(goal)}</span>
             <span>Priority: {typeof goal.priority === "number" ? goal.priority : "unknown"}</span>
           </div>
+
+          {spec.length > 0 && (
+            <dl className="gi-spec" aria-label={`Spec for ${titleOf(goal)}`}>
+              {spec.map((field) => (
+                <div className="gi-spec-row" key={field.key} data-spec-key={field.key}>
+                  <dt>{field.label}</dt>
+                  <dd className={field.key === "mandate" ? "mono" : undefined}>{field.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
 
           {goal.state === "blocked" && (
             <p className="gi-blocked">

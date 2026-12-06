@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import type { Bridge } from "../api/bridge";
-import type { HostInfo, HostProfile, PendingDevice, RemoteConfirmResult } from "../api/types";
+import type { HostInfo, HostProfile, HostTool, PendingDevice, RemoteConfirmResult } from "../api/types";
 import { hardwareSummary, harnessRows, runtimeRows, shortHostId, staleness, toolRows } from "../connections/model";
 import { Mono } from "../design/primitives";
 import "./ConnectionsView.css";
@@ -28,6 +28,141 @@ function errText(e: unknown): string {
 /** Missing data is shown as "unknown", never guessed. */
 function shown(value: string | number | null | undefined): string {
   return value === null || value === undefined || value === "" ? "unknown" : String(value);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Coding harnesses (R3D): a fixed, documented picture of every harness NEXUS knows about, built from discovery.
+//
+// The table is deliberately static: discovery.json only probes `claude`, `kilo`, `codex`, `gemini` and `opencode`,
+// and there are no `antigravity` or `pi` entries (adding one would be a Python/config change, outside this view).
+// Research notes are plain monospace text; none of these paths is ever opened or turned into a link.
+// ---------------------------------------------------------------------------------------------------------------
+const ACP_NOTE = "ACP: client implemented (R1D), integration pending";
+
+const HARNESS_STATUS = {
+  integrated: "Integrated",
+  notFound: "Not found on this computer",
+  ownerAction: "Not installed — owner action required",
+  foundNoAdapter: "Found, no adapter yet",
+  noAdapterFound: "Found — no adapter",
+  noAdapterNotFound: "Not found — no adapter",
+  researchOnly: "Research only (D71)",
+  unknown: "unknown",
+} as const;
+
+type HarnessTone = "emerald" | "slate" | "amber" | "violet";
+
+interface KnownHarness {
+  key: string;
+  name: string;
+  /** Key in `HostProfile.tools` (config/discovery.json); null when discovery does not look for this harness. */
+  discoveryKey: string | null;
+  /** Adapter id from config/adapters/ when NEXUS can drive the harness; null otherwise. */
+  harness: string | null;
+  /** Research note path shown as text, never a link. */
+  researchPath: string | null;
+}
+
+const KNOWN_HARNESSES: readonly KnownHarness[] = [
+  { key: "kilo", name: "Kilo", discoveryKey: "kilo", harness: "kilo", researchPath: null },
+  { key: "claude", name: "Claude Code", discoveryKey: "claude", harness: "claude-code", researchPath: null },
+  { key: "codex", name: "Codex", discoveryKey: "codex", harness: null, researchPath: "docs/research/codex.md" },
+  { key: "antigravity", name: "Antigravity", discoveryKey: null, harness: null,
+    researchPath: "docs/research/antigravity.md" },
+  { key: "pi", name: "Pi", discoveryKey: null, harness: null,
+    researchPath: "docs/research/lightweight-harnesses.md" },
+  { key: "gemini", name: "Gemini", discoveryKey: "gemini", harness: null, researchPath: null },
+  { key: "opencode", name: "OpenCode", discoveryKey: "opencode", harness: null, researchPath: null },
+];
+
+export interface HarnessAvailabilityRow {
+  key: string;
+  name: string;
+  /** Adapter id used by `execution.roles[role].harness`; null when there is no adapter. */
+  harness: string | null;
+  /** Kilo and Claude Code can be a role's harness; the others are listed only to explain why not. */
+  selectable: boolean;
+  /** True when discovery reported at least one candidate (a shim included); null when discovery has not run. */
+  found: boolean | null;
+  version: string | null;
+  /** One phrase shared by Connections and Team Builder; never guessed. */
+  status: string;
+  tone: HarnessTone;
+  /** Extra fact shown in Connections (the Kilo ACP note). */
+  note: string | null;
+  /** Research note path, rendered as monospace text (never a link). */
+  researchPath: string | null;
+}
+
+/** The version of the selected candidate, else the first found candidate that reported one. */
+function candidateVersion(tool: HostTool | undefined): string | null {
+  if (!tool) return null;
+  const selected = tool.selected ? tool.found.find((c) => c.path === tool.selected) : undefined;
+  const withVersion = tool.found.find((c) => typeof c.version === "string" && c.version !== "");
+  return (selected ?? withVersion)?.version ?? null;
+}
+
+/**
+ * The single pure status function shared with Team Builder. `found` is what discovery reported (`found[]`,
+ * including a script shim); whether NEXUS could auto-launch the selected executable is the raw Harnesses
+ * table's job. A null or missing profile yields the same static rows with "unknown" status and no version.
+ */
+export function harnessAvailability(host: HostInfo | null): HarnessAvailabilityRow[] {
+  const profile = host?.profile ?? null;
+  return KNOWN_HARNESSES.map((known) => {
+    const raw = known.discoveryKey && profile ? profile.tools?.[known.discoveryKey] : undefined;
+    const tool = raw?.role === "harness" ? raw : undefined;
+    const selectable = known.harness !== null;
+    const base = {
+      key: known.key,
+      name: known.name,
+      harness: known.harness,
+      selectable,
+      version: null as string | null,
+      note: known.key === "kilo" ? ACP_NOTE : null,
+      researchPath: known.researchPath,
+    };
+
+    if (!profile) {
+      return { ...base, found: null, status: HARNESS_STATUS.unknown, tone: "slate" as const };
+    }
+
+    const found = tool != null && (tool.found.length > 0 || tool.selected != null);
+    const version = candidateVersion(tool);
+
+    if (selectable) {
+      return {
+        ...base,
+        found,
+        version,
+        status: found ? HARNESS_STATUS.integrated : HARNESS_STATUS.notFound,
+        tone: found ? "emerald" as const : "slate" as const,
+      };
+    }
+    if (known.key === "codex") {
+      return {
+        ...base,
+        found,
+        version,
+        status: found ? HARNESS_STATUS.foundNoAdapter : HARNESS_STATUS.ownerAction,
+        tone: "amber" as const,
+      };
+    }
+    if (known.key === "antigravity") {
+      return { ...base, found: null, status: HARNESS_STATUS.ownerAction, tone: "amber" as const };
+    }
+    if (known.key === "pi") {
+      return { ...base, found: null, status: HARNESS_STATUS.researchOnly, tone: "violet" as const };
+    }
+    // gemini and opencode: discovery entries with no adapter manifest.
+    return {
+      ...base,
+      found,
+      version,
+      status: found ? HARNESS_STATUS.noAdapterFound : HARNESS_STATUS.noAdapterNotFound,
+      tone: "slate" as const,
+    };
+  });
 }
 
 function Staleness({ host }: { host: HostInfo }) {
@@ -279,6 +414,71 @@ function ComputerCard({ host }: { host: HostInfo }) {
           <p className="cv-note">{RESOURCE_NOTE}</p>
         </div>
       )}
+    </section>
+  );
+}
+
+/** R3D: the coding-harness picture. Kept separate from the raw discovery table so the owner sees availability,
+ *  not adapter internals; the static rows are still listed before discovery has ever run. */
+function CodingHarnessesCard({ host }: { host: HostInfo | null }) {
+  const rows = harnessAvailability(host);
+  const integrated = rows.filter((row) => row.status === HARNESS_STATUS.integrated).length;
+  return (
+    <section className="card cv-card" aria-label="Coding harnesses">
+      <div className="card-head">
+        <div>
+          <h2 className="card-title">Coding harnesses</h2>
+          <div className="card-sub">The agent CLIs NEXUS has an adapter for, and the ones that still need owner action
+            or a research decision. Research notes are plain text and are never opened from here.</div>
+        </div>
+        <span className="count-chip tone-slate">{integrated} integrated</span>
+      </div>
+      {!host?.profile && (
+        <p className="cv-note cv-harness-discovery">
+          Discovery has not run. Run <code>dcc host discover</code> to list what is installed on this computer.
+        </p>
+      )}
+      <div className="cv-table-wrap">
+        <table className="cv-table cv-harness-table">
+          <thead>
+            <tr>
+              <th scope="col">Harness</th>
+              <th scope="col">Status</th>
+              <th scope="col">Version</th>
+              <th scope="col">Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.key} data-harness={row.key}>
+                <th scope="row" className="cv-row-name">{row.name}</th>
+                <td>
+                  <span className={`state-chip tone-${row.tone}`}>{row.status}</span>
+                </td>
+                <td>
+                  {row.version !== null && row.version !== ""
+                    ? row.version
+                    : <span className="unknown">unknown</span>}
+                </td>
+                <td className="cv-harness-notes">
+                  {row.note && (
+                    <div className="cv-harness-note">
+                      <span>{row.note}</span>
+                      <code>kilo acp</code>
+                    </div>
+                  )}
+                  {row.researchPath && (
+                    <div className="cv-harness-research">
+                      Research note: <code>{row.researchPath}</code>
+                    </div>
+                  )}
+                  {!row.note && !row.researchPath && <span className="muted">—</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
@@ -624,6 +824,7 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
           <RediscoverButton busy={busy} onClick={() => void rediscover()} />
           {rediscoverError && <p role="alert" className="cv-error">{rediscoverError}</p>}
         </section>
+        <CodingHarnessesCard host={host} />
       </div>
     );
   }
@@ -640,6 +841,7 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
       {rediscoverError && <p role="alert" className="cv-error">{rediscoverError}</p>}
       <PendingDevicesCard bridge={bridge} />
       <ComputerCard host={host} />
+      <CodingHarnessesCard host={host} />
       <HarnessesCard profile={profile} />
       <RuntimesCard profile={profile} />
       <LocalModelsCard profile={profile} />

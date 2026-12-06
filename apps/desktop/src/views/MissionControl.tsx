@@ -91,17 +91,56 @@ function useNow(ms: number) {
   return now;
 }
 
-/** Headline of the latest owner mission: its first non-empty line (content fetched from the store, untrusted text). */
+const TITLE_MAX = 120;
+const PROVENANCE_MAX = 200;
+
+/** Cap untrusted display text so a long mission cannot stretch the hero; the ellipsis keeps the total at most `max`. */
+function capText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max - 1).trimEnd()}…`;
+}
+
+/**
+ * Short title for the Mission Control hero, derived only from the mission text (untrusted display data).
+ * Delegated missions begin with a provenance preface ending in `):`; the title is what follows the last such
+ * marker and the preface becomes the provenance. Otherwise the first Markdown ATX heading in the text wins, and as
+ * a fallback the first sentence of the first non-empty line. Returns an empty title when there is nothing to show,
+ * so the caller can use its default. Pure, exported for tests.
+ */
+export function missionTitle(text: string): { title: string; provenance: string | null } {
+  const lines = (text ?? "").split(/\r?\n/);
+  const first = lines.find((line) => line.trim().length > 0)?.trim() ?? "";
+  if (!first) return { title: "", provenance: null };
+
+  const cut = first.lastIndexOf("):");
+  if (cut >= 0) {
+    const provenance = first.slice(0, cut + 1).trim();
+    return {
+      title: capText(first.slice(cut + 2).trim(), TITLE_MAX),
+      provenance: provenance ? capText(provenance, PROVENANCE_MAX) : null,
+    };
+  }
+
+  for (const line of lines) {
+    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+    if (heading) return { title: capText(heading[2].replace(/\s+#+\s*$/, "").trim(), TITLE_MAX), provenance: null };
+  }
+
+  const sentence = first.match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] ?? first;
+  return { title: capText(sentence.trim(), TITLE_MAX), provenance: null };
+}
+
+/** Headline of the latest owner mission, split into a short title and the delegated-provenance preface (if any). */
 function useMissionHeadline(bridge: Bridge, projectId: string, mission: DccEvent | undefined) {
-  const [headline, setHeadline] = useState<string | null>(null);
+  const [headline, setHeadline] = useState<{ title: string; provenance: string | null } | null>(null);
   useEffect(() => {
     setHeadline(null);
     if (!mission) return;
     let alive = true;
     const take = (text: string | null | undefined) => {
       if (!alive || !text) return;
-      const line = text.split(/\r?\n/).map((l) => l.replace(/^[#>*\-\s]+/, "").trim()).find((l) => l.length > 0) ?? null;
-      setHeadline(line && line.length > 140 ? `${line.slice(0, 137)}…` : line);
+      const parsed = missionTitle(text);
+      setHeadline(parsed.title ? parsed : null);
     };
     // The owner's text lives with the conversation (owner message file); event content is the fallback.
     bridge.conversation(projectId, mission.seq - 1)
@@ -178,7 +217,8 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
             <span className={`eyebrow ${complete ? "eyebrow-done" : ""}`}>{!mission ? "Mission" : complete ? "Mission complete" : pl(mission).mode === "message" ? "Latest instruction" : "Current mission"}</span>
             {mission && <span className="muted small">delivered <Timestamp iso={mission.observed_at_utc} /></span>}
           </div>
-          <h2 className="hero-title">{headline ?? (!mission ? "No mission delivered yet" : complete ? "Owner mission delivered and integrated" : "Owner mission in progress")}</h2>
+          <h2 className="hero-title">{headline?.title ?? (!mission ? "No mission delivered yet" : complete ? "Owner mission delivered and integrated" : "Owner mission in progress")}</h2>
+          {headline?.provenance && <p className="muted small">{headline.provenance}</p>}
           <p className="hero-sub">{mission
             ? <>{tasks.length} task{tasks.length === 1 ? "" : "s"} planned · {mergedTotal} integrated{outstanding ? ` · ${outstanding} outstanding` : " · nothing outstanding"}</>
             : "Send a mission from the Principal workspace — the principal plans it and the team builds it."}</p>

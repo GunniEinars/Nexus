@@ -50,6 +50,21 @@
 .tb-effort .tb-field { flex: 1 1 180px; }
 .tb-actions { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
 
+/* ---------- harness availability (R3D) ---------- */
+.tb-harness-body { gap: var(--s-3); }
+.tb-harness-group { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; margin: 0;
+                    padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md);
+                    background: var(--bg-raised); }
+.tb-harness-group > p { margin: 0; }
+.tb-harness-legend { padding: 0 var(--s-1); font-size: var(--t-small); font-weight: 600; color: var(--fg-strong); }
+.tb-harness-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.tb-harness-option { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.tb-harness-label { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-width: 0; cursor: default; }
+.tb-harness-label.is-disabled { opacity: 0.72; }
+.tb-harness-name { font-size: var(--t-body); font-weight: 600; color: var(--fg-strong); }
+.tb-harness-option .state-chip { font-size: var(--t-micro); }
+.tb-harness-path { font-size: var(--t-micro); color: var(--fg-faint); overflow-wrap: anywhere; }
+
 /* ---------- capacity ---------- */
 .tb-capacity { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-4); }
 
