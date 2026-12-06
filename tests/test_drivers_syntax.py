@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DRIVERS = [
     "docs/operations/probes/preview_drive.mjs",
     "docs/operations/probes/goals_drive.mjs",
+    "docs/operations/probes/visual_import_drive.mjs",
 ]
 
 
