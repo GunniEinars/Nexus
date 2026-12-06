@@ -414,7 +414,13 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 rid = json.loads((root / "runtime" / "current.json").read_text(encoding="utf-8"))["runtime"]
 env = dict(os.environ, DCC_DATA_ROOT=str(root))
-sys.exit(subprocess.call([sys.executable, str(root / "runtime" / rid / "src" / "command_center" / "dcc.py"), *sys.argv[1:]], env=env))
+kw = {}
+if os.name == "nt":  # D93: with no console at all the child would open a VISIBLE one. GetConsoleOutputCP is 0 only
+    import ctypes    # then (a hidden CREATE_NO_WINDOW console has no window handle but does have a code page)
+    if not ctypes.windll.kernel32.GetConsoleOutputCP():
+        kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW; keep the caller's pipes/files as the std handles
+        kw.update({n: s for n, s in (("stdin", sys.stdin), ("stdout", sys.stdout), ("stderr", sys.stderr)) if s})
+sys.exit(subprocess.call([sys.executable, str(root / "runtime" / rid / "src" / "command_center" / "dcc.py"), *sys.argv[1:]], env=env, **kw))
 '''
 
 
@@ -515,7 +521,7 @@ def supervisor_start(pid_: str, runtime: str | None, wait: float) -> dict:
     console = open(pdir / "supervisor-console.log", "a", encoding="utf-8")
     console.write(f"\n--- {now()} start runtime {rid}\n")
     console.flush()
-    flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED | NEW_PROCESS_GROUP | NO_WINDOW
+    flags = 0x00000200 | 0x08000000  # NEW_PROCESS_GROUP | NO_WINDOW: a hidden console its children inherit (D93)
     try:
         p = subprocess.Popen([sys.executable, str(orch_py), "supervise"], cwd=str(pdir), env=env,
                              stdin=subprocess.DEVNULL, stdout=console, stderr=subprocess.STDOUT,
@@ -580,10 +586,15 @@ def store_command(op: str, pid_: str) -> dict:
         if op == "check":
             return s.check()
         cfg = read_json(project_dir(pid_) / "command_center.json")
-        worker = "kilo" if "kilo" in " ".join(cfg.get("worker_command") or []).lower() else "stub"
+        default_worker = "kilo" if "kilo" in " ".join(cfg.get("worker_command") or []).lower() else "stub"
+        try:  # D92: a task's own harness decides its normalizer (agy, codex), else the project's worker command
+            harness = {k: v.get("harness") for k, v in read_json(state / "tasks.json").items() if isinstance(v, dict)}
+        except (OSError, ValueError, AttributeError):
+            harness = {}
         out = {}
         for log in sorted((state / "logs").glob("*.jsonl")):
             tid, _, att = log.stem.rpartition("-")
+            worker = harness.get(tid) or default_worker
             if worker in normalize.NORMALIZERS and att.isdigit():
                 ctx = contracts.RunContext(pid_, tid, int(att), log.stem, worker, None, "worker", log.name)
                 ctx.model = s.observed_model(log.stem)

@@ -1916,3 +1916,73 @@ The root cause of the observed A08 failure was an **empty `state.lock`**: a kill
 - `pending_events` skips unparseable event files instead of failing the tick.
 - `api.pid` already recovers from an empty file (ValueError path), and the host.json lock expires by age. Both are
   left unchanged.
+
+## D92 — Owner authorizations AUTH8: harness dispatch, Codex installation, R8 as integration and qualification
+
+Interpretation of owner mandate AUTH8 (2026-12-06, recorded verbatim).
+
+- **Per-task harness.**
+  - A task may set `harness` (today `agy`). Absent means the project's worker command: Kilo with DeepSeek, the
+    proven default team, which stays the default. An unknown or unintegrated harness is refused at dispatch.
+  - Provider attribution, ingest normalizer, route check and launch all follow the task's harness
+    (`worker_provider(task)`, `task_harness`).
+- **Antigravity route (AUTH8 §1).**
+  - A project may dispatch agy only when its owner-controlled `allowed_worker_providers` names `antigravity`. It was
+    added to dcc-auto together with the existing defaults; removing the defaults would have revoked DeepSeek, which
+    was caught before any reload.
+  - Before **every attempt**, `agy_gate` runs `agy --log-file <private> usage` (no inference). It requires:
+    - remaining included quota, in the verified output shape;
+    - agy's own auth record showing `authMethod=consumer` (personal Google OAuth);
+    - an **empty `quotaProject`** (no Google Cloud project, so no Cloud billing).
+  - The private log is deleted at once, because it names the account; only those two fields are read. Any doubt
+    refuses the dispatch with the reason, and nothing billed starts.
+  - At exhaustion the gate refuses (`entitlement_exhausted`).
+  - Every run also passes `--settings {"useG1Credits": false}` and a child environment without Gemini, Google API or
+    ADC variables. Remote, update and install flags are refused.
+- **Workspace confinement for agy.** The done file lives inside the agy workspace (`.nexus-done.json`). The prompt's
+  supervisor done path is rewritten to it (`agy_prompt`), and the runner moves it to the supervisor's done location
+  after the run and removes it from the worktree (`collect_workspace_done`).
+- **Codex (AUTH8 §2).**
+  - The official standalone Windows executable 0.174.0 is installed user-local and verified
+    (`docs/security/SUPPLY_CHAIN_CODEX_2026-12-06.md`).
+  - Dispatch stays refused until the owner's ChatGPT login is verified and a bounded run qualifies it. `codex` is not
+    yet in `TASK_HARNESSES`.
+- **Connections and Team Builder (AUTH8 §3).** Host discovery measures harness status with read-only commands at Low
+  and no inference: Antigravity usage, route, models and reasoning profiles; Codex login status. It never stores the
+  account e-mail. The UI (mission R8H) shows only measured fields and marks everything else "not reported".
+- **R8 (AUTH8 §5).** R8 is integration and qualification work. Workers write native qualification drivers (R8A–R8C),
+  mobile parity (R8D) and the harness UI (R8E/R8F). The principal engineer wires protected modules, runs the native
+  qualifications and keeps canonical, dcc-auto and the promoted runtime close: dcc-auto is synced from canonical
+  after each principal integration.
+- **Guarded continuation (AUTH8 §6)** was qualified in a controlled run on nexus-r6-units (EVIDENCE 2026-12-06
+  17:49–18:17).
+
+## D93 — Silent background execution: a hidden console at every root (owner mandate SILENT)
+
+- **Requirement (permanent):** no NEXUS-managed background process may show a console window or take focus.
+  Ownership, jobs, integrity, cancellation, emergency stop, output capture and recovery are preserved, and output
+  stays inside NEXUS.
+- **Root cause found:**
+  - The supervisor (`dcc supervisor start`), the worker and principal runners (`orch.spawn_detached`) and the API
+    (the desktop's `api_spawn_flags`, and the principal engineer's own start script) were created with
+    `DETACHED_PROCESS`, so they had **no console**. Windows ignores `CREATE_NO_WINDOW` when combined with it.
+  - Every console program such a process starts without flags (git, cmd, PowerShell, probes, and the DCC launcher's
+    runtime child) then gets a new console. Windows Terminal, the default terminal, shows it as a visible window.
+  - Kilo and Low workers were not affected: `OwnedJob.spawn` and `lowil.spawn_low` already pass `CREATE_NO_WINDOW`,
+    and their children inherit that hidden console.
+- **Rule now:**
+  - Background roots are created with `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` (plus breakaway where it was
+    used): **a hidden console of their own**, never `DETACHED_PROCESS`. All descendants inherit it.
+  - Independence from the parent's console is kept: a new console and a new process group, so Ctrl+C and console
+    close do not propagate.
+  - The DCC launcher passes `CREATE_NO_WINDOW` to its runtime child when it has no console itself.
+- **Intentional windows remain allowed:** owner sign-in (agy, codex), previews the owner starts, the owner's own
+  tools, and the integrated terminal, which is ConPTY inside NEXUS and windowless.
+- **Tests:** `tests/test_silent_spawn.py`, native.
+  - A background process has a console that is not visible.
+  - A grandchild started **without any flags** inherits it and is invisible.
+  - No new visible console window appears.
+  - On the previous flags both tests fail: the grandchild was visible, and a Windows Terminal window appeared, seen
+    by the window watcher.
+- **Watcher:** `docs/operations/probes/console_window_watch.ps1` logs every new visible console window with its
+  process ancestry; used for attribution and for the native mission qualification.

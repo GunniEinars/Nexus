@@ -1288,7 +1288,13 @@ def sweep_unregistered_apps() -> None:
 
 
 # ---------------------------------------------------------------- worker launch
-DETACHED = 0x00000008 | 0x00000200 | 0x01000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | BREAKAWAY_FROM_JOB
+# SILENT (D93): background processes get a HIDDEN console of their own (CREATE_NO_WINDOW), never none at all.
+# With DETACHED_PROCESS a process has no console, CREATE_NO_WINDOW is ignored, and every console program it starts
+# without flags (git, cmd, PowerShell, probes) opens a new VISIBLE window. A hidden console is inherited by all
+# descendants instead. NEW_PROCESS_GROUP and the new console keep the process independent of its parent's console
+# (Ctrl+C and console close do not propagate); job ownership and integrity are unchanged.
+CREATE_NO_WINDOW = 0x08000000
+DETACHED = CREATE_NO_WINDOW | 0x00000200 | 0x01000000  # hidden console | NEW_PROCESS_GROUP | BREAKAWAY_FROM_JOB
 
 # Session-identity variables a Claude Code session exports to its tool processes. A supervisor started from
 # inside such a session must not hand them to its workers or headless architect: the child would look like a
@@ -1366,11 +1372,11 @@ def scope_violations(task: dict) -> list[str]:
 def spawn_detached(args: list[str], cwd: Path, env: dict | None = None) -> subprocess.Popen:
     env = child_env(env)
     try:
-        return subprocess.Popen(args, cwd=str(cwd), creationflags=DETACHED | 0x08000000, close_fds=True,
+        return subprocess.Popen(args, cwd=str(cwd), creationflags=DETACHED, close_fds=True,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 env=env)
     except OSError:  # job without breakaway permission
-        return subprocess.Popen(args, cwd=str(cwd), creationflags=0x00000008 | 0x00000200 | 0x08000000,
+        return subprocess.Popen(args, cwd=str(cwd), creationflags=CREATE_NO_WINDOW | 0x00000200,
                                 close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, env=env)
 
@@ -1618,6 +1624,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     workdir = str(ad / "repo") if ad else task["worktree"]
     harness = task_harness(task)
     if harness == "agy":  # D92: verified binary, stream-json, useG1Credits:false per session, no forbidden flags
+        text = agy_prompt(text, tid, Path(workdir))
         import agy_adapter
         model = task.get("model", "")
         args = agy_adapter.build_argv(model, agy_adapter._embedded_effort(model) or "medium",
@@ -1722,6 +1729,17 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
 
 
 AGY_DONE_NAME = ".nexus-done.json"
+
+
+def agy_prompt(text: str, tid: str, workdir: Path) -> str:
+    """D92: the preamble names the supervisor's done file (<state>/done/<id>.json), which lies outside agy's workspace;
+    a workspace-confined agent rightly does not write there (seen in the first real AGQ1 run). Point it at the
+    workspace done file instead, which the runner collects (`collect_workspace_done`)."""
+    target = str(workdir / AGY_DONE_NAME)
+    done = DONE / f"{tid}.json"
+    for form in {str(done), str(done).replace("\\", "/"), done.as_posix()}:
+        text = text.replace(form, target.replace("\\", "/"))
+    return text
 
 
 def collect_workspace_done(tid: str, workdir: Path, ad: Path | None) -> bool:
