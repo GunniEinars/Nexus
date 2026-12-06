@@ -9,6 +9,22 @@
 > The class counts in the summary predate this update.
 
 
+> **Update 2026-12-06 11:10 UTC (STATUS4): 119 rows.** Previous checkpoint in parentheses.
+>
+> | Class | Product | Security | Total | % |
+> |---|---|---|---|---|
+> | Operationally qualified | 26 (26) | 12 (12) | 38 (38) | 31.9% |
+> | Implemented, awaiting qualification | 23 (23) | 1 (1) | 24 (24) | 20.2% |
+> | Partial | 29 (27) | 8 (8) | 37 (35) | 31.1% |
+> | Not started | 4 (8) | 0 | 4 (8) | 3.4% |
+> | Owner-blocked | 15 (13) | 1 (1) | 16 (14) | 13.4% |
+> | Host-blocked | 0 | 0 | 0 | 0% |
+>
+> Moved:
+> - WS5 checkpoints and WS6 now partial (designs and the CDP probe).
+> - WS5 terminal and U3 Codex/Antigravity now owner-blocked (owner-decisions #15, #16).
+> - WS4, GL3 and WS3 progressed within partial.
+
 > **Update 2026-12-06 09:57 UTC (NEXUS principal, owner mandate PERSIST §6): full scoreboard, 119 classified rows**
 > (97 product rows + 22 security rows SG1–SG8, SD1–SD14).
 >
@@ -220,7 +236,7 @@ repair; no new run is needed.
 | GL2, GL5 | Goals over the lifecycle; completion only on objective evidence | COMPLETE-QUALIFIED | EVIDENCE "Real goal completed through the evidence gate": G-plan-visibility, merge + ancestry verified for PH1–PH3, complete at 17:25:13Z. (updated 2026-12-05 evening) |
 | GL4 | Safe continuation (opt-in) | IMPLEMENTED-NEEDS-EVIDENCE | I, S. **Missing:** a bounded real run with `goal_continuation` on, showing one activation per continuation and the no-progress block. |
 | GL6 | Chat/Plan/Goal UI, Goals panel, notifications | PARTIAL | G4 native 6/6 plus the Plan mode used end to end through the app (Approve plan). A goal was created through the CLI, not the UI; budgets are not surfaced. (updated 2026-12-05 evening) |
-| GL3 | Full goal hierarchy | PARTIAL | R1B (goal tree API + desktop tree, parent selection) merged on dcc-auto (mission R1, D86 run); R1F wiring in review; not yet integrated into canonical or natively checked. (2026-12-06) |
+| GL3 | Full goal hierarchy | PARTIAL | R1B/R1F integrated (goal tree API, desktop tree, parent selection); goal-field display and mandate in GoalForm queued as R3C. (2026-12-06) |
 | GL7 | Goals survive compaction, client closure and recovery | IMPLEMENTED-NEEDS-EVIDENCE | D87: goals in SQLite + durable goal brief in every principal activation + mandate link; unit-tested; awaiting an observed session renewal/compaction with a live goal. (2026-12-06) |
 | GL8 | Goals never change effort, provider or spend | IMPLEMENTED-NEEDS-EVIDENCE | I by construction. Would be confirmed by the GL2 run's execution records. |
 | GL9 | Native Codex Goals | OWNER-ACTION | Depends on U3. **Action:** Codex login through an existing ChatGPT entitlement (DEC2 §3); no billed API. |
@@ -232,7 +248,7 @@ repair; no new run is needed.
 | UN2 (Claude Code, Kilo) | Qualified harnesses | COMPLETE-QUALIFIED† | Probes k1–k3 and c1–c3† (PROVIDER_CAPABILITIES); R1–R6†. |
 | OP4 | Kilo ACP in-band cancel and `session/load` | COMPLETE-QUALIFIED† | ACP†: "293 ms… 425 ms… `session/load`… history replayed". |
 | U1 | ACP worker adapter in the product | PARTIAL | R1D: ACP client `acp.py` + research note against a stub agent (mission R1), awaiting review; not yet integrated into harness selection. (2026-12-06) |
-| U3 | Codex, Antigravity | NOT-STARTED | DEC2 §3: investigate existing-entitlement authentication. Discovery lists `codex` if present. No adapter. An owner login may follow. |
+| U3 | Codex, Antigravity | OWNER-ACTION | R2D Codex normalizer (documented-format fixtures) in review; R2E Antigravity research merged; both adapters need installs and logins (owner-decisions #16; Codex login DEC2). (2026-12-06) |
 | UN5 | IDE integrations (discover editors; open project, file or diff) | NOT-STARTED | P. |
 | UN6 | Connections workspace | PARTIAL | Native 8/8 (EVIDENCE 2026-12-05, W5). Authentication, readiness and qualification: P. |
 | UN3, LA6 | Local coding-agent qualification | PARTIAL | Route verified, not qualified (D61 EVIDENCE). Root cause: Kilo's 5-minute timeout (EVIDENCE "LAI checks"). **Missing:** a re-run with `options.timeout` (D65) or a lighter harness. Not a release gate on this host (LAI §15). |
@@ -245,13 +261,13 @@ repair; no new run is needed.
 | WS1 | Inline diffs and line notes | IMPLEMENTED-NEEDS-EVIDENCE | Native render screenshot `nexus-diff-inspector-integrated-1920x1080.png`; no EVIDENCE entry. **Missing:** an end-to-end run, as in A05 (UI). |
 | WS2 | Native capture, annotation, feedback to the principal | COMPLETE-QUALIFIED | EVIDENCE "W3 native capture qualification", 7/7, and "W3 UI native end-to-end", 9/9 ("delivered to the dcc-auto principal"). |
 | WS2 (rest) | Import of external screenshots; before/after; task linking acceptance | PARTIAL | REQUIREMENTS: "import of external screenshots P". No before/after run is recorded. |
-| WS3 | Visual regression | PARTIAL | R1C visual-regression harness merged on dcc-auto (synthetic PNG tests); baselines from native captures not yet taken; not integrated in canonical. (2026-12-06) |
-| WS4 | Per-task application previews | PARTIAL | R1A previews backend merged on dcc-auto; R1E API/panel running; Low-integrity launcher binding (principal engineer) pending. (2026-12-06) |
-| WS5 | Integrated terminal | NOT-STARTED | Deferred in the roadmap. LAI §12 lists it again. |
+| WS3 | Visual regression | PARTIAL | R1C harness integrated; native baselines not yet captured. (2026-12-06) |
+| WS4 | Per-task application previews | PARTIAL | R1A backend + R1E API/panel integrated (503 until a launcher is bound); Low-integrity launcher binding and the Tauri control (owner-decisions #13) pending with the principal engineer. (2026-12-06) |
+| WS5 | Integrated terminal | OWNER-ACTION | R2WA research and design merged (docs/research/terminal.md); implementation needs owner approval of the dependencies and the teardown rule (owner-decisions #15). (2026-12-06) |
 | WS5 | File and worktree inspection | PARTIAL | D70 read-only tree and file API through git with tests; UI delegated (mission W6); no native run yet. (updated 2026-12-05 evening) |
-| WS5 | Conversation checkpoints | NOT-STARTED | P. |
+| WS5 | Conversation checkpoints | PARTIAL | R2WB research and design merged (docs/research/conversation-checkpoints.md: Claude --resume/--fork-session, Kilo --session/--fork, supervisor-owned record); implementation pending (principal engineer). (2026-12-06) |
 | A0-7 | Persistent principal sessions (exact continuation) | COMPLETE-QUALIFIED† | A0-7; session `92eae73a…` carried across R3, R4 and R5†. |
-| WS6 | Element inspection (CDP, UI Automation) | NOT-STARTED | P (V1). |
+| WS6 | Element inspection (CDP, UI Automation) | PARTIAL | R2WC research + read-only CDP probe `cdp_inspect.py` with stub tests integrated; not yet run against the native app or wired into Visual feedback. (2026-12-06) |
 
 ## Area 14: NEXUS Mobile
 
