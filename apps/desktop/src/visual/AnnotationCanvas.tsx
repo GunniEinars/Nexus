@@ -22,6 +22,8 @@ export interface AnnotationCanvasProps {
   onChange: (list: VisualAnnotation[]) => void;
   tool: AnnotationTool;
   readOnly?: boolean;
+  /** Accessible description of the base image; a captured window by default, an imported file when overridden. */
+  alt?: string;
 }
 
 type Drag = { start: Point; current: Point };
@@ -53,7 +55,7 @@ function withText(a: VisualAnnotation, text: string): VisualAnnotation {
   return { ...a, text };
 }
 
-export function AnnotationCanvas({ src, width, height, annotations, onChange, tool, readOnly = false }: AnnotationCanvasProps) {
+export function AnnotationCanvas({ src, width, height, annotations, onChange, tool, readOnly = false, alt = "Captured screenshot" }: AnnotationCanvasProps) {
   const overlayRef = useRef<SVGSVGElement | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -266,7 +268,7 @@ export function AnnotationCanvas({ src, width, height, annotations, onChange, to
   return (
     <section className="ac-root" aria-label="Annotation canvas">
       <div className="ac-frame" style={{ aspectRatio: `${width} / ${height}` }}>
-        <img className="ac-image" src={src} alt="Captured screenshot" width={width} height={height} draggable={false} />
+        <img className="ac-image" src={src} alt={alt} width={width} height={height} draggable={false} />
         <svg
           ref={overlayRef}
           className={`ac-overlay${tool === "select" ? " ac-selecting" : ""}${canDraw ? " ac-drawing" : ""}${

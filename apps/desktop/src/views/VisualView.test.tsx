@@ -3,6 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { FakeBridge } from "../api/bridge";
 import type { CommandKind, ProjectSummary, Snapshot, TaskView, VisualCapture, VisualFeedbackRecord, VisualImage } from "../api/types";
+import {
+  BAD_MAGIC,
+  DECODE_FAILED,
+  MAX_IMPORT_BYTES,
+  TOO_LARGE,
+  WRONG_TYPE,
+} from "../visual/importImage";
 import { VisualView } from "./VisualView";
 
 const PROJECT = "p1";
@@ -65,6 +72,63 @@ function makeSubmit() {
 
 type TestSubmit = (kind: CommandKind, args?: Record<string, unknown>) => Promise<void> | void;
 
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+const NOT_AN_IMAGE = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0, 0, 0, 0, 0]);
+
+function imageFile(name: string, type: string, bytes: Uint8Array = PNG_BYTES): File {
+  return new File([bytes.buffer as ArrayBuffer], name, { type });
+}
+
+function oversizedImageFile(name: string): File {
+  const file = imageFile(name, "image/png");
+  Object.defineProperty(file, "size", { configurable: true, value: MAX_IMPORT_BYTES + 1 });
+  return file;
+}
+
+type UrlWithObjectUrls = typeof URL & {
+  createObjectURL?: (blob: Blob) => string;
+  revokeObjectURL?: (url: string) => void;
+};
+
+const ORIGINAL_CREATE_OBJECT_URL = (URL as UrlWithObjectUrls).createObjectURL;
+const ORIGINAL_REVOKE_OBJECT_URL = (URL as UrlWithObjectUrls).revokeObjectURL;
+
+function stubObjectUrls() {
+  let n = 0;
+  const create = vi.fn((_blob: Blob) => `blob:imported-${++n}`);
+  const revoke = vi.fn((_url: string) => undefined);
+  (URL as UrlWithObjectUrls).createObjectURL = create;
+  (URL as UrlWithObjectUrls).revokeObjectURL = revoke;
+  return { create, revoke };
+}
+
+function restoreObjectUrls() {
+  const target = URL as UrlWithObjectUrls;
+  target.createObjectURL = ORIGINAL_CREATE_OBJECT_URL;
+  target.revokeObjectURL = ORIGINAL_REVOKE_OBJECT_URL;
+}
+
+function stubDecode(width = 640, height = 480) {
+  const close = vi.fn();
+  const decode = vi.fn(async () => ({ width, height, close }));
+  vi.stubGlobal("createImageBitmap", decode);
+  return { decode, close };
+}
+
+function stubDecodeFailure() {
+  const decode = vi.fn(async () => { throw new Error("cannot decode"); });
+  vi.stubGlobal("createImageBitmap", decode);
+  return decode;
+}
+
+async function chooseScreenshot(file: File) {
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("Screenshot file"), { target: { files: [file] } });
+    await Promise.resolve();
+  });
+}
+
 function renderView(bridge: FakeBridge, submit: TestSubmit = makeSubmit()) {
   return { submit, ...render(<VisualView bridge={bridge} projectId={PROJECT} snapshot={snapshot} submit={submit} />) };
 }
@@ -85,6 +149,8 @@ const DRAWN_BOX = { kind: "box", x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
 
 afterEach(() => {
   cleanup();
+  restoreObjectUrls();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -236,6 +302,196 @@ describe("VisualView feedback drafting", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("boom"));
     expect(screen.getByTestId("ac-marker-1")).toBeTruthy();
     expect((screen.getByLabelText("Owner note (optional)") as HTMLTextAreaElement).value).toBe("keep me");
+  });
+
+  it("omits task and compare_to when neither is chosen", async () => {
+    const current = makeCapture("V-20261205T120000-aaaa", { window_title: "Current", task: null });
+    const submit = makeSubmit();
+    const { overlay } = await openDetail([current], imageMap(current.capture_id), submit);
+
+    drawBox(overlay);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send to the principal (1 annotations)" }));
+      await Promise.resolve();
+    });
+
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0][0]).toBe("visual_feedback");
+    expect(submit.mock.calls[0][1]).toEqual({ capture: current.capture_id, annotations: [DRAWN_BOX] });
+  });
+
+  it("only offers snapshot tasks: an unknown capture task cannot be linked", async () => {
+    const current = makeCapture("V-20261205T120000-aaaa", { window_title: "Current", task: "T9" });
+    const submit = makeSubmit();
+    const { overlay } = await openDetail([current], imageMap(current.capture_id), submit);
+
+    const picker = screen.getByLabelText("Link to task") as HTMLSelectElement;
+    expect(picker.value).toBe("");
+    expect(within(picker).queryByRole("option", { name: "T9" })).toBeNull();
+    expect(screen.getByText(/not in this snapshot/)).toBeTruthy();
+
+    drawBox(overlay);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send to the principal (1 annotations)" }));
+      await Promise.resolve();
+    });
+    expect(submit.mock.calls[0][1]).toEqual({ capture: current.capture_id, annotations: [DRAWN_BOX] });
+  });
+
+  it("renders slider and side-by-side comparison modes with keyboard control", async () => {
+    const current = makeCapture("V-20261205T120000-aaaa", { window_title: "Current" });
+    const older = makeCapture("V-20261205T110000-bbbb", { window_title: "Older" });
+    await openDetail([current, older], imageMap(current.capture_id, older.capture_id));
+
+    fireEvent.change(screen.getByLabelText("Compare with…"), { target: { value: older.capture_id } });
+    const slider = await screen.findByLabelText("Before/after split") as HTMLInputElement;
+    expect(slider.getAttribute("aria-valuenow")).toBe("50");
+
+    await act(async () => { fireEvent.keyDown(slider, { key: "ArrowRight" }); });
+    const moved = screen.getByLabelText("Before/after split") as HTMLInputElement;
+    expect(moved.value).toBe("51");
+    expect(moved.getAttribute("aria-valuenow")).toBe("51");
+
+    await act(async () => { fireEvent.keyDown(moved, { key: "Home" }); });
+    expect((screen.getByLabelText("Before/after split") as HTMLInputElement).value).toBe("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Side by side" }));
+    const side = screen.getByTestId("vv-side-by-side");
+    expect(within(side).getByAltText(`Before capture ${older.capture_id}`)).toBeTruthy();
+    expect(within(side).getByAltText(`After capture ${current.capture_id}`)).toBeTruthy();
+    expect(screen.queryByLabelText("Before/after split")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Slider" }));
+    expect(screen.getByLabelText("Before/after split")).toBeTruthy();
+  });
+});
+
+describe("VisualView external screenshot import", () => {
+  it("accepts a PNG, annotates it, and sends text as owner_message (never visual_feedback)", async () => {
+    const urls = stubObjectUrls();
+    const { decode } = stubDecode(640, 480);
+    const submit = makeSubmit();
+    renderView(makeBridge([]), submit);
+    await screen.findByText("No captures yet");
+
+    await chooseScreenshot(imageFile("shot.png", "image/png"));
+    await screen.findByText(/Imported: shot\.png/);
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(screen.getByAltText("Imported screenshot (annotation base)").getAttribute("src")).toBe("blob:imported-1");
+
+    drawBox(screen.getByTestId("ac-overlay"));
+    fireEvent.change(screen.getByLabelText("Imported screenshot owner note"), { target: { value: "check this" } });
+    const send = screen.getByRole("button", { name: "Send annotations to the principal (1 annotations)" });
+    expect((send as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(send);
+      fireEvent.click(send);
+      await Promise.resolve();
+    });
+
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0][0]).toBe("owner_message");
+    const args = submit.mock.calls[0][1] as { text: string; mode: string };
+    expect(args.mode).toBe("message");
+    expect(args.text).toContain("check this");
+    expect(args.text).toContain("1. box");
+    expect(submit.mock.calls.map(([kind]) => kind)).not.toContain("visual_feedback");
+    expect(screen.getByText(/Sent as an owner message/)).toBeTruthy();
+    expect(urls.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a JPEG (D26 legitimate path)", async () => {
+    stubObjectUrls();
+    const { decode } = stubDecode(320, 240);
+    renderView(makeBridge([]));
+    await screen.findByText("No captures yet");
+
+    await chooseScreenshot(imageFile("shot.jpg", "image/jpeg", JPEG_BYTES));
+    await screen.findByText(/Imported: shot\.jpg · 320 × 240 px · JPEG/);
+    expect(decode).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a wrong MIME type without decoding", async () => {
+    stubObjectUrls();
+    const { decode } = stubDecode();
+    renderView(makeBridge([]));
+    await screen.findByText("No captures yet");
+
+    await chooseScreenshot(imageFile("notes.txt", "text/plain", NOT_AN_IMAGE));
+    await screen.findByText(WRONG_TYPE);
+    expect(decode).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Imported:/)).toBeNull();
+  });
+
+  it("refuses bytes that are not PNG or JPEG", async () => {
+    stubObjectUrls();
+    const { decode } = stubDecode();
+    renderView(makeBridge([]));
+    await screen.findByText("No captures yet");
+
+    await chooseScreenshot(imageFile("fake.png", "image/png", NOT_AN_IMAGE));
+    await screen.findByText(BAD_MAGIC);
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it("refuses an image larger than 10 MB before decoding", async () => {
+    stubObjectUrls();
+    const { decode } = stubDecode();
+    renderView(makeBridge([]));
+    await screen.findByText("No captures yet");
+
+    await chooseScreenshot(oversizedImageFile("huge.png"));
+    await screen.findByText(TOO_LARGE);
+    expect(decode).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Imported:/)).toBeNull();
+  });
+
+  it("rejects a file that cannot be decoded and revokes its object URL", async () => {
+    const urls = stubObjectUrls();
+    stubDecodeFailure();
+    renderView(makeBridge([]));
+    await screen.findByText("No captures yet");
+
+    await chooseScreenshot(imageFile("broken.png", "image/png"));
+    await screen.findByText(DECODE_FAILED);
+    expect(urls.revoke).toHaveBeenCalledWith("blob:imported-1");
+    expect(screen.queryByText(/Imported:/)).toBeNull();
+  });
+
+  it("revokes object URLs on replace and unmount", async () => {
+    const urls = stubObjectUrls();
+    stubDecode();
+    const { unmount } = renderView(makeBridge([]));
+    await screen.findByText("No captures yet");
+
+    await chooseScreenshot(imageFile("first.png", "image/png"));
+    await screen.findByText(/Imported: first\.png/);
+    await chooseScreenshot(imageFile("second.png", "image/png"));
+    await screen.findByText(/Imported: second\.png/);
+    expect(urls.revoke).toHaveBeenCalledWith("blob:imported-1");
+
+    unmount();
+    expect(urls.revoke).toHaveBeenCalledWith("blob:imported-2");
+  });
+
+  it("compares an imported screenshot with a server capture in both modes", async () => {
+    stubObjectUrls();
+    stubDecode(640, 480);
+    const older = makeCapture("V-20261205T110000-bbbb", { window_title: "Older" });
+    renderView(makeBridge([older], imageMap(older.capture_id)));
+    await screen.findByText("Older");
+
+    await chooseScreenshot(imageFile("shot.png", "image/png"));
+    await screen.findByText(/Imported: shot\.png/);
+    fireEvent.change(screen.getByLabelText("Compare imported screenshot with capture"),
+                     { target: { value: older.capture_id } });
+
+    const slider = await screen.findByLabelText("Before/after split") as HTMLInputElement;
+    expect(slider.getAttribute("aria-valuenow")).toBe("50");
+    fireEvent.click(screen.getByRole("button", { name: "Side by side" }));
+    const side = screen.getByTestId("vv-side-by-side");
+    expect(within(side).getByAltText(`Capture ${older.capture_id}`)).toBeTruthy();
+    expect(within(side).getByAltText("Imported screenshot")).toBeTruthy();
   });
 });
 
