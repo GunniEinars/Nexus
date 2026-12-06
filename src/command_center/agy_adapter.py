@@ -166,9 +166,8 @@ def _assert_no_dangerous_flag(argv: list[str]) -> None:
 def entitlement_check(run) -> str | None:
     """`agy usage` (no inference) through an injected runner `run(argv) -> (returncode, stdout)`. Fails closed: the
     run is refused unless the output positively shows remaining quota. The 1.5.25 output format has not been seen
-    yet (no login on this host), so until the principal engineer has inspected real output and updated
-    `_usage_remaining`, every result is `entitlement_unverified` (APPR4 §2: refuse when entitlements cannot be
-    verified)."""
+    is verified against real output (`_usage_remaining`); any other shape is `entitlement_unverified` (APPR4 §2:
+    refuse when entitlements cannot be verified)."""
     try:
         code, out = run(["agy", "usage"])
     except Exception:  # noqa: BLE001 - any failure to verify is a refusal
@@ -185,8 +184,24 @@ def entitlement_check(run) -> str | None:
 
 
 def _usage_remaining(text: str) -> float | None:
-    """Remaining quota parsed from `agy usage`; None while the format is unverified (see entitlement_check)."""
-    return None
+    """Lowest remaining quota (percent) in `agy usage` output, or None when the output is not in the verified shape.
+
+    Verified 1.5.25 shape (2026-12-06, after the owner's personal Google login), one tab-separated row per pool:
+    `Gemini Models<TAB>Weekly Limit Remaining<TAB>100%<TAB>2026-12-13T17:37:53Z`. Every non-empty line must match;
+    anything unexpected (a new column, prose, an error) is unverified, so the run is refused (fail closed)."""
+    rows = [ln for ln in text.splitlines() if ln.strip()]
+    if not rows:
+        return None
+    values = []
+    for ln in rows:
+        m = _USAGE_ROW.match(ln.strip())
+        if not m:
+            return None
+        values.append(float(m.group(1)))
+    return min(values)
+
+
+_USAGE_ROW = re.compile(r"^[^\t]+\t[^\t]*Limit Remaining\t(\d{1,3}(?:\.\d+)?)%\t\d{4}-\d{2}-\d{2}T[\d:]{8}Z$")
 
 
 # ----------------------------------------------------------------------------------------------------- child_env

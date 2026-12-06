@@ -947,3 +947,23 @@ REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
   3. Two driver flaws: markers matched the echoed command, and the Close-all detection was wrong.
 - **Screenshots:** `docs/design/screenshots/2026-12-06/terminal-native/` (owner-medium, task-sandbox-low, closed).
 
+## Antigravity login verified; entitlement check made real (2026-12-06 ~17:38 UTC, owner mandate STATUS6)
+
+- **Owner's report:** the owner updated the Antigravity application and signed in with a personal Google account.
+  The application was still open during this check.
+- **The NEXUS binary is unchanged:** `~\.nexus-toolsgy.5.25gy.exe` still has SHA-512 `e1fed5a7…`. There is
+  no other CLI install (`%LOCALAPPDATA%gyin` absent).
+- **`agy usage`:** auto-update disabled, no API-key or ADC variables, no inference. Exit 0. Output:
+  `Gemini Models<TAB>Weekly Limit Remaining<TAB>100%<TAB>2026-12-13T17:37:53Z`. **The CLI recognises the owner's
+  sign-in.**
+- **Billing settings:**
+  - No `settings.json` exists for the CLI, and the shared `~\.gemini\config\config.json` sets no credit, overage,
+    provider or auth route, so defaults apply.
+  - NEXUS additionally forces `useG1Credits:false` per run.
+  - The account-level "AI Credit Overages" choice is not stored locally and **cannot be verified from this host**.
+- **Adapter:** `agy_adapter._usage_remaining` now parses the verified row shape. Any other output is still refused
+  (`entitlement_unverified`). Against the real output, `entitlement_check` returns None, which means allowed.
+  `tests/test_agy_adapter.py`: 74 passed.
+- **Pending:** a recheck of `agy usage` after the owner closes the application (background watcher armed).
+
+- **Recheck after the owner closed the Antigravity application** (no Antigravity IDE process at 17:45:34 UTC): `agy usage` exit 0, `Gemini Models / Weekly Limit Remaining / 100% / 2026-12-13T17:45:37Z`. The CLI keeps its own sign-in, so the application does not need to stay open.

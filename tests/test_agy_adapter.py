@@ -302,6 +302,7 @@ def test_a_prompt_mentioning_a_flag_is_still_a_legitimate_prompt():
 
 def test_entitlement_check_fails_closed_until_the_usage_format_is_verified():
     assert agy_adapter.entitlement_check(lambda a: (0, "Quota: 80% remaining")) == "entitlement_unverified"
+    assert agy_adapter.entitlement_check(lambda a: (0, "")) == "entitlement_unverified"
     assert agy_adapter.entitlement_check(lambda a: (1, "Error: authentication required")) == "not_logged_in"
     assert agy_adapter.entitlement_check(lambda a: (2, "boom")) == "entitlement_unverified"
 
@@ -316,3 +317,14 @@ def test_entitlement_check_allows_only_positive_remaining_quota(monkeypatch):
     monkeypatch.setattr(agy_adapter, "_usage_remaining", lambda text: 0.0)
     assert agy_adapter.entitlement_check(lambda a: (0, "x")) == "entitlement_exhausted"
 
+
+
+REAL_USAGE = "Gemini Models\tWeekly Limit Remaining\t100%\t2026-12-13T17:37:53Z\n"   # verified 1.5.25 output
+
+
+def test_entitlement_check_accepts_the_verified_usage_shape():
+    assert agy_adapter.entitlement_check(lambda a: (0, REAL_USAGE)) is None
+    assert agy_adapter.entitlement_check(lambda a: (0, REAL_USAGE.replace("100%", "0%"))) == "entitlement_exhausted"
+    two = REAL_USAGE + "Other Pool\t5-hour Limit Remaining\t0%\t2026-12-06T22:00:00Z\n"
+    assert agy_adapter.entitlement_check(lambda a: (0, two)) == "entitlement_exhausted"   # the lowest pool decides
+    assert agy_adapter.entitlement_check(lambda a: (0, REAL_USAGE + "note: overages on\n")) == "entitlement_unverified"
