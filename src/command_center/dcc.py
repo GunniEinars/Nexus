@@ -586,10 +586,15 @@ def store_command(op: str, pid_: str) -> dict:
         if op == "check":
             return s.check()
         cfg = read_json(project_dir(pid_) / "command_center.json")
-        worker = "kilo" if "kilo" in " ".join(cfg.get("worker_command") or []).lower() else "stub"
+        default_worker = "kilo" if "kilo" in " ".join(cfg.get("worker_command") or []).lower() else "stub"
+        try:  # D92: a task's own harness decides its normalizer (agy, codex), else the project's worker command
+            harness = {k: v.get("harness") for k, v in read_json(state / "tasks.json").items() if isinstance(v, dict)}
+        except (OSError, ValueError, AttributeError):
+            harness = {}
         out = {}
         for log in sorted((state / "logs").glob("*.jsonl")):
             tid, _, att = log.stem.rpartition("-")
+            worker = harness.get(tid) or default_worker
             if worker in normalize.NORMALIZERS and att.isdigit():
                 ctx = contracts.RunContext(pid_, tid, int(att), log.stem, worker, None, "worker", log.name)
                 ctx.model = s.observed_model(log.stem)

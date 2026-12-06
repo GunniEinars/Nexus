@@ -36,6 +36,18 @@ while ((Get-Date) -lt $end) {
       $cur = $procs[[int]$cur.ParentProcessId]
     }
     "$((Get-Date).ToUniversalTime().ToString('HH:mm:ss')) NEW $cls focus=$fg title='$title' :: $($chain -join ' <- ')"
+    # Windows Terminal hosts the console, so the window's owner is WT, not the program: list processes created in
+    # the last 6 s with their ancestry (the console client is among them).
+    $since = (Get-Date).AddSeconds(-6)
+    foreach ($np in ($procs.Values | Where-Object { $_.CreationDate -and $_.CreationDate -gt $since -and $_.Name -notin @('WmiPrvSE.exe','conhost.exe') })) {
+      $c2 = @(); $cur2 = $np
+      for ($j = 0; $j -lt 6 -and $cur2; $j++) {
+        $cl2 = ($cur2.CommandLine + '') -replace '\s+', ' '
+        $c2 += ("{0}#{1}[{2}]" -f $cur2.Name, $cur2.ProcessId, $cl2.Substring(0, [Math]::Min(90, $cl2.Length)))
+        $cur2 = $procs[[int]$cur2.ParentProcessId]
+      }
+      "    recent: $($c2 -join ' <- ')"
+    }
   }
   Start-Sleep -Milliseconds $IntervalMs
 }

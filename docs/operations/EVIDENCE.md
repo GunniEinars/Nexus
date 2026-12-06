@@ -1017,3 +1017,40 @@ SD21 is now qualified for the mechanism. The promotion-architecture part of SD21
 - **Fix:** D93; awaiting promotion.
 - **Native qualification with a real multi-agent mission:** follows after deployment. The watcher runs throughout
   a live dcc-auto mission, and every new window is attributed.
+
+## Antigravity: first real NEXUS dispatches (AUTH8 §1; D92), 2026-12-06 18:45–19:45 UTC
+
+All runs on dcc-auto (profile **mode0**: workers at Medium, like its DeepSeek workers), model
+`gemini-4-hydrogen-medium`, the owner's personal account on the included Starter Quota. The quota was read by the
+NEXUS gate before each attempt.
+
+| Run | Gate | Result |
+|---|---|---|
+| AGQ1 attempt 0 (18:45) | **refused** `entitlement_unverified`: at Medium agy writes its auth record to its log, not stderr | Fail-closed behaviour shown on a real run. The gate was fixed to read a private `--log-file`, deleted at once (`47f20b3`) |
+| AGQ1 (19:07–19:10) | passed: 100%, consumer route, no Cloud project | agy correctly reported **BLOCKED**: its base lacked `entitlement_check`/`_usage_remaining`, because canonical was not yet synced into dcc-auto. It committed `reports/AGQ1.md` instead of exceeding its write scope. No done file: the preamble's done path was outside its workspace. Both causes fixed: dcc-auto synced (`6f20c74`), done path rewritten into the workspace (`agy_prompt`) |
+| AGQ2 (19:35–19:40) | passed: **88%** remaining after AGQ1 | Wrote `tests/test_agy_usage_edges.py` with the six requested cases, plus `reports/AGQ2.md`. **Reproduced by the principal engineer: 6 passed.** Its final `run_command` (step 26) ended with an error, so there was no commit and no done file (WORKER_STOPPED, exit 0). Tokens: 66,648 in, 4,494 out, 166,041 cache-read, 1,829 reasoning |
+
+- **Quota cost:** AGQ1 used about **12%** of the weekly Starter Quota (100% to 88%). Further agy runs are kept
+  minimal.
+- **Normalizer:**
+  - The real 1.5.25 stream-json envelope is `{"event": K, K: {...}}`, not the documentation-derived
+    `{"type": K}`. Both are now accepted (agy normalizer v3).
+  - Unknown lines record a content-free `shape` (key names and value types, never values).
+  - `dcc store reprocess` now uses each task's own harness. Before, it re-derived agy logs as Kilo and changed
+    nothing.
+  - After reprocessing, AGQ2's run appears as `read_file`, `write_file` and `run_command` tool events, plus usage.
+    Unmapped so far: the `error_message` and `system_message` step kinds.
+- **Not yet qualified:** an agy run must finish cleanly (commit and done file) and be reviewed and merged by the
+  principal. The cause of step 26's error is still to be established; mapping `error_message` will expose its code.
+  The adapter manifest stays `qualified: false`.
+
+## SILENT after the fix: first observations (2026-12-06 19:34–19:45 UTC)
+
+- **Baseline after deployment** (`ad90293ac806` on both supervisors and the API): **0** visible console windows. The
+  window opened by the earlier detached API is gone.
+- During the AGQ2 run and dcc-auto activity, two transient Windows Terminal windows appeared at 19:42:35–36 and closed
+  within seconds. Windows Terminal hosts the console, so the window's owner is WT, not the program.
+- Around that time the principal engineer ran pytest and `dcc store reprocess` from Git Bash. **Development
+  tooling is the likely source, but it is not proven.**
+- The watcher now lists every process created in the 6 s before a new window, with its ancestry, so the next
+  occurrence is attributable. The native multi-agent qualification continues under this watcher.

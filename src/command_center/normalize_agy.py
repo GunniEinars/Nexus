@@ -67,6 +67,15 @@ def normalize(obj: dict, line_no: int, ctx: contracts.RunContext) -> list[dict]:
         _emit(events, ctx, "provider.unknown", line_no, {"provider_type": _type_token(type(obj).__name__)})
         return events
 
+    if "type" not in obj and isinstance(obj.get("event"), str):
+        # Verified on agy 1.5.25 (first real NEXUS runs, 2026-12-06): the discriminator is `event` and the payload sits
+        # under a key of the same name, e.g. {"event": "step_update", "step_update": {...}}. The documentation-derived
+        # fixtures use a flat {"type": ...} line. Both shapes are accepted.
+        name = obj["event"]
+        inner = obj.get(name)
+        obj = {**(inner if isinstance(inner, dict) else {}),
+               **{k: v for k, v in obj.items() if k not in ("event", name)}, "type": name}
+
     kind = obj.get("type")
 
     if kind == "init":
@@ -77,8 +86,11 @@ def normalize(obj: dict, line_no: int, ctx: contracts.RunContext) -> list[dict]:
         _normalize_result(obj, ctx, events, line_no)
     else:
         provider_type = f"event.{_type_token(kind)}" if isinstance(kind, str) and kind else "event.missing"
-        _emit(events, ctx, "provider.unknown", line_no,
-              _unknown_payload(provider_type, _bounded_keys(obj)))
+        payload = _unknown_payload(provider_type, _bounded_keys(obj))
+        payload["shape"] = _shape(obj)  # key names and value types only (never values): lets mappings be fixed
+        if _payload_bytes(payload) > contracts.MAX_PAYLOAD_BYTES:
+            payload.pop("shape")
+        _emit(events, ctx, "provider.unknown", line_no, payload)
 
     return events
 
@@ -294,6 +306,17 @@ def _truncate(text: str) -> str:
 def _bounded_keys(mapping: dict) -> list[str]:
     keys = sorted(_clip(str(key)) for key in mapping)
     return keys[:MAX_KEYS]
+
+
+def _shape(obj: dict) -> dict:
+    """Content-free structure of an unrecognised line: top-level key -> value type, and for object values the sorted
+    key names one level down. No string, number or other value is ever included."""
+    out = {}
+    for k in sorted(obj, key=str)[:MAX_KEYS]:
+        v = obj[k]
+        out[_clip(str(k))] = (sorted(_clip(str(x)) for x in v)[:MAX_KEYS] if isinstance(v, dict)
+                              else type(v).__name__)
+    return out
 
 
 def _unknown_payload(provider_type: str, keys: list[str]) -> dict:

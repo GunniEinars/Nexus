@@ -265,6 +265,7 @@ def test_unknown_top_level_event_reports_type_and_sorted_keys():
     assert [event["kind"] for event in events] == ["provider.unknown"]
     assert events[0]["payload"] == {
         "provider_type": "event.mystery.event", "keys": ["alpha", "type", "zeta"],
+        "shape": {"alpha": "int", "type": "str", "zeta": "int"},   # types only, never values
     }
     assert contracts.validate(events[0]) == []
 
@@ -369,3 +370,18 @@ def test_envelope_failure_degrades_each_position_to_provider_unknown():
 
 def test_agy_is_registered_as_a_contract_source():
     assert "agy" in contracts.SOURCES
+
+
+def test_real_1_5_25_event_envelope_normalizes_like_the_flat_fixture_shape():
+    """Verified on the first real NEXUS agy runs: {"event": K, K: {...}} instead of {"type": K, ...}."""
+    import json as _json
+    from pathlib import Path as _Path
+    fixture = _Path(__file__).parent / "fixtures" / "agy" / "agy_1.5.25_run.jsonl"
+    for i, line in enumerate(fixture.read_text(encoding="utf-8").splitlines(), 1):
+        flat = _json.loads(line)
+        kind = flat.pop("type")
+        wrapped = {"event": kind, kind: flat}
+        a = [(e["kind"], e["payload"]) for e in normalize_agy.normalize(dict(_json.loads(line)), i, make_ctx())]
+        b = [(e["kind"], e["payload"]) for e in normalize_agy.normalize(wrapped, i, make_ctx())]
+        assert a == b, (line, a, b)
+        assert not any(k == "provider.unknown" for k, _ in b)
