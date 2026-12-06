@@ -32,6 +32,9 @@ Endpoints (JSON unless noted):
   GET /v1/projects/{id}/tasks/{task}/file?path=&ref=branch|base   one file, bounded, untrusted text (D70)
   GET /v1/projects/{id}/visual                  visual captures and feedback metadata, newest first (D58)
   GET /v1/projects/{id}/visual/{capture}/image?file=NAME   one stored PNG as a data URL (original or annotated)
+  GET /v1/projects/{id}/tasks/{task}/previews   configured previews and this task's status records (R1E, D81)
+  POST /v1/projects/{id}/tasks/{task}/previews/{name}      start a preview (R1E; launcher injected)
+  DELETE /v1/projects/{id}/tasks/{task}/previews/{name}    stop a preview (R1E)
   POST /v1/projects/{id}/commands               {"command_id", "kind", "args"} -> 202 accepted (D36)
 
 Commands are only *accepted* here (durable inbox, idempotent by command_id); the supervisor executes them and
@@ -73,6 +76,13 @@ MAX_RATE_KEYS = 1024            # cap on distinct rate-limit buckets (loopback u
 # nesting is expanded to at most 6 levels; the next level is attached as leaves and `truncated` is set.
 GOAL_TREE_MAX = 500
 GOAL_TREE_MAX_DEPTH = 6
+
+# R1E (WS4, D81): task states after which a preview is never useful again. Mirrors the scheduler's terminal states;
+# a previews request for such a task tears down anything still live before answering.
+TERMINAL_TASK_STATES = frozenset({"MERGED", "CANCELLED", "PARKED", "REJECTED"})
+TASK_PATH_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+PREVIEW_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")   # same shape as previews.parse_previews' names
+ERROR_PREVIEW_LAUNCHER = "preview launcher not configured"
 
 # G10d: stable 409 messages. Exception text is never echoed to the client; it is logged server-side
 # with a per-occurrence id.
@@ -118,6 +128,33 @@ def _criterion_label(kind: str, spec: dict) -> str:
         return str(spec.get("question") or "owner review")
     return kind
 
+
+def _under(path: Path, root: Path) -> bool:
+    """True when `path` is strictly inside `root`, comparing components case-insensitively on Windows."""
+    try:
+        parts = [os.path.normcase(part) for part in path.parts]
+        root_parts = [os.path.normcase(part) for part in root.parts]
+    except (AttributeError, TypeError):
+        return False
+    return len(parts) > len(root_parts) and parts[:len(root_parts)] == root_parts
+
+
+def _resolve_worktree(project_dir: Path, raw: object) -> Path | None:
+    """Resolve a task's `worktree` and refuse anything not strictly under `<project dir>/worktrees/` (R1E).
+
+    The registry normally stores an absolute path. A relative one is interpreted against the project directory.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        path = Path(raw)
+        if not path.is_absolute():
+            path = project_dir / path
+        resolved = path.resolve()
+        worktrees = (project_dir / "worktrees").resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return resolved if _under(resolved, worktrees) else None
 
 
 class Backend:
@@ -642,6 +679,33 @@ class Backend:
         snap_tasks = {t["id"]: t for t in self.snapshot(pid)["tasks"]}
         return snap_tasks.get(tid)
 
+    def preview_config(self, pid: str) -> tuple[dict, str | None]:
+        """R1E: the owner's `previews` block from the project's install config (`<project dir>/command_center.json`).
+
+        Never reads `<state>/config.json` (an agent can write that). Returns `(specs, error)`: an absent block is
+        empty and not an error; an unreadable or invalid block is empty with a bounded error string for display.
+        """
+        import previews
+        path = self._pdir(pid) / "command_center.json"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}, None
+        except OSError as exc:
+            return {}, f"cannot read command_center.json ({type(exc).__name__})"
+        try:
+            cfg = json.loads(text)
+        except ValueError:
+            return {}, "command_center.json is not valid JSON"
+        if not isinstance(cfg, dict):
+            return {}, "command_center.json is not a JSON object"
+        if "previews" not in cfg:
+            return {}, None
+        try:
+            return previews.parse_previews(cfg["previews"]), None
+        except ValueError as exc:
+            return {}, str(exc)[:300]
+
     def task_diff(self, pid: str, tid: str) -> dict | None:
         """Read-only diff of a task branch against its base (D41). Refs come from the registry, never from the
         request; output is bounded and returned as untrusted text."""
@@ -760,7 +824,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE")
         self.send_header("Vary", "Origin")
         self.end_headers()
 
@@ -779,8 +843,13 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in urlparse(self.path).path.split("/") if p]
         if parts == ["v1", "remote", "confirm"]:
             return self._remote_confirm(raw, n)
+        if (len(parts) == 7 and parts[:2] == ["v1", "projects"] and parts[3] == "tasks"
+                and parts[5] == "previews"):
+            return self._preview_write(parts, "start")
         if not (len(parts) == 4 and parts[:2] == ["v1", "projects"] and parts[3] == "commands"):
-            return self._send(405, {"error": "only POST /v1/projects/{id}/commands and /v1/remote/confirm are writable"})
+            return self._send(405, {"error": "only POST /v1/projects/{id}/commands, "
+                                             "/v1/projects/{id}/tasks/{task}/previews/{name} and "
+                                             "/v1/remote/confirm are writable"})
         # G10a: per-client-address limit, applied only after authentication so a missing/invalid token
         # is still a 401 (unchanged). Keyed by the client host (not host:port): on loopback every
         # client is 127.0.0.1, and keying by the ephemeral port would create a new bucket per connection.
@@ -835,10 +904,69 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(409, {"error": "no pending device with that id and code"})
         return self._send(200, {**out, "confirmed_by": "desktop"})
 
+    def _preview_write(self, parts: list[str], action: str) -> None:
+        """R1E: start/stop one task preview. Same token and per-client rate limit as the other writes.
+
+        The manager lives on the server and only exists when `ApiServer.preview_launcher` is bound (D81). An
+        unbound launcher answers 503 and never reaches a process; nothing here starts anything itself.
+        """
+        pid, tid, name = parts[2], parts[4], parts[6]
+        if (not ID_RE.match(pid) or not TASK_PATH_RE.fullmatch(tid)
+                or not PREVIEW_NAME_RE.fullmatch(name)):
+            return self._send(400, {"error": "bad project, task or preview name"})
+        retry_after = self.server.rate_limit_command(self.client_address[0])
+        if retry_after is not None:
+            return self._send(429, {"error": "too many commands"}, headers={"Retry-After": str(retry_after)})
+        try:
+            task = self.backend.task_record(pid, tid)
+        except KeyError:
+            return self._send(404, {"error": "unknown project"})
+        if task is None:
+            return self._send(404, {"error": "unknown task"})
+        manager = self.server.preview_manager()
+        terminal = task.get("state") in TERMINAL_TASK_STATES
+        if manager is not None and terminal:
+            manager.teardown_task(tid)          # stop anything still live before refusing
+        if terminal:
+            return self._send(409, {"error": "task is not live for previews"})
+        if manager is None:
+            return self._send(503, {"error": ERROR_PREVIEW_LAUNCHER})
+        if action == "stop":
+            try:
+                record = manager.stop(tid, name)
+            except KeyError:
+                return self._send(404, {"error": "no live preview with that name"})
+            return self._send(200, record)
+        specs, cfg_error = self.backend.preview_config(pid)
+        if cfg_error:
+            return self._send(409, {"error": "invalid previews configuration"})
+        if name not in specs:
+            return self._send(404, {"error": "unknown preview"})
+        cwd = _resolve_worktree(self.backend._pdir(pid), task.get("worktree"))
+        if cwd is None:
+            return self._send(409, {"error": "task worktree is not under the project's worktrees directory"})
+        try:
+            record = manager.start(tid, name, specs[name], cwd)
+        except ValueError:
+            return self._send(409, {"error": "preview is already live"})
+        except RuntimeError:
+            return self._send(503, {"error": "no free loopback port for a preview"})
+        code = 200 if record["state"] == "ready" else 504 if record["state"] == "timeout" else 502
+        return self._send(code, record)
+
     def do_PUT(self):
         self._send(405, {"error": "method not allowed"})
 
-    do_DELETE = do_PATCH = do_PUT
+    do_PATCH = do_PUT
+
+    def do_DELETE(self):
+        parts = [p for p in urlparse(self.path).path.split("/") if p]
+        if (len(parts) == 7 and parts[:2] == ["v1", "projects"] and parts[3] == "tasks"
+                and parts[5] == "previews"):
+            if not self._guard():
+                return
+            return self._preview_write(parts, "stop")
+        return self._send(405, {"error": "method not allowed"})
 
     def do_GET(self):
         if not self._guard():
@@ -869,6 +997,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"pending": gateway.RemoteState(self.backend.root).pending_devices()})
             if len(parts) >= 4 and parts[:2] == ["v1", "projects"]:
                 pid, rest = parts[2], parts[3:]
+                if len(rest) == 3 and rest[0] == "tasks" and rest[2] == "previews":
+                    return self._previews_get(pid, rest[1])
                 if len(rest) == 3 and rest[0] == "tasks" and rest[2] in ("tree", "file"):
                     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", rest[1]):
                         return self._send(400, {"error": "bad task id"})
@@ -917,6 +1047,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "unknown project"})
         except ValueError:
             return self._send(400, {"error": "bad parameter"})
+
+    def _previews_get(self, pid: str, tid: str) -> None:
+        """R1E: configured names, this task's status records, and whether a launcher is bound (D81)."""
+        if not ID_RE.match(pid) or not TASK_PATH_RE.fullmatch(tid):
+            return self._send(400, {"error": "bad project or task id"})
+        task = self.backend.task_record(pid, tid)
+        if task is None:
+            return self._send(404, {"error": "unknown task"})
+        specs, cfg_error = self.backend.preview_config(pid)
+        manager = self.server.preview_manager()
+        if manager is not None and task.get("state") in TERMINAL_TASK_STATES:
+            manager.teardown_task(tid)          # terminal tasks keep no live previews
+        records: list[dict] = []
+        if manager is not None:
+            manager.reap()
+            records = manager.status(tid)
+        body: dict = {"configured": list(specs), "previews": records,
+                      "launcher": "bound" if manager is not None else "unbound"}
+        if cfg_error:
+            body["error"] = cfg_error
+        return self._send(200, body)
 
     def _client_gone(self) -> bool:
         """True once the peer has closed the connection. Without this an idle stream would only notice
@@ -1000,6 +1151,24 @@ class ApiServer(ThreadingHTTPServer):
         self.command_window_s = command_window_s
         self.clock = clock
         self.command_windows: dict[str, list] = {}  # client host -> [window_start, count]
+        # R1E (D81): previews run only through an injected launcher. `serve()` leaves it None, so a production
+        # server reports "unbound" until the NEXUS principal binds the Low-integrity launcher. Tests inject one.
+        self.preview_launcher = None
+        self.preview_port_range = None          # tests may narrow the loopback range; None = previews default
+        self._preview_manager = None
+        self._preview_init_lock = threading.Lock()
+
+    def preview_manager(self):
+        """The per-process PreviewManager, created once a launcher is bound; None while unbound (no execution)."""
+        import previews
+        if self.preview_launcher is None:
+            return None
+        with self._preview_init_lock:
+            if self._preview_manager is None:
+                port_range = self.preview_port_range or previews.DEFAULT_PORT_RANGE
+                self._preview_manager = previews.PreviewManager(
+                    self.preview_launcher, port_range=tuple(port_range))
+            return self._preview_manager
 
     def rate_limit_command(self, client: str) -> int | None:
         """G10a: one fixed window of `command_window_s` per client host. Returns the Retry-After
