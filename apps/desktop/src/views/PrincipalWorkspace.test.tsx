@@ -431,6 +431,92 @@ describe("principal workspace (Signal 2)", () => {
     expect(screen.getByText("answer 1")).toBeTruthy();
   });
 
+  it("keeps the full model, session and observed-model text and the composer hint in title (D8)", async () => {
+    const fullSession = "92eae73a-7f26-4b3a-9c11-abcdef123456";
+    setup({ conversation: {
+      next_after: 3,
+      messages: [],
+      items: [
+        item(1, "owner.instruction", "owner", { content: "go", payload: { message_id: "M1", mode: "message" } }),
+        item(2, "session.started", "principal", { model: "claude-opus-5-5", session_id: fullSession }),
+        item(3, "message.final", "principal", { content: "done", model: "claude-opus-5-5" }),
+      ],
+    } });
+    await screen.findByRole("article", { name: "Principal answer" });
+
+    const bar = screen.getByText("Conversation").closest(".pw-bar") as HTMLElement;
+    expect(within(bar).getByTitle(fullSession).textContent).toBe(fullSession.slice(0, 8));
+    expect(within(bar).getAllByTitle("claude-opus-5-5").length).toBeGreaterThan(0);
+
+    const answer = screen.getByRole("article", { name: "Principal answer" });
+    expect(within(answer).getByTitle("claude-opus-5-5").textContent).toBe("claude-opus-5-5");
+
+    const hint = "Stored durably and delivered at the principal's next activation.";
+    expect(screen.getByText(hint).getAttribute("title")).toBe(hint);
+  });
+
+  it("gives the pending observed-model text its full value as title (D8)", async () => {
+    setup({ conversation: { next_after: 1, messages: [], items: [
+      item(2, "session.started", "principal", { model: null, session_id: "abcdef1234567890" }),
+    ] } });
+    const observed = await screen.findByTitle("model observed on next activation");
+    expect(observed.textContent).toBe("model observed on next activation");
+  });
+
+  it("copies the full session and model ids only on an explicit click and reports refusal (D8, D26)", async () => {
+    const fullSession = "92eae73a-7f26-4b3a-9c11-abcdef123456";
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    setup({ conversation: { next_after: 2, messages: [], items: [
+      item(2, "session.started", "principal", { model: "claude-opus-5-5", session_id: fullSession }),
+      item(3, "message.final", "principal", { content: "done", model: "claude-opus-5-5" }),
+    ] } });
+    await screen.findByRole("article", { name: "Principal answer" });
+
+    const sessionBtn = screen.getByRole("button", { name: "Copy session id" });
+    const modelBtn = screen.getByRole("button", { name: "Copy model id" });
+    expect(writeText).not.toHaveBeenCalled();                       // never copied on render
+    fireEvent.mouseOver(sessionBtn); fireEvent.focus(sessionBtn);
+    expect(writeText).not.toHaveBeenCalled();                       // never copied on hover or focus
+
+    await act(async () => { fireEvent.click(sessionBtn); });        // legitimate path
+    expect(writeText).toHaveBeenCalledWith(fullSession);
+    expect(screen.getByText("Copied")).toBeTruthy();
+
+    await act(async () => { fireEvent.click(modelBtn); });
+    expect(writeText).toHaveBeenLastCalledWith("claude-opus-5-5");
+
+    writeText.mockImplementation(async () => { throw new Error("denied"); });   // refused path
+    await act(async () => { fireEvent.click(sessionBtn); });
+    expect(await screen.findByText("Copy failed")).toBeTruthy();
+    expect(screen.getByLabelText("Message to the principal")).toBeTruthy();     // nothing else breaks
+  });
+
+  it("lays the thread above the composer and goal form, never under them (D10)", async () => {
+    const { container } = setup();
+    const conv = container.querySelector(".pw-conv") as HTMLElement;
+    const scroll = conv.querySelector(".pw-scroll") as HTMLElement;
+    const dock = conv.querySelector(".pw-dock") as HTMLElement;
+    expect(scroll.querySelector(".pw-thread")).toBeTruthy();        // the thread lives in the scroll region
+    expect(scroll.contains(dock)).toBe(false);                      // the dock is not inside the scroller
+    expect(dock.parentElement).toBe(conv);
+    expect(dock.previousElementSibling).toBe(scroll);
+
+    expect(scroll.querySelector(".pw-composer")).toBeNull();        // chat: composer is a sibling region
+    expect(dock.querySelector(".pw-composer")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));   // plan: same structure
+    expect(dock.querySelector(".pw-composer")).toBeTruthy();
+    expect(scroll.querySelector(".pw-composer")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Goal" }));   // goal: the form is a sibling, not an overlay
+    const goalForm = dock.querySelector(".pw-goal-dock .gf");
+    expect(goalForm).toBeTruthy();
+    expect(scroll.querySelector(".gf")).toBeNull();
+    expect(scroll.contains(goalForm)).toBe(false);
+    expect(dock.previousElementSibling).toBe(scroll);
+  });
+
   it("helpers derive team and integrations from real records only", () => {
     expect(teamNow(null, [])).toEqual([]);
     const t = teamNow(baseSnap, [ev(1, "tool.started", { task_id: "T1", actor_role: "worker" })]);
