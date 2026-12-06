@@ -83,7 +83,8 @@ coverage is recorded for every candidate; prompt-size claims for the alternative
 |---|---|
 | `git status --short` (before writing) | Clean; no tracked or untracked changes. |
 | `git status --short` (after writing) | `?? docs/research/lightweight-harnesses.md` before commit. |
-| `git diff --check` | Exit 0; no whitespace errors. |
+| `git diff --check` (working tree) | Exit 0; no whitespace errors. |
+| `git diff --check 6653c43..HEAD` | Exit 0; no whitespace errors in the two committed files. |
 | `wc -l docs/research/lightweight-harnesses.md` | 464 lines. |
 | `awk '/^## 8\. Sources/{f=1} f && /^[0-9]+\. /{n++} END{print "sources=" n}' docs/research/lightweight-harnesses.md` | `sources=57`. |
 
