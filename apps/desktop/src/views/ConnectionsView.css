@@ -99,6 +99,16 @@
                         border: 1px solid color-mix(in srgb, var(--emerald) 40%, transparent); background: var(--emerald-soft);
                         color: var(--emerald); font-size: var(--t-small); overflow-wrap: anywhere; }
 
+/* ---------- coding harnesses (R3D) ---------- */
+.cv-harness-discovery { padding-top: var(--s-2); }
+.cv-harness-table th, .cv-harness-table td { white-space: normal; }
+.cv-harness-notes { min-width: 22ch; }
+.cv-harness-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2);
+                   font-size: var(--t-small); color: var(--fg-muted); }
+.cv-harness-note code, .cv-harness-research code { font-size: var(--t-micro); color: var(--fg-strong); }
+.cv-harness-research { margin-top: var(--s-1); font-size: var(--t-small); color: var(--fg-muted);
+                       overflow-wrap: anywhere; }
+
 /* ---------- notes ---------- */
 .cv-notes { list-style: none; margin: 0; padding: 0 var(--s-5) var(--s-5); display: flex; flex-direction: column; gap: var(--s-2); }
 .cv-notes li { padding: var(--s-2) var(--s-3); border-radius: var(--r-md); border: 1px solid var(--line); background: var(--bg-raised);

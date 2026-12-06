@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeBridge } from "../api/bridge";
 import type { ControlAction } from "../api/bridge";
 import type { HostInfo, HostProfile, HostTool, HostToolCandidate, PendingDevice } from "../api/types";
-import { ConnectionsView } from "./ConnectionsView";
+import { ConnectionsView, harnessAvailability } from "./ConnectionsView";
 
 const GPU_NOTE = "AdapterRAM from Win32_VideoController is capped at 4 GB by the API; not a VRAM measurement";
 const SHIM_PATH = "C:/Users/owner/AppData/Roaming/npm/kilo.cmd";
@@ -506,5 +506,197 @@ describe("ConnectionsView pending mobile devices (G6h)", () => {
     expect(within(card).getByText(HOSTILE)).toBeTruthy();
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("[onerror]")).toBeNull();
+  });
+});
+
+// R3D: the coding-harness picture. The fixed table is shared with Team Builder through harnessAvailability().
+function codingHarnessRow(card: HTMLElement, key: string): HTMLElement {
+  const row = card.querySelector(`[data-harness="${key}"]`);
+  if (!row) throw new Error(`missing coding harness row ${key}`);
+  return row as HTMLElement;
+}
+
+const HARNESS_KEYS = ["kilo", "claude", "codex", "antigravity", "pi", "gemini", "opencode"];
+const ACP_NOTE = "ACP: client implemented (R1D), integration pending";
+
+describe("ConnectionsView coding harnesses (R3D)", () => {
+  it("lists the fixed harness table and marks found integrated harnesses with their version", async () => {
+    const profile = baseProfile({
+      tools: {
+        claude: harness({
+          found: [candidate("C:/tools/claude.exe", { version: "2.1.0" })],
+          selected: "C:/tools/claude.exe",
+          harness: "claude-code",
+          adapter_manifest: true,
+        }),
+        kilo: harness({
+          found: [candidate("C:/tools/kilo.exe", { version: "7.8.40" })],
+          selected: "C:/tools/kilo.exe",
+          harness: "kilo",
+          adapter_manifest: true,
+        }),
+      },
+    });
+    render(<ConnectionsView bridge={makeBridge(hostInfo(profile))} />);
+
+    const card = await screen.findByRole("region", { name: "Coding harnesses" });
+    for (const key of HARNESS_KEYS) expect(codingHarnessRow(card, key)).toBeTruthy();
+
+    const claude = codingHarnessRow(card, "claude");
+    expect(within(claude).getByText("Integrated")).toBeTruthy();
+    expect(within(claude).getByText("2.1.0")).toBeTruthy();
+
+    const kilo = codingHarnessRow(card, "kilo");
+    expect(within(kilo).getByText("Integrated")).toBeTruthy();
+    expect(within(kilo).getByText("7.8.40")).toBeTruthy();
+    expect(within(kilo).getByText(ACP_NOTE)).toBeTruthy();
+    const acpCode = within(kilo).getByText("kilo acp");
+    expect(acpCode.tagName.toLowerCase()).toBe("code");
+    expect(card.querySelector("a")).toBeNull();
+  });
+
+  it("treats a discovered script shim as found for the integration picture, not as a launchable executable", async () => {
+    const profile = baseProfile({
+      tools: {
+        kilo: harness({
+          found: [candidate(SHIM_PATH, { auto_select: false })],
+          selected: null,
+          harness: "kilo",
+          adapter_manifest: true,
+        }),
+      },
+    });
+    render(<ConnectionsView bridge={makeBridge(hostInfo(profile))} />);
+
+    const card = await screen.findByRole("region", { name: "Coding harnesses" });
+    const kilo = codingHarnessRow(card, "kilo");
+    expect(within(kilo).getByText("Integrated")).toBeTruthy();
+    expect(within(kilo).getByText("unknown")).toBeTruthy();
+    // The raw Harnesses table still reports that the shim is not the executable NEXUS would launch.
+    expect(screen.getByText(SHIM_PATH)).toBeTruthy();
+  });
+
+  it("shows an integrated harness that was not found as not found on this computer", async () => {
+    const profile = baseProfile({
+      tools: {
+        claude: harness({ found: [], selected: null, harness: "claude-code", adapter_manifest: true }),
+      },
+    });
+    render(<ConnectionsView bridge={makeBridge(hostInfo(profile))} />);
+
+    const card = await screen.findByRole("region", { name: "Coding harnesses" });
+    const claude = codingHarnessRow(card, "claude");
+    expect(within(claude).getByText("Not found on this computer")).toBeTruthy();
+    expect(within(claude).getByText("unknown")).toBeTruthy();
+    // The ACP fact stays visible even when the executable is missing.
+    expect(within(codingHarnessRow(card, "kilo")).getByText(ACP_NOTE)).toBeTruthy();
+  });
+
+  it("shows Codex as not installed, or found without an adapter, with its research note as text", async () => {
+    const missing = baseProfile({ tools: { codex: harness({ harness: "codex", adapter_manifest: false }) } });
+    const { unmount } = render(<ConnectionsView bridge={makeBridge(hostInfo(missing))} />);
+
+    let card = await screen.findByRole("region", { name: "Coding harnesses" });
+    let codex = codingHarnessRow(card, "codex");
+    expect(within(codex).getByText("Not installed — owner action required")).toBeTruthy();
+    const missingNote = within(codex).getByText("docs/research/codex.md");
+    expect(missingNote.tagName.toLowerCase()).toBe("code");
+    expect(card.querySelector("a")).toBeNull();
+    unmount();
+
+    const found = baseProfile(); // the default fixture reports a selected Codex executable
+    render(<ConnectionsView bridge={makeBridge(hostInfo(found))} />);
+    card = await screen.findByRole("region", { name: "Coding harnesses" });
+    codex = codingHarnessRow(card, "codex");
+    expect(within(codex).getByText("Found, no adapter yet")).toBeTruthy();
+    expect(within(codex).getByText("1.2.3")).toBeTruthy();
+    expect(within(codex).getByText("docs/research/codex.md")).toBeTruthy();
+  });
+
+  it("shows Antigravity as not installed and Pi as research only, each with its note path", async () => {
+    render(<ConnectionsView bridge={makeBridge(hostInfo(baseProfile()))} />);
+
+    const card = await screen.findByRole("region", { name: "Coding harnesses" });
+    const antigravity = codingHarnessRow(card, "antigravity");
+    expect(within(antigravity).getByText("Not installed — owner action required")).toBeTruthy();
+    expect(within(antigravity).getByText("docs/research/antigravity.md")).toBeTruthy();
+
+    const pi = codingHarnessRow(card, "pi");
+    expect(within(pi).getByText("Research only (D71)")).toBeTruthy();
+    expect(within(pi).getByText("docs/research/lightweight-harnesses.md")).toBeTruthy();
+    expect(card.querySelector("a")).toBeNull();
+  });
+
+  it("shows gemini and opencode as found or not found without an adapter", async () => {
+    const profile = baseProfile({
+      tools: {
+        gemini: harness({
+          found: [candidate("C:/tools/gemini.exe", { version: "1.0.0" })],
+          selected: "C:/tools/gemini.exe",
+          harness: "gemini",
+          adapter_manifest: false,
+        }),
+      },
+    });
+    render(<ConnectionsView bridge={makeBridge(hostInfo(profile))} />);
+
+    const card = await screen.findByRole("region", { name: "Coding harnesses" });
+    expect(within(codingHarnessRow(card, "gemini")).getByText("Found — no adapter")).toBeTruthy();
+    expect(within(codingHarnessRow(card, "gemini")).getByText("1.0.0")).toBeTruthy();
+    expect(within(codingHarnessRow(card, "opencode")).getByText("Not found — no adapter")).toBeTruthy();
+  });
+
+  it("still lists every row with unknown status when discovery has not run", async () => {
+    render(<ConnectionsView bridge={makeBridge(hostInfo(null, { identity: null }))} />);
+
+    expect(await screen.findByText("This computer has not been discovered yet")).toBeTruthy();
+    const card = screen.getByRole("region", { name: "Coding harnesses" });
+    for (const key of HARNESS_KEYS) {
+      const row = codingHarnessRow(card, key);
+      expect(within(row).getAllByText("unknown").length).toBeGreaterThan(0);
+    }
+    expect(within(card).getByText("dcc host discover").tagName.toLowerCase()).toBe("code");
+    expect(card.textContent).toContain("Discovery has not run");
+  });
+
+  it("renders an untrusted discovered version as text, never HTML", async () => {
+    const profile = baseProfile({
+      tools: {
+        claude: harness({
+          found: [candidate("C:/tools/claude.exe", { version: HOSTILE })],
+          selected: "C:/tools/claude.exe",
+          harness: "claude-code",
+          adapter_manifest: true,
+        }),
+      },
+    });
+    const { container } = render(<ConnectionsView bridge={makeBridge(hostInfo(profile))} />);
+
+    const card = await screen.findByRole("region", { name: "Coding harnesses" });
+    expect(within(card).getByText(HOSTILE)).toBeTruthy();
+    expect(card.querySelector("a")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("[onerror]")).toBeNull();
+  });
+});
+
+describe("harnessAvailability (R3D pure status function)", () => {
+  it("returns the documented static rows in display order", () => {
+    expect(harnessAvailability(null).map((row) => row.key)).toEqual(HARNESS_KEYS);
+  });
+
+  it("marks only Kilo and Claude Code as selectable role harnesses", () => {
+    const rows = harnessAvailability(hostInfo(baseProfile()));
+    expect(rows.filter((row) => row.selectable).map((row) => row.key)).toEqual(["kilo", "claude"]);
+    expect(rows.filter((row) => !row.selectable).map((row) => row.key))
+      .toEqual(["codex", "antigravity", "pi", "gemini", "opencode"]);
+  });
+
+  it("uses unknown status and no version for every row before discovery", () => {
+    for (const row of harnessAvailability(null)) {
+      expect(row.status).toBe("unknown");
+      expect(row.version).toBeNull();
+      expect(row.found).toBeNull();
+    }
   });
 });
