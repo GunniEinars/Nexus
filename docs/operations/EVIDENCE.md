@@ -742,3 +742,20 @@ un-20261205T082852`.
   - **The Mission Control headline** shows a delegated mission's provenance preface ("Delegated mission R2
     (principal-authored…") instead of a short title. Cosmetic; queued.
 - **Idle-state set:** to follow when the missions are idle. Owner visual acceptance remains open.
+
+## Visual checkpoint, idle state, 2026-12-06 (owner mandate PERSIST §7)
+
+- **When:** after all three mission goals completed (G-R1-roadmap, G-R2-workspace-v2, G-R3-acceptance). dcc-auto had
+  no running task and the lease was free. The desktop shows "0 workers", "63/64 integrated", "Mission complete" and
+  "Nothing needs you".
+- **Desktop:** dcc-auto synced to canonical `a6519f0`, then vite build and a native `cargo build --release`
+  (4 min 06 s). `qualify_w3_ui.py dcc-auto … gallery_drive.mjs` captured **14 screens** in
+  `docs/design/screenshots/2026-12-06/checkpoint-idle/` (the same screens as the active set). The instance closed,
+  the lane was released, and the run returned desktop_rc=0 and PASS.
+- **Mobile:** `npm run build:mobile`, then `mobile_gallery.py` captured **7 screens** in
+  `…/checkpoint-idle-mobile/`. Pairing used real G6f confirmation; the device was revoked afterwards, and
+  `dcc remote status` shows `enabled: false`.
+- **Defects from the active set, re-checked:**
+  - **R3A fixed.** The Mission Control headline is now the short mission title, and the provenance text is muted.
+  - **R3B fixed.** The mobile Goals card uses the standard row style, not raw underlined monospace.
+- **Owner visual acceptance** of both sets remains open.
