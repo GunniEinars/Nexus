@@ -167,6 +167,42 @@ describe("GoalsScreen", () => {
     );
   });
 
+  it("styles every goal action as an existing mobile button and ignores a disabled action", async () => {
+    const { client, command, get } = setup();
+    let resolveCommand: ((value: CommandReceipt) => void) | null = null;
+    const pending = new Promise<CommandReceipt>((resolve) => { resolveCommand = resolve; });
+    command.mockImplementation(() => pending);
+
+    render(<GoalsScreen client={client} projectId="p1" />);
+    await screen.findByText("Ship goals");
+
+    // Every action is a real button using the shared mobile button/touch-target classes, never raw text.
+    for (const name of ["Refresh", "Pause", "Accept", "Reject"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.tagName).toBe("BUTTON");
+      expect(button.className).toContain("mt-btn");
+      expect(button.className).toContain("mt-touch");
+    }
+
+    // Legitimate path: the button opens its confirmation sheet and only the sheet confirm sends the command.
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(command).not.toHaveBeenCalled();
+    await confirmDialog("Pause goal?", "Pause");
+    expect(command).toHaveBeenCalledTimes(1);
+
+    // While that command is in flight every action is disabled, and a native click on a disabled button is ignored.
+    const pause = screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement;
+    const refresh = screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement;
+    expect(pause.disabled).toBe(true);
+    expect(refresh.disabled).toBe(true);
+    pause.click();
+    refresh.click();
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(1);
+
+    await act(async () => { resolveCommand?.(receipt); });
+  });
+
   it("never offers create, edit, cancel-goal or completion controls", async () => {
     const { client } = setup();
     render(<GoalsScreen client={client} projectId="p1" />);
