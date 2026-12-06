@@ -14,11 +14,16 @@ import {
   goalProgress,
   goalTree,
   isValidMandate,
+  LIMIT_KEYS,
+  LIMIT_LABELS,
+  limitFields,
   MANDATE_ERROR,
   MANDATE_RE,
   MAX_CRITERIA,
   MAX_GOAL_TEXT,
+  MAX_LIMIT_INTEGER,
   MAX_SPEC_VALUE,
+  MAX_WALL_HOURS,
   missionTextForGoal,
   newGoalId,
   planApprovalText,
@@ -26,9 +31,13 @@ import {
   specFields,
   stateTone,
   TASK_ID_RE,
+  usageFields,
   validateGoalDraft,
+  validateLimits,
   type GoalDraft,
   type GoalNode,
+  type GoalUsage,
+  type GoalWithUsage,
 } from "./model";
 
 function crit(kind: string, spec: Record<string, unknown>): CriterionSpec {
@@ -281,6 +290,156 @@ describe("mandate ids (GL7 / D87, R3C)", () => {
     for (const mandate of ["persist", "1ABC", "A".repeat(33), "PERSIST X", "PERSIST "]) {
       expect(validateGoalDraft(base({ mandate }))).toContain(MANDATE_ERROR);
     }
+  });
+});
+
+describe("goal limits (R4H)", () => {
+  const now = new Date("2026-12-06T00:00:00Z");
+
+  it("mirrors the backend LIMIT_KEYS exactly", () => {
+    expect([...LIMIT_KEYS].sort()).toEqual([
+      "deadline_utc",
+      "max_activations",
+      "max_continuations",
+      "max_correction_cycles",
+      "max_tokens",
+      "max_wall_hours",
+      "max_worker_runs",
+    ]);
+    expect(Object.keys(LIMIT_LABELS).sort()).toEqual([...LIMIT_KEYS].sort());
+  });
+
+  it("accepts a valid value for every limit (D26 legitimate path)", () => {
+    expect(validateLimits({
+      max_continuations: 1,
+      max_activations: MAX_LIMIT_INTEGER,
+      max_worker_runs: 5,
+      max_tokens: 1000,
+      max_wall_hours: 0.5,
+      deadline_utc: "2026-12-07T00:00:00Z",
+      max_correction_cycles: 2,
+    }, now)).toEqual([]);
+    expect(validateLimits({ deadline_utc: "2026-12-07T00:00:00.123Z" }, now)).toEqual([]);
+  });
+
+  it("accepts an absent or empty limits object", () => {
+    expect(validateLimits(undefined, now)).toEqual([]);
+    expect(validateLimits({}, now)).toEqual([]);
+  });
+
+  it("refuses non-positive, non-integer and too-large integer limits", () => {
+    for (const key of ["max_continuations", "max_activations", "max_worker_runs", "max_tokens",
+      "max_correction_cycles"] as const) {
+      const message = `${key} must be a positive integer at most 1,000,000`;
+      for (const value of [0, -1, 1.5, MAX_LIMIT_INTEGER + 1, Number.NaN, Number.POSITIVE_INFINITY, "5"]) {
+        expect(validateLimits({ [key]: value }, now)).toContain(message);
+      }
+    }
+  });
+
+  it("validates max_wall_hours as a positive number at most 8760", () => {
+    const message = `max_wall_hours must be a positive number at most ${MAX_WALL_HOURS}`;
+    for (const value of [0, -0.5, MAX_WALL_HOURS + 0.1, Number.NaN, Number.POSITIVE_INFINITY, "2"]) {
+      expect(validateLimits({ max_wall_hours: value }, now)).toContain(message);
+    }
+    expect(validateLimits({ max_wall_hours: MAX_WALL_HOURS }, now)).toEqual([]);
+  });
+
+  it("refuses a bad, local, impossible or past deadline", () => {
+    const message = "deadline_utc must be an ISO-8601 UTC timestamp in the future";
+    for (const value of [
+      "not a date",
+      "2026-12-07",
+      "2026-12-07T00:00:00",
+      "2026-12-07T00:00:00+00:00",
+      "2026-02-30T00:00:00Z",
+      "2026-12-06T00:00:00Z", // exactly now is not in the future
+      "2026-12-05T23:59:59Z",
+      42,
+    ]) {
+      expect(validateLimits({ deadline_utc: value }, now)).toContain(message);
+    }
+  });
+
+  it("refuses unknown keys and a non-object limits value", () => {
+    expect(validateLimits({ max_tokens: 5, unlimited: true }, now)).toContain("unknown limit 'unlimited'");
+    expect(validateLimits("lots", now)).toEqual(["limits must be an object"]);
+    expect(validateLimits([], now)).toEqual(["limits must be an object"]);
+  });
+
+  it("adds limit errors to validateGoalDraft without disturbing the other fields", () => {
+    expect(validateGoalDraft(base({ limits: { max_tokens: 10 } }))).toEqual([]);
+    expect(validateGoalDraft(base({ limits: { max_tokens: 0 } }))).toContain(
+      "max_tokens must be a positive integer at most 1,000,000",
+    );
+    expect(validateGoalDraft(base({ limits: { deadline_utc: "2020-01-01T00:00:00Z" } }))).toContain(
+      "deadline_utc must be an ISO-8601 UTC timestamp in the future",
+    );
+  });
+});
+
+describe("limitFields and usageFields (R4H)", () => {
+  it("shows each present limit as labelled text in canonical order", () => {
+    const g = goal("G-1", {
+      limits: { max_tokens: "lots", max_continuations: 5, deadline_utc: "2026-12-07T00:00:00Z" },
+    });
+    expect(limitFields(g)).toEqual([
+      { key: "max_continuations", label: "Max continuations", value: "5" },
+      { key: "max_tokens", label: "Max tokens", value: "lots" },
+      { key: "deadline_utc", label: "Deadline (UTC)", value: "2026-12-07T00:00:00Z" },
+    ]);
+  });
+
+  it("includes an unknown stored key after the known keys and returns [] for an absent/empty/malformed limits", () => {
+    const g = goal("G-1", { limits: { max_tokens: 1, custom: "kept" } });
+    expect(limitFields(g).map((field) => field.key)).toEqual(["max_tokens", "custom"]);
+    expect(limitFields(goal("G-1", { limits: {} }))).toEqual([]);
+    expect(limitFields(goal("G-1", { limits: null as unknown as Record<string, unknown> }))).toEqual([]);
+    expect(limitFields(goal("G-1", { limits: [] as unknown as Record<string, unknown> }))).toEqual([]);
+  });
+
+  it("renders untrusted limit values as bounded plain text", () => {
+    const evil = "<img src=x onerror=alert(1)>";
+    expect(limitFields(goal("G-1", { limits: { max_tokens: evil } }))[0].value).toBe(evil);
+    const long = "x".repeat(500);
+    const [field] = limitFields(goal("G-1", { limits: { max_tokens: long } }));
+    expect(Array.from(field.value).length).toBe(MAX_SPEC_VALUE);
+  });
+
+  it("reads every consumption field when the API provides them", () => {
+    const g: GoalWithUsage = {
+      ...goal("G-1"),
+      continuations_used: 2,
+      continuation_cooldown_s: 900,
+      no_progress_limit: 3,
+      no_progress_streak: 1,
+      next_eligible_utc: "2026-12-06T15:00:00Z",
+    };
+    expect(usageFields(g)).toEqual([
+      { key: "continuations_used", label: "Continuations used", value: "2" },
+      { key: "continuation_cooldown_s", label: "Continuation cooldown (s)", value: "900" },
+      { key: "no_progress_limit", label: "No-progress limit", value: "3" },
+      { key: "no_progress_streak", label: "No-progress streak", value: "1" },
+      { key: "next_eligible_utc", label: "Next eligible (UTC)", value: "2026-12-06T15:00:00Z" },
+    ]);
+  });
+
+  it("reports null for every absent consumption field, including zero and false as present", () => {
+    expect(usageFields(goal("G-1")).every((field) => field.value === null)).toBe(true);
+    expect(usageFields(null).every((field) => field.value === null)).toBe(true);
+    const usage = { continuations_used: 0, no_progress_limit: false } as GoalUsage;
+    expect(usageFields(usage).find((field) => field.key === "continuations_used")?.value).toBe("0");
+    expect(usageFields(usage).find((field) => field.key === "no_progress_limit")?.value).toBe("false");
+  });
+
+  it("bounds untrusted consumption text and keeps it plain", () => {
+    const evil = "<img src=x onerror=alert(1)>";
+    const g: GoalWithUsage = { ...goal("G-1"), next_eligible_utc: evil, continuations_used: "y".repeat(500) };
+    const fields = usageFields(g);
+    expect(fields.find((field) => field.key === "next_eligible_utc")?.value).toBe(evil);
+    expect(Array.from(fields.find((field) => field.key === "continuations_used")!.value ?? "").length).toBe(
+      MAX_SPEC_VALUE,
+    );
   });
 });
 

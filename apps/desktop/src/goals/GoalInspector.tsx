@@ -9,7 +9,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import type { Bridge } from "../api/bridge";
 import type { CommandKind, Goal, GoalCriterion, GoalState, GoalsInfo, GoalTreeInfo, TaskView } from "../api/types";
-import { criteriaProgressText, goalNodesFromServerTree, goalTree, specFields, stateTone, type GoalNode } from "./model";
+import {
+  criteriaProgressText,
+  goalNodesFromServerTree,
+  goalTree,
+  limitFields,
+  specFields,
+  stateTone,
+  usageFields,
+  type GoalNode,
+} from "./model";
 import "./GoalInspector.css";
 
 const POLL_MS = 5_000;
@@ -129,6 +138,43 @@ function Evidence({ criterion }: { criterion: GoalCriterion }) {
         </details>
       )}
     </div>
+  );
+}
+
+/**
+ * R4H: "Budget and limits". Limits are shown as labelled text only for keys the goal actually carries. Consumption
+ * fields (continuations used, cooldown, no-progress limit/streak, next eligible time) are optional API fields: a
+ * missing value is stated as "not reported by the API" rather than guessed.
+ */
+function Budget({ goal }: { goal: Goal }) {
+  const limits = limitFields(goal);
+  const usage = usageFields(goal);
+  return (
+    <section className="gi-budget" aria-label={`Budget and limits for ${titleOf(goal)}`}>
+      <h4 className="gi-budget-title">Budget and limits</h4>
+      {limits.length === 0 ? (
+        <p className="gi-budget-empty">No limits set</p>
+      ) : (
+        <dl className="gi-budget-list">
+          {limits.map((field) => (
+            <div className="gi-budget-row" key={field.key} data-limit-key={field.key}>
+              <dt>{field.label}</dt>
+              <dd className="mono">{field.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <dl className="gi-budget-list gi-budget-usage" aria-label={`Consumption for ${titleOf(goal)}`}>
+        {usage.map((field) => (
+          <div className="gi-budget-row" key={field.key} data-usage-key={field.key}>
+            <dt>{field.label}</dt>
+            <dd className={field.value === null ? "gi-budget-none" : "mono"}>
+              {field.value === null ? "not reported by the API" : field.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
@@ -423,6 +469,8 @@ export function GoalInspector(props: {
               ))}
             </dl>
           )}
+
+          <Budget goal={goal} />
 
           {goal.state === "blocked" && (
             <p className="gi-blocked">

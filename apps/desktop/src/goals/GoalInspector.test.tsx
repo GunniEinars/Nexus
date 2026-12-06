@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeBridge } from "../api/bridge";
 import type { CommandKind, CriterionKind, Goal, GoalCriterion, TaskView } from "../api/types";
+import type { GoalUsage } from "./model";
 import { GoalInspector } from "./GoalInspector";
 
 const PROJECT = "p1";
@@ -13,7 +14,7 @@ const T1: TaskView = {
   model: null, session_id: null, started: null, write_scope: null,
 };
 
-function makeGoal(id: string, overrides: Partial<Goal> = {}): Goal {
+function makeGoal(id: string, overrides: Partial<Goal> & Partial<GoalUsage> = {}): Goal & GoalUsage {
   return {
     goal_id: id, parent_id: null, level: "mission", title: `Goal ${id}`, outcome: "Outcome", state: "active",
     priority: 50, responsible: "owner", spec: {}, limits: {}, created_by: "owner",
@@ -223,6 +224,78 @@ describe("GoalInspector — goal spec fields (R3C)", () => {
     const el = container.querySelector<HTMLElement>('[data-goal-id="G1"]')!;
     expect(el.querySelector<HTMLElement>('[data-spec-key="note"] dd')?.textContent).toBe(MALICIOUS);
     expect(el.querySelector<HTMLElement>('[data-spec-key="url"] dd')?.textContent).toBe("https://example.test/x");
+  });
+});
+
+describe("GoalInspector — budget and limits (R4H)", () => {
+  it("shows every present limit as labelled text and states that consumption is not reported", async () => {
+    const goal = makeGoal("G1", {
+      title: "Budget goal",
+      limits: { max_continuations: 5, max_wall_hours: 2.5, deadline_utc: "2026-12-31T00:00:00Z" },
+    });
+    const { container } = renderInspector(makeBridge([goal]));
+    await screen.findByText("Budget goal");
+
+    const el = container.querySelector<HTMLElement>('[data-goal-id="G1"]')!;
+    expect(within(el).getByText("Budget and limits")).toBeTruthy();
+    expect(el.querySelector<HTMLElement>('[data-limit-key="max_continuations"] dt')?.textContent).toBe(
+      "Max continuations",
+    );
+    expect(el.querySelector<HTMLElement>('[data-limit-key="max_continuations"] dd')?.textContent).toBe("5");
+    expect(el.querySelector<HTMLElement>('[data-limit-key="max_wall_hours"] dd')?.textContent).toBe("2.5");
+    expect(el.querySelector<HTMLElement>('[data-limit-key="deadline_utc"] dt')?.textContent).toBe(
+      "Deadline (UTC)",
+    );
+    expect(el.querySelector<HTMLElement>('[data-limit-key="deadline_utc"] dd')?.textContent).toBe(
+      "2026-12-31T00:00:00Z",
+    );
+    expect(el.querySelector('[data-limit-key="max_tokens"]')).toBeNull();
+    expect(within(el).getAllByText("not reported by the API")).toHaveLength(5);
+  });
+
+  it("shows consumption when the API provides it and no-limits text when none are set", async () => {
+    const goal = makeGoal("G1", {
+      title: "Usage goal",
+      limits: {},
+      continuations_used: 2,
+      continuation_cooldown_s: 900,
+      no_progress_limit: 3,
+      no_progress_streak: 1,
+      next_eligible_utc: "2026-12-06T15:00:00Z",
+    });
+    const { container } = renderInspector(makeBridge([goal]));
+    await screen.findByText("Usage goal");
+
+    const el = container.querySelector<HTMLElement>('[data-goal-id="G1"]')!;
+    expect(within(el).getByText("No limits set")).toBeTruthy();
+    expect(el.querySelector<HTMLElement>('[data-usage-key="continuations_used"] dd')?.textContent).toBe("2");
+    expect(el.querySelector<HTMLElement>('[data-usage-key="continuation_cooldown_s"] dd')?.textContent).toBe(
+      "900",
+    );
+    expect(el.querySelector<HTMLElement>('[data-usage-key="no_progress_limit"] dd')?.textContent).toBe("3");
+    expect(el.querySelector<HTMLElement>('[data-usage-key="no_progress_streak"] dd')?.textContent).toBe("1");
+    expect(el.querySelector<HTMLElement>('[data-usage-key="next_eligible_utc"] dd')?.textContent).toBe(
+      "2026-12-06T15:00:00Z",
+    );
+    expect(within(el).queryByText("not reported by the API")).toBeNull();
+  });
+
+  it("renders untrusted limit and consumption values as bounded text, never HTML", async () => {
+    const goal = makeGoal("G1", {
+      title: "Untrusted budget goal",
+      limits: { max_tokens: MALICIOUS },
+      next_eligible_utc: MALICIOUS,
+      continuations_used: "z".repeat(500),
+    });
+    const { container } = renderInspector(makeBridge([goal]));
+    await screen.findByText("Untrusted budget goal");
+
+    const el = container.querySelector<HTMLElement>('[data-goal-id="G1"]')!;
+    expect(el.querySelector<HTMLElement>('[data-limit-key="max_tokens"] dd')?.textContent).toBe(MALICIOUS);
+    expect(el.querySelector<HTMLElement>('[data-usage-key="next_eligible_utc"] dd')?.textContent).toBe(MALICIOUS);
+    const used = el.querySelector<HTMLElement>('[data-usage-key="continuations_used"] dd')?.textContent ?? "";
+    expect(Array.from(used).length).toBe(300);
+    expect(container.querySelector(".gi-budget img")).toBeNull();
   });
 });
 
