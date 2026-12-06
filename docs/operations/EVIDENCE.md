@@ -1181,3 +1181,72 @@ their tests now passing, and the legitimate paths kept:
   - the legitimate path, with argv checks, the prompt on stdin, no credential variables, the workspace done file
     collected, and events ingested as `codex`;
   - refusals for an API-key login, no login, an assignment not on the list, and a project without the route.
+
+## Codex qualification CXQ1 held; CODEXSEC decision D97; Codex execution research (2026-12-06 22:41–23:40 UTC)
+
+- **CXQ1 on dcc-auto** (`harness: codex`, bounded task), on the runtime promoted from `894b424`:
+  - Attempts 1–2 (22:41, 22:43) exited with code 0 after 15 s and 27 s, with no done file. The Codex helper
+    executables were missing; they were installed from the verified 0.174.0 release (the
+    `docs/security/SUPPLY_CHAIN_CODEX_2026-12-06.md` procedure). Codex also requested a command approval that a
+    headless run cannot answer, so `approval_policy=never` was added.
+  - Attempt 3 (22:45) exited with code 0 after 14 s, again with no done file. With the Codex Windows sandbox
+    backend disabled (`codex doctor`: "sandbox backend: disabled"), Codex treats the workspace as read-only.
+  - CXQ1 is **HOLD** (22:46). Classification: **blocked by host limitation**, not a Codex or NEXUS defect.
+- **Owner decision CODEXSEC (22:56):** no Medium `danger-full-access`; no sandbox setup; CXQ1 stays HOLD.
+  - An attempt by the principal engineer to set `codex_sandbox=danger-full-access` before the decision was denied by
+    the session's permission system. Nothing was applied.
+- **D97 in code** (`dab770d`): `codex_sandbox` validated; `danger-full-access` refused outside restricted-workers
+  before dispatch and in `runworker` (DISPATCH_FAILED with a `CODEXSEC` reason; Codex never starts).
+  - Test: `test_unrestricted_codex_is_refused_at_medium`. `tests/test_codex_dispatch.py`: 5 passed.
+  - Full suite: `python -m pytest` 1388 passed (exit 0).
+  - Promotion: `dab770d7444c` promoted (1308 passed, 14 skipped).
+  - Supervisors restarted: dcc-auto pid 36824, nexus-r6-units pid 48988, both on `dab770d7444c`. API restarted
+    (pid 39680).
+- **Research** (`docs/research/codex-restricted-execution.md`; background agent; sources: Codex source at
+  `rust-v0.174.0` and the official docs):
+  - **MXC.** Codex 0.174.0 has a no-admin Windows backend, MXC. This host (25H2, build 26200.9974) meets its build
+    requirement, and Codex's own startup log records `MXC availability: true`. **MXC was not executed.**
+  - **Elevated setup.** It needs UAC elevation. It creates two local users and a group, firewall rules, WFP filters,
+    HKLM hidden-user entries and profile-wide ACL grants. Its uninstall keeps those ACL entries.
+  - **Low Codex with a copy of `auth.json`: rejected.** Refresh tokens are single use, so a refreshing copy
+    invalidates the owner's sign-in, and Low does not block reads or the network.
+  - **Unintended execution during research.** `codex sandbox windows --help` was taken for a help command. Codex
+    tried to start `windows --help` under its legacy restricted-token sandbox (read-only profile). It failed at once
+    (`CreateProcessAsUserW failed: 2`).
+    - The only trace is one line in `~\.codex\.sandbox\sandbox.2026-12-06.log`.
+    - No setup program ran, nothing was elevated and nothing was installed.
+    - The repository ACL showed only inherited entries afterwards.
+    - `codex doctor` also contacted chatgpt.com for a reachability check (no inference).
+- **New finding G21 (FINDINGS_REGISTER).** Seven harness credential and config folders have no integrity label:
+  `~\.codex`, `~\.claude`, `~\.local\share\kilo`, `~\.config\kilo`, `~\.gemini`, `~\.antigravity`,
+  `%APPDATA%\Antigravity`. Low workers can therefore read the owner's harness sign-ins.
+  - Verified with `icacls` and folder names only; no contents were read.
+  - Not remediated: labelling the owner's folders needs authorization.
+- **SILENT window 2** (22:42–23:10, `console_window_watch.ps1`, 1700 s): **0** visible console windows. dcc-auto
+  was nearly idle (CXQ1 only), so this does **not** count as a full-mission observation. Window 3 runs during
+  mission R11.
+
+## Host event: Microsoft Store Python update killed the supervisors (2026-12-06 23:31 UTC)
+
+- **What happened.** At 23:31:04 the Microsoft Store updated `PythonSoftwareFoundation.Python.3.12` (package
+  3.12.2800.0) and rewrote the app-execution aliases. NEXUS did not cause this.
+  - Both supervisors (dcc-auto pid 36824, nexus-r6-units pid 48988) and the R11A–R11C runners (pids 7480, 29352,
+    47788) ended.
+  - The principal's pytest gate run ended at 53% with no summary (exit 1). It is not counted as a result.
+- **Afterwards.**
+  - The generic alias `WindowsApps\python.exe` prints "Python was not found" (exit 49).
+  - The package alias `WindowsApps\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\python.exe` and
+    `python3.12.exe` work (3.12.10).
+  - The alias setting was **not** changed (PYRT: no modification of the Store Python installation).
+- **Recovery.**
+  - The supervisors were restarted on `dab770d7444c` (the projects' configured `python` is the package alias, which
+    works).
+  - The first restart marked R11A–R11C WORKER_FAILED ("worker exited without done file", exit None). That is the
+    expected crash-recovery path; no task was wedged and no lock was left behind.
+  - R11D dispatched at 23:32 under the old worker PATH.
+  - Worker PATH fix (NEXUS configuration only): `extra_path` = the package alias folder for dcc-auto and
+    nexus-r6-units, so a worker's bare `python` resolves to a working interpreter. Backups were written next to each
+    config. The supervisors were restarted again: dcc-auto pid 28132, nexus-r6-units pid 43892.
+  - R11A–R11C were requeued READY by the principal engineer: an environment failure, not a work failure.
+- **Residual.** A Store update can end NEXUS supervisors at any time. Supervisor auto-restart after such an event is
+  not implemented: the supervisors stayed down until the principal engineer noticed.
