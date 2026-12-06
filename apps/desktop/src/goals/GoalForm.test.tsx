@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MANDATE_ERROR, type GoalDraft } from "./model";
+import { LIMIT_LABELS, MAX_LIMIT_INTEGER, MANDATE_ERROR, type GoalDraft } from "./model";
 import type { Goal, TaskView } from "../api/types";
 import { GoalForm } from "./GoalForm";
 
@@ -312,4 +312,143 @@ describe("GoalForm — mandate (R3C)", () => {
       expect(onSubmit).not.toHaveBeenCalled();
     },
   );
+});
+
+// R4H: optional goal budgets. Every accepted limit key has one field; empty means "not set".
+const LIMIT_INPUTS: { label: string; key: string }[] = [
+  { label: LIMIT_LABELS.max_continuations, key: "max_continuations" },
+  { label: LIMIT_LABELS.max_activations, key: "max_activations" },
+  { label: LIMIT_LABELS.max_worker_runs, key: "max_worker_runs" },
+  { label: LIMIT_LABELS.max_tokens, key: "max_tokens" },
+  { label: LIMIT_LABELS.max_correction_cycles, key: "max_correction_cycles" },
+];
+
+function limitInput(label: string): HTMLInputElement {
+  return screen.getByLabelText(label) as HTMLInputElement;
+}
+
+function setLimit(label: string, value: string) {
+  fireEvent.change(limitInput(label), { target: { value } });
+}
+
+describe("GoalForm — budget and limits (R4H)", () => {
+  it.each(LIMIT_INPUTS)("accepts a valid value for $label and sends only $key", async ({ label, key }) => {
+    const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+    renderForm(onSubmit);
+    fillValidDraft();
+    setLimit(label, "7");
+    expect(createButton().disabled).toBe(false);
+
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].limits).toEqual({ [key]: 7 });
+  });
+
+  it.each(LIMIT_INPUTS)("blocks $label for non-integer, zero, negative and too-large values", ({ label, key }) => {
+    const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+    renderForm(onSubmit);
+    fillValidDraft();
+    const message = `${key} must be a positive integer at most 1,000,000`;
+    for (const value of ["1.5", "0", "-2", String(MAX_LIMIT_INTEGER + 1)]) {
+      setLimit(label, value);
+      expect(createButton().disabled).toBe(true);
+      expect(screen.getByText(message)).toBeTruthy();
+    }
+    fireEvent.click(createButton());
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("accepts max_wall_hours as a positive number and blocks zero, negative and too large", async () => {
+    const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+    renderForm(onSubmit);
+    fillValidDraft();
+    const label = LIMIT_LABELS.max_wall_hours;
+    const message = "max_wall_hours must be a positive number at most 8760";
+
+    for (const value of ["0", "-1", "8760.5"]) {
+      setLimit(label, value);
+      expect(createButton().disabled).toBe(true);
+      expect(screen.getByText(message)).toBeTruthy();
+    }
+
+    setLimit(label, "2.5");
+    expect(createButton().disabled).toBe(false);
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+      title: "Ship the goal", outcome: "The outcome is real", level: "mission",
+      criteria: [{ kind: "task_merged", spec: { task: "T1" } }], limits: { max_wall_hours: 2.5 },
+    }));
+  });
+
+  it("accepts a future ISO-8601 UTC deadline and blocks a bad, local or past one", async () => {
+    const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+    renderForm(onSubmit);
+    fillValidDraft();
+    const label = LIMIT_LABELS.deadline_utc;
+    const message = "deadline_utc must be an ISO-8601 UTC timestamp in the future";
+
+    for (const value of ["2099-01-01T00:00:00", "2099-02-30T00:00:00Z", "2020-01-01T00:00:00Z", "soon"]) {
+      setLimit(label, value);
+      expect(createButton().disabled).toBe(true);
+      expect(screen.getByText(message)).toBeTruthy();
+    }
+
+    setLimit(label, "2099-01-01T00:00:00Z");
+    expect(createButton().disabled).toBe(false);
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+      title: "Ship the goal", outcome: "The outcome is real", level: "mission",
+      criteria: [{ kind: "task_merged", spec: { task: "T1" } }],
+      limits: { deadline_utc: "2099-01-01T00:00:00Z" },
+    }));
+  });
+
+  it("sends exactly the entered keys and parses every numeric field", async () => {
+    const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+    renderForm(onSubmit);
+    fillValidDraft();
+    setLimit(LIMIT_LABELS.max_continuations, "4");
+    setLimit(LIMIT_LABELS.max_activations, "10");
+    setLimit(LIMIT_LABELS.max_worker_runs, "7");
+    setLimit(LIMIT_LABELS.max_tokens, "1000");
+    setLimit(LIMIT_LABELS.max_wall_hours, "2.5");
+    setLimit(LIMIT_LABELS.max_correction_cycles, "3");
+    setLimit(LIMIT_LABELS.deadline_utc, "2099-01-01T00:00:00Z");
+
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+      title: "Ship the goal", outcome: "The outcome is real", level: "mission",
+      criteria: [{ kind: "task_merged", spec: { task: "T1" } }],
+      limits: {
+        max_continuations: 4,
+        max_activations: 10,
+        max_worker_runs: 7,
+        max_tokens: 1000,
+        max_wall_hours: 2.5,
+        deadline_utc: "2099-01-01T00:00:00Z",
+        max_correction_cycles: 3,
+      },
+    }));
+  });
+
+  it("omits empty limits and the whole `limits` key when every limit field is empty", async () => {
+    const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+    renderForm(onSubmit);
+    fillValidDraft();
+    // One empty field alongside a filled one: only the filled key is sent.
+    setLimit(LIMIT_LABELS.max_tokens, "10");
+    setLimit(LIMIT_LABELS.max_activations, "");
+    fireEvent.click(createButton());
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].limits).toEqual({ max_tokens: 10 });
+
+    // Reset after success: every limit field is empty and the next draft has no `limits` key at all.
+    await waitFor(() => expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe(""));
+    expect(limitInput(LIMIT_LABELS.max_tokens).value).toBe("");
+    fillValidDraft();
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(Object.prototype.hasOwnProperty.call(onSubmit.mock.calls[1][0], "limits")).toBe(false);
+  });
 });
