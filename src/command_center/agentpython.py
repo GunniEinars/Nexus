@@ -52,6 +52,19 @@ TEST_DEPS = {"pytest": "9.1.1", "pluggy": "1.6.0", "iniconfig": "2.3.1", "packag
              "colorama": "0.4.6"}
 
 
+
+def _replace_retry(src, dst) -> None:
+    """os.replace with a bounded retry: a scanner or a just-finished process can briefly hold a handle (D9)."""
+    import time as _t
+    for i in range(50):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == 49:
+                raise
+            _t.sleep(0.1 * (1 + i // 10))
+
 def tools_root() -> Path:
     return Path.home() / ".nexus-tools" / "python"
 
@@ -189,7 +202,7 @@ def provision(version: str, dl: Path, dest_root: Path | None = None) -> dict:
                                                   "python3.dll") if k in files},
               "files": len(files), "manifest": files}
     (stage / MANIFEST).write_text(json.dumps(record, indent=1), encoding="utf-8")
-    os.replace(stage, dest)
+    _replace_retry(stage, dest)
     lowil.set_label(dest, "ME", no_read_up=False, no_write_up=True)
     return {"dest": str(dest), "reused": False, "files": len(files), "signers": signers, "sigstore": evidence["sigstore"]}
 
@@ -236,7 +249,7 @@ def make_testenv(version: str, dl: Path, dest_root: Path | None = None) -> dict:
     files = manifest_of(stage)
     (stage / "nexus-testenv.json").write_text(json.dumps({"runtime": version, "dependencies": wheels,
                                                           "manifest": files}, indent=1), encoding="utf-8")
-    os.replace(stage, site)
+    _replace_retry(stage, site)
     lowil.set_label(site, "ME", no_read_up=False, no_write_up=True)
     return {"site": str(site), "dependencies": wheels, "files": len(files)}
 
