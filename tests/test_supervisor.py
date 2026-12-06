@@ -212,7 +212,7 @@ def test_stale_state_lock_recovered(env):
 def test_state_change_on_running_task_refused(env):
     env.add(env.task("R1", "done 3"))
     env.drive(lambda: env.state_of("R1") == "RUNNING")
-    r = env.cli("set", "R1", "PARKED")
+    r = env.cli("set", "R1", "HOLD")  # a valid state: the refusal must come from RUNNING
     assert r.returncode != 0 and "refusing state change" in r.stderr
     env.drive(lambda: env.state_of("R1") == "WORKER_DONE")
 
@@ -359,3 +359,15 @@ def test_concurrent_emits_of_same_kind_are_never_dropped(env):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert len(env.events("cancel_state", "Z1")) == 120
+
+
+def test_orch_set_accepts_only_known_states(env):
+    """DEC9: `orch set X state=READY` used to store the literal string as the state."""
+    env.add(env.task("SS1", "done"))
+    for bad in ("state=READY", "RUNNING", "WORKER_DONE", "ready", ""):
+        with pytest.raises(ValueError):
+            orch.set_task_state("SS1", bad)
+    assert env.state_of("SS1") == "READY"
+    for good in ("HOLD", "READY", "CANCELLED"):                     # the legitimate path (D26)
+        orch.set_task_state("SS1", good)
+        assert env.state_of("SS1") == good

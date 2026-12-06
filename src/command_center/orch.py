@@ -705,6 +705,8 @@ def set_task_state(tid: str, state: str, note: str = "", continue_prompt: str | 
     """The principal's task-state operation (CLI `orch set` and the broker verb share these rules): no change while
     running; MERGED/ACCEPTED refused while a scope violation is unaccepted (D72); plan-held tasks are released only
     by the owner (D66). Raises ValueError with the reason."""
+    if state not in TASK_SETTABLE:  # DEC9: `orch set AGQ1 state=READY` stored the literal "state=READY" before
+        raise ValueError(f"invalid state {state!r}; settable: {', '.join(sorted(TASK_SETTABLE))}")
     with StateLock():
         tasks = load_tasks()
         if tid not in tasks:
@@ -727,6 +729,9 @@ def set_task_state(tid: str, state: str, note: str = "", continue_prompt: str | 
 
 PRINCIPAL_BROKER_VERBS = {"status", "register_task", "set_state", "integrate"}
 PRINCIPAL_SETTABLE = {"READY", "HOLD", "CONTINUE", "ACCEPTED", "REJECTED", "CANCELLED"}
+#: States `orch set` may write (principal and owner CLI). Lifecycle states the supervisor owns (RUNNING, RETRY_WAIT,
+#: WORKER_*, DISPATCH_FAILED) are never set by hand. The broker verb is narrower still (PRINCIPAL_SETTABLE).
+TASK_SETTABLE = PRINCIPAL_SETTABLE | {"MERGED", "NEEDS_FIX"}
 # R7C: never a Windows device name (a task id becomes a file name)
 TASK_ID_RE = re.compile(r"^(?!(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$)[A-Z][A-Z0-9-]{0,31}$")
 BRANCH_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,79}$")

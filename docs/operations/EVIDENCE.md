@@ -1122,3 +1122,26 @@ their tests now passing, and the legitimate paths kept:
   - a longer observation over a full multi-agent mission on the current runtime;
   - Windows Terminal hosts consoles, so a flash shorter than the 0.5 s poll can be missed. The evidence above
     therefore relies on attribution plus the experiment, not on polling alone.
+
+## DEC9 defects (2026-12-06 ~21:45–22:10 UTC)
+
+- **`orch set` accepted any state string.** `orch set AGQ1 state=READY` stored the literal `state=READY`.
+  - `set_task_state` now accepts only `TASK_SETTABLE`: the broker's `PRINCIPAL_SETTABLE` plus MERGED and NEEDS_FIX,
+    the states the principals actually set (from their activation records: MERGED 211, CONTINUE 20, ACCEPTED 10).
+  - Supervisor-owned lifecycle states are refused.
+  - Test `test_orch_set_accepts_only_known_states`, covering invalid and legitimate states. The running-task refusal
+    test now uses a valid state, so the refusal it checks comes from RUNNING.
+- **Path fixes in dcc-auto.**
+  - The promoted runtime (`7825f06bb8f3`, since 20:42) already enforces the R7C fixes for every task NEXUS creates.
+  - The source sync into dcc-auto conflicted in `tests/test_drivers_syntax.py` and was aborted (dcc-auto left
+    unchanged).
+  - The conflict was resolved in canonical by merging dcc-auto's R9A–R9C and R10A–R10B (`0111b79`), keeping both
+    sides. dcc-auto fast-forwards to canonical after this promotion.
+- **Load intermittent** (`test_mode1_preview::test_adopted_runtime_is_what_low_agents_run_and_rollback_restores`,
+  failed once at about 18:08 under heavy concurrent load; the output was not captured):
+  - 20/20 passes at 4× concurrency (5 rounds × 4 copies);
+  - 120/120 Store-Python-alias launches at Low;
+  - the known D86 mechanism (WinError 1920 from the Store alias at Low, used by the test's rollback half) is a
+    candidate, **not confirmed**;
+  - the test prints the probe's output on failure, so a recurrence will show the cause.
+  - **Status: open, unreproduced, not resolved.**
