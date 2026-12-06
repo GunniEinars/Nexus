@@ -14,13 +14,15 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# One repository-relative path per driver. R8B and R8C append one entry each; R9A adds the refreshed gallery.
+# One repository-relative path per driver. R8B and R8C append one entry each; R9A adds the refreshed gallery; R9B adds
+# the file and worktree inspection driver.
 DRIVERS = [
     "docs/operations/probes/preview_drive.mjs",
     "docs/operations/probes/goals_drive.mjs",
     "docs/operations/probes/visual_import_drive.mjs",
     "docs/operations/probes/gallery_drive.mjs",
     "docs/operations/probes/mobile_gallery_drive.mjs",
+    "docs/operations/probes/files_drive.mjs",
 ]
 
 
