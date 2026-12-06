@@ -26,6 +26,24 @@ const STATE_ORDER = [
 
 const NOT_STARTED = new Set(["READY", "CONTINUE", "RETRY_WAIT"]);
 
+/**
+ * The one human label for a harness state, shared by the board columns, the graph nodes and the legend.
+ * It follows the Signal 2 work-state vocabulary (design/states.ts) but names WORKER_DONE for what it is
+ * ("Worker done") instead of "Submitted", and never turns an unmapped harness state into a guessed UI state.
+ */
+const BOARD_STATE_LABELS: Record<string, string> = {
+  WORKER_DONE: "Worker done",
+  AWAITING_REVIEW: "Awaiting review",
+};
+
+export function boardStateLabel(state: string | null | undefined): string {
+  if (!state) return stateVisual(state).label;
+  const explicit = BOARD_STATE_LABELS[state];
+  if (explicit) return explicit;
+  const v = stateVisual(state);
+  return v.ui === "unknown" ? state : v.label;
+}
+
 /** Outstanding work: MERGED is done, CANCELLED and PARKED are not outstanding. */
 function activeTasks(tasks: TaskView[]): TaskView[] {
   return tasks.filter((t) => t.state !== "MERGED" && t.state !== "CANCELLED" && t.state !== "PARKED");
@@ -289,8 +307,11 @@ export const PLAN_GRAPH_MAX = 300;
 
 export type PlanScope = "outstanding" | "all";
 
-export interface PlanGraphNode { id: string; task: TaskView; x: number; y: number; critical: boolean; cycle: boolean }
-export interface PlanGraphEdge { from: string; to: string; critical: boolean }
+export interface PlanGraphPoint { x: number; y: number }
+export interface PlanGraphNode {
+  id: string; task: TaskView; x: number; y: number; rank: number; critical: boolean; cycle: boolean;
+}
+export interface PlanGraphEdge { from: string; to: string; critical: boolean; points: PlanGraphPoint[] }
 export interface PlanGraph { nodes: PlanGraphNode[]; edges: PlanGraphEdge[]; width: number; height: number }
 
 /** Tasks shown in the graph: "outstanding" hides MERGED and CANCELLED (PARKED stays visible: it needs a decision). */
@@ -303,7 +324,7 @@ export function planGraph(tasks: TaskView[], path: string[], cycles: Set<string>
   const onPath = new Set<string>();
   for (let i = 0; i + 1 < path.length; i += 1) onPath.add(`${path[i]}>${path[i + 1]}`);
   const pathNodes = new Set(path);
-  const edges: PlanGraphEdge[] = [];
+  const edges: Array<{ from: string; to: string; critical: boolean }> = [];
   const seenEdge = new Set<string>();
   for (const t of tasks) {
     for (const dep of t.depends_on) {
@@ -320,18 +341,25 @@ export function planGraph(tasks: TaskView[], path: string[], cycles: Set<string>
   for (const e of edges) if (e.from !== e.to) g.setEdge(e.from, e.to);
   dagre.layout(g);
   const nodes = tasks.map((t) => {
-    const p = g.node(t.id) as { x?: number; y?: number } | undefined;
+    const p = g.node(t.id) as { x?: number; y?: number; rank?: number } | undefined;
     return {
       id: t.id, task: t,
       x: (p?.x ?? PLAN_NODE_W / 2) - PLAN_NODE_W / 2,
       y: (p?.y ?? PLAN_NODE_H / 2) - PLAN_NODE_H / 2,
+      rank: typeof p?.rank === "number" ? p.rank : 0,
       critical: pathNodes.has(t.id),
       cycle: cycles.has(t.id),
     };
   });
+  const laidOut: PlanGraphEdge[] = [];
+  for (const e of edges) {
+    if (e.from === e.to) continue;
+    const label = g.edge(e.from, e.to) as { points?: PlanGraphPoint[] } | undefined;
+    laidOut.push({ ...e, points: (label?.points ?? []).map((p) => ({ x: p.x, y: p.y })) });
+  }
   const width = Math.max(0, ...nodes.map((n) => n.x + PLAN_NODE_W)) + 16;
   const height = Math.max(0, ...nodes.map((n) => n.y + PLAN_NODE_H)) + 16;
-  return { nodes, edges: edges.filter((e) => e.from !== e.to), width, height };
+  return { nodes, edges: laidOut, width, height };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -342,11 +370,17 @@ function shortId(v: string | null | undefined): string | null {
   return v.length > 12 ? `${v.slice(0, 8)}…` : v;
 }
 
-function edgePath(a: PlanGraphNode, b: PlanGraphNode): string {
-  const x1 = a.x + PLAN_NODE_W, y1 = a.y + PLAN_NODE_H / 2;
-  const x2 = b.x - 4, y2 = b.y + PLAN_NODE_H / 2;
-  const dx = Math.max(24, (x2 - x1) / 2);
-  return `M${x1} ${y1} C${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2} M${x2 - 6} ${y2 - 4} L${x2} ${y2} L${x2 - 6} ${y2 + 4}`;
+/**
+ * A visible edge from the prerequisite's right border to the dependant's left border. Dagre's routing
+ * waypoints are kept when they lie between the two nodes (long edges route around the ranks in between);
+ * the endpoints are pinned to the node borders so the arrowhead lands on the target.
+ */
+function edgePath(a: PlanGraphNode, b: PlanGraphNode, points: PlanGraphPoint[]): string {
+  const start = { x: a.x + PLAN_NODE_W, y: a.y + PLAN_NODE_H / 2 };
+  const end = { x: b.x - 2, y: b.y + PLAN_NODE_H / 2 };
+  const waypoints = points.filter((p) => p.x > start.x + 0.5 && p.x < end.x - 0.5);
+  const pts = [start, ...waypoints, end];
+  return pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -475,15 +509,15 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
 
   const scoped = useMemo(() => graphTasks(snapshot.tasks, scope), [snapshot.tasks, scope]);
   const legend = useMemo(() => {
-    const counts = new Map<UiState, { v: StateVisual; count: number }>();
+    const counts = new Map<UiState, { v: StateVisual; count: number; sample: string }>();
     for (const t of scoped) {
       if (isPlanHeld(holds, t.id)) continue; // its own "Held for plan" legend item below (D66)
       const v = stateVisual(t.state);
       const c = counts.get(v.ui);
-      if (c) c.count += 1; else counts.set(v.ui, { v, count: 1 });
+      if (c) c.count += 1; else counts.set(v.ui, { v, count: 1, sample: t.state });
     }
     return UI_STATE_ORDER.filter((ui) => counts.has(ui))
-      .map((ui) => ({ ui, ...(counts.get(ui) as { v: StateVisual; count: number }) }));
+      .map((ui) => ({ ui, ...(counts.get(ui) as { v: StateVisual; count: number; sample: string }) }));
   }, [scoped, holds]);
   const heldCount = useMemo(
     () => scoped.reduce((n, t) => n + (isPlanHeld(holds, t.id) ? 1 : 0), 0),
@@ -516,6 +550,38 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
     return next;
   });
   const select = (id: string) => setSelectedId((cur) => (cur === id ? null : id));
+
+  const renderNode = (n: PlanGraphNode, grid: boolean) => {
+    const v = stateVisual(n.task.state);
+    const heldPlanId = planHeldId(holds, n.id);
+    const stateLabel = heldPlanId ? PLAN_HELD_LABEL : boardStateLabel(n.task.state);
+    const dim = related !== null && !related.has(n.id);
+    return (
+      <button key={n.id} type="button"
+              data-task-id={n.id}
+              data-state={n.task.state}
+              data-state-label={stateLabel}
+              data-rank={n.rank}
+              data-x={Math.round(n.x)}
+              data-y={Math.round(n.y)}
+              className={`plan-node tone-${v.tone}${heldPlanId ? " pv-plan-held" : ""}${n.critical ? " is-critical" : ""}${n.cycle ? " is-cycle" : ""}${selectedId === n.id ? " is-selected" : ""}${dim ? " is-dim" : ""}`}
+              style={grid ? undefined : { left: n.x, top: n.y, width: PLAN_NODE_W, height: PLAN_NODE_H }}
+              aria-pressed={selectedId === n.id}
+              aria-label={`Task ${n.id}, ${stateLabel}${n.critical ? ", on the critical path" : ""}${n.cycle ? ", on a dependency cycle" : ""}`}
+              onClick={() => select(n.id)}>
+        <span className="plan-node-top">
+          <span className="plan-node-id">{n.id}</span>
+          {n.critical && <span className="plan-node-crit" title="On the critical path"><Route size={11} aria-hidden /></span>}
+        </span>
+        <span className="plan-node-state"
+              title={heldPlanId ? `Held for plan approval · plan ${heldPlanId}` : undefined}>
+          {heldPlanId ? <span className="plan-held-dot" aria-hidden /> : <StateGlyph v={v} />} {stateLabel}
+          {n.task.attempts > 1 && <span className="plan-node-att">· attempt {n.task.attempts}</span>}
+          {n.cycle && <span className="plan-node-att warn">· cycle</span>}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div className="plan plan2">
@@ -564,13 +630,14 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
         </div>
         {legend.length > 0 && (
           <div className="plan-legend" role="group" aria-label="Filter by state">
-            {legend.map(({ ui, v, count }) => {
+            {legend.map(({ ui, v, count, sample }) => {
               const off = hidden.has(ui);
+              const label = boardStateLabel(sample);
               return (
                 <button key={ui} type="button" className={`plan-legend-item tone-${v.tone}${off ? " is-off" : ""}`} aria-pressed={!off}
-                        title={off ? `Show ${v.label.toLowerCase()} tasks` : `Hide ${v.label.toLowerCase()} tasks`}
+                        title={off ? `Show ${label.toLowerCase()} tasks` : `Hide ${label.toLowerCase()} tasks`}
                         onClick={() => toggleState(ui)}>
-                  <StateGlyph v={v} /> {v.label} <span className="num plan-legend-count">{count}</span>
+                  <StateGlyph v={v} /> {label} <span className="num plan-legend-count">{count}</span>
                 </button>
               );
             })}
@@ -594,42 +661,37 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
             ) : tooMany || !graph ? (
               <Empty title={`${visible.length} tasks are too many to draw legibly`}
                      detail="Narrow the graph with the filters; the board below lists every task." />
+            ) : graph.edges.length === 0 ? (
+              <>
+                <p className="plan-no-deps">No dependencies between these tasks</p>
+                <div className="plan-grid" data-node-count={graph.nodes.length}>
+                  {graph.nodes.map((n) => renderNode(n, true))}
+                </div>
+              </>
             ) : (
               <div className="plan-canvas" style={{ width: graph.width, height: graph.height }}>
                 <svg className="plan-edges" width={graph.width} height={graph.height} aria-hidden>
+                  <defs>
+                    <marker id="plan-arrow" viewBox="0 0 10 10" refX="10" refY="5"
+                            markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+                      <path className="plan-arrowhead" d="M0 0 L10 5 L0 10 Z" />
+                    </marker>
+                    <marker id="plan-arrow-critical" viewBox="0 0 10 10" refX="10" refY="5"
+                            markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+                      <path className="plan-arrowhead is-critical" d="M0 0 L10 5 L0 10 Z" />
+                    </marker>
+                  </defs>
                   {graph.edges.map((e) => {
                     const a = nodeById.get(e.from), b = nodeById.get(e.to);
                     if (!a || !b) return null;
                     const dim = selected !== null && e.from !== selected.id && e.to !== selected.id;
-                    return <path key={`${e.from}>${e.to}`} d={edgePath(a, b)}
+                    return <path key={`${e.from}>${e.to}`} d={edgePath(a, b, e.points)}
+                                 data-from={e.from} data-to={e.to}
+                                 markerEnd={e.critical ? "url(#plan-arrow-critical)" : "url(#plan-arrow)"}
                                  className={`plan-edge${e.critical ? " is-critical" : ""}${dim ? " is-dim" : ""}`} />;
                   })}
                 </svg>
-                {graph.nodes.map((n) => {
-                  const v = stateVisual(n.task.state);
-                  const heldPlanId = planHeldId(holds, n.id);
-                  const stateLabel = heldPlanId ? PLAN_HELD_LABEL : v.label;
-                  const dim = related !== null && !related.has(n.id);
-                  return (
-                    <button key={n.id} type="button"
-                            className={`plan-node tone-${v.tone}${heldPlanId ? " pv-plan-held" : ""}${n.critical ? " is-critical" : ""}${n.cycle ? " is-cycle" : ""}${selectedId === n.id ? " is-selected" : ""}${dim ? " is-dim" : ""}`}
-                            style={{ left: n.x, top: n.y, width: PLAN_NODE_W, height: PLAN_NODE_H }}
-                            aria-pressed={selectedId === n.id}
-                            aria-label={`Task ${n.id}, ${stateLabel}${n.critical ? ", on the critical path" : ""}${n.cycle ? ", on a dependency cycle" : ""}`}
-                            onClick={() => select(n.id)}>
-                      <span className="plan-node-top">
-                        <span className="plan-node-id">{n.id}</span>
-                        {n.critical && <span className="plan-node-crit" title="On the critical path"><Route size={11} aria-hidden /></span>}
-                      </span>
-                      <span className="plan-node-state"
-                            title={heldPlanId ? `Held for plan approval · plan ${heldPlanId}` : undefined}>
-                        {heldPlanId ? <span className="plan-held-dot" aria-hidden /> : <StateGlyph v={v} />} {stateLabel}
-                        {n.task.attempts > 1 && <span className="plan-node-att">· attempt {n.task.attempts}</span>}
-                        {n.cycle && <span className="plan-node-att warn">· cycle</span>}
-                      </span>
-                    </button>
-                  );
-                })}
+                {graph.nodes.map((n) => renderNode(n, false))}
               </div>
             )}
           </div>
@@ -652,7 +714,7 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
             <section key={state} aria-label={state} className={`plan-col tone-${v.tone}`}>
               <header className="plan-col-head">
                 <StatusBadge state={state} compact />
-                <h2>{state}</h2>
+                <h2>{boardStateLabel(state)}</h2>
                 <span className="count-chip">{list.length}</span>
               </header>
               <ul className="plan-col-list">
