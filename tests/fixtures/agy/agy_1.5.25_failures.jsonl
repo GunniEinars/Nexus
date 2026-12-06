@@ -1,0 +1,8 @@
+{"type":"init","conversation_id":"conv-0003","cwd":"C:\\work\\synthetic","model":"gemini-4-carbon-medium","permission_mode":"accept-edits"}
+{"type":"step_update","step_index":0,"state":"DONE","step_type":"user_input"}
+{"type":"step_update","step_index":1,"state":"ACTIVE","step_type":"tool","tool_info":{"name":"run_command","parameters":{"command":"TOOL-COMMAND-NEVER-COPIED"}}}
+{"type":"step_update","step_index":1,"state":"DONE","step_type":"tool","tool_info":{"name":"run_command","parameters":{"command":"TOOL-COMMAND-NEVER-COPIED"},"error":"DENIED-TOOL-ERROR-NEVER-COPIED"}}
+{"type":"result","conversation_id":"conv-0003","status":"ERROR","error":"AUTH-DETAIL-NOT-IN-PAYLOAD","usage":{"input_tokens":300,"output_tokens":50,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":350}}
+{"type":"result","conversation_id":"conv-0003","status":"CANCELED"}
+{"type":"result","conversation_id":"conv-0003","status":"INVALID","error":"INVALID-DETAIL-NOT-IN-PAYLOAD"}
+{"type":"step_update","step_index":9,"state":"ACTIVE","step_type":"subagent"}
