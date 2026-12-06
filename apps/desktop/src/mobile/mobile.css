@@ -363,6 +363,56 @@
 .mt-goal-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .mt-goal-card .mt-card-title { display: block; }
 
+/* R10B: mobile usage summary. Provider text (run ids, providers) is untrusted and can be long; every part wraps so
+   the column never overflows a 390 px phone and no fixed width is used. */
+.mt-usage {
+  min-width: 0;
+  max-width: 100%;
+}
+.mt-usage-totals {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: var(--s-1) var(--s-3);
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.mt-usage-row { display: contents; }
+.mt-usage-row dt {
+  color: var(--fg-faint);
+  font-size: var(--t-micro);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mt-usage-row dd {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--t-small);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.mt-usage-row dd.mt-mono { font-size: var(--t-micro); }
+.mt-usage-run-id {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.mt-usage-cost {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+  min-width: 0;
+  max-width: 100%;
+}
+.mt-usage-cost-line {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 /* R8D: goal budget and limits parity with the desktop GoalInspector (R4H). Labels and values are untrusted text;
    the label column can shrink and every value wraps, so nothing overflows a 390 px phone and no fixed width is used. */
 .mt-budget {
