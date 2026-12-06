@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DccEvent, RunView, Snapshot, TaskView } from "../api/types";
 import { TeamView } from "./TeamView";
+// @ts-ignore -- no node type declarations in this workspace; Vite resolves the ?raw suffix.
+import teamCss from "./TeamView.css?raw";
 
 // jsdom does not implement the layout APIs xyflow needs. Stub them only in this test file.
 class ResizeObserverStub {
@@ -248,6 +250,25 @@ describe("TeamView", () => {
     const log = screen.getByRole("region", { name: "Team activity" });
     expect(within(log).getByText("Assignment T1 dispatched to a worker")).toBeTruthy();
     expect(within(topology()).getByText("Delegated")).toBeTruthy();
+  });
+
+  it("fits the stage and the at-rest card to their content, with no filler or 100% stretch (D13)", () => {
+    const snap = snapshot([task("A", "MERGED", [], { attempts: 1 })], []);
+    const { container } = render(<TeamView snapshot={snap} liveSeqs={new Set()} events={[]} onOpenRun={vi.fn()} />);
+
+    // The main column holds exactly the compact stage and the at-rest card: no spacer element fills the page.
+    const main = container.querySelector(".team-main") as HTMLElement;
+    expect([...main.children].map((el) => el.className)).toEqual(["card team-stage is-compact", "card team-rest is-idle"]);
+    expect(container.querySelector(".team-main > .team-filler")).toBeNull();
+    expect((container.querySelector(".team-view") as HTMLElement).style.minHeight).toBe("");
+
+    // The view must not stretch to the viewport; the topology keeps the height its own layout computes.
+    const viewRule = teamCss.match(/\.team-view\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(viewRule).not.toMatch(/min-height:\s*100%/);
+    expect(teamCss).not.toMatch(/\.team-stage[^}]*min-height/);
+    expect(teamCss).not.toMatch(/\.team-rest[^}]*min-height/);
+    const svg = container.querySelector(".tc-edges") as SVGElement;
+    expect(Number(svg.getAttribute("height"))).toBeGreaterThan(0);
   });
 
   it("idle: shows the team at rest with contribution figures instead of an empty canvas", () => {

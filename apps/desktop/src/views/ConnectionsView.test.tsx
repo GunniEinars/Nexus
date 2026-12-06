@@ -4,6 +4,8 @@ import { FakeBridge } from "../api/bridge";
 import type { ControlAction } from "../api/bridge";
 import type { HostInfo, HostProfile, HostTool, HostToolCandidate, PendingDevice } from "../api/types";
 import { ConnectionsView, harnessAvailability } from "./ConnectionsView";
+// @ts-ignore -- no node type declarations in this workspace; Vite resolves the ?raw suffix.
+import connectionsCss from "./ConnectionsView.css?raw";
 
 const GPU_NOTE = "AdapterRAM from Win32_VideoController is capped at 4 GB by the API; not a VRAM measurement";
 const SHIM_PATH = "C:/Users/owner/AppData/Roaming/npm/kilo.cmd";
@@ -202,6 +204,67 @@ describe("ConnectionsView", () => {
     expect(screen.getByText("git version 2.47.0")).toBeTruthy();
     expect(screen.getByText("Discovery is read-only.")).toBeTruthy();
     expect(screen.getByText("Local workers wait for their runtime.")).toBeTruthy();
+  });
+
+  it("keeps the full path in a title on truncated harness and data-root paths (D8)", async () => {
+    render(<ConnectionsView bridge={makeBridge(hostInfo(baseProfile()))} />);
+    await screen.findByText("Studio PC");
+
+    // Harness path column, its script shims, the data root and a harness research note.
+    expect(screen.getByText("C:/tools/claude.exe").getAttribute("title")).toBe("C:/tools/claude.exe");
+    expect(screen.getByText(SHIM_PATH).getAttribute("title")).toBe(SHIM_PATH);
+    expect(screen.getByText("C:/Users/owner/.dcc").getAttribute("title")).toBe("C:/Users/owner/.dcc");
+
+    const codexRow = screen.getByRole("region", { name: "Coding harnesses" })
+      .querySelector('[data-harness="codex"]') as HTMLElement;
+    const research = within(codexRow).getByText("docs/research/codex.md");
+    expect(research.tagName.toLowerCase()).toBe("code");
+    expect(research.getAttribute("title")).toBe("docs/research/codex.md");
+  });
+
+  it("does not repeat 'This computer' as the card subtitle (D12)", async () => {
+    const named = baseProfile({ name: "This computer" });
+    const { unmount } = render(<ConnectionsView bridge={makeBridge(hostInfo(named))} />);
+    const card = await screen.findByRole("region", { name: "This computer" });
+    expect(within(card).getAllByText("This computer")).toHaveLength(1);
+    unmount();
+
+    // The identity default is the same phrase: still no duplicated subtitle.
+    const unnamed = baseProfile({ name: null });
+    render(<ConnectionsView bridge={makeBridge(hostInfo(unnamed, {
+      identity: { ...hostInfo(unnamed).identity!, name: "This computer" },
+    }))} />);
+    const second = await screen.findByRole("region", { name: "This computer" });
+    expect(within(second).getAllByText("This computer")).toHaveLength(1);
+  });
+
+  it("shows a real computer name below the title", async () => {
+    render(<ConnectionsView bridge={makeBridge(hostInfo(baseProfile({ name: "Studio PC" })))} />);
+    const card = await screen.findByRole("region", { name: "This computer" });
+    expect(within(card).getByText("Studio PC")).toBeTruthy();
+  });
+
+  it("gives the OS value its own class with space-only wrapping (D12)", async () => {
+    const { container } = render(<ConnectionsView bridge={makeBridge(hostInfo(baseProfile()))} />);
+    await screen.findByText("Studio PC");
+
+    const os = screen.getByText("Windows-11-10.0.26100");
+    expect(os.className).toBe("cv-os");
+    // Every other fact keeps the generic break-anywhere rule.
+    expect(container.querySelector("dd.cv-os")).toBeTruthy();
+    expect(connectionsCss).toMatch(/\.cv-facts dd\.cv-os\s*\{[^}]*overflow-wrap:\s*normal/);
+    expect(connectionsCss).toMatch(/\.cv-facts dd\.cv-os\s*\{[^}]*word-break:\s*normal/);
+  });
+
+  it("puts the discovery age and the one Rediscover action in the This-computer header (D12)", async () => {
+    render(<ConnectionsView bridge={makeBridge(hostInfo(baseProfile()))} />);
+    const card = await screen.findByRole("region", { name: "This computer" });
+
+    const age = within(card).getByTestId("cv-staleness");
+    expect(age.textContent).toMatch(/discovered \d+ (hours?|days?) ago/);
+    expect(within(card).getByRole("button", { name: "Rediscover" })).toBeTruthy();
+    // No second discovery path elsewhere on the page.
+    expect(screen.getAllByRole("button", { name: "Rediscover" })).toHaveLength(1);
   });
 
   it("shows the discovery age and a stale warning for an old profile", async () => {

@@ -325,14 +325,23 @@ export function TeamBuilder({ bridge, projectId, submit }: {
   const localError = localText !== "" && (localNumber === null || localNumber < 0 || localNumber > 4)
     ? "Local max workers must be an integer from 0 to 4." : null;
 
+  // A capacity is valid when its required field (max workers) is a valid integer and a supplied local value is too.
+  // The hint is about validity only: an untouched, prefilled value is not an error (D13).
+  const maxValid = maxText !== "" && maxNumber !== null && maxError === null;
+  const localValid = localError === null && (localText === "" || localNumber !== null);
+  const capacityValid = maxValid && localValid;
+
+  // Send only the fields the owner edited. With valid values and nothing edited there is still a legitimate
+  // action (D26): send the current capacity, which is a no-op on the host. Never fall back to an empty command,
+  // because the server rejects `set_capacity` with no fields.
   const capacityArgs: Record<string, unknown> = {};
-  if (capacityDirty.max_workers && maxText !== "" && maxError === null && maxNumber !== null) {
+  if (capacityDirty.max_workers && maxValid) capacityArgs.max_workers = maxNumber;
+  if (capacityDirty.local_max_workers && localValid && localText !== "") capacityArgs.local_max_workers = localNumber;
+  if (Object.keys(capacityArgs).length === 0 && capacityValid) {
     capacityArgs.max_workers = maxNumber;
+    if (localText !== "") capacityArgs.local_max_workers = localNumber;
   }
-  if (capacityDirty.local_max_workers && localText !== "" && localError === null && localNumber !== null) {
-    capacityArgs.local_max_workers = localNumber;
-  }
-  const capacityDisabled = Object.keys(capacityArgs).length === 0 || maxError !== null || localError !== null;
+  const capacityDisabled = !capacityValid;
 
   const applyModel = (role: Role) => {
     const state = modelState(role);

@@ -210,30 +210,54 @@ describe("TeamBuilder model fields", () => {
 });
 
 describe("TeamBuilder capacity", () => {
-  it("sends only the capacity fields the owner filled, and blocks out-of-range values", async () => {
+  const HINT = "Fill a valid value to send capacity.";
+
+  it("shows the capacity hint only for invalid values and keeps Apply enabled for valid ones (D13, D26)", async () => {
     const { submit } = renderTeam(makeBridge());
     await loaded();
 
     const max = screen.getByLabelText("Max workers") as HTMLInputElement;
     const local = screen.getByLabelText("Local max workers") as HTMLInputElement;
     const apply = screen.getByRole("button", { name: "Apply capacity" }) as HTMLButtonElement;
+    const hint = () => screen.queryByText(HINT);
 
-    // The prefilled max is the configured value, not an owner edit: nothing to send yet.
+    // The prefilled values are valid: no "fill a valid value" hint, and the legitimate path is enabled.
     expect(max.value).toBe("3");
-    expect(apply.disabled).toBe(true);
+    expect(hint()).toBeNull();
+    expect(apply.disabled).toBe(false);
 
+    // Sending only the edited field still works.
     fireEvent.change(local, { target: { value: "2" } });
+    expect(hint()).toBeNull();
     expect(apply.disabled).toBe(false);
     await act(async () => { fireEvent.click(apply); });
     expect(submit).toHaveBeenCalledWith("set_capacity", { local_max_workers: 2 });
     expect(await screen.findByText("Accepted by NEXUS — applies to newly dispatched tasks")).toBeTruthy();
 
+    // An out-of-range value is a real error: the hint appears and Apply is blocked.
     fireEvent.change(max, { target: { value: "17" } });
     expect(screen.getByText("Max workers must be an integer from 1 to 16.")).toBeTruthy();
+    expect(hint()).toBeTruthy();
+    expect(apply.disabled).toBe(true);
+
+    // The required max value must not be empty.
+    fireEvent.change(max, { target: { value: "" } });
+    expect(hint()).toBeTruthy();
     expect(apply.disabled).toBe(true);
 
     fireEvent.change(max, { target: { value: "5" } });
+    expect(hint()).toBeNull();
     expect(apply.disabled).toBe(false);
+  });
+
+  it("sends the current capacity when Apply is used without an edit, never an empty command", async () => {
+    const { submit } = renderTeam(makeBridge());
+    await loaded();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Apply capacity" }));
+    });
+    expect(submit).toHaveBeenCalledWith("set_capacity", { max_workers: 3 });
   });
 });
 
