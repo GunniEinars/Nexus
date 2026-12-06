@@ -233,6 +233,50 @@ def test_missing_transcript_is_refused_at_create(conn, repo, tmp_path):
     assert count(conn) == 0
 
 
+@pytest.mark.parametrize("locator", ["a\x00b", "a\x01b", "a\x7fb", "a\x85b"])
+def test_control_characters_are_refused_before_any_locator_stat(conn, repo, transcript, monkeypatch, locator):
+    def boom(path):
+        raise AssertionError(f"_transcript_metadata was called for {path!r}")
+
+    monkeypatch.setattr(cp, "_transcript_metadata", boom)
+    refuse(cp.INVALID_INPUT, make, conn, repo, transcript, transcript_path=locator)
+    assert count(conn) == 0
+
+
+@pytest.mark.parametrize("locator", [
+    "NUL", "CON", "con.txt", "nul.jsonl", "PRN", "AUX", "COM1", "COM9", "LPT1", "LPT9",
+    "dir/NUL", r"dir\CON", "CON.", "NUL ",
+])
+def test_reserved_device_names_are_refused_before_any_locator_stat(conn, repo, transcript, monkeypatch, locator):
+    def boom(path):
+        raise AssertionError(f"_transcript_metadata was called for {path!r}")
+
+    monkeypatch.setattr(cp, "_transcript_metadata", boom)
+    refuse(cp.INVALID_INPUT, make, conn, repo, transcript, transcript_path=locator)
+    assert count(conn) == 0
+
+
+@pytest.mark.parametrize("locator", [".", ".."])
+def test_directory_locator_is_refused_as_not_a_regular_file(conn, repo, transcript, tmp_path, monkeypatch, locator):
+    monkeypatch.chdir(tmp_path)
+    refuse(cp.TRANSCRIPT_UNAVAILABLE, make, conn, repo, transcript, transcript_path=locator)
+    assert count(conn) == 0
+
+
+def test_absolute_directory_locator_is_refused(conn, repo, transcript, tmp_path):
+    refuse(cp.TRANSCRIPT_UNAVAILABLE, make, conn, repo, transcript, transcript_path=str(tmp_path))
+    assert count(conn) == 0
+
+
+def test_legitimate_transcript_with_a_device_like_name_is_accepted(conn, repo, transcript, tmp_path):
+    legit = tmp_path / "console.jsonl"
+    legit.write_text('{"type":"result"}\n', encoding="utf-8")
+    record = make(conn, repo, transcript, transcript_path=str(legit))
+    assert record["transcript"]["locator"]["path"] == str(legit)
+    assert record["transcript"]["locator"]["exists_at_capture"] is True
+    assert record["transcript"]["kind"] == "claude-jsonl"
+
+
 def test_snapshot_mode_is_refused(conn, repo, transcript):
     refuse(cp.SNAPSHOTS_DISABLED, make, conn, repo, transcript, snapshot=True)
     assert count(conn) == 0

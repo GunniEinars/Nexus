@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
@@ -123,7 +124,7 @@ CHECKPOINT_NOT_FOUND = "checkpoint_not_found"            # missing or belongs to
 CHECKPOINT_NOT_VALID = "checkpoint_not_valid"            # superseded/archived/unknown state
 CONFIRM_REQUIRED = "confirm_required"                    # consequential action needs confirm: true
 PROMPT_REQUIRED = "prompt_required"                      # worker restore/fork needs the owner instruction
-INVALID_INPUT = "invalid_input"                          # malformed/oversized field
+INVALID_INPUT = "invalid_input"                          # malformed/oversized field, control chars, device names
 
 REFUSAL_CODES = frozenset({
     WORKTREE_CHANGED, DIRTY_WORKTREE, WORKTREE_DIRTY, TRANSCRIPT_UNAVAILABLE, CONVERSATION_AHEAD,
@@ -146,6 +147,13 @@ MAX_PROMPT = 20000
 
 TASK_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,255}$")
+#: Windows reserved device names.  They are never a transcript file, with or without an extension, so they are
+#: refused before any filesystem call instead of being `stat`ed (which may talk to the device or a directory).
+RESERVED_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{n}" for n in range(1, 10)}
+    | {f"LPT{n}" for n in range(1, 10)}
+)
 #: D49 issuer.  A checkpoint row created by `principal` or `worker` is refused.
 ISSUER_RE = re.compile(r"desktop|cli|device:[a-z0-9][a-z0-9-]{3,63}")
 
@@ -233,6 +241,36 @@ def _text(value: Any, name: str, limit: int, *, optional: bool = False) -> str |
     return value
 
 
+def _has_control_characters(value: str) -> bool:
+    """True for C0/C1 control characters and DEL, including the NUL that `os.stat` rejects with `ValueError`."""
+    return any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value)
+
+
+def _final_path_component(path: str) -> str:
+    """The last component under both separators, with the trailing dots/spaces Windows ignores removed."""
+    trimmed = path.rstrip("/\\")
+    if not trimmed:
+        return ""
+    return re.split(r"[\\/]", trimmed)[-1].rstrip(" .")
+
+
+def _is_reserved_device_name(path: str) -> bool:
+    """True when the final component is a Windows reserved device name, with or without an extension."""
+    component = _final_path_component(path)
+    if not component:
+        return False
+    stem = component.split(".", 1)[0].rstrip(" ")
+    return stem.upper() in RESERVED_DEVICE_NAMES
+
+
+def _validate_transcript_locator(path: str) -> None:
+    """Refuse a locator that cannot be a regular transcript file *before* any filesystem call."""
+    if _has_control_characters(path):
+        raise CheckpointRefused(INVALID_INPUT, "transcript_path contains a control character")
+    if _is_reserved_device_name(path):
+        raise CheckpointRefused(INVALID_INPUT, "transcript_path names a Windows reserved device")
+
+
 def _query(conn: sqlite3.Connection, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
     cur = conn.execute(sql, tuple(params))
     if cur.description is None:
@@ -267,8 +305,14 @@ def _git_text(git: GitRunner | None, argv: Sequence[str], cwd: str) -> str:
 
 
 def _transcript_metadata(path: str) -> dict[str, Any]:
-    """`stat` only.  Never opens, reads or parses the transcript."""
+    """`stat` only.  Never opens, reads or parses the transcript.
+
+    A directory, device or any other non-regular file is not a transcript and is refused with
+    :data:`TRANSCRIPT_UNAVAILABLE`.
+    """
     st = os.stat(path)                     # FileNotFoundError propagates to the caller
+    if not stat.S_ISREG(st.st_mode):
+        raise CheckpointRefused(TRANSCRIPT_UNAVAILABLE, "transcript locator is not a regular file")
     size = int(st.st_size)
     mtime_ns = int(st.st_mtime_ns)
     locator = {
@@ -487,6 +531,7 @@ def create_anchor(
     except TypeError:
         raise CheckpointRefused(INVALID_INPUT, "transcript_path must be a path") from None
     transcript_path = _text(transcript_text, "transcript_path", MAX_PATH)
+    _validate_transcript_locator(transcript_path)
 
     payload = _payload(
         command_id, project=project, task=task, scope=scope, harness=harness,
@@ -514,6 +559,8 @@ def create_anchor(
         metadata = _transcript_metadata(transcript_path)
     except FileNotFoundError:
         raise CheckpointRefused(TRANSCRIPT_UNAVAILABLE, "transcript locator is absent") from None
+    except ValueError as exc:                 # defensive: an embedded NUL never reaches here (validated above)
+        raise CheckpointRefused(INVALID_INPUT, f"transcript locator is malformed: {exc}") from None
     except OSError as exc:
         raise CheckpointRefused(TRANSCRIPT_UNAVAILABLE, f"transcript locator is unreadable: {exc}") from None
 
