@@ -14,10 +14,11 @@ export const NOT_REPORTED = "not reported";
 export const NO_SESSION = "not reported without a session";
 
 // Fixed security-profile lines. Source: docs/operations/EVIDENCE.md, APPR4 §2–§3 (2026-12-06); the Antigravity
-// line records the restricted-workers profile verified 2026-12-06 and the Codex line records that it is not yet
-// qualified. These are constants, not values read from discovery.
+// line records the restricted-workers profile verified 2026-12-06 and the Codex line records the D97 host block.
+// These are constants, not values read from discovery.
 export const ANTIGRAVITY_SECURITY_PROFILE = "Runs at Low integrity under restricted-workers (verified 2026-12-06)";
-export const CODEX_SECURITY_PROFILE = "Not yet qualified";
+export const CODEX_SECURITY_PROFILE =
+  "Not security-profile compatible under mode0; Codex sandbox backend unavailable on this host (D97)";
 
 export const HARNESS_SECURITY_PROFILES: Readonly<Record<string, string>> = {
   antigravity: ANTIGRAVITY_SECURITY_PROFILE,
@@ -36,6 +37,17 @@ export interface HarnessModel {
   id: string;
   /** "not reported" when the provider did not supply a label. */
   label: string;
+}
+
+/** R11C/D97: the four states a harness status level can report. */
+export type HarnessLevelState = "yes" | "no" | "unverified" | "blocked";
+
+/** R11C/D97: one of the seven harness status levels, in reporting order. */
+export interface HarnessLevel {
+  key: string;
+  label: string;
+  state: HarnessLevelState;
+  detail: string;
 }
 
 export interface HarnessQuotaPool {
@@ -78,6 +90,8 @@ export interface HarnessView {
   qualified: boolean;
   /** "qualified" or "draft, not yet qualified" (the spec's exact wording). */
   qualificationText: string;
+  /** The seven D97 status levels in reporting order, or null when the entry carries no `levels`. */
+  levels: HarnessLevel[] | null;
   securityProfile: string;
   /** Documented owner actions, derived only from installation and `status.state`. */
   ownerActions: string[];
@@ -100,6 +114,40 @@ function text(value: unknown): string | null {
 
 function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+const LEVEL_STATES: ReadonlySet<string> = new Set(["yes", "no", "unverified", "blocked"]);
+
+/** An unrecognised state is reported as unverified: it is never promoted to a success. */
+function levelState(value: unknown): HarnessLevelState {
+  return typeof value === "string" && LEVEL_STATES.has(value) ? value as HarnessLevelState : "unverified";
+}
+
+/**
+ * R11C/D97: narrow `levels` from a harness entry. The module accepts it on the entry itself or inside the measured
+ * `status` object (the principal's wiring decides where it lands); absent or the wrong type means no levels, and the
+ * card renders exactly as before. Order is preserved so the seven levels stay in the D97 reporting order.
+ */
+function levelList(
+  record: Record<string, unknown> | null,
+  status: Record<string, unknown> | null,
+): HarnessLevel[] | null {
+  const raw = Array.isArray(record?.levels) ? record.levels
+    : Array.isArray(status?.levels) ? status.levels : null;
+  if (raw === null) return null;
+  const levels: HarnessLevel[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const key = text(item.key);
+    if (key === null) continue;
+    levels.push({
+      key,
+      label: text(item.label) ?? key,
+      state: levelState(item.state),
+      detail: text(item.detail) ?? "",
+    });
+  }
+  return levels;
 }
 
 function pad(value: number): string {
@@ -257,6 +305,7 @@ export function summarizeHarness(key: string, entry: unknown): HarnessView {
     reasoningText: reasoningView.text,
     qualified,
     qualificationText: qualified ? "qualified" : "draft, not yet qualified",
+    levels: levelList(record, status),
     securityProfile: HARNESS_SECURITY_PROFILES[key] ?? NOT_REPORTED,
     ownerActions,
   };
