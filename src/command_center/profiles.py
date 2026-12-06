@@ -45,6 +45,14 @@ def harness_id(command: list[str] | tuple[str, ...]) -> str | None:
         return "claude-code"
     if name == "kilo" or name.startswith("kilo-") or name.startswith("kilocode"):
         return "kilo"
+    if name == "codex" or name.startswith("codex-") or name.startswith("codex."):
+        return "codex"
+    # The Antigravity CLI executable is ``agy``; its manifest and harness id are ``antigravity`` (research draft
+    # and the R4E manifest filename), so attribution points at the manifest rather than the executable name.
+    if name == "agy" or name.startswith("agy-") or name.startswith("agy."):
+        return "antigravity"
+    if name == "antigravity" or name.startswith("antigravity-") or name.startswith("antigravity."):
+        return "antigravity"
     return None
 
 

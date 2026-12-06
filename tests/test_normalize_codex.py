@@ -412,3 +412,12 @@ def test_envelope_failure_degrades_each_position_to_provider_unknown():
     assert events[0]["idempotency_key"] == "T1-1:1:0"
     assert events[1]["idempotency_key"] == "T1-1:1:1"
     assert all(contracts.validate(event) == [] for event in events)
+
+
+def test_import_keeps_the_codex_source_registered_until_contracts_is_wired():
+    """R4D: ``contracts.py`` is protected, so the import-time additive registration stays. The principal still has
+    to move ``codex`` into ``contracts.SOURCES`` and register the normalizer in ``normalize.NORMALIZERS``."""
+    assert "codex" in contracts.SOURCES
+    events = normalize_codex.normalize({"type": "thread.started", "thread_id": "th_1"}, 1, make_ctx())
+    assert events[0]["source"] == "codex"
+    assert contracts.validate(events[0]) == []

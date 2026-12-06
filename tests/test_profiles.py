@@ -149,3 +149,48 @@ def test_harness_is_identified_by_file_name_never_by_directory():
     assert profiles.harness_id([r"C:\kilo\tools\python.exe", r"D:\kilo-runs\stub_architect.py"]) is None
     assert profiles.harness_id([r"C:\Temp\claude\w.exe"]) is None
     assert profiles.harness_id([]) is None
+
+
+def test_harness_also_recognises_codex_and_the_antigravity_cli_agy():
+    """R4D: attribute the Codex and agy executables to their manifests, still by file name only. ``agy`` maps to
+    the ``antigravity`` harness id used by the R4E manifest, not to the executable's own name."""
+    assert profiles.harness_id(["codex"]) == "codex"
+    assert profiles.harness_id([r"C:\Users\x\AppData\Roaming\npm\codex.cmd"]) == "codex"
+    assert profiles.harness_id([r"C:\Tools\codex-cli.exe"]) == "codex"
+    assert profiles.harness_id(["agy"]) == "antigravity"
+    assert profiles.harness_id([r"C:\Users\x\AppData\Local\agy\bin\agy.exe"]) == "antigravity"
+    assert profiles.harness_id(["antigravity"]) == "antigravity"
+    # Existing attribution is unchanged.
+    assert profiles.harness_id(["claude"]) == "claude-code" and profiles.harness_id(["kilo"]) == "kilo"
+    # Directory names still never attribute, including the new names.
+    assert profiles.harness_id([r"C:\codex\scratch\python.exe", r"C:\codex\repo\tests\stubs\stub_worker.py"]) is None
+    assert profiles.harness_id([r"D:\agy\tools\python.exe", r"D:\agy-runs\stub_architect.py"]) is None
+    assert profiles.harness_id([r"C:\Temp\agy\w.exe"]) is None
+
+
+def test_codex_manifest_is_a_draft_with_no_credentials_and_the_documented_invocation():
+    """R4D: the manifest loads through the same schema as kilo/claude, is explicitly unqualified, and documents
+    exactly the argv shape the adapter builds. It contains environment variable *names* only, never values."""
+    m = profiles.load_manifest("codex")
+    assert m is not None
+    assert m["schema"] == "nexus.exec-capabilities/1"
+    assert m["qualified"] is False
+    assert m["harness"]["id"] == "codex"
+    assert m["harness"]["tested_version"] is None
+    assert m["harness"]["draft"] == "not qualified"
+    assert m["roles"] == ["worker"]
+    assert m["invocation"]["command"] == [
+        "codex", "exec", "--json", "--sandbox", "workspace-write",
+        "-m", "<model>", "-c", "model_reasoning_effort=<effort>", "--cd", "<worktree>", "-",
+    ]
+    assert m["invocation"]["resume_command"][-3:] == ["resume", "<thread_id>", "-"]
+    assert m["invocation"]["prompt"] == "stdin" and m["invocation"]["ephemeral_flag"] == "--ephemeral"
+    assert m["auth"]["required_route"] == "chatgpt"
+    assert m["auth"]["refused_routes"] == ["api_key"]
+    assert m["auth"]["refusal"] == "api_key_route_not_authorized"
+    assert m["auth"]["detection"]["credential_contents_read"] is False
+    assert m["environment"]["strip"] == ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"]
+    assert m["environment"]["adds"] == []
+    assert m["controls"]["reasoning_effort"]["values"] == [
+        "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent", "custom",
+    ]
