@@ -98,15 +98,16 @@ From `apps/desktop`:
 - `node node_modules/vitest/vitest.mjs run src/views/VisualView.test.tsx src/visual` → exit 0;
   `Test Files 4 passed (4)`, `Tests 64 passed (64)`.
 - `node node_modules/vitest/vitest.mjs run` (whole desktop suite) → exit 0;
-  `Test Files 61 passed (61)`, `Tests 755 passed | 1 skipped (756)`; duration 33.42 s.
+  `Test Files 61 passed (61)`, `Tests 755 passed | 1 skipped (756)`; the final run took 37.72 s (an earlier identical
+  run took 33.42 s).
 - `node node_modules/vite/bin/vite.js build` → exit 0, built in 19.31 s (only the pre-existing >500 kB chunk warning).
 
 No Python files changed, so no `pytest` run was required or performed.
 
 The shared heavy-lane acquire command was attempted as instructed and refused by the privacy guard (content-free
 guard: recursive enumeration of the user profile root inside a script). Per `AGENTS.md` it was not retried or worked
-around. The full suite then completed in 33.42 s, below the > 5 min heavy-lane threshold, so no lane contention was
-introduced.
+around. The full suite then completed in under 40 s (37.72 s on the final head), below the > 5 min heavy-lane
+threshold, so no lane contention was introduced.
 
 ## Limitations
 
