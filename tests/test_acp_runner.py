@@ -30,14 +30,15 @@ def _launcher(argv, cwd):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 
-def _run(scenario: str, *, argv=("acp",), cancel=None, timeout_s=10.0, resume_session=None):
+def _run(scenario: str, *, argv=("acp",), cancel=None, timeout_s=10.0, resume_session=None, log_path=None):
     events: list[dict] = []
 
     def on_event(event: dict) -> None:
         events.append(event)
 
     result = acp_runner.run_acp_worker(_launcher, list(argv), str(REPO), f"STUB-ACP: {scenario}",
-                                       on_event, cancel, timeout_s, resume_session=resume_session)
+                                       on_event, cancel, timeout_s, resume_session=resume_session,
+                                       log_path=log_path)
     return result, events
 
 
@@ -186,6 +187,54 @@ def test_launcher_failure_is_reported_not_raised():
                                        None, None, 5.0)
     assert result["error"] is not None and "OSError" in result["error"]
     assert result["stop_reason"] is None
+
+
+# ------------------------------------------------------------------------------- ACP run log (D95 §5, R11B)
+
+
+def test_run_log_writes_one_nexus_acp_line_per_delivered_event(tmp_path):
+    log = tmp_path / "run.jsonl"
+    result, events = _run("ok", log_path=log)
+
+    assert result["error"] is None
+    raw = log.read_text(encoding="utf-8")
+    lines = [json.loads(line) for line in raw.splitlines()]
+    assert len(lines) == len(events) == 7
+    assert all(list(line) == ["nexus_acp"] for line in lines)  # the only key is nexus_acp
+    assert [line["nexus_acp"] for line in lines] == events
+    assert all(contracts.validate(line["nexus_acp"]) == [] for line in lines)
+    assert raw.endswith("\n")  # one JSON line per event
+
+
+def test_run_log_is_flushed_before_the_caller_sink_sees_the_event(tmp_path):
+    log = tmp_path / "run.jsonl"
+    pending: list[int] = []
+
+    def on_event(event: dict) -> None:
+        # The runner flushes the line before invoking the sink, so it is already on disk here.
+        pending.append(len(log.read_text(encoding="utf-8").splitlines()))
+
+    result = acp_runner.run_acp_worker(_launcher, ["acp"], str(REPO), "STUB-ACP: ok",
+                                       on_event, None, 10.0, log_path=log)
+
+    assert result["error"] is None
+    assert pending == list(range(1, len(pending) + 1))
+    assert len(pending) == 7
+
+
+def test_unopenable_run_log_is_reported_before_any_agent_starts(tmp_path):
+    launched: list[list[str]] = []
+
+    def launcher(argv, cwd):
+        launched.append(argv)
+        raise AssertionError("the launcher must not be called when the run log cannot be opened")
+
+    result = acp_runner.run_acp_worker(launcher, ["acp"], str(REPO), "STUB-ACP: ok", None, None, 5.0,
+                                       log_path=tmp_path / "missing" / "run.jsonl")
+
+    assert result["error"] is not None and "run log" in result["error"]
+    assert result["stop_reason"] is None
+    assert launched == []
 
 
 #: Snapshot of the five manifest keys that existed before R4B added ``transports`` (byte-for-byte values).
