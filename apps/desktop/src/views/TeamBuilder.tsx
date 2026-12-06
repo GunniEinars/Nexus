@@ -8,8 +8,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, RotateCcw } from "lucide-react";
 import type { Bridge } from "../api/bridge";
-import type { CommandKind, CommandRecord, ExecutionInfo, LocalModel, Snapshot } from "../api/types";
+import type { CommandKind, CommandRecord, ExecutionInfo, HostInfo, LocalModel, Snapshot } from "../api/types";
 import { isLocalWorkerModel, validateModelId, type Role } from "../connections/model";
+import { harnessAvailability } from "./ConnectionsView";
 import "./TeamBuilder.css";
 
 const UNKNOWN = "unknown";
@@ -99,10 +100,16 @@ export function TeamBuilder({ bridge, projectId, submit }: {
 
   const [modelInput, setModelInput] = useState<Record<Role, string>>({ principal: "", worker: "" });
   // D64: models discovered on this computer (qualified first); suggestions only, free text stays possible.
+  // R3D: the same read of host() also feeds the harness availability picture.
+  const [host, setHost] = useState<HostInfo | null>(null);
   const [localModels, setLocalModels] = useState<LocalModel[]>([]);
   useEffect(() => {
     let alive = true;
-    bridge.host().then((h) => { if (alive) setLocalModels(h.profile?.local_models ?? []); }, () => undefined);
+    bridge.host().then((h) => {
+      if (!alive) return;
+      setHost(h);
+      setLocalModels(h.profile?.local_models ?? []);
+    }, () => undefined);
     return () => { alive = false; };
   }, [bridge]);
   const [effortSelection, setEffortSelection] = useState<Record<Role, string>>({ principal: "", worker: "" });
@@ -284,6 +291,9 @@ export function TeamBuilder({ bridge, projectId, submit }: {
   }
 
   const currentMax = snapshot?.configured.max_workers ?? null;
+  // R3D: one status picture shared with Connections. The rows are informational only because no
+  // harness-change command exists; nothing below calls submit().
+  const harnessChoices = harnessAvailability(host);
 
   const modelState = (role: Role) => {
     const trimmed = modelInput[role].trim();
@@ -492,6 +502,62 @@ export function TeamBuilder({ bridge, projectId, submit }: {
           );
         })}
       </div>
+
+      <section className="card tb-card" aria-label="Harness availability">
+        <div className="card-head">
+          <div>
+            <h2 className="card-title">Harness availability</h2>
+            <div className="card-sub">Kilo and Claude Code are the integrated harnesses today. The rest are shown
+              with the reason they are unavailable. Switching a role's harness is not yet supported.</div>
+          </div>
+        </div>
+        <div className="tb-card-body tb-harness-body">
+          {ROLES.map((role) => {
+            const currentHarness = execution.roles[role].harness;
+            return (
+              <fieldset className="tb-harness-group" key={role} aria-label={`${ROLE_LABEL[role]} harness`}>
+                <legend className="tb-harness-legend">{ROLE_LABEL[role]} harness</legend>
+                <p className="tb-muted tb-small">
+                  Current: <span className="mono">{shown(currentHarness)}</span>
+                </p>
+                <ul className="tb-harness-list">
+                  {harnessChoices.map((row) => {
+                    const isCurrent = row.harness !== null && currentHarness === row.harness;
+                    return (
+                      <li
+                        key={row.key}
+                        className="tb-harness-option"
+                        data-harness={row.key}
+                        data-current={isCurrent ? "true" : "false"}
+                        data-available={row.selectable ? "true" : "false"}
+                      >
+                        <label className={`tb-harness-label${row.selectable ? "" : " is-disabled"}`}>
+                          <input
+                            type="radio"
+                            name={`tb-harness-${role}`}
+                            checked={isCurrent}
+                            disabled={!row.selectable}
+                            readOnly
+                            onChange={() => undefined}
+                            aria-label={`${row.name} for ${ROLE_LABEL[role].toLowerCase()}`}
+                          />
+                          <span className="tb-harness-name">{row.name}</span>
+                          <span className={`state-chip tone-${row.tone}`}>{row.status}</span>
+                          {isCurrent && <span className="state-chip tone-blue">current</span>}
+                        </label>
+                        {row.researchPath && (
+                          <span className="tb-harness-path"><code>{row.researchPath}</code></span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </fieldset>
+            );
+          })}
+          <p className="tb-muted tb-small">Switching harness is not yet supported.</p>
+        </div>
+      </section>
 
       <section className="card tb-card" aria-label="Capacity">
         <div className="card-head">
