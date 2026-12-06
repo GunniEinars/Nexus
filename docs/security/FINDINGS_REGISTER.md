@@ -70,7 +70,7 @@ remediation track **T1**; research is under way. Until it lands, every agent-fac
 | G17 | Host discovery executes discovered `.exe --version` | Confirmed | Low | host.py | A planted exe in a discovered folder runs on Rediscover | T4: only run `--version` for known publisher paths, or skip version probing for user-writable PATH entries | Fully remediated (D85): discovered executables probed at Low in an owned job with a minimal environment; test |
 | G18 | Native PID tree uses parent ids; only the root checked for reuse | Confirmed | Low | native, capture | A theoretical capture of a reused-PID window of the right class | T4 | Fully remediated (D85): child processes accepted only if created after their parent and the root start matches; WM_CLOSE never reaches a recycled pid; tests |
 | G19 | No TODO markers | Informational | — | — | — | — | — |
-| G20 | Supply-chain residuals (caret ranges, unpinned pytest, no SBOM/audit) | Confirmed | Low | build | Reproducibility | T8: record `npm audit`/`cargo audit`, pin pytest | Partially mitigated: agent runtime pytest hash-pinned, agent Git verified, CPython Sigstore-verified (D79/D83); npm/Cargo audit open |
+| G20 | Supply-chain residuals (caret ranges, unpinned pytest, no SBOM/audit) | Confirmed | Low | build | Reproducibility | T8: record `npm audit`/`cargo audit`, pin pytest | Partially mitigated — audited 2026-12-06 (SUPPLY_CHAIN_AUDIT_2026-12-06.md): npm 0 vulnerabilities (236, lockfile with integrity, npm ci); Cargo 407 crates checksummed, OSV 1 informational (chrono unmaintained, transitive); agent runtime hash-pinned. Residuals: caret ranges behind the lockfile, unpinned dev pytest, MSYS2 provenance |
 
 ## Remediation tracks
 

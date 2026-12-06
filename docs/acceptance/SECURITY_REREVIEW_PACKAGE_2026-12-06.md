@@ -76,7 +76,7 @@ Repository state at preparation:
 | G17 | Host discovery executes discovered `.exe --version` | **Fully remediated** | D85: probes at Low in an owned job, minimal environment | `test_host::test_g17_version_probes_run_at_low_in_an_owned_job` | git and Kilo probed live at Low | — | all |
 | G18 | Native PID tree uses parent ids; only the root is checked | **Fully remediated** | D85: creation-time validation of every child, root start checked | `tests/test_native_tree.py` (3) | — | — | all |
 | G19 | No TODO markers | n/a (observation) | — | — | — | — | — |
-| G20 | Supply-chain residuals (caret ranges, unpinned pytest) | **Partially mitigated** | Agent runtime: pytest and dependencies hash-pinned from PyPI (D83); agent Git copy verified (D79); CPython runtime verified by Sigstore (D83) | `test_agentgit.py` | EVIDENCE_SECURITY 2026-12-06 | npm caret ranges and Cargo lockfile policy are not yet audited; the Store-Python development environment is unpinned | all |
+| G20 | Supply-chain residuals (caret ranges, unpinned pytest) | **Partially mitigated** | Agent runtime: pytest and dependencies hash-pinned from PyPI (D83); agent Git copy verified (D79); CPython runtime verified by Sigstore (D83) | `test_agentgit.py` | EVIDENCE_SECURITY 2026-12-06 | audited 2026-12-06: npm 0 vulnerabilities, Cargo 1 informational advisory (chrono unmaintained, transitive); residuals: caret ranges behind the lockfile, unpinned development pytest, MSYS2 provenance | all |
 
 ### 2.2 New findings (N1–N6)
 
@@ -131,6 +131,5 @@ Repository state at preparation:
   Mode 2.
 - G12 outstanding.
 - G6h desktop UI (T9).
-- Supply-chain audit of npm and Cargo (G20).
 - Real development-session-end survival (SD7).
 - **The independent review itself.**
