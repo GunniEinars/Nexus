@@ -1,0 +1,7 @@
+{"type":"session","version":3,"id":"0199bbbb-2222-7000-8000-000000000003","timestamp":"2026-12-06T12:20:00.000Z","cwd":"C:\\work\\trees\\wt-3"}
+{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"529 overloaded"}
+{"type":"auto_retry_end","success":false,"attempt":3,"finalError":"terminated"}
+{"type":"message_end","message":{"role":"assistant","content":[],"api":"openai-completions","provider":"lmstudio","model":"qwen3.5-4b","usage":{"input":500,"output":0,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":500},"stopReason":"error","errorMessage":"provider stream ended with an error","timestamp":1765023600000}}
+{"type":"turn_end","message":{"role":"assistant","content":[],"stopReason":"error"},"toolResults":[]}
+{"type":"extension_error","extensionPath":"C:/state/pi/agent/nexus-guard.ts","event":"tool_call","error":"guard hook failed"}
+{"type":"agent_settled","aborted":true}
