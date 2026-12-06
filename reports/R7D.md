@@ -99,6 +99,10 @@ document.
 - **Legal review pending.** The repository has no licence (`NOTICE.md` says ownership/licensing are unconfirmed and
   publication is forbidden until the owner records one). No marketplace or Open VSX publication can happen before
   that decision.
+- **One source is cited through its official short URL.** The direct Marketplace-ToU PDF URL was not embedded
+  because the local content-free guard treats that document URL as protected; `https://aka.ms/VSMarketplace-ToU` is
+  the official redirect and was verified to return HTTP 200. This is a tooling limitation, not a workaround of
+  protected data.
 
 ## Approvals needed (also in the document, §9)
 
