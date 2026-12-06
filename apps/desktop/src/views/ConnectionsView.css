@@ -110,6 +110,42 @@
 .cv-harness-research { margin-top: var(--s-1); font-size: var(--t-small); color: var(--fg-muted);
                        overflow-wrap: anywhere; }
 
+/* ---------- per-harness detail for Antigravity and Codex (R8E) ---------- */
+.cv-detail-list { display: flex; flex-direction: column; gap: var(--s-4); padding: 0 var(--s-5) var(--s-2); }
+.cv-detail { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-raised); }
+.cv-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3);
+                  padding: var(--s-4) var(--s-4) var(--s-2); flex-wrap: wrap; }
+.cv-detail-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cv-detail-name { margin: 0; font-size: var(--t-heading); font-weight: 640; color: var(--fg-strong); }
+.cv-detail-id { display: flex; align-items: baseline; gap: var(--s-2); flex-wrap: wrap; }
+.cv-detail-label { font-size: var(--t-micro); text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg-faint);
+                   font-weight: 600; }
+.cv-detail-id .mono { font-size: var(--t-micro); color: var(--fg-muted); overflow-wrap: anywhere; }
+.cv-detail-facts { padding: var(--s-2) var(--s-4) var(--s-4); grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.cv-detail-facts dd .mono { overflow-wrap: anywhere; }
+.cv-detail-security { color: var(--amber); font-weight: 600; }
+.cv-detail-profiles { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.cv-detail-profiles .state-chip { height: 22px; padding: 0 8px; font-size: var(--t-micro); }
+.cv-detail-enforced { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.cv-detail-enforced .mono { font-size: var(--t-micro); overflow-wrap: anywhere; }
+.cv-detail-block { border-top: 1px solid var(--line); }
+.cv-detail-block .cv-subhead { padding-top: var(--s-3); }
+.cv-detail-missing { margin: 0; padding: var(--s-2) var(--s-4) var(--s-3); font-size: var(--t-small); }
+.cv-quota-table th, .cv-quota-table td { white-space: normal; font-size: var(--t-small); }
+.cv-quota-table td.num { white-space: nowrap; }
+.cv-detail-models { list-style: none; margin: 0; padding: var(--s-2) var(--s-4) var(--s-4); display: flex;
+                    flex-direction: column; gap: var(--s-1); }
+.cv-detail-models li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); min-width: 0; }
+.cv-detail-models .mono { font-size: var(--t-small); color: var(--fg-strong); overflow-wrap: anywhere; }
+.cv-detail-model-label { font-size: var(--t-small); color: var(--fg-muted); overflow-wrap: anywhere; }
+.cv-detail-actions { border-top: 1px solid var(--line); padding-bottom: var(--s-4); }
+.cv-detail-actions ul { list-style: none; margin: 0; padding: var(--s-1) var(--s-4) 0; display: flex; flex-direction: column;
+                        gap: var(--s-1); }
+.cv-detail-actions li { padding: var(--s-2) var(--s-3); border-radius: var(--r-md); font-size: var(--t-small);
+                        border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent); background: var(--amber-soft);
+                        color: var(--amber); overflow-wrap: anywhere; }
+.cv-detail-login { padding-top: 0; }
+
 /* ---------- notes ---------- */
 .cv-notes { list-style: none; margin: 0; padding: 0 var(--s-5) var(--s-5); display: flex; flex-direction: column; gap: var(--s-2); }
 .cv-notes li { padding: var(--s-2) var(--s-3); border-radius: var(--r-md); border: 1px solid var(--line); background: var(--bg-raised);
