@@ -111,7 +111,8 @@ def ensure_dirs() -> None:
 # the installation config (outside <state>, which agents can write), never from <state>/config.json.
 OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
-                                  "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python"})
+                                  "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python",
+                                  "agy_command", "agy_mode"})
 
 
 def config() -> dict:
@@ -198,6 +199,38 @@ def unlink_retry(path: Path, seconds: float = 5.0) -> None:
             time.sleep(0.05)
 
 
+_EXCL_SEQ: dict = {}
+
+
+def create_exclusive(path: Path, text: str) -> bool:
+    """Create `path` holding `text`, exclusively and atomically: the text is written to a private file which is then
+    hard-linked to `path` (`os.link` fails if the name exists). The file is never visible empty or partial, whatever
+    instant this process is killed at (A08 root cause, D91: a kill between an O_EXCL create and its write left an
+    empty state.lock that no one could ever take again). Returns False if `path` already exists."""
+    import itertools
+    import threading
+    path = Path(path)
+    n = next(_EXCL_SEQ.setdefault("c", itertools.count()))  # unique per call: threads share pid and clock ticks
+    tmp = path.with_name(f".{path.name}.{os.getpid()}-{threading.get_ident()}-{n}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        os.link(tmp, path)
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        unlink_retry(tmp)
+
+
+def _remnant(path: Path, grace: float = 2.0) -> bool:
+    """An empty or unparseable lock/record older than `grace` seconds: written by an older runtime that was killed
+    between create and write. Records created by `create_exclusive` are never in that state."""
+    try:
+        return time.time() - path.stat().st_mtime > grace
+    except FileNotFoundError:
+        return True
+
+
 def write_json_atomic(path: Path, data: dict) -> None:
     """Readers (dcc, the API) poll some files while the supervisor rewrites them; never expose a truncated
     file (torn read found by stress testing, DECISIONS D24)."""
@@ -223,26 +256,26 @@ class StateLock:
         path = self.path
         deadline = time.time() + S.state_lock_timeout_seconds
         while True:
-            try:
-                self.fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self.fd, f"{os.getpid()} {proc_start(os.getpid())}".encode())
+            if create_exclusive(path, f"{os.getpid()} {proc_start(os.getpid())}"):
                 _LOCK["held"] = True
                 return self
-            except FileExistsError:
-                try:
-                    pid, start = path.read_text().split()
-                    if not alive(int(pid), int(start)):
-                        unlink_retry(path)
-                        continue
-                except (ValueError, OSError):
-                    pass
-                if time.time() > deadline:
-                    raise SystemExit(f"state.lock held for >{S.state_lock_timeout_seconds:g} s")
-                time.sleep(0.2)
+            try:
+                pid, start = path.read_text().split()
+                if not alive(int(pid), int(start)):
+                    unlink_retry(path)
+                    continue
+            except ValueError:  # empty/garbled: a remnant of a kill mid-write (older runtime), never a holder
+                if _remnant(path):
+                    unlink_retry(path)
+                    continue
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise SystemExit(f"state.lock held for >{S.state_lock_timeout_seconds:g} s")
+            time.sleep(0.2)
 
     def __exit__(self, *a):
         _LOCK["held"] = False
-        os.close(self.fd)
         unlink_retry(self.path)
 
 
@@ -373,7 +406,7 @@ def _ev(kind: str, payload: dict, **kw) -> dict:
     return contracts.make_event(kind, project_id=project_id(), payload=payload, **kw)
 
 
-def worker_route_refusal(model: str, cfg: dict) -> str | None:
+def worker_route_refusal(model: str, cfg: dict, harness: str | None = None) -> str | None:
     """D72/T3: deny by default. A worker model must stay on an authorized route, checked at dispatch and again in
     launch() (every attempt: first run, retry, correction).
     - Kilo: `provider/model` with the provider in allowed_worker_providers. A bare model is refused, because Kilo would
@@ -383,8 +416,15 @@ def worker_route_refusal(model: str, cfg: dict) -> str | None:
     - An unidentified harness with a bare model (the test stubs) is not a provider route and passes."""
     import profiles
     model = str(model or "")
-    harness = profiles.harness_id(S.worker_command)
     allowed = list(cfg.get("allowed_worker_providers") or [])
+    if harness == "agy":  # D92: Antigravity only when the owner allowed it, and only on a verified agy model slug
+        if "antigravity" not in allowed:
+            return ("harness agy is not an authorized worker route for this project (allowed_worker_providers lacks "
+                    "'antigravity'); not dispatched (D92)")
+        if not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
+            return f"agy model {model!r} is not an agy model slug (see `agy models`); not dispatched (D92)"
+        return None
+    harness = profiles.harness_id(S.worker_command)
     if harness == "claude-code":
         if not PRINCIPAL_MODEL_RE.match(model):
             return (f"worker model {model!r} is not a Claude model; the Claude Code harness runs only on the "
@@ -921,11 +961,67 @@ def principal_execution(cfg: dict) -> tuple[list[str], list[dict]]:
     return profiles.apply(profiles.harness_id(S.architect_command), cfg.get("architect_model"), resolved)
 
 
-def worker_provider() -> str:
-    """Provider attribution from the worker executable's file name (never from its directory, D54)."""
+def worker_provider(task: dict | None = None) -> str:
+    """Provider attribution: the task's integrated harness (D92), else the worker executable's file name (never its
+    directory, D54)."""
     _need()
+    if task is not None and task.get("harness") in TASK_HARNESSES:
+        return task["harness"]
     import profiles
     return "kilo" if profiles.harness_id(S.worker_command) == "kilo" else "stub"
+
+
+#: D92 (AUTH8): harnesses a task may select with `harness`. Absent means the project's worker command (Kilo, the
+#: qualified default team). Codex joins after the owner's ChatGPT login is verified and qualified.
+TASK_HARNESSES = ("agy",)
+
+
+def task_harness(task: dict | None) -> str | None:
+    h = (task or {}).get("harness")
+    if h is None:
+        return None
+    if h not in TASK_HARNESSES:
+        raise RuntimeError(f"harness {h!r} is not integrated for dispatch (D92); not dispatched")
+    return h
+
+
+def agy_command(cfg: dict) -> list[str]:
+    """The verified agy binary: owner-configured `agy_command` (argv prefix), else the newest NEXUS-managed copy under
+    ~/.nexus-tools/agy/<version>/ (docs/security/SUPPLY_CHAIN_ANTIGRAVITY_2026-12-06.md)."""
+    if cfg.get("agy_command"):
+        c = cfg["agy_command"]
+        return [str(x) for x in (c if isinstance(c, list) else [c])]
+    root = Path.home() / ".nexus-tools" / "agy"
+    vers = [d for d in root.iterdir() if (d / "agy.exe").is_file()] if root.is_dir() else []
+    if not vers:
+        raise RuntimeError("agy is not installed (no ~/.nexus-tools/agy/<version>/agy.exe); not dispatched")
+    vers.sort(key=lambda d: tuple(int(x) for x in re.findall(r"\d+", d.name)))
+    return [str(vers[-1] / "agy.exe")]
+
+
+def agy_gate(cfg: dict) -> dict:
+    """D92/AUTH8 §1, before every agy attempt and without inference: `agy usage` must show remaining included quota
+    in the verified shape, and agy's own auth record must show the personal consumer route with no Cloud quota
+    project. Any doubt refuses (the dispatch fails with the reason; nothing billed can start)."""
+    import agy_adapter
+    import secrets
+    env = agy_adapter.child_env(dict(os.environ))
+    # agy writes its auth record to its log, not to stderr: point the log at a private file for this one call, read
+    # only authMethod/quotaProject from it, and delete it at once (it also names the account).
+    log = STATE / f".agy-gate-{secrets.token_hex(6)}.log"
+    try:
+        r = subprocess.run([*agy_command(cfg), "--log-file", str(log), "usage"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=env, timeout=120, stdin=subprocess.DEVNULL,
+                           creationflags=0x08000000)
+        evidence = r.stderr + "\n" + (log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"agy: entitlement_unverified ({type(exc).__name__})") from None
+    finally:
+        unlink_retry(log)
+    why = agy_adapter.entitlement_check(lambda _a: (r.returncode, r.stdout)) or agy_adapter.auth_evidence_refusal(evidence)
+    if why:
+        raise RuntimeError(f"agy: {why}; not dispatched (AUTH8 §1)")
+    return {"usage": r.stdout.strip()[:200], "checked": now()}
 
 
 def registry_events(old: dict, new: dict) -> list[dict]:
@@ -957,12 +1053,9 @@ def emit(kind: str, task_id: str, *, once: tuple[str, str] | None = None, **data
     EVENTS.mkdir(parents=True, exist_ok=True)
     if once is not None:
         eid = f"{once[0]}-{task_id}-{kind}-{once[1]}"
-        try:
-            fd = os.open(EVENTS / f"{eid}.json", os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
+        body = json.dumps({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, indent=2)
+        if not create_exclusive(EVENTS / f"{eid}.json", body):
             return eid
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, f, indent=2)
         if S.event_store:
             record(lambda: [_legacy_event(eid, kind, task_id, data)])
         return eid
@@ -970,16 +1063,12 @@ def emit(kind: str, task_id: str, *, once: tuple[str, str] | None = None, **data
     stamp = datetime.now().strftime('%Y%m%dT%H%M%S')
     for _ in range(1000):  # concurrent emitters (threads, processes) can compute the same id: take the next seq
         eid = f"{stamp}-{task_id}-{kind}-{seq}"
-        path = EVENTS / f"{eid}.json"
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        body = json.dumps({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, indent=2)
+        if create_exclusive(EVENTS / f"{eid}.json", body):
             break
-        except FileExistsError:
-            seq += 1
+        seq += 1
     else:
         raise RuntimeError(f"could not allocate an event id for {kind}/{task_id}")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, f, indent=2)
     if S.event_store:
         record(lambda: [_legacy_event(eid, kind, task_id, data)])
     return eid
@@ -1000,7 +1089,10 @@ def pending_events() -> list[dict]:
     _need()
     out = []
     for p in sorted(EVENTS.glob("*.json")):
-        ev = json.loads(p.read_text(encoding="utf-8"))
+        try:
+            ev = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:  # an empty remnant written by an older runtime killed mid-write: never block the tick
+            continue
         if not ev.get("acked"):
             out.append(ev)
     return out
@@ -1087,12 +1179,8 @@ def heavy_acquire(package: str, summary: str, pid: int, lock: Path | None = None
     lock.parent.mkdir(parents=True, exist_ok=True)
     if not _lane_queue_admits(package, lock):
         return False
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
+    if not create_exclusive(lock, f"{package} {now()} {summary}\npid={pid} pid_start={proc_start(pid)}\n"):
         return False
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(f"{package} {now()} {summary}\npid={pid} pid_start={proc_start(pid)}\n")
     _lane_queue_done(package, lock)
     return True
 
@@ -1337,7 +1425,7 @@ def record_test_receipts(tid: str, t: dict, done: dict, cfg: dict) -> None:
                 if isinstance(r.get(k), int) and not isinstance(r.get(k), bool) and r[k] >= 0:
                     payload[k] = r[k]
             out.append(_ev("test.result", payload, task_id=tid, attempt=att, run_id=f"{tid}-{att}", source="supervisor",
-                           actor_role="worker", provenance="provider_reported", provider=worker_provider(),
+                           actor_role="worker", provenance="provider_reported", provider=worker_provider(t),
                            idempotency_key=f"test:{tid}-{att}:{i}"))
         return out
     record(build)
@@ -1391,11 +1479,14 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     attempt = task.get("attempts", 0) + 1
     if str(task.get("model", cfg["model"])).startswith("<"):
         raise RuntimeError("worker model is a placeholder; set runtime.model in the configuration")
-    why_route = worker_route_refusal(task.get("model", cfg["model"]), cfg)
+    harness = task_harness(task)
+    why_route = worker_route_refusal(task.get("model", cfg["model"]), cfg, harness)
     if why_route:  # T3: every attempt rechecks the route, not only the first dispatch
         raise RuntimeError(why_route)
+    if harness == "agy":  # D92: entitlement and personal route, every attempt; stops at quota exhaustion
+        task["agy_gate"] = agy_gate(cfg)
     route = (cfg.get("auth_route") or {}).get("kilo")
-    if route and worker_provider() == "kilo":  # D25: refuse before a billed call can happen
+    if route and worker_provider(task) == "kilo":  # D25: refuse before a billed call can happen
         import authroute
         v = authroute.check({"kilo": route}, {"kilo_model": task.get("model", cfg["model"])})
         if v["status"] != authroute.OK:
@@ -1453,7 +1544,7 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
         model = task.get("model", cfg["model"])
         record(lambda: [_ev("task.dispatched", {"attempt": attempt, "branch": task.get("branch"),
                                                 "worktree": task["worktree"], "base": task.get("base")},
-                            task_id=tid, attempt=attempt, run_id=f"{tid}-{attempt}", provider=worker_provider(),
+                            task_id=tid, attempt=attempt, run_id=f"{tid}-{attempt}", provider=worker_provider(task),
                             model=model, actor_role="worker", idempotency_key=f"dispatched:{tid}-{attempt}")])
 
 
@@ -1525,15 +1616,25 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if not (ad / "repo").is_dir():
             raise RuntimeError(f"restricted-workers: agent clone {ad / 'repo'} missing; refusing to run weaker (D73)")
     workdir = str(ad / "repo") if ad else task["worktree"]
-    args = [*S.worker_command, "run", "--format", "json", "--dir", workdir, "-m",
-            task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
-    args += [str(a) for a in (task.get("execution_applied") or {}).get("argv") or []]  # D46, frozen at dispatch
-    if task.get("kilo_config") and cfg.get("local_lean_agent", False):
-        import localroute
-        args += ["--agent", localroute.LEAN_AGENT]  # D68: explicit, so a global default_agent can never take over
-    if task.get("session_id") and task.get("resume_session", True) and int(attempt) > 1:
-        args += ["-s", task["session_id"]]
-    args.append(text)
+    harness = task_harness(task)
+    if harness == "agy":  # D92: verified binary, stream-json, useG1Credits:false per session, no forbidden flags
+        import agy_adapter
+        model = task.get("model", "")
+        args = agy_adapter.build_argv(model, agy_adapter._embedded_effort(model) or "medium",
+                                      mode=cfg.get("agy_mode", "auto"),
+                                      print_timeout_s=int(min(cfg["task_timeout_seconds"], 86_400)) if cfg.get("task_timeout_seconds", 0) > 0 else 86_400,
+                                      prompt=text)  # 0 = no NEXUS timeout: agy's maximum; NEXUS still watches stalls
+        args = [*agy_command(cfg), *args[1:]]
+    else:
+        args = [*S.worker_command, "run", "--format", "json", "--dir", workdir, "-m",
+                task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
+        args += [str(a) for a in (task.get("execution_applied") or {}).get("argv") or []]  # D46, frozen at dispatch
+        if task.get("kilo_config") and cfg.get("local_lean_agent", False):
+            import localroute
+            args += ["--agent", localroute.LEAN_AGENT]  # D68: explicit, so a global default_agent can never take over
+        if task.get("session_id") and task.get("resume_session", True) and int(attempt) > 1:
+            args += ["-s", task["session_id"]]
+        args.append(text)
     rec = {"task": tid, "attempt": int(attempt), "start": now(), "start_epoch": time.time(), "pid": os.getpid(),
            "pid_start": proc_start(os.getpid())}  # A08: lets a restarted supervisor adopt this runner
     Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
@@ -1547,11 +1648,16 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             env["KILO_CONFIG"] = task["kilo_config"]
             if cfg.get("local_lean_agent", False):  # D68: lean agent + no optional plugins (the privacy guard stays)
                 env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"
+        if harness == "agy":
+            import agy_adapter
+            env = agy_adapter.child_env(env)  # no Gemini key, no ADC, no Cloud project; auto-update off
         if S.export_task_env and ad:  # Low agents get no path into the supervisor's state
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_DONE_FILE=str(ad / "done.json"))
         elif S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_STATE_DIR=str(STATE),
                        ADCC_DONE_FILE=str(DONE / f"{tid}.json"))
+        if harness == "agy" and S.export_task_env:  # D92: agy may write only inside its workspace; collected after
+            env["ADCC_DONE_FILE"] = str(Path(workdir) / AGY_DONE_NAME)
         import ownedjob
         job = ownedjob.OwnedJob()
         guard = None
@@ -1563,7 +1669,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                 local_cfg = ad / "kilo-local.json"
                 local_cfg.write_bytes(Path(task["kilo_config"]).read_bytes())
                 env["KILO_CONFIG"] = str(local_cfg)
-            else:
+            elif harness is None:
                 kdir = ad / "xdg" / "config" / "kilo"
                 kdir.mkdir(parents=True, exist_ok=True)
                 (kdir / "kilo.jsonc").write_text(json.dumps(mode1_kilo_config(task.get("model", cfg["model"])),
@@ -1590,6 +1696,8 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             pass
         if ended_by:
             rec["terminated_reason"] = ended_by
+        if harness == "agy":
+            collect_workspace_done(tid, Path(workdir), ad)
         job.close()
         if guard:
             brk.close()
@@ -1611,6 +1719,24 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     rec.update(end=now(), end_epoch=time.time(), exit_code=code, session_id=session,
                guard_loaded_advanced=(marker.stat().st_mtime if marker and marker.exists() else 0) > guard_before)
     Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+
+
+AGY_DONE_NAME = ".nexus-done.json"
+
+
+def collect_workspace_done(tid: str, workdir: Path, ad: Path | None) -> bool:
+    """D92: a harness confined to its workspace writes the done file there; move it to where the supervisor reads it
+    (the agent folder for restricted workers, validated by read_agent_done; else <state>/done) and remove it from the
+    worktree so it is never integrated. Bounded size; the content stays untrusted worker output."""
+    p = workdir / AGY_DONE_NAME
+    if not p.is_file():
+        return False
+    data = p.read_bytes()[:1_000_000]
+    target = (ad / "done.json") if ad else (DONE / f"{tid}.json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    p.unlink(missing_ok=True)
+    return True
 
 
 def branch_head(task: dict) -> str | None:
@@ -2215,7 +2341,7 @@ def tick(cfg: dict) -> None:
                                                   "duration_s": info["duration_s"], "head": info["head"],
                                                   "dirty_files": info["dirty_files"], "done_file": bool(done),
                                                   "execution": (t.get("execution_applied") or {}).get("records")},
-                                    task_id=tid, attempt=att, run_id=f"{tid}-{att}", provider=worker_provider(),
+                                    task_id=tid, attempt=att, run_id=f"{tid}-{att}", provider=worker_provider(t),
                                     model=t.get("model", cfg["model"]), session_id=t.get("session_id"),
                                     actor_role="worker", idempotency_key=f"run.ended:{tid}-{att}")])
             if t.get("cancel_requested"):  # D34: owned tree terminated (or the run ended by itself)
@@ -2293,7 +2419,10 @@ def tick(cfg: dict) -> None:
                     break
                 import localroute  # D61: a local-model worker starts only on a verified local route; no fallback
                 model = t.get("model", cfg["model"])
-                why_route = worker_route_refusal(model, cfg)
+                try:
+                    why_route = worker_route_refusal(model, cfg, task_harness(t))
+                except RuntimeError as exc:
+                    why_route = str(exc)
                 if not why_route:
                     try:
                         why_route = mode1_refusal(cfg) if security_profile(cfg) != "mode0" else None
@@ -2390,8 +2519,8 @@ def ingest_pass(tasks: dict, cfg: dict) -> None:
             return  # no normalizer registry in this runtime yet
         st = event_store()
         pid = project_id()
-        prov = worker_provider()
         for tid, t in tasks.items():
+            prov = worker_provider(t)
             for att in range(1, int(t.get("attempts") or 0) + 1):
                 log = LOGS / f"{tid}-{att}.jsonl"
                 if not log.exists() or prov not in normalize.NORMALIZERS:
@@ -2780,42 +2909,37 @@ def supervise(max_ticks: int | None = None) -> None:
             sqlite_authority()  # migrate the registry once, under the lock (D35)
             recover_commands()
     me = STATE / "supervisor.pid"
-    # Exclusive and complete (DECISIONS D15; A08 root cause 2026-12-06): the record is written to a private file and
-    # hard-linked into place, which fails if the name exists. supervisor.pid therefore never exists empty or half
+    # Exclusive and complete (DECISIONS D15, D91): `create_exclusive` never leaves supervisor.pid empty or half
     # written. (Before, a kill between create and write left an empty file that made every restart within 10 s
-    # refuse, so a crash-restart sequence could end with no supervisor.) An empty or unparseable record can only be
-    # a remnant and is stale. Reads and deletes retry transient sharing violations (D24) instead of crashing startup.
-    mine = STATE / f"supervisor.pid.{os.getpid()}"
-    mine.write_text(f"{os.getpid()} {proc_start(os.getpid())}", encoding="utf-8")
-    try:
-        for _ in range(5):
+    # refuse.) An empty or unparseable record older than 2 s is a remnant of an older runtime and is stale. Reads and
+    # deletes retry transient sharing violations (D24) instead of crashing startup.
+    record = f"{os.getpid()} {proc_start(os.getpid())}"
+    for _ in range(10):
+        if create_exclusive(me, record):
+            break
+        text = None
+        for _r in range(40):
             try:
-                os.link(mine, me)
+                text = me.read_text(encoding="utf-8")
                 break
-            except FileExistsError:
-                text = None
-                for _r in range(40):
-                    try:
-                        text = me.read_text(encoding="utf-8")
-                        break
-                    except FileNotFoundError:
-                        text = ""
-                        break
-                    except PermissionError:
-                        time.sleep(0.05)
-                if text is None:
-                    raise SystemExit("supervisor.pid stays unreadable; refusing")
-                try:
-                    pid, start = text.split()
-                    if alive(int(pid), None if start == "None" else int(start)):
-                        raise SystemExit(f"supervisor already running (pid {pid})")
-                except ValueError:
-                    pass  # empty or garbled: a remnant, never a record in progress
-                unlink_retry(me)  # stale: its process is gone
-        else:
-            raise SystemExit("could not create supervisor.pid")
-    finally:
-        unlink_retry(mine)
+            except FileNotFoundError:
+                text = ""
+                break
+            except PermissionError:
+                time.sleep(0.05)
+        if text is None:
+            raise SystemExit("supervisor.pid stays unreadable; refusing")
+        try:
+            pid, start = text.split()
+            if alive(int(pid), None if start == "None" else int(start)):
+                raise SystemExit(f"supervisor already running (pid {pid})")
+        except ValueError:
+            if not _remnant(me):
+                time.sleep(0.5)
+                continue
+        unlink_retry(me)  # stale: its process is gone
+    else:
+        raise SystemExit("could not create supervisor.pid")
     emit("supervisor_started", "SUPERVISOR", pid=os.getpid())
     n = 0
     try:

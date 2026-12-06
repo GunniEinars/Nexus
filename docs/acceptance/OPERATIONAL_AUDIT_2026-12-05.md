@@ -70,6 +70,32 @@ and its git history), the M04 and LAI mandates, `docs/CURRENT_STATE.md`, `docs/p
 `docs/operations/IDE_CLOSED_QUALIFICATION.md`. Repository HEAD at audit time: `1e1dbb0`. Nothing was run for this
 audit; no provider, app or worker log was touched.
 
+> **Update 2026-12-06 ~17:00 UTC (NEXUS principal, owner mandate STATUS5): scoreboard against the 09:57 baseline.**
+>
+> | Class | 09:57 | Now | % now |
+> |---|---|---|---|
+> | Operationally qualified | 38 | 40 | 33.6% |
+> | Implemented, awaiting qualification | 24 | 28 | 23.5% |
+> | Partial | 35 | 31 | 26.1% |
+> | Not started | 8 | 8 | 6.7% |
+> | Owner-blocked | 14 | 12 | 10.1% |
+> | Host-blocked | 0 | 0 | 0% |
+>
+> Changed:
+> - WS5 terminal is now qualified (was owner-blocked): native desktop end to end passed.
+> - SD14 is now qualified: continuation after a development turn ended was observed for R1–R3 and R6.
+> - Now implemented, awaiting qualification:
+>   - WS4 previews (was partial);
+>   - GL3 (was partial);
+>   - GL6 (was partial);
+>   - WS2 (rest) (was partial).
+> - U3 is now partial (was owner-blocked).
+>
+> The new requirement rows SD15–SD22 (APPR4) are tracked in REQUIREMENTS outside this 119-row baseline: SD15, SD20
+> and SD22 done; SD16–SD19 and SD21 partial or active.
+
+> **Update 2026-12-06 ~15:35 UTC (NEXUS principal, owner mandate APPR4):** rows WS5 terminal, WS5 checkpoints, U1, U3, WS3, WS6 and A08 updated. WS5 terminal and U3 moved from OWNER-ACTION to PARTIAL: decisions #15 and #16 were approved and implementation is underway. Mission R4 (R4A–R4H) and R5 (R5A–R5B) are in the durable queue on dcc-auto. No row is reclassified to COMPLETE-QUALIFIED by this update.
+
 ## Classes
 
 | Class | Meaning |
@@ -166,7 +192,7 @@ repair; no new run is needed.
 | M04 §7 | Recovery of durable commands across a restart | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §4: `recovery-cmd-2` was accepted during the outage, not executed (priority stayed 50), then executed after the restart (50 → 70). (updated 2026-12-05 evening) |
 | M04 §7, OP3 | Worker timeout and stall handling | IMPLEMENTED-NEEDS-EVIDENCE | D34 limits. The R4† watch-mode incident predates them. **Missing:** a real run where the wall-clock or stall limit fires. |
 | OP3 | Owned cancellation | COMPLETE-QUALIFIED† | Mission 03†: "owned job terminated… IDE's own Kilo processes untouched". The D61 run (current EVIDENCE) also cancelled through the owned Job Object. |
-| A08, A12 | Crash-injection suite; native process lifecycle | PARTIAL | A08 implemented (D86): `tests/test_crash_injection.py` kills a real supervisor process 6× during live (stub) work; 3 crash-consistency bugs found and fixed; 5/5 runs green. A12 native lifecycle not exercised. (2026-12-06) |
+| A08, A12 | Crash-injection suite; native process lifecycle | PARTIAL | A08 implemented (D86): `tests/test_crash_injection.py` kills a real supervisor process 6× during live (stub) work; 3 crash-consistency bugs found and fixed; 5/5 runs green. A12 native lifecycle not exercised. (2026-12-06) **2026-12-06:** an intermittent failure in one promotion run was traced to two supervisor-lock defects (empty `supervisor.pid` after a kill blocked restarts for 10 s; a sharing violation crashed startup). Both were reproduced deterministically and fixed (D91); 4/4 crash tests pass. A second occurrence with full diagnostics showed the actual cause: an **empty `state.lock`** left by a kill wedged the project (D91 addendum: all exclusive files created complete). Regression test fails on old code; 20/20 load runs and promotion `4137eadbe8c7` (680 passed) green with the fix. |
 | OP9, R6h | Locked workstation, sleep and reboot | OWNER-ACTION | Roadmap R6h: "Startup entries and power settings only with owner approval". **Action:** the owner approves a lock/sleep test window. |
 
 ## Area 5: API recovery
@@ -235,8 +261,8 @@ repair; no new run is needed.
 | LA12, D66 | Supervisor-enforced Plan approval | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §2: real principal; PH1–PH3 held by the supervisor (plan_hold, 0 attempts); approved through the native app; released and built by DeepSeek workers. (updated 2026-12-05 evening) |
 | GL2, GL5 | Goals over the lifecycle; completion only on objective evidence | COMPLETE-QUALIFIED | EVIDENCE "Real goal completed through the evidence gate": G-plan-visibility, merge + ancestry verified for PH1–PH3, complete at 17:25:13Z. (updated 2026-12-05 evening) |
 | GL4 | Safe continuation (opt-in) | IMPLEMENTED-NEEDS-EVIDENCE | I, S. **Missing:** a bounded real run with `goal_continuation` on, showing one activation per continuation and the no-progress block. |
-| GL6 | Chat/Plan/Goal UI, Goals panel, notifications | PARTIAL | G4 native 6/6 plus the Plan mode used end to end through the app (Approve plan). A goal was created through the CLI, not the UI; budgets are not surfaced. (updated 2026-12-05 evening) |
-| GL3 | Full goal hierarchy | PARTIAL | R1B/R1F integrated (goal tree API, desktop tree, parent selection); goal-field display and mandate in GoalForm queued as R3C. (2026-12-06) |
+| GL6 | Chat/Plan/Goal UI, Goals panel, notifications | IMPLEMENTED-NEEDS-EVIDENCE | G4 native 6/6 and Plan mode end to end; goal creation in the GoalForm; budgets and limits in the inspector and form (R4H) wired to the API (R4I). Needs a native run creating a goal with limits through the UI. (2026-12-06 STATUS5) |
+| GL3 | Full goal hierarchy | IMPLEMENTED-NEEDS-EVIDENCE | Goal tree API, desktop tree, parent selection (R1B/R1F); goal fields and mandate in the inspector and GoalForm (R3C); goal mandate forwarded (R3E). Needs a native run creating a child goal through the UI. (2026-12-06 STATUS5) |
 | GL7 | Goals survive compaction, client closure and recovery | IMPLEMENTED-NEEDS-EVIDENCE | D87: goals in SQLite + durable goal brief in every principal activation + mandate link; unit-tested; awaiting an observed session renewal/compaction with a live goal. (2026-12-06) |
 | GL8 | Goals never change effort, provider or spend | IMPLEMENTED-NEEDS-EVIDENCE | I by construction. Would be confirmed by the GL2 run's execution records. |
 | GL9 | Native Codex Goals | OWNER-ACTION | Depends on U3. **Action:** Codex login through an existing ChatGPT entitlement (DEC2 §3); no billed API. |
@@ -247,8 +273,8 @@ repair; no new run is needed.
 |---|---|---|---|
 | UN2 (Claude Code, Kilo) | Qualified harnesses | COMPLETE-QUALIFIED† | Probes k1–k3 and c1–c3† (PROVIDER_CAPABILITIES); R1–R6†. |
 | OP4 | Kilo ACP in-band cancel and `session/load` | COMPLETE-QUALIFIED† | ACP†: "293 ms… 425 ms… `session/load`… history replayed". |
-| U1 | ACP worker adapter in the product | PARTIAL | R1D: ACP client `acp.py` + research note against a stub agent (mission R1), awaiting review; not yet integrated into harness selection. (2026-12-06) |
-| U3 | Codex, Antigravity | OWNER-ACTION | R2D Codex normalizer (documented-format fixtures) in review; R2E Antigravity research merged; both adapters need installs and logins (owner-decisions #16; Codex login DEC2). (2026-12-06) |
+| U1 | ACP worker adapter in the product | PARTIAL | `acp.py` client integrated. ACP worker transport is task R4B (running); the principal wires it into `runworker` behind the Low launcher. (2026-12-06 APPR4) |
+| U3 | Codex, Antigravity | PARTIAL | **Antigravity:** `agy` 1.5.25 verified (SHA-512 = manifest, Authenticode Google LLC) and installed user-local (`docs/security/SUPPLY_CHAIN_ANTIGRAVITY_2026-12-06.md`). Adapter with billing-route guard is task R4E (queued). Owner login prepared (`docs/operations/OWNER_LOGIN_HARNESSES.md`). **Codex:** adapter is task R4D (running); installation needs an owner decision (not authorized), then a ChatGPT login. No inference has run on either. (2026-12-06 APPR4) |
 | UN5 | IDE integrations (discover editors; open project, file or diff) | NOT-STARTED | P. |
 | UN6 | Connections workspace | PARTIAL | Native 8/8 (EVIDENCE 2026-12-05, W5). Authentication, readiness and qualification: P. |
 | UN3, LA6 | Local coding-agent qualification | PARTIAL | Route verified, not qualified (D61 EVIDENCE). Root cause: Kilo's 5-minute timeout (EVIDENCE "LAI checks"). **Missing:** a re-run with `options.timeout` (D65) or a lighter harness. Not a release gate on this host (LAI §15). |
@@ -260,14 +286,14 @@ repair; no new run is needed.
 |---|---|---|---|
 | WS1 | Inline diffs and line notes | IMPLEMENTED-NEEDS-EVIDENCE | Native render screenshot `nexus-diff-inspector-integrated-1920x1080.png`; no EVIDENCE entry. **Missing:** an end-to-end run, as in A05 (UI). |
 | WS2 | Native capture, annotation, feedback to the principal | COMPLETE-QUALIFIED | EVIDENCE "W3 native capture qualification", 7/7, and "W3 UI native end-to-end", 9/9 ("delivered to the dcc-auto principal"). |
-| WS2 (rest) | Import of external screenshots; before/after; task linking acceptance | PARTIAL | REQUIREMENTS: "import of external screenshots P". No before/after run is recorded. |
-| WS3 | Visual regression | PARTIAL | R1C harness integrated; native baselines not yet captured. (2026-12-06) |
-| WS4 | Per-task application previews | PARTIAL | R1A backend + R1E API/panel integrated (503 until a launcher is bound); Low-integrity launcher binding and the Tauri control (owner-decisions #13) pending with the principal engineer. (2026-12-06) |
-| WS5 | Integrated terminal | OWNER-ACTION | R2WA research and design merged (docs/research/terminal.md); implementation needs owner approval of the dependencies and the teardown rule (owner-decisions #15). (2026-12-06) |
+| WS2 (rest) | Import of external screenshots; before/after; task linking acceptance | IMPLEMENTED-NEEDS-EVIDENCE | R4G: external PNG/JPEG import (10 MB cap), before/after comparison and task linking, with vitest coverage. No native run yet. (2026-12-06 STATUS5) |
+| WS3 | Visual regression | PARTIAL | R1C harness integrated. Native attach mode is task R4F (queued); the principal then captures the native baselines. (2026-12-06 APPR4) |
+| WS4 | Per-task application previews | IMPLEMENTED-NEEDS-EVIDENCE | R1A/R1E backend, API and panel. The Low launcher is bound in `api.serve` (D89; the test proves Low integrity, the committed clone and the denied trusted write) and the Tauri `api_preview_control` command exists. No native start/stop run from the desktop yet. (2026-12-06 STATUS5) |
+| WS5 | Integrated terminal | COMPLETE-QUALIFIED | APPR4 dependencies verified and pinned. Backend qualified natively (cargo, real ConPTY: I/O, resize, exit code, job ends descendants). Front end R4A, emergency-stop wiring R6A (dcc-auto). **Native desktop end to end PASS** (`terminal_drive.mjs`, runtime `50b7f0bcfe0f`): the owner session is Medium in the registered checkout with no provider key; the task sandbox is Low (S-1-16-4096) in a clone with no provider key; its write to the trusted worktree is denied; Close all ends both sessions and the Low clone is removed. Screenshots in `docs/design/screenshots/2026-12-06/terminal-native/`. (2026-12-06 STATUS5) |
 | WS5 | File and worktree inspection | PARTIAL | D70 read-only tree and file API through git with tests; UI delegated (mission W6); no native run yet. (updated 2026-12-05 evening) |
-| WS5 | Conversation checkpoints | PARTIAL | R2WB research and design merged (docs/research/conversation-checkpoints.md: Claude --resume/--fork-session, Kilo --session/--fork, supervisor-owned record); implementation pending (principal engineer). (2026-12-06) |
+| WS5 | Conversation checkpoints | PARTIAL | Anchor mode approved by APPR4 §4 interpretation (D90). Implementation is task R4C (running on dcc-auto); the principal wires the store v5 migration and owner-only commands. (2026-12-06 APPR4) |
 | A0-7 | Persistent principal sessions (exact continuation) | COMPLETE-QUALIFIED† | A0-7; session `92eae73a…` carried across R3, R4 and R5†. |
-| WS6 | Element inspection (CDP, UI Automation) | PARTIAL | R2WC research + read-only CDP probe `cdp_inspect.py` with stub tests integrated; not yet run against the native app or wired into Visual feedback. (2026-12-06) |
+| WS6 | Element inspection (CDP, UI Automation) | PARTIAL | Read-only CDP probe integrated. R4F (queued) adds DPR mapping, selector lookup and iframe/shadow traversal; the principal runs it against the native app. Not yet wired into Visual feedback. (2026-12-06 APPR4) |
 
 ## Area 14: NEXUS Mobile
 

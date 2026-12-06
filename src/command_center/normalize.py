@@ -10,7 +10,9 @@ import re
 from typing import Callable
 
 import contracts
+import normalize_agy  # noqa: E402
 import normalize_claude
+import normalize_codex  # noqa: E402
 import normalize_kilo
 
 Normalizer = Callable[[dict, int, contracts.RunContext], list]
@@ -38,11 +40,13 @@ def _tokens_only(fn: Normalizer) -> Normalizer:
 
 
 #: Bump when a provider's mapping changes; `dcc store reprocess` re-derives older events (D39).
-NORMALIZER_VERSION: dict[str, int] = {"kilo": 2, "claude": 3}
+NORMALIZER_VERSION: dict[str, int] = {"kilo": 2, "claude": 3, "agy": 1, "codex": 1}
 
 NORMALIZERS: dict[str, Normalizer] = {
     "kilo": _tokens_only(normalize_kilo.normalize),
     "claude": _tokens_only(normalize_claude.normalize),
+    "agy": _tokens_only(normalize_agy.normalize),  # D92 (AUTH8)
+    "codex": _tokens_only(normalize_codex.normalize),  # D92: registered; dispatch waits for the owner's login
 }
 
 

@@ -866,3 +866,136 @@ REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
   that this was the cause of that specific run. It is the only mechanism found that matches the symptom. The
   improved failure report (`22b01bf`) will show task state, history fields and events if it recurs. A08 stays open
   until a promotion run passes with the fix in place and the reproduction runs stay clean.
+
+## A08 crash-recovery failure: root cause established (2026-12-06 ~15:50 UTC)
+
+- **Second occurrence, with full diagnostics.** Promotion of snapshot `ef856511e644`, which already contained the
+  supervisor.pid fix, was refused: 677 passed, 1 failed. The test reported `C5: RUNNING, attempts 1`, with a
+  `dispatched` event at 15:34:53 and nothing after it.
+- **Evidence from the test's state folder** (`pytest-40437`; run records, registry, events and lock files only, no
+  logs):
+  - C5's run record shows `exit_code 0` and an end time of 15:34:56. The done file exists. The runner pid and start
+    time were recorded correctly. **The work finished; only the bookkeeping did not.**
+  - `supervisor.json` `last_tick` is 15:34:56. `supervisor_started` events stop at 15:34:53 (5 of 7 starts). The
+    supervisors started after that never ticked.
+  - **`state.lock` is EMPTY (0 bytes), created at 15:34:56.41.** The supervisor was killed between `os.open(O_EXCL)`
+    and `os.write`.
+  - `StateLock` treated an unparseable lock as held and waited until its timeout. So every later supervisor exited
+    with "state.lock held", and the project was wedged until someone removed the file.
+- **Root cause:** a create-then-write window in exclusive lock files. It is the same defect class as supervisor.pid
+  (D91), but in the lock taken on **every tick**, which is why a kill hits it far more often. The same window existed
+  in `emit`, where an empty event file would make `pending_events` raise on every tick, and in `heavy_acquire`,
+  where an empty heavy lane lock is never released.
+- **Fix (D91, extended):**
+  - `orch.create_exclusive()` writes a private file and hard-links it into place, so the file is complete or absent
+    at every instant. It is used by StateLock, supervisor.pid, both `emit` paths and the heavy lane lock.
+  - An empty or garbled lock older than 2 s, a remnant of an older runtime, is stale.
+  - `pending_events` skips unparseable remnants.
+  - Temp names are unique per thread and call; the first version collided under three concurrent threads, which
+    `test_concurrent_emits_of_same_kind_are_never_dropped` caught.
+- **Regression evidence:**
+  - `test_empty_state_lock_left_by_a_kill_does_not_wedge_the_project` recreates the exact file left behind. **It
+    fails on the previous code** ("state.lock held for >2 s") and passes with the fix.
+  - `test_create_exclusive_is_complete_or_absent_and_events_skip_remnants`.
+  - The two supervisor.pid reproductions.
+  - Crash-injection and supervisor tests: 29 passed after the fix (one flaky failure, fixed as described above).
+- **Correction:** the earlier statement that the supervisor.pid window was "the only mechanism found" is superseded.
+  The observed failure was the **state.lock** window. The supervisor.pid fixes remain valid, but were not what
+  occurred here.
+- **Open until confirmed:** A08 closes after a promotion run and repeated crash-injection runs pass with this fix.
+
+## A08 confirmation and runtime deploy (2026-12-06 ~16:12 UTC)
+
+- **Under load, with the fix:** the crash-injection test passed **20/20** (5 rounds × 4 concurrent copies), running
+  alongside a promotion.
+- **Promotion of `4137eadbe8c7`** (contains `4137ead`): **680 passed, 7 skipped**, with the extra concurrent load.
+- **Restarts onto the new runtime:**
+  - dcc-auto: supervisor 31364. A principal session (runner 4748) and the workers kept running; the lease is still
+    held.
+  - nexus-r6-units: supervisor 46924, idle.
+  - API: serving = promoted = `4137eadbe8c7`, `stale: false`.
+- **A08 status:**
+  - Root cause established: an empty `state.lock` left by a kill.
+  - Fixed and regression-tested; the regression test fails on the old code.
+  - Confirmed by one promotion run and 20 load runs.
+  - It stays under observation in every later promotion. Any recurrence now reports task state, registry fields and
+    events.
+
+## Integrated terminal: native desktop end to end PASS (2026-12-06 ~17:20 UTC)
+
+- **Setup:**
+  - runtime `50b7f0bcfe0f`, promoted (939 passed); supervisors and API restarted onto it (`stale: false`);
+  - native release build of canonical with `terminal.rs`;
+  - driver `docs/operations/probes/terminal_drive.mjs` through `qualify_w3_ui.py` on dcc-auto's native lane (CDP
+    on loopback; lane released afterwards).
+- **Owner terminal:**
+  - `Medium Mandatory Level (S-1-16-8192)`;
+  - cwd `C:\Users\goe\.dcc\work\dcc-auto` (the registered checkout);
+  - `DEEPSEEK_API_KEY` absent;
+  - banner "OWNER TERMINAL" shown.
+- **Task sandbox for R4D:**
+  - banner "NEXUS task sandbox | Low integrity | … clone of r4d-codex-adapter at 456e772";
+  - `Low Mandatory Level (S-1-16-4096)`;
+  - cwd `~\.nexus-agents\_terminals\765b00f79799\repo`;
+  - `DEEPSEEK_API_KEY` absent;
+  - `Set-Content` into the trusted worktree `wt-r4d-codex-adapter` was **denied**, and the file does not exist.
+- **Close all (confirmed):** both sessions ended, and **the Low clone was removed**. The startup sweep also removed
+  three clones left by the earlier runs (before the console-close fix).
+- **Defects found and fixed during these runs:**
+  1. The owner terminal refused dcc-auto's registered checkout inside the data root.
+  2. The Low clone was left behind after a console close (Python exits on CTRL_CLOSE_EVENT without `finally`).
+  3. Two driver flaws: markers matched the echoed command, and the Close-all detection was wrong.
+- **Screenshots:** `docs/design/screenshots/2026-12-06/terminal-native/` (owner-medium, task-sandbox-low, closed).
+
+## Antigravity login verified; entitlement check made real (2026-12-06 ~17:38 UTC, owner mandate STATUS6)
+
+- **Owner's report:** the owner updated the Antigravity application and signed in with a personal Google account.
+  The application was still open during this check.
+- **The NEXUS binary is unchanged:** `~\.nexus-toolsgy.5.25gy.exe` still has SHA-512 `e1fed5a7…`. There is
+  no other CLI install (`%LOCALAPPDATA%gyin` absent).
+- **`agy usage`:** auto-update disabled, no API-key or ADC variables, no inference. Exit 0. Output:
+  `Gemini Models<TAB>Weekly Limit Remaining<TAB>100%<TAB>2026-12-13T17:37:53Z`. **The CLI recognises the owner's
+  sign-in.**
+- **Billing settings:**
+  - No `settings.json` exists for the CLI, and the shared `~\.gemini\config\config.json` sets no credit, overage,
+    provider or auth route, so defaults apply.
+  - NEXUS additionally forces `useG1Credits:false` per run.
+  - The account-level "AI Credit Overages" choice is not stored locally and **cannot be verified from this host**.
+- **Adapter:** `agy_adapter._usage_remaining` now parses the verified row shape. Any other output is still refused
+  (`entitlement_unverified`). Against the real output, `entitlement_check` returns None, which means allowed.
+  `tests/test_agy_adapter.py`: 74 passed.
+- **Pending:** a recheck of `agy usage` after the owner closes the application (background watcher armed).
+
+- **Recheck after the owner closed the Antigravity application** (no Antigravity IDE process at 17:45:34 UTC): `agy usage` exit 0, `Gemini Models / Weekly Limit Remaining / 100% / 2026-12-13T17:45:37Z`. The CLI keeps its own sign-in, so the application does not need to stay open.
+
+## Guarded goal continuation: controlled operational qualification (2026-12-06 17:49–18:17 UTC; AUTH8 §6, SD21)
+
+- **Plan:** `docs/plan/missions/2026-12-06-CQ-guarded-continuation-qualification.md`.
+- **Project nexus-r6-units:** idle, with its own supervisor. dcc-auto was not touched.
+- **Configuration for the run:** `goal_continuation` true, cooldown 180 s, no-progress limit 2. Reverted afterwards.
+- **No mission was delivered and no trigger event was pending,** so the only path to the principal was guarded
+  continuation.
+- **Finding, not a defect:** the project's `runtime` block is read at supervisor start, and only
+  `<state>/config.json` is re-read per tick. The first 11 minutes passed without a continuation until the
+  supervisor was restarted (18:01:15). This is documented in `orch.config()`.
+
+| Check | Observed | Result |
+|---|---|---|
+| Continuation activates the principal when idle with unmet criteria | 18:01:19: continuation 1 for `G-CQ-progress`; principal session 18:01:13 (lease 47352). It created **CQ1**; the DeepSeek worker ran it; principal 18:04:05 reviewed and merged it | PASS |
+| Evidence-based completion | `G-CQ-progress` complete at 18:05:20 when its criterion (CQ1 merged) was satisfied | PASS |
+| Completed goals do not restart | `G-CQ-progress` stayed at 1 continuation until the end (18:17+) | PASS |
+| Blocked goals do not loop | `G-CQ-blocked`: continuations at 18:05:40 and 18:08:40 (the principal created no task, as instructed), then **blocked** at 18:11:40, "no measurable progress after 2 continuations" | PASS |
+| Owner pause suppresses continuation | Pause at 18:11:59, then eligible goal `G-CQ-pause` created: **0 continuations and no principal session in 4 min** (to 18:16:06) | PASS |
+| Resume restores eligibility | Resume 18:16:16; continuation at 18:16:27 | PASS |
+| Owner stop of a goal | `goal_cancel` for `G-CQ-pause`, accepted | PASS (cancelled goals are not eligible, by state) |
+| No duplicate principal sessions | Four activations (18:01:13, 18:04:05, 18:05:21, 18:08:24), strictly sequential; the lease was free between holders | PASS |
+| Provider and route policy | Every activation: Claude Code `opus`, effort flag omitted (Opus 5.5 default Medium), subscription route; the worker ran DeepSeek Flash (project default) | PASS |
+| Durable continuation evidence | `goal_continuations` rows and goal events in the store; `goal_continue` events | PASS |
+
+- **Not exercised in this run:**
+  - project **emergency stop** during a continuation (its effect on workers and the lease is qualified separately,
+    T5/D34);
+  - the per-day activation cap (40/day), which was not reached.
+
+SD21 is now qualified for the mechanism. The promotion-architecture part of SD21 remains research only.
+

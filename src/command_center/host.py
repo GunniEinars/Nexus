@@ -170,13 +170,14 @@ def candidates(rule: dict, env: dict | None = None, which=shutil.which) -> list[
     return out
 
 
-def _run_version_probe(path: str, timeout: float) -> tuple[int | None, str]:
+def _run_version_probe(path: str, timeout: float, args: tuple[str, ...] = ("--version",),
+                       real_profile: bool = False, agy_log: bool = False) -> tuple[int | None, str]:
     """G17 (D85): a discovered executable is untrusted. Its `--version` runs at Low integrity inside an owned Job
     Object (terminated on timeout), with a minimal environment (no credentials, no user PATH) and its output captured
     to a Low-labelled scratch folder. Falls back to a plain bounded run only where Low execution is unavailable
     (non-Windows)."""
     if sys.platform != "win32":
-        r = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([path, *args], capture_output=True, text=True, timeout=timeout)
         return r.returncode, (r.stdout or "") + "\n" + (r.stderr or "")
     import tempfile
     import lowil
@@ -188,11 +189,17 @@ def _run_version_probe(path: str, timeout: float) -> tuple[int | None, str]:
         env = {"SystemRoot": sysroot, "PATH": os.pathsep.join([str(Path(path).parent), str(Path(sysroot) / "System32")]),
                "TEMP": str(work), "TMP": str(work), "USERPROFILE": str(work), "HOME": str(work),
                "LOCALAPPDATA": str(work), "APPDATA": str(work), "NO_COLOR": "1"}
+        if real_profile:  # D92 status probes: the harness must find the owner's sign-in state (read only, at Low)
+            for k in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "USERNAME"):
+                if os.environ.get(k):
+                    env[k] = os.environ[k]
+            env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
         job = ownedjob.OwnedJob()
         out_file = work / "out.txt"
         try:
             with open(out_file, "w", encoding="utf-8", errors="replace") as out:
-                proc = job.spawn_low([path, "--version"], cwd=str(work), env=env, stdout=out)
+                pre = ["--log-file", str(work / "agy.log")] if agy_log else []  # auth record goes to the log
+                proc = job.spawn_low([path, *pre, *args], cwd=str(work), env=env, stdout=out)
                 try:
                     code = proc.wait(timeout)
                 except subprocess.TimeoutExpired:
@@ -202,7 +209,10 @@ def _run_version_probe(path: str, timeout: float) -> tuple[int | None, str]:
                     proc.close()
         finally:
             job.close()
-        return code, out_file.read_text(encoding="utf-8", errors="replace")
+        text = out_file.read_text(encoding="utf-8", errors="replace")
+        if agy_log and (work / "agy.log").exists():  # read here, deleted with the folder below
+            text += "\n" + (work / "agy.log").read_text(encoding="utf-8", errors="replace")
+        return code, text
     finally:
         import shutil
         shutil.rmtree(work, ignore_errors=True)
@@ -221,6 +231,61 @@ def version(path: str, timeout: float = 30) -> str | None:
     hits = [l for l in lines if re.search(r"\d+\.\d+", l)]  # e.g. Ollama prints a "could not connect" warning first
     pick = next((l for l in hits if not l.lower().startswith("warning")), hits[0] if hits else lines[0])
     return pick[:200]
+
+
+_AGY_ROW = re.compile(r"^([^\t]+)\t([^\t]*Limit Remaining)\t(\d{1,3}(?:\.\d+)?)%\t(\d{4}-\d{2}-\d{2}T[\d:]{8}Z)$")
+_AGY_AUTH = re.compile(r"authMethod=([A-Za-z_-]+),\s*quotaProject=([^\s,]*)")
+_AGY_MODEL = re.compile(r"^(gemini-[a-z0-9.-]+)\t(.+)$")
+
+
+def harness_status(harness: str, path: str, timeout: float = 90) -> dict:
+    """D92 (AUTH8 §3): what Connections may show about an integrated harness, measured, never assumed. Read-only
+    commands at Low integrity, no inference: Antigravity `usage` and `models`; Codex `login status`. The account
+    e-mail that agy logs is never returned. Anything not measured is reported as unknown, never invented."""
+    if path.lower().endswith(SHIM_SUFFIXES):
+        return {"state": "unknown", "reason": "script shim; configure the executable"}
+    try:
+        if harness == "antigravity":
+            code, text = _run_version_probe(path, timeout, ("usage",), real_profile=True, agy_log=True)
+            rows = [{"pool": m.group(1).strip(), "limit": m.group(2).strip(), "remaining_pct": float(m.group(3)),
+                     "resets_utc": m.group(4)}
+                    for m in (_AGY_ROW.match(l.strip()) for l in text.splitlines()) if m]
+            auth = _AGY_AUTH.search(text)
+            route = None
+            if auth:
+                route = ("personal_google_oauth" if auth.group(1).lower() == "consumer" and not auth.group(2)
+                         else "refused_non_personal_or_cloud_project")
+            mcode, mtext = _run_version_probe(path, timeout, ("models",), real_profile=True)
+            models = [{"id": m.group(1), "label": m.group(2).strip()}
+                      for m in (_AGY_MODEL.match(l.strip()) for l in mtext.splitlines()) if m] if mcode == 0 else []
+            efforts = sorted({mm["id"].rsplit("-", 1)[-1] for mm in models
+                              if mm["id"].rsplit("-", 1)[-1] in ("low", "medium", "high", "xhigh", "max")})
+            signed_in = code == 0 and bool(rows)
+            return {"state": "signed_in" if signed_in else ("not_signed_in" if "not logged into" in text.lower()
+                                                            else "unknown"),
+                    "auth_route": route or "unknown", "quota": rows, "models": models, "reasoning_profiles": efforts,
+                    "billing": {"authorized": "included quota of the owner's personal Google account (AUTH8)",
+                                "enforced": ["useG1Credits:false per session", "no Gemini API key", "no ADC",
+                                             "no Cloud quota project", "stop at exhaustion"]}}
+        if harness == "codex":
+            code, text = _run_version_probe(path, timeout, ("login", "status"), real_profile=True)
+            low = text.lower()
+            if "not logged in" in low:
+                state, route = "not_signed_in", "none"
+            elif "chatgpt" in low:
+                state, route = "signed_in", "chatgpt"
+            elif "api key" in low or "api_key" in low:
+                state, route = "refused", "api_key_route_not_authorized"
+            else:
+                state, route = "unknown", "unknown"
+            return {"state": state, "auth_route": route, "quota": None, "models": None,
+                    "notes": "Codex reports no quota or model list without a session; shown as unknown",
+                    "billing": {"authorized": "existing ChatGPT plan entitlements only (AUTH8)",
+                                "enforced": ["OPENAI_API_KEY/CODEX_API_KEY/OPENAI_BASE_URL stripped",
+                                             "API-key login refused", "no paid fallback"]}}
+    except (OSError, subprocess.TimeoutExpired, PermissionError) as exc:
+        return {"state": "unknown", "reason": type(exc).__name__}
+    return {"state": "unknown", "reason": "no status probe for this harness"}
 
 
 def loopback_probe(url: str, timeout: float = 1.5) -> dict:
@@ -394,7 +459,16 @@ def discover(data_root: Path, probe_versions: bool = True, probe_runtimes: bool 
         entry = {"role": rule.get("role", "tool"), "found": c, "selected": next((e["path"] for e in c if e["auto_select"]), None)}
         if rule.get("harness"):
             entry["harness"] = rule["harness"]
-            entry["adapter_manifest"] = (DISCOVERY_FILE.parent / "adapters" / f"{rule['harness']}.json").is_file()
+            manifest = DISCOVERY_FILE.parent / "adapters" / f"{rule['harness']}.json"
+            entry["adapter_manifest"] = manifest.is_file()
+            if manifest.is_file():
+                try:
+                    # drafts say "qualified": false; the established manifests (kilo, claude-code) carry no flag
+                    entry["qualified"] = json.loads(manifest.read_text(encoding="utf-8")).get("qualified", True) is not False
+                except (OSError, ValueError):
+                    entry["qualified"] = False
+            if probe_versions and entry["selected"] and rule["harness"] in ("antigravity", "codex"):
+                entry["status"] = harness_status(rule["harness"], entry["selected"])
         if rule.get("endpoint") and probe_runtimes:
             endpoint = rule["endpoint"]
             if name == "lms":  # D64: the owner's LM Studio server may not be on the default port (found: 1235)

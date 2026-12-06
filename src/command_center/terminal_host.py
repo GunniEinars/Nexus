@@ -20,6 +20,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -63,14 +64,36 @@ def run(project_id: str, task_id: str, data_root: Path, root: Path | None = None
     import ownedjob
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is the Low shell's, not the helper's
     root = Path(root) if root else Path.home() / ".nexus-agents" / "_terminals"
+    sweep_stale(root)
     wt, branch = task_worktree(data_root, project_id, task_id)
     folder = lowpreview.prepare_clone(data_root, wt, root)
+    _owner_marker(folder).write_text(f"{os.getpid()} {_proc_start(os.getpid())}", encoding="utf-8")
     head = subprocess.run(["git", "-C", str(folder / "repo"), "rev-parse", "--short", "HEAD"], capture_output=True,
                           text=True, creationflags=0x08000000).stdout.strip()
     print(f"NEXUS task sandbox | Low integrity | project {project_id} | task {task_id} | "
           f"clone of {branch or 'HEAD'} at {head} | changes here are not integrated", flush=True)
     guard = lowil.MsysNamespaceGuard(lowpreview._owner_msys_dlls() if msys_dlls is None else msys_dlls)
     job = ownedjob.OwnedJob()
+    lock = threading.Lock()
+    done = []
+
+    def cleanup() -> None:
+        with lock:
+            if done:
+                return
+            done.append(True)
+            try:
+                job.terminate()  # anything the Low shell left behind (owned job only, D34)
+            finally:
+                job.close()
+                guard.close()
+                lowil.clear_label(folder)
+                lowpreview.remove_tree(folder)
+                _owner_marker(folder).unlink(missing_ok=True)
+
+    # Closing the pseudo console sends CTRL_CLOSE_EVENT. Python would exit at once without running `finally`, so the
+    # clone would stay behind: clean up here, within the grace period Windows gives (about 5 s).
+    handler = _install_close_handler(cleanup) if inherit_console else None
     try:
         cmd = argv or shell_argv()
         proc = job.spawn_low([lowil.resolve_exe(cmd[0]), *cmd[1:]], cwd=str(folder / "repo"),
@@ -79,13 +102,65 @@ def run(project_id: str, task_id: str, data_root: Path, root: Path | None = None
         code = proc.wait()
         return int(code or 0)
     finally:
+        cleanup()
+        del handler
+
+
+def _owner_marker(folder: Path) -> Path:
+    """`<root>/<id>.owner`: the helper (pid, creation time) owning clone `<root>/<id>`, kept outside the clone."""
+    return folder.parent / f"{folder.name}.owner"
+
+
+def _proc_start(pid: int):
+    import orch
+    return orch.proc_start(pid)
+
+
+def sweep_stale(root: Path) -> list[str]:
+    """Remove clones whose helper is gone (a crash, or a kill before cleanup). A clone without a live owner is never
+    in use: its Low shell ran inside the helper's job, which ended with the helper."""
+    import orch
+    import lowil
+    import lowpreview
+    removed = []
+    if not Path(root).is_dir():
+        return removed
+    for d in Path(root).iterdir():
+        if not d.is_dir():
+            continue
         try:
-            job.terminate()  # anything the Low shell left behind (owned job only, D34)
-        finally:
-            job.close()
-            guard.close()
-            lowil.clear_label(folder)
-            lowpreview.remove_tree(folder)
+            pid, start = _owner_marker(d).read_text(encoding="utf-8").split()
+            if orch.alive(int(pid), None if start == "None" else int(start)):
+                continue
+        except (OSError, ValueError):
+            pass
+        try:
+            lowil.clear_label(d)
+        except OSError:
+            pass
+        if lowpreview.remove_tree(d):
+            _owner_marker(d).unlink(missing_ok=True)
+            removed.append(d.name)
+    return removed
+
+
+def _install_close_handler(cleanup):
+    import ctypes
+    from ctypes import wintypes
+    HANDLER = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+
+    def on_event(kind: int) -> bool:
+        if kind in (2, 5, 6):  # CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT
+            try:
+                cleanup()
+            except Exception:  # noqa: BLE001 - best effort inside the grace period
+                pass
+            return False  # let the default handler end the helper now that cleanup is done
+        return kind in (0, 1)  # Ctrl+C / Ctrl+Break belong to the shell: the helper ignores them
+
+    cb = HANDLER(on_event)
+    ctypes.WinDLL("kernel32").SetConsoleCtrlHandler(cb, True)
+    return cb  # keep a reference for the lifetime of the session
 
 
 def main(argv: list[str]) -> int:
