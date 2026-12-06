@@ -14,6 +14,10 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+# Runtime snapshots carry only src/ and tests/: the drivers live under docs/, so promotion runs skip this module.
+pytestmark = pytest.mark.skipif(not (REPO_ROOT / "docs" / "operations" / "probes").is_dir(),
+                                reason="probe drivers are not part of a runtime snapshot")
+
 # One repository-relative path per driver. R8B and R8C append one entry each.
 DRIVERS = [
     "docs/operations/probes/preview_drive.mjs",
