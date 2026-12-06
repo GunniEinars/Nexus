@@ -93,3 +93,17 @@ def test_task_sandbox_result_is_low_and_without_credentials(tmp_path, monkeypatc
 def test_invalid_ids_are_refused(project, task, tmp_path):
     with pytest.raises(ValueError):
         terminal_host.task_worktree(tmp_path, project, task)
+
+
+def test_sweep_removes_only_clones_without_a_live_helper(tmp_path):
+    root = tmp_path / "terms"
+    (root / "dead" / "repo").mkdir(parents=True)
+    (root / "dead.owner").write_text("4294967292 1", encoding="utf-8")       # helper gone (crash or kill)
+    (root / "orphan" / "repo").mkdir(parents=True)                          # no marker at all
+    (root / "live" / "repo").mkdir(parents=True)
+    import orch
+    (root / "live.owner").write_text(f"{os.getpid()} {orch.proc_start(os.getpid())}", encoding="utf-8")
+    removed = sorted(terminal_host.sweep_stale(root))
+    assert removed == ["dead", "orphan"]
+    assert (root / "live" / "repo").exists() and (root / "live.owner").exists()   # an active sandbox is never touched
+    assert not (root / "dead.owner").exists()

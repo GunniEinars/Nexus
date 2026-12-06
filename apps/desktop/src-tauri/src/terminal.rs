@@ -335,10 +335,22 @@ fn owner_cwd(project_id: &str, task_id: Option<&str>) -> Result<PathBuf, String>
     if low.starts_with(&sys) {
         return Err("system directories are refused".into());
     }
-    if low.starts_with(&state) && !(low.contains("\\worktrees\\") && low.starts_with(&format!("{state}\\projects\\"))) {
+    if low.starts_with(&state) && !state_path_allowed(&low[state.len()..]) {
         return Err("NEXUS state directories are refused".into());
     }
     Ok(p)
+}
+
+/// Inside the data root only registered checkouts are terminal directories: `work\<project>` (managed clones such as
+/// dcc-auto) and `projects\<project>\worktrees\<task>`. Never `projects\<p>\state`, `runtime`, `api`, `bin` or the
+/// data root itself. `rest` is the lowercase path after the data root.
+pub fn state_path_allowed(rest: &str) -> bool {
+    let parts: Vec<&str> = rest.split('\\').filter(|s| !s.is_empty()).collect();
+    match parts.as_slice() {
+        ["work", _project, ..] => true,
+        ["projects", _project, "worktrees", _task, ..] => true,
+        _ => false,
+    }
 }
 
 // ------------------------------------------------------------------------------------------------- the sessions
@@ -633,6 +645,21 @@ mod tests {
         assert!(!valid_size(19, 24) && !valid_size(80, 201));
         assert!(valid_task("R4A") && valid_task("t-1.x"));
         assert!(!valid_task("..") && !valid_task("a b") && !valid_task("a\"b") && !valid_task(""));
+    }
+
+    #[test]
+    fn only_registered_checkouts_inside_the_data_root() {
+        assert!(state_path_allowed("\\work\\dcc-auto"));
+        assert!(state_path_allowed("\\work\\dcc-auto\\apps"));
+        assert!(state_path_allowed("\\projects\\dcc-auto\\worktrees\\wt-r4d"));
+        assert!(!state_path_allowed(""));
+        assert!(!state_path_allowed("\\work"));
+        assert!(!state_path_allowed("\\projects\\dcc-auto\\state"));
+        assert!(!state_path_allowed("\\projects\\dcc-auto"));
+        assert!(!state_path_allowed("\\projects\\dcc-auto\\worktrees"));
+        assert!(!state_path_allowed("\\runtime\\abc"));
+        assert!(!state_path_allowed("\\api"));
+        assert!(!state_path_allowed("\\bin"));
     }
 
     #[test]
