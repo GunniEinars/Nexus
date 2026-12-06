@@ -1783,3 +1783,106 @@ commit `867444aa`, MIT):
   - its write into the trusted worktree is denied, and the uncommitted file is absent;
   - termination closes the port.
 - The desktop's Start and Stop need a Tauri command (dcc-auto open question #13), which follows separately.
+
+## D90 — Owner approvals APPR4: terminal architecture, harness work without credentials, mission R4
+
+Interpretation of owner mandate APPR4 (2026-12-06), recorded verbatim under the mandate id **APPR4**. The id is not
+"R4", because "R4" names the delegated mission.
+
+### Integrated terminal (decision #15; WS5)
+
+The dependencies are verified and pinned: `docs/security/SUPPLY_CHAIN_TERMINAL_2026-12-06.md`. The architecture
+follows `docs/research/terminal.md`: the PTY is in the Tauri Rust process; there is no listener, socket or API route.
+That design is extended as follows.
+
+- **Two session profiles, both owner-initiated:**
+  - **`owner`:** an interactive PowerShell at **Medium**, in the project's main checkout or a task worktree.
+    - The banner says "OWNER TERMINAL · MEDIUM · NOT A SANDBOX".
+    - This is the owner's own workstation authority. NEXUS does not create it for agents.
+  - **`task-low`:** an interactive PowerShell at **Low** integrity, in a fresh clone of the task's committed HEAD.
+    - It is the same mechanism as previews (D89): labelled Low, minimal environment without credentials, owned job,
+      msys guard.
+    - It is the workflow for inspecting or reproducing a worker's work without trusting it.
+    - It is started inside the ConPTY by a Medium helper (`dcc.py terminal-host`). The helper creates the Low process
+      with the inherited console and only waits for it.
+- **No agent path to a terminal:**
+  - The commands are Tauri IPC from the `main` window only.
+  - They are never exposed through the local API, the remote gateway, MCP or any principal broker verb.
+  - Low processes cannot drive the Medium desktop window (UIPI).
+  - The principal (trusted Medium component, D82) and workers keep their own run paths. The workers' path is Low
+    and enforced.
+  - **Interactive terminal sessions are distinct from captured agent output.** Captured output stays in Runs as
+    normalized events. Terminal bytes are never written to the store, logs, events or remote.
+- **Ownership and lifecycle:**
+  - Each session's root process is assigned to a NEXUS-owned Job Object (`KILL_ON_JOB_CLOSE`) right after spawn.
+    The pid cannot be reused, because conpty holds the handle (supply-chain finding 3).
+  - Close follows terminal.md §6.10: drop the writer, keep draining, and run `ClosePseudoConsole` (via `Drop`) on a
+    teardown thread.
+    - `ClosePseudoConsole` is authorized as the console-teardown primitive for sessions NEXUS itself created. This is
+      a narrow exception to AGENTS rule 1, which concerns killing processes by name or pid.
+    - Descendants left after the console closes are ended by closing the session's own job: owned processes only,
+      as D34 requires.
+    - `Process::exit` and `TerminateProcess` on the shell are never called.
+- **Emergency stop and project scope:**
+  - A project's emergency stop also closes that project's `task-low` sessions.
+  - `owner` sessions are the owner's own and are listed but not closed by agents' controls.
+  - Desktop exit closes every session; the job ensures nothing survives.
+  - **Recovery** is honest: sessions do not survive a desktop restart. They are shown as ended, and the owner
+    reopens them. There is no hidden reattachment.
+- **Controls:**
+  - session ids are random 128-bit and bound to the `main` window; there is no attach from another window or
+    process;
+  - no clipboard, image, serialize or web-links addons, so OSC 52 clipboard writes are not honoured;
+  - OSC 8 links are inert; copy and paste happen only by explicit owner action, and multi-line paste needs
+    confirmation;
+  - title changes are ignored;
+  - backpressure without data loss, a 5,000-line in-memory scrollback, and nothing persisted;
+  - sensitive output is never stored or transmitted (in-memory only);
+  - writes of at most 64 KiB and at most 4 sessions.
+- **Fixed command line.** The shell command line is built by NEXUS only: `conpty` does not quote arguments (supply-
+  chain finding 1).
+- **Qualification is native:** real ConPTY sessions driven from the built desktop (open, I/O, resize, close
+  without force-kill, job cleanup of descendants, Low integrity verified by `whoami /groups`, denial of writes to the
+  trusted worktree, emergency stop). Mocked tests are not sufficient (APPR4 §1).
+
+### Harness work without credentials (decision #16; APPR4 §2–§3)
+
+- **Antigravity `agy` 1.5.25:**
+  - It is verified (publisher, source, SHA-512 from the official manifest, Authenticode, licence and terms) and
+    installed user-local by the principal engineer, by downloading the exact binary. The `irm | iex` installer is
+    not used.
+  - There is no PATH change and no `agy install`. Auto-update is disabled for NEXUS runs
+    (`AGY_CLI_DISABLE_AUTO_UPDATE=true`).
+  - **The NEXUS adapter refuses to run** unless all of these hold:
+    - personal Google OAuth is the auth route;
+    - `GEMINI_API_KEY` and `AGY_ADC_AUTH` are absent from the child environment;
+    - settings do not select `modelProvider: gemini`;
+    - `useG1Credits` is not true and AI-credit overages are not "Always";
+    - `--dangerously-skip-permissions` is never passed.
+  - Exhausted or unverifiable entitlements refuse with a reason. No inference runs until the owner has logged in.
+- **Codex:**
+  - adapter, normalizer registration and harness detection without login;
+  - auth is detected by `codex login status` or file existence only, never by reading credential contents;
+  - ChatGPT sign-in only: `OPENAI_API_KEY` and `CODEX_API_KEY` are stripped, and no API route or paid fallback is
+    used.
+
+### Conversation checkpoints (WS5; APPR4 §4)
+
+- APPR4 §4 orders implementation. The principal engineer takes this as approval of the **anchor** design in
+  `docs/research/conversation-checkpoints.md`: metadata only, no transcript content.
+- **Snapshots** stay off and need a separate owner decision.
+- The store schema v5 migration and the three owner-only command kinds are wired by the principal engineer, since
+  `store.py` and `commands.py` are protected.
+
+### Mission R4
+
+- `docs/plan/missions/2026-12-06-R4-terminal-harnesses-workspace.md`, goal **G-R4-engineering** (mandate APPR4).
+- The ids R4A–R4H were verified unused before the goal was created.
+- Principal-engineer items, outside the goal criteria:
+  - terminal backend and the Low helper;
+  - integration of ACP and checkpoints into protected modules;
+  - agy installation;
+  - crash-recovery root cause;
+  - continuation qualification;
+  - visual acceptance index;
+  - native baselines and inspector qualification runs.
