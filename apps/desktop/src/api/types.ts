@@ -355,6 +355,41 @@ export interface TaskDiff {
   integrated?: { merge: string; subject: string } | null;
 }
 
+// ---------------------------------------------------------------- per-task previews (WS4, D81)
+/** Lifecycle states the preview manager records. An unknown future string is rendered as text, never assumed live. */
+export type PreviewState = "starting" | "ready" | "timeout" | "exited" | "failed" | "stopped";
+/** One preview status record. `url` is loopback (`http://127.0.0.1:<port>/`) and only set while live. */
+export interface PreviewStatus {
+  task_id: string;
+  name: string;
+  state: PreviewState | string;
+  port: number;
+  url: string | null;
+  pid: number | null;
+  started_at: string;
+  ready_at: string | null;
+  ended_at: string | null;
+  detail: string;
+}
+
+/** `GET /v1/projects/{id}/tasks/{task}/previews`. `error` is set when the owner's previews config is invalid. */
+export interface PreviewsInfo {
+  configured: string[];
+  previews: PreviewStatus[];
+  launcher: "bound" | "unbound";
+  error?: string;
+}
+
+/** The typed outcome of a start/stop request; the bridge resolves with one of these and never throws. */
+export type PreviewControlOutcome = "started" | "stopped" | "unconfigured" | "conflict" | "not_found" | "rate_limited" | "failed";
+export interface PreviewControlResult {
+  outcome: PreviewControlOutcome;
+  /** The record the API returned on success (state "ready"/"stopped"), when it returned a body. */
+  preview?: PreviewStatus;
+  /** Bounded error text for display on any non-success outcome. */
+  detail?: string;
+}
+
 // ---- Owner commands (D35, D36). "accepted" means stored in the inbox, never "executed".
 export type CommandKind =
   | "pause" | "resume" | "drain" | "stop" | "emergency_stop" | "set_priority" | "set_task_state"

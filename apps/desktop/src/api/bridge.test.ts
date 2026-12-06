@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import { invoke } from "@tauri-apps/api/core";
 import { FakeBridge, TauriBridge } from "./bridge";
-import type { GoalTreeInfo, PendingDevice } from "./types";
+import type { GoalTreeInfo, PendingDevice, PreviewStatus, PreviewsInfo } from "./types";
 
 const DEVICE: PendingDevice = {
   device_id: "dev-0123456789",
@@ -161,5 +161,91 @@ describe("R1B goal tree bridge", () => {
     const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {}, goalTrees: { "proj-alpha": TREE } });
     await expect(bridge.goalTree("proj-alpha")).resolves.toEqual(TREE);
     await expect(bridge.goalTree("other")).resolves.toBeNull();
+  });
+});
+
+describe("R1E previews bridge", () => {
+  const RECORD: PreviewStatus = {
+    task_id: "T1", name: "web", state: "ready", port: 41123, url: "http://127.0.0.1:41123/",
+    pid: 123, started_at: "2026-12-06T00:00:00Z", ready_at: "2026-12-06T00:00:01Z", ended_at: null,
+    detail: "ready",
+  };
+  const INFO: PreviewsInfo = { configured: ["web"], previews: [RECORD], launcher: "bound" };
+
+  it("TauriBridge reads GET /v1/projects/{id}/tasks/{task}/previews", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify(INFO));
+    await expect(new TauriBridge().previews("proj-alpha", "T1")).resolves.toEqual(INFO);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("api_get", {
+      path: "/v1/projects/proj-alpha/tasks/T1/previews",
+    });
+  });
+
+  it("start invokes api_preview_control with action start and parses the record", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify(RECORD));
+    await expect(new TauriBridge().previewStart("proj-alpha", "T1", "web"))
+      .resolves.toEqual({ outcome: "started", preview: RECORD });
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("api_preview_control", {
+      projectId: "proj-alpha", taskId: "T1", name: "web", action: "start",
+    });
+  });
+
+  it("stop invokes api_preview_control with action stop", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify({ ...RECORD, state: "stopped", url: null }));
+    await expect(new TauriBridge().previewStop("proj-alpha", "T1", "web"))
+      .resolves.toMatchObject({ outcome: "stopped", preview: { state: "stopped" } });
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("api_preview_control", {
+      projectId: "proj-alpha", taskId: "T1", name: "web", action: "stop",
+    });
+  });
+
+  it("maps every HTTP failure to a typed outcome and never rejects", async () => {
+    const cases: [string, string][] = [
+      ["HTTP 503: {\"error\": \"preview launcher not configured\"}", "unconfigured"],
+      ["HTTP 409: {\"error\": \"task is not live\"}", "conflict"],
+      ["HTTP 404: {\"error\": \"unknown preview\"}", "not_found"],
+      ["HTTP 429: {\"error\": \"too many commands\"}", "rate_limited"],
+      ["HTTP 400: {\"error\": \"bad id\"}", "failed"],
+      ["API unreachable: connection refused", "failed"],
+    ];
+    for (const [error, outcome] of cases) {
+      vi.mocked(invoke).mockRejectedValue(error);
+      await expect(new TauriBridge().previewStart("proj-alpha", "T1", "web"))
+        .resolves.toMatchObject({ outcome });
+    }
+  });
+
+  it("bounds a long failure detail to 300 characters", async () => {
+    vi.mocked(invoke).mockRejectedValue("x".repeat(500));
+    const result = await new TauriBridge().previewStart("proj-alpha", "T1", "web");
+    expect(result.outcome).toBe("failed");
+    expect(result.detail?.length).toBe(300);
+  });
+
+  it("refuses malformed ids locally without invoking", async () => {
+    const bridge = new TauriBridge();
+    expect((await bridge.previewStart("BAD", "T1", "web")).outcome).toBe("failed");
+    expect((await bridge.previewStart("proj-alpha", "a/b", "web")).outcome).toBe("failed");
+    expect((await bridge.previewStart("proj-alpha", "T1", "Web")).outcome).toBe("failed");
+    expect((await bridge.previewStop("proj-alpha", "T1", "bad name")).outcome).toBe("failed");
+    expect(vi.mocked(invoke)).not.toHaveBeenCalled();
+  });
+
+  it("FakeBridge seeds previews and records start/stop calls", async () => {
+    const bridge = new FakeBridge({
+      projects: [], snapshots: {}, events: {}, previews: { "proj-alpha:T1": INFO },
+    });
+    await expect(bridge.previews("proj-alpha", "T1")).resolves.toEqual(INFO);
+    await expect(bridge.previews("proj-alpha", "T2")).resolves.toEqual({
+      configured: [], previews: [], launcher: "unbound",
+    });
+    await expect(bridge.previewStart("proj-alpha", "T1", "web")).resolves.toEqual({ outcome: "started" });
+    bridge.previewResults.stop = { outcome: "rate_limited", detail: "slow down" };
+    await expect(bridge.previewStop("proj-alpha", "T1", "web")).resolves.toEqual({
+      outcome: "rate_limited", detail: "slow down",
+    });
+    expect(bridge.previewCalls).toEqual([
+      { action: "start", projectId: "proj-alpha", taskId: "T1", name: "web" },
+      { action: "stop", projectId: "proj-alpha", taskId: "T1", name: "web" },
+    ]);
   });
 });
