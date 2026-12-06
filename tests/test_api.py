@@ -552,3 +552,123 @@ def test_g6h_desktop_lists_and_confirms_pending_devices(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ---- R1B: the bounded goal hierarchy -------------------------------------------------------------
+
+def _add_goal(s, gid, level, parent=None, title=None, criteria=None, depends_on=None):
+    """Create a goal directly in the served store (no supervisor): the read model is what is under test."""
+    return s.create_goal(
+        {"goal_id": gid, "title": title or gid, "outcome": "outcome", "level": level, "parent_id": parent},
+        criteria if criteria is not None else [{"kind": "owner_review", "spec": {"question": "ok?"}}],
+        depends_on or [], "owner")
+
+
+def _raw_goal(s, gid, level, parent, created):
+    """Insert a goal row directly, bypassing create_goal's level rule, to model corrupt or very deep stores."""
+    s.db.execute(
+        "INSERT INTO goals (goal_id, parent_id, level, title, outcome, state, priority, responsible, spec_json, "
+        "limits_json, created_by, created_utc, updated_utc, version) "
+        "VALUES (?, ?, ?, ?, ?, 'active', 50, 'owner', '{}', '{}', 'owner', ?, ?, 1)",
+        (gid, parent, level, gid, "outcome", created, created))
+    s.db.commit()
+
+
+def _flatten(tree):
+    out = []
+
+    def walk(nodes):
+        for node in nodes:
+            out.append(node["goal_id"])
+            walk(node["children"])
+
+    walk(tree)
+    return out
+
+
+def test_goal_tree_nests_parents_criteria_counts_and_dependencies(served):
+    srv, s, _ = served
+    _add_goal(s, "P-1", "project", criteria=[
+        {"kind": "owner_review", "spec": {"question": "project done?"}},
+        {"kind": "artifact", "spec": {"path": "out.txt"}},
+    ])
+    _add_goal(s, "M-1", "mission", parent="P-1")
+    _add_goal(s, "T-1", "task", parent="M-1", depends_on=["P-1"])
+    s.set_criterion("P-1.c1", "satisfied", {"check": "owner"})
+
+    before = s.head()
+    code, body, _ = get(srv, "/v1/projects/proj/goals/tree")
+    assert code == 200 and body["schema"] == "v4" and body["truncated"] is False
+    assert body["count"] == 3 and s.head() == before          # read-only
+
+    root = body["tree"][0]
+    assert root["goal_id"] == "P-1" and root["level"] == "project" and root["parent_id"] is None
+    assert root["state"] == "active" and root["blocked_reason"] is None
+    assert root["criteria"]["total"] == 2 and root["criteria"]["met"] == 1
+    assert {c["criterion_id"]: c["state"] for c in root["criteria"]["items"]} == {
+        "P-1.c1": "satisfied", "P-1.c2": "pending"}
+    assert {c["name"] for c in root["criteria"]["items"]} >= {"project done?", "artifact out.txt"}
+
+    mission = root["children"][0]
+    assert mission["goal_id"] == "M-1" and mission["parent_id"] == "P-1"
+    task = mission["children"][0]
+    assert task["goal_id"] == "T-1" and task["depends_on"] == ["P-1"] and task["children"] == []
+
+
+def test_goal_tree_is_bounded_to_500_goals(served):
+    srv, s, _ = served
+    rv = [{"kind": "owner_review", "spec": {"question": "ok?"}}]
+    for i in range(501):
+        _add_goal(s, f"G-{i:04d}", "project", criteria=rv)
+    code, body, _ = get(srv, "/v1/projects/proj/goals/tree")
+    assert code == 200 and body["count"] == 500 and len(body["tree"]) == 500
+    assert body["truncated"] is True                          # a 501st goal exists but is not returned
+    assert "G-0500" not in _flatten(body["tree"])
+
+
+def test_goal_tree_depth_is_bounded_and_reports_truncation(served):
+    srv, s, _ = served
+    for i in range(1, 8):                                     # D1 -> D2 -> ... -> D7
+        _raw_goal(s, f"D{i}", "project", f"D{i - 1}" if i > 1 else None, f"2026-12-06T00:00:0{i}Z")
+    code, body, _ = get(srv, "/v1/projects/proj/goals/tree")
+    assert code == 200 and body["truncated"] is True
+    assert body["count"] == 7 and sorted(_flatten(body["tree"])) == [f"D{i}" for i in range(1, 8)]
+    node = body["tree"][0]
+    depth = 1
+    while node["goal_id"] != "D6":
+        node = node["children"][0]
+        depth += 1
+    assert depth == 6 and [c["goal_id"] for c in node["children"]] == ["D7"]   # level 7 is attached as a leaf
+    assert node["children"][0]["children"] == []
+
+
+def test_goal_tree_parent_cycle_terminates_with_each_goal_once(served):
+    srv, s, _ = served
+    # Create the rows first, then close the cycle with UPDATEs (the FK would refuse a forward reference).
+    _raw_goal(s, "CYC-A", "project", None, "2026-12-06T00:00:01Z")
+    _raw_goal(s, "CYC-B", "project", "CYC-A", "2026-12-06T00:00:02Z")
+    _raw_goal(s, "SELF", "project", None, "2026-12-06T00:00:03Z")
+    s.db.execute("UPDATE goals SET parent_id='CYC-B' WHERE goal_id='CYC-A'")
+    s.db.execute("UPDATE goals SET parent_id='SELF' WHERE goal_id='SELF'")
+    s.db.commit()
+    code, body, _ = get(srv, "/v1/projects/proj/goals/tree")
+    assert code == 200 and body["count"] == 3
+    ids = _flatten(body["tree"])
+    assert sorted(ids) == ["CYC-A", "CYC-B", "SELF"] and len(ids) == len(set(ids))
+
+
+def test_goal_tree_pre_v4_store_is_empty_and_unknown_project_is_404(served, tmp_path):
+    import sqlite3
+    srv, _, _ = served
+    assert get(srv, "/v1/projects/nope/goals/tree")[0] == 404
+
+    root = tmp_path / "legacy-data"
+    pdir = root / "projects" / "legacy"
+    (pdir / "state").mkdir(parents=True)
+    (pdir / "project.json").write_text("{}", encoding="utf-8")
+    con = sqlite3.connect(pdir / "state" / "dcc.sqlite3")
+    con.execute("CREATE TABLE events (seq INTEGER PRIMARY KEY)")
+    con.commit()
+    con.close()
+    assert api.Backend(root).goal_tree("legacy") == {
+        "tree": [], "count": 0, "truncated": False, "schema": "pre-v4"}
