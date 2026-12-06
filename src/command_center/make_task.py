@@ -44,7 +44,15 @@ def build(ns: argparse.Namespace) -> dict:
     orch._need()
     S = orch.S
     tid = ns.id
+    if not orch.valid_task_id(tid):  # R7C: the id becomes <state>/prompts/<id>.md; '../x' or 'CON' must not
+        raise SystemExit(f"invalid task id {tid!r}: [A-Z][A-Z0-9-]{{0,31}}, not a Windows device name")
+    if not orch.valid_branch(ns.branch):  # R7C: the branch names the default worktree folder
+        raise SystemExit(f"invalid branch {ns.branch!r}: a name git accepts, without '..' or path escapes")
     worktree = Path(ns.worktree) if ns.worktree else S.worktree_parent / f"{S.worktree_prefix}{ns.branch}"
+    if not ns.worktree:  # the derived folder must stay inside worktree_parent
+        root = Path(S.worktree_parent).resolve()
+        if root != worktree.resolve() and root not in worktree.resolve().parents:
+            raise SystemExit(f"branch {ns.branch!r} would place the worktree outside {root}")
     base = ns.base or S.base_branch
     here = Path(orch.__file__).resolve().parent
     values = {

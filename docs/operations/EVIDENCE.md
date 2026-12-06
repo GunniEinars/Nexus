@@ -1054,3 +1054,42 @@ NEXUS gate before each attempt.
   tooling is the likely source, but it is not proven.**
 - The watcher now lists every process created in the 6 s before a new window, with its ancestry, so the next
   occurrence is attributable. The native multi-agent qualification continues under this watcher.
+
+## Antigravity qualified for bounded NEXUS dispatch (2026-12-06 19:49–19:59 UTC)
+
+- **AGQ2 attempt 2:** dcc-auto's principal reviewed attempt 1 (correct work, unfinished) and decided "finish-only
+  continue". The NEXUS gate passed with **80%** remaining. agy committed the work and wrote its done file into the
+  workspace, which the runner collected. The run lasted one minute (19:49:29–19:50:29).
+- The principal reviewed and **merged** it in dcc-auto (`096256b`): `tests/test_agy_usage_edges.py` and the report.
+  It was integrated into canonical (`5289b76`); 6 tests pass.
+- **The whole path is shown on real runs:**
+  - owner-authorized route;
+  - gate (quota, personal route, no Cloud project) before every attempt, including a fail-closed refusal;
+  - verified argv and environment;
+  - workspace-confined done file;
+  - normalized events (tools, usage);
+  - recovery through NEXUS continuation;
+  - principal review and merge.
+- **Quota:** 100% before AGQ1, 88% after it, 80% before AGQ2 attempt 2, **76%** at 19:59 (reset
+  2026-12-13 19:07 UTC). The qualification therefore cost about **24% of the weekly Starter Quota**.
+- **Afterwards:** `antigravity` was removed again from dcc-auto's `allowed_worker_providers` (the defaults are
+  restored, DeepSeek unchanged), so further Antigravity dispatch needs an explicit decision.
+- **Scope of the qualification:** mode0 (Medium) workers on dcc-auto, model `gemini-4-hydrogen-medium`. Not
+  exercised: restricted-workers (Low) dispatch (only `agy usage` was shown at Low), resume across attempts, and
+  cancellation of a running agy task.
+
+## Hostile-path defects (R7C) fixed by the principal engineer (2026-12-06 ~20:05 UTC)
+
+R7C's suite recorded four real defects as strict expected failures. All four are fixed in protected modules, with
+their tests now passing, and the legitimate paths kept:
+1. **Task ids** accepted Windows device names (`CON`, `NUL`, `COM1`), although an id becomes a file name.
+   `TASK_ID_RE` now excludes them; `valid_task_id`.
+2. **`orch new --id ../escape`** wrote the prompt outside `<state>/prompts`. The id is now validated before
+   anything is written.
+3. **`orch new --branch ../../../../escape`** placed the worktree outside the worktree root. The branch is
+   validated (`valid_branch`) and the derived worktree must resolve inside `worktree_parent`. It is **refused**,
+   which is safer than the test's original "accept but contain" expectation; the test asserts refusal and a
+   legitimate branch.
+4. **The principal broker's `register_task`** accepted branch `x.`, which git rejects. It now uses `valid_branch`
+   (git's ref rules for the allowed characters).
+

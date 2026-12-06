@@ -1,7 +1,7 @@
 {
   "schema": "nexus.exec-capabilities/1",
-  "qualified": false,
-  "draft_note": "Installed and verified 2026-12-06 (docs/security/SUPPLY_CHAIN_ANTIGRAVITY_2026-12-06.md); dispatch integrated (D92) and exercised on real runs AGQ1/AGQ2 (EVIDENCE). Not qualified yet: a run must finish cleanly (commit and done file) and be merged after principal review.",
+  "qualified": true,
+  "draft_note": "Qualified 2026-12-06 for bounded dispatch under mode0 (EVIDENCE: AGQ1/AGQ2; merged 096256b). Not exercised: restricted-workers (Low) dispatch, resume, cancellation of a running task. Dispatch needs 'antigravity' in the project's allowed_worker_providers (owner decision).",
   "harness": {
     "id": "antigravity",
     "executable": "agy",
@@ -51,7 +51,7 @@
   },
   "transports": {
     "headless": {
-      "qualified": false,
+      "qualified": true,
       "command": [
         "agy"
       ],

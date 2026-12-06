@@ -121,8 +121,6 @@ def test_task_id_regex_accepts_legitimate_ids(tid):
     assert orch.TASK_ID_RE.match(tid) is not None
 
 
-@pytest.mark.xfail(strict=True, reason="defect: TASK_ID_RE, 'CON'/'NUL'/'COM1', reserved Windows device names "
-                                       "are accepted as task ids although the id becomes the prompt file name")
 @pytest.mark.parametrize("tid", ["CON", "NUL", "COM1"])
 def test_task_id_regex_refuses_windows_reserved_device_names(tid):
     assert orch.TASK_ID_RE.match(tid) is None
@@ -154,22 +152,21 @@ def test_new_task_accepts_a_legitimate_id_and_branch(make_env):
     assert Path(t["worktree"]).resolve().parent == e.ws.resolve()
 
 
-@pytest.mark.xfail(strict=True, reason="defect: orch new --id, '../escape', accepted (exit 0) and the prompt was "
-                                       "written to <state>/escape.md, outside <state>/prompts")
 def test_new_task_id_cannot_escape_the_prompt_directory(make_env):
     e = make_env()
     r = e.cli("new", "--id", "../escape", "--branch", "ok-branch", "--specific", _spec_file(e))
     assert r.returncode != 0, "a hostile task id was accepted by orch new"
 
 
-@pytest.mark.xfail(strict=True, reason="defect: orch new --branch, '../../../../escape', the derived worktree "
-                                       "path resolves outside worktree_parent (the config root)")
 def test_new_task_branch_cannot_escape_the_worktree_root(make_env):
     e = make_env()
     r = e.cli("new", "--id", "BAD-BR", "--branch", "../../../../escape", "--specific", _spec_file(e))
-    assert r.returncode == 0, r.stdout + r.stderr
-    wt = Path(e.tasks()["BAD-BR"]["worktree"]).resolve()
-    assert wt.parent == e.ws.resolve(), f"worktree escapes the project root: {wt}"
+    assert r.returncode != 0, r.stdout + r.stderr                   # refused (principal fix of the R7C defect)
+    assert "BAD-BR" not in e.tasks()
+    ok = e.cli("new", "--id", "GOOD-BR", "--branch", "feature/good-1", "--specific", _spec_file(e))
+    assert ok.returncode == 0, ok.stdout + ok.stderr                 # the legitimate path still works (D26)
+    wt = Path(e.tasks()["GOOD-BR"]["worktree"]).resolve()
+    assert e.ws.resolve() in wt.parents, f"worktree escapes the project root: {wt}"
 
 
 # ------------------------------------------------------------------- broker / scheduler scopes and branches
@@ -196,8 +193,6 @@ def test_broker_register_task_refuses_hostile_ids_branches_and_scopes(make_env):
     assert Path(t["worktree"]).resolve().parent == e.ws.resolve()              # legitimate path (D26)
 
 
-@pytest.mark.xfail(strict=True, reason="defect: principal broker register_task, branch 'x.', accepted although "
-                                       "`git check-ref-format --branch x.` rejects a trailing dot")
 def test_broker_refuses_a_branch_name_git_itself_rejects(make_env):
     make_env()
     handler = orch.principal_broker_handler()

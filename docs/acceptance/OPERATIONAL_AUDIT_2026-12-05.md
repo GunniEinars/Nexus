@@ -208,7 +208,7 @@ repair; no new run is needed.
 | Req | Requirement | Class | Evidence / what is missing |
 |---|---|---|---|
 | OP5, A13 | Data separation (stores, API, worktrees, sessions) | COMPLETE-QUALIFIED† | R6†: "R6 store: 526 events, all `project_id = nexus-r6-units`… dcc-auto store: 3,475 events… Cross-project… → 404; `../` traversal → 404". |
-| A13 | Hostile-path tests | PARTIAL | Matrix: "hostile-path tests partial". |
+| A13 | Hostile-path tests | PARTIAL | Matrix: "hostile-path tests partial". **2026-12-06:** R7C hostile-path suite merged; its four real defects (device-name ids, id and branch path escapes, a git-invalid branch at the broker) were fixed by the principal engineer. |
 | D40 | Several projects with active development at the same time | COMPLETE-QUALIFIED | EVIDENCE "Multi-project concurrency and the global worker cap": dcc-auto and nexus-r6-units supervisors with real workers at the same time; isolation observed. (updated 2026-12-05 evening) |
 | D40 | Global worker cap across projects | COMPLETE-QUALIFIED | EVIDENCE "Multi-project concurrency…": `global_max_workers` 2, peak 2; R6-SPEED held with `global_cap_wait` for 4 min, dispatched on the freed slot. (updated 2026-12-05 evening) |
 | R6 defect 3 | Project-scoped owner-command tracking | IMPLEMENTED-NEEDS-EVIDENCE | Fixed (`08d986d`/`4610510`/`c42d3b2`, unit tests). **Missing:** a native project switch with a command in flight. |
@@ -274,7 +274,7 @@ repair; no new run is needed.
 | UN2 (Claude Code, Kilo) | Qualified harnesses | COMPLETE-QUALIFIED† | Probes k1–k3 and c1–c3† (PROVIDER_CAPABILITIES); R1–R6†. |
 | OP4 | Kilo ACP in-band cancel and `session/load` | COMPLETE-QUALIFIED† | ACP†: "293 ms… 425 ms… `session/load`… history replayed". |
 | U1 | ACP worker adapter in the product | PARTIAL | `acp.py` client integrated. ACP worker transport is task R4B (running); the principal wires it into `runworker` behind the Low launcher. (2026-12-06 APPR4) |
-| U3 | Codex, Antigravity | PARTIAL | **Antigravity:** `agy` 1.5.25 verified (SHA-512 = manifest, Authenticode Google LLC) and installed user-local (`docs/security/SUPPLY_CHAIN_ANTIGRAVITY_2026-12-06.md`). Adapter with billing-route guard is task R4E (queued). Owner login prepared (`docs/operations/OWNER_LOGIN_HARNESSES.md`). **Codex:** adapter is task R4D (running); installation needs an owner decision (not authorized), then a ChatGPT login. No inference has run on either. (2026-12-06 APPR4) |
+| U3 | Codex, Antigravity | PARTIAL | **Antigravity: dispatch qualified** on real bounded runs (AGQ1/AGQ2, gate refusal and pass, review and merge, quota 100->76%; mode0 scope; EVIDENCE 2026-12-06). **Codex:** 0.174.0 installed and verified; awaiting the owner's ChatGPT login; dispatch not yet integrated. (2026-12-06 AUTH8) |
 | UN5 | IDE integrations (discover editors; open project, file or diff) | NOT-STARTED | P. |
 | UN6 | Connections workspace | PARTIAL | Native 8/8 (EVIDENCE 2026-12-05, W5). Authentication, readiness and qualification: P. |
 | UN3, LA6 | Local coding-agent qualification | PARTIAL | Route verified, not qualified (D61 EVIDENCE). Root cause: Kilo's 5-minute timeout (EVIDENCE "LAI checks"). **Missing:** a re-run with `options.timeout` (D65) or a lighter harness. Not a release gate on this host (LAI §15). |

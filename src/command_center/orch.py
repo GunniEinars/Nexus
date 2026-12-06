@@ -727,8 +727,28 @@ def set_task_state(tid: str, state: str, note: str = "", continue_prompt: str | 
 
 PRINCIPAL_BROKER_VERBS = {"status", "register_task", "set_state", "integrate"}
 PRINCIPAL_SETTABLE = {"READY", "HOLD", "CONTINUE", "ACCEPTED", "REJECTED", "CANCELLED"}
-TASK_ID_RE = re.compile(r"^[A-Z][A-Z0-9-]{0,31}$")
+# R7C: never a Windows device name (a task id becomes a file name)
+TASK_ID_RE = re.compile(r"^(?!(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$)[A-Z][A-Z0-9-]{0,31}$")
 BRANCH_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,79}$")
+#: R7C (hostile paths): a task id becomes a file name (<state>/prompts/<id>.md, done/<id>.json, runs/<id>-n.json).
+WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+                              *(f"LPT{i}" for i in range(1, 10))})
+
+
+def valid_task_id(tid: object) -> bool:
+    """A task id usable as a file name on Windows: TASK_ID_RE and never a reserved device name (R7C)."""
+    return isinstance(tid, str) and bool(TASK_ID_RE.match(tid)) and tid.upper() not in WINDOWS_RESERVED
+
+
+def valid_branch(branch: object) -> bool:
+    """A branch name git accepts (`git check-ref-format --branch` rules for the characters BRANCH_RE allows) that
+    also stays a single relative path segment chain: no '..', no component starting with '.', no trailing '.' or
+    '/', no '//', no '.lock' component ending (R7C: 'x.' was accepted although git rejects it)."""
+    if not isinstance(branch, str) or not BRANCH_RE.match(branch):
+        return False
+    parts = branch.split("/")
+    return (".." not in branch and not branch.endswith((".", "/")) and "//" not in branch
+            and all(p and not p.startswith(".") and not p.endswith(".lock") for p in parts))
 
 
 def principal_broker_handler(audit_actor: str = "principal-broker"):
@@ -743,14 +763,14 @@ def principal_broker_handler(audit_actor: str = "principal-broker"):
                                   "scope_violation": bool(v.get("scope_violation"))} for k, v in tasks.items()}}
         if verb == "register_task":
             tid, branch = str(args.get("id", "")), str(args.get("branch", ""))
-            if not TASK_ID_RE.match(tid) or not BRANCH_RE.match(branch) or ".." in branch:
+            if not valid_task_id(tid) or not valid_branch(branch):
                 raise ValueError("invalid task id or branch")
             scope = args.get("write_scope") or []
             deps = args.get("depends_on") or []
             prompt = str(args.get("prompt", ""))
             if not isinstance(scope, list) or not all(isinstance(x, str) for x in scope) or len(scope) > 50:
                 raise ValueError("write_scope must be a list of strings")
-            if not isinstance(deps, list) or not all(isinstance(x, str) and TASK_ID_RE.match(x) for x in deps):
+            if not isinstance(deps, list) or not all(valid_task_id(x) for x in deps):
                 raise ValueError("depends_on must be a list of task ids")
             if not prompt.strip() or len(prompt) > 60_000:
                 raise ValueError("prompt text required (at most 60000 characters)")

@@ -239,18 +239,18 @@ def test_classify_exit_does_not_copy_the_stderr_text():
 # ------------------------------------------------------------------------------------------------------- manifest
 
 
-def test_antigravity_manifest_loads_as_a_draft_with_both_transports():
+def test_antigravity_manifest_is_qualified_for_headless_and_acp_stays_draft():
     manifest = profiles.load_manifest("antigravity", ADAPTER_DIR)
     assert manifest is not None
     assert manifest["schema"] == "nexus.exec-capabilities/1"
-    assert manifest["qualified"] is False
+    assert manifest["qualified"] is True and "mode0" in manifest["draft_note"]  # AGQ1/AGQ2 (EVIDENCE 2026-12-06)
     assert manifest["harness"]["id"] == "antigravity"
     assert manifest["harness"]["executable"] == "agy"
     assert manifest["roles"] == ["worker"]
 
     headless = manifest["transports"]["headless"]
     acp = manifest["transports"]["acp"]
-    assert headless["qualified"] is False
+    assert headless["qualified"] is True
     assert headless["output_format"] == "stream-json"
     assert headless["input_format"] == "stream-json"
     assert "--output-format stream-json" in headless["required_flags"]
