@@ -64,6 +64,10 @@
 .tb-harness-name { font-size: var(--t-body); font-weight: 600; color: var(--fg-strong); }
 .tb-harness-option .state-chip { font-size: var(--t-micro); }
 .tb-harness-path { font-size: var(--t-micro); color: var(--fg-faint); overflow-wrap: anywhere; }
+.tb-harness-reason { font-size: var(--t-small); color: var(--amber); overflow-wrap: anywhere; }
+.tb-harness-models { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1);
+                     font-size: var(--t-micro); color: var(--fg-muted); overflow-wrap: anywhere; }
+.tb-harness-models code { font-size: var(--t-micro); color: var(--fg-muted); }
 
 /* ---------- capacity ---------- */
 .tb-capacity { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-4); }
