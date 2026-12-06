@@ -70,6 +70,29 @@ and its git history), the M04 and LAI mandates, `docs/CURRENT_STATE.md`, `docs/p
 `docs/operations/IDE_CLOSED_QUALIFICATION.md`. Repository HEAD at audit time: `1e1dbb0`. Nothing was run for this
 audit; no provider, app or worker log was touched.
 
+> **Update 2026-12-06 ~20:40 UTC (NEXUS principal, owner mandate AUTH8 §7): scoreboard against the 17:00 STATUS5 baseline.**
+>
+> | Class | STATUS5 | Now | % now |
+> |---|---|---|---|
+> | Operationally qualified | 40 | 43 | 36.1% |
+> | Implemented, awaiting qualification | 28 | 27 | 22.7% |
+> | Partial | 31 | 31 | 26.1% |
+> | Not started | 8 | 6 | 5.0% |
+> | Owner-blocked | 12 | 12 | 10.1% |
+> | Host-blocked | 0 | 0 | 0% |
+>
+> Changed:
+> - Now qualified:
+>   - **GL4** (guarded continuation: controlled run);
+>   - **GL8** (no effort, provider or spend change: activation execution records);
+>   - **A13** (hostile-path suite; four defects fixed).
+> - **EP6** now implemented (was not started): R7B usage view.
+> - **UN5** now partial (was not started): R7D research.
+> - **U3** stays partial: Antigravity is qualified for bounded mode0 dispatch, but Codex awaits the owner's login.
+>
+> Native drivers for WS4, GL3/GL6 and WS2 exist (R8A–R8C) but have **not been run yet**, so those rows are not
+> reclassified.
+
 > **Update 2026-12-06 ~17:00 UTC (NEXUS principal, owner mandate STATUS5): scoreboard against the 09:57 baseline.**
 >
 > | Class | 09:57 | Now | % now |
@@ -208,7 +231,7 @@ repair; no new run is needed.
 | Req | Requirement | Class | Evidence / what is missing |
 |---|---|---|---|
 | OP5, A13 | Data separation (stores, API, worktrees, sessions) | COMPLETE-QUALIFIED† | R6†: "R6 store: 526 events, all `project_id = nexus-r6-units`… dcc-auto store: 3,475 events… Cross-project… → 404; `../` traversal → 404". |
-| A13 | Hostile-path tests | PARTIAL | Matrix: "hostile-path tests partial". **2026-12-06:** R7C hostile-path suite merged; its four real defects (device-name ids, id and branch path escapes, a git-invalid branch at the broker) were fixed by the principal engineer. |
+| A13 | Hostile-path tests | COMPLETE-QUALIFIED | R7C hostile-path suite (task ids, write scopes, worktree names, file API, previews, checkpoint locators: traversal, absolute, UNC, device names, ADS, trailing dots, long paths), with the legitimate path alongside each. Its four real defects were fixed by the principal engineer (`9184580`); all tests pass. |
 | D40 | Several projects with active development at the same time | COMPLETE-QUALIFIED | EVIDENCE "Multi-project concurrency and the global worker cap": dcc-auto and nexus-r6-units supervisors with real workers at the same time; isolation observed. (updated 2026-12-05 evening) |
 | D40 | Global worker cap across projects | COMPLETE-QUALIFIED | EVIDENCE "Multi-project concurrency…": `global_max_workers` 2, peak 2; R6-SPEED held with `global_cap_wait` for 4 min, dispatched on the freed slot. (updated 2026-12-05 evening) |
 | R6 defect 3 | Project-scoped owner-command tracking | IMPLEMENTED-NEEDS-EVIDENCE | Fixed (`08d986d`/`4610510`/`c42d3b2`, unit tests). **Missing:** a native project switch with a command in flight. |
@@ -222,7 +245,7 @@ repair; no new run is needed.
 | D54 | Harness attribution by executable file name | IMPLEMENTED-NEEDS-EVIDENCE | D54 (history), stub tests. **Missing:** a real Kilo and a real Claude run after D54, with `harness_id` checked in the run record. |
 | DEF1, EP3 | Principal runs with no `--effort` flag; requested/applied/confirmed per run | IMPLEMENTED-NEEDS-EVIDENCE | REQUIREMENTS DEF1: "Q pending a real-run record showing no flag". **Missing:** one real principal activation whose `execution` record shows `applied: none`. |
 | EP7 | Applied effort reaches the harness | PARTIAL | ACP†: effort `high` was set and reported by Kilo ("the agent reported `high`"). Not recorded for `kilo run` or Claude. |
-| EP6 | Usage reporting (tokens, cost, estimates labelled) | NOT-STARTED | P. Costs appear in R1/R3† as provider-reported or estimated, but there is no product view. |
+| EP6 | Usage reporting (tokens, cost, estimates labelled) | IMPLEMENTED-NEEDS-EVIDENCE | R7B Usage view built from `usage.observed` events (tokens per run, task and provider; money only when a provider reports a cost). Integrated; no native run yet. Real agy usage events are now ingested (AGQ1/AGQ2). |
 | — | Remote stop and billing after a cancel | PARTIAL | ACP†: "Whether DeepSeek stopped generating and billing… is not confirmed". The providers do not report it. |
 
 ## Area 8: Real multi-agent engineering operations
@@ -260,11 +283,11 @@ repair; no new run is needed.
 |---|---|---|---|
 | LA12, D66 | Supervisor-enforced Plan approval | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §2: real principal; PH1–PH3 held by the supervisor (plan_hold, 0 attempts); approved through the native app; released and built by DeepSeek workers. (updated 2026-12-05 evening) |
 | GL2, GL5 | Goals over the lifecycle; completion only on objective evidence | COMPLETE-QUALIFIED | EVIDENCE "Real goal completed through the evidence gate": G-plan-visibility, merge + ancestry verified for PH1–PH3, complete at 17:25:13Z. (updated 2026-12-05 evening) |
-| GL4 | Safe continuation (opt-in) | IMPLEMENTED-NEEDS-EVIDENCE | I, S. **Missing:** a bounded real run with `goal_continuation` on, showing one activation per continuation and the no-progress block. |
+| GL4 | Safe continuation (opt-in) | COMPLETE-QUALIFIED | Controlled operational qualification on nexus-r6-units, 2026-12-06 17:49–18:17 (EVIDENCE): continuation woke the principal, which created and merged CQ1, and the goal completed without restarting; an unsatisfiable goal was blocked after the no-progress limit; owner pause suppressed continuation and resume restored it; no duplicate principal sessions. |
 | GL6 | Chat/Plan/Goal UI, Goals panel, notifications | IMPLEMENTED-NEEDS-EVIDENCE | G4 native 6/6 and Plan mode end to end; goal creation in the GoalForm; budgets and limits in the inspector and form (R4H) wired to the API (R4I). Needs a native run creating a goal with limits through the UI. (2026-12-06 STATUS5) |
 | GL3 | Full goal hierarchy | IMPLEMENTED-NEEDS-EVIDENCE | Goal tree API, desktop tree, parent selection (R1B/R1F); goal fields and mandate in the inspector and GoalForm (R3C); goal mandate forwarded (R3E). Needs a native run creating a child goal through the UI. (2026-12-06 STATUS5) |
 | GL7 | Goals survive compaction, client closure and recovery | IMPLEMENTED-NEEDS-EVIDENCE | D87: goals in SQLite + durable goal brief in every principal activation + mandate link; unit-tested; awaiting an observed session renewal/compaction with a live goal. (2026-12-06) |
-| GL8 | Goals never change effort, provider or spend | IMPLEMENTED-NEEDS-EVIDENCE | I by construction. Would be confirmed by the GL2 run's execution records. |
+| GL8 | Goals never change effort, provider or spend | COMPLETE-QUALIFIED | The four continuation-driven activations (18:01:13, 18:04:05, 18:05:21, 18:08:24) recorded Claude Code `opus` with the effort flag omitted (default), on the subscription route; the worker ran on the project default (DeepSeek Flash). EVIDENCE 2026-12-06 guarded continuation. |
 | GL9 | Native Codex Goals | OWNER-ACTION | Depends on U3. **Action:** Codex login through an existing ChatGPT entitlement (DEC2 §3); no billed API. |
 
 ## Area 12: Universal Connections
@@ -275,7 +298,7 @@ repair; no new run is needed.
 | OP4 | Kilo ACP in-band cancel and `session/load` | COMPLETE-QUALIFIED† | ACP†: "293 ms… 425 ms… `session/load`… history replayed". |
 | U1 | ACP worker adapter in the product | PARTIAL | `acp.py` client integrated. ACP worker transport is task R4B (running); the principal wires it into `runworker` behind the Low launcher. (2026-12-06 APPR4) |
 | U3 | Codex, Antigravity | PARTIAL | **Antigravity: dispatch qualified** on real bounded runs (AGQ1/AGQ2, gate refusal and pass, review and merge, quota 100->76%; mode0 scope; EVIDENCE 2026-12-06). **Codex:** 0.174.0 installed and verified; awaiting the owner's ChatGPT login; dispatch not yet integrated. (2026-12-06 AUTH8) |
-| UN5 | IDE integrations (discover editors; open project, file or diff) | NOT-STARTED | P. |
+| UN5 | IDE integrations (discover editors; open project, file or diff) | PARTIAL | R7D research `docs/research/ide-integrations.md` (VS Code, Visual Studio, JetBrains, Trae; loopback API extension; first slice and approvals needed). No implementation. |
 | UN6 | Connections workspace | PARTIAL | Native 8/8 (EVIDENCE 2026-12-05, W5). Authentication, readiness and qualification: P. |
 | UN3, LA6 | Local coding-agent qualification | PARTIAL | Route verified, not qualified (D61 EVIDENCE). Root cause: Kilo's 5-minute timeout (EVIDENCE "LAI checks"). **Missing:** a re-run with `options.timeout` (D65) or a lighter harness. Not a release gate on this host (LAI §15). |
 | UN4, U5 | Bionic external control | OWNER-ACTION | Identity still to be confirmed by the owner (MANDATES). D65: "none is documented". |
