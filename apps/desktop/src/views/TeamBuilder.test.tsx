@@ -2,7 +2,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { FakeBridge } from "../api/bridge";
-import type { CommandRecord, ExecutionInfo, ExecutionRole, ProjectSummary, Snapshot } from "../api/types";
+import type {
+  CommandRecord,
+  ExecutionInfo,
+  ExecutionRole,
+  HostInfo,
+  HostProfile,
+  HostTool,
+  ProjectSummary,
+  Snapshot,
+} from "../api/types";
 import { validateModelId } from "../connections/model";
 import { TeamBuilder } from "./TeamBuilder";
 
@@ -84,6 +93,50 @@ function makeBridge(over: Partial<FakeData> = {}): FakeBridge {
     commands: [],
     ...over,
   });
+}
+
+function harnessTool(over: Partial<HostTool> = {}): HostTool {
+  return { role: "harness", found: [], selected: null, ...over };
+}
+
+/** R3D: a discovered host with both integrated harnesses, a found-without-adapter harness and absent ones. */
+function hostWithHarnesses(over: Partial<HostProfile> = {}): HostInfo {
+  return {
+    identity: null,
+    stale_hint: "",
+    profile: {
+      host_id: "h-1",
+      name: null,
+      discovered_utc: "2026-12-05T12:00:00Z",
+      python: "",
+      data_root: "",
+      hardware: { os: "", machine: "", logical_cpus: 1 },
+      tools: {
+        claude: harnessTool({
+          found: [{ path: "C:/tools/claude.exe", auto_select: true, version: "2.1.0" }],
+          selected: "C:/tools/claude.exe",
+          harness: "claude-code",
+          adapter_manifest: true,
+        }),
+        kilo: harnessTool({
+          found: [{ path: "C:/tools/kilo.exe", auto_select: true, version: "7.8.40" }],
+          selected: "C:/tools/kilo.exe",
+          harness: "kilo",
+          adapter_manifest: true,
+        }),
+        codex: harnessTool({ harness: "codex", adapter_manifest: false }),
+        gemini: harnessTool({
+          found: [{ path: "C:/tools/gemini.exe", auto_select: true }],
+          selected: "C:/tools/gemini.exe",
+          harness: "gemini",
+          adapter_manifest: false,
+        }),
+        opencode: harnessTool({ harness: "opencode", adapter_manifest: false }),
+      },
+      notes: [],
+      ...over,
+    },
+  };
 }
 
 function record(over: Partial<CommandRecord> & Pick<CommandRecord, "kind" | "args">): CommandRecord {
@@ -353,5 +406,78 @@ describe("TeamBuilder discovered local models (D64)", () => {
     expect(await screen.findByText(/Not qualified on this computer \(EVIDENCE 2026-12-05\)/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Worker model"), { target: { value: "lmstudio/pub/coder" } });
     expect(await screen.findByText(/Not yet qualified on this computer.*does not fit in the RAM free now/)).toBeTruthy();
+  });
+});
+
+// R3D: harness availability. Kilo and Claude Code are informational choices; no harness-change command exists,
+// so nothing in this section may call submit().
+describe("TeamBuilder harness availability (R3D)", () => {
+  it("offers Kilo and Claude Code, marks each role's current harness and disables the rest with reasons", async () => {
+    renderTeam(makeBridge({ host: hostWithHarnesses() }));
+    await loaded();
+
+    const card = await screen.findByRole("region", { name: "Harness availability" });
+    await within(card).findAllByText("Research only (D71)");
+
+    const claudePrincipal = within(card).getByRole("radio", { name: "Claude Code for principal" }) as HTMLInputElement;
+    expect(claudePrincipal.disabled).toBe(false);
+    expect(claudePrincipal.checked).toBe(true);
+    const kiloPrincipal = within(card).getByRole("radio", { name: "Kilo for principal" }) as HTMLInputElement;
+    expect(kiloPrincipal.disabled).toBe(false);
+    expect(kiloPrincipal.checked).toBe(false);
+
+    const kiloWorker = within(card).getByRole("radio", { name: "Kilo for worker" }) as HTMLInputElement;
+    expect(kiloWorker.disabled).toBe(false);
+    expect(kiloWorker.checked).toBe(true);
+    const claudeWorker = within(card).getByRole("radio", { name: "Claude Code for worker" }) as HTMLInputElement;
+    expect(claudeWorker.checked).toBe(false);
+
+    for (const name of [
+      "Codex for principal",
+      "Antigravity for principal",
+      "Pi for principal",
+      "Gemini for principal",
+      "OpenCode for principal",
+    ]) {
+      expect((within(card).getByRole("radio", { name }) as HTMLInputElement).disabled).toBe(true);
+    }
+
+    // Current is marked for each role; the reasons are the same phrases Connections shows.
+    expect(within(card).getAllByText("current")).toHaveLength(2);
+    expect(within(card).getAllByText("Not installed — owner action required").length).toBeGreaterThan(0);
+    expect(within(card).getAllByText("Research only (D71)").length).toBeGreaterThan(0);
+    expect(within(card).getAllByText("Found — no adapter").length).toBeGreaterThan(0);
+    expect(within(card).getAllByText("Not found — no adapter").length).toBeGreaterThan(0);
+    expect(within(card).getAllByText("Integrated").length).toBeGreaterThan(0);
+  });
+
+  it("submits no command when the harness section is interacted with", async () => {
+    const { submit, bridge } = renderTeam(makeBridge({ host: hostWithHarnesses() }));
+    await loaded();
+
+    const card = await screen.findByRole("region", { name: "Harness availability" });
+    await within(card).findAllByText("Research only (D71)");
+
+    fireEvent.click(within(card).getByRole("radio", { name: "Kilo for principal" }));
+    fireEvent.click(within(card).getByRole("radio", { name: "Codex for principal" }));
+    fireEvent.click(within(card).getByRole("radio", { name: "Pi for worker" }));
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(bridge.submitted).toHaveLength(0);
+    // The read-only group still reflects the configured harness, not the click.
+    expect((within(card).getByRole("radio", { name: "Claude Code for principal" }) as HTMLInputElement).checked)
+      .toBe(true);
+    expect((within(card).getByRole("radio", { name: "Kilo for principal" }) as HTMLInputElement).checked)
+      .toBe(false);
+  });
+
+  it("shows unknown availability before discovery has run", async () => {
+    renderTeam(makeBridge());
+    await loaded();
+
+    const card = await screen.findByRole("region", { name: "Harness availability" });
+    expect(within(card).getAllByText("unknown").length).toBeGreaterThan(0);
+    expect((within(card).getByRole("radio", { name: "Claude Code for principal" }) as HTMLInputElement).disabled)
+      .toBe(false);
   });
 });
