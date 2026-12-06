@@ -64,8 +64,11 @@ try:
     pairing = json.loads(out)
     code, red, _ = req("POST", "/r/v1/pair", {"pairing_secret": pairing["pairing_secret"]})
     dev, key = red["device_id"], red["device_key"]
-    step("pairing redeemed; device pending; codes match", code == 200 and red["status"] == "pending"
-         and red["confirmation_code"] == pairing["confirmation_code"])
+    rc, pend_out = dcc("remote", "pending")
+    pend = {d["device_id"]: d["confirmation_code"] for d in json.loads(pend_out)}
+    step("pairing redeemed; device pending; device-bound code (G6f) matches `dcc remote pending`",
+         code == 200 and red["status"] == "pending" and "confirmation_code" not in pairing
+         and pend.get(red["device_id"]) == red["confirmation_code"])
     code, _, _ = req("GET", "/r/v1/projects", dev=dev, key=key)
     step("pending device refused", code == 401, f"HTTP {code}")
     import hostkey
@@ -73,7 +76,10 @@ try:
     step("host proof and ES256 host key verify (D59)", red["host_proof"] == gw.host_proof(pairing["pairing_secret"], hid, dev)
          and hostkey.verify(hk["public_raw"], hostkey.pairing_message(hid, dev, red["host_proof"], hk["key_id"]),
                             red["host_key_signature"]), f"{hid} {hk['key_id']}")
-    rc, _ = dcc("remote", "confirm", dev, pairing["confirmation_code"])
+    wrong = "000000" if red["confirmation_code"] != "000000" else "111111"
+    rc_wrong, _ = dcc("remote", "confirm", dev, wrong)
+    step("wrong confirmation code refused (G6f)", rc_wrong != 0)
+    rc, _ = dcc("remote", "confirm", dev, red["confirmation_code"])
     code, body, _ = req("GET", "/r/v1/projects", dev=dev, key=key)
     step("confirmed device sees only its project", code == 200 and [p["id"] for p in body["projects"]] == ["dcc-auto"])
     step("response signed by the paired host for this request (D59)", LAST["host"] == hid and LAST["sig"] ==
