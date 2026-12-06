@@ -63,9 +63,10 @@ All commands from `apps/desktop`:
 1. `node node_modules/typescript/bin/tsc --noEmit -p .`
    - exit code **0**, no output.
 2. `node node_modules/vitest/vitest.mjs run src/usage`
-   - **2 files passed, 12 tests passed**, 0 failed, exit code **0**.
+   - printed `Test Files 2 passed (2)` and `Tests 12 passed (12)`; exit code **0**.
 3. `node node_modules/vitest/vitest.mjs run` (whole desktop suite)
-   - **67 test files passed; 856 tests passed, 1 skipped, 0 failed**; exit code **0**; duration 48.70 s.
+   - printed `Test Files 67 passed (67)` and `Tests 856 passed | 1 skipped (857)`; exit code **0**;
+     duration 48.70 s.
 
 Coverage added:
 
