@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # One repository-relative path per driver. R8B and R8C append one entry each.
 DRIVERS = [
     "docs/operations/probes/preview_drive.mjs",
+    "docs/operations/probes/goals_drive.mjs",
 ]
 
 
