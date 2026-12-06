@@ -227,3 +227,57 @@ def test_t3_principal_activation_requires_a_claude_model(make_env, monkeypatch):
     assert orch.principal_route_refusal({"architect_model": "opus"}) is None
     assert orch.principal_route_refusal({"architect_model": "claude-opus-5-5"}) is None
     assert "activation refused" in orch.principal_route_refusal({"architect_model": "deepseek/deepseek-flash"})
+
+
+
+def test_g9_verification_timeout_ends_its_child_even_without_an_owned_job(make_env, monkeypatch):
+    """G9 / D72-h: when the Job Object could not be owned, a timed-out verification must still end its own child
+    (proc.kill), and the record says it timed out. Legitimate path: a fast command completes normally."""
+    import ownedjob
+    e = make_env(runtime={"goal_verifications": {
+        "slow": {"argv": [sys.executable, "-c", "import time; time.sleep(60)"], "timeout_s": 2},
+        "fast": {"argv": [sys.executable, "-c", "print('ok')"], "timeout_s": 30}}})
+    real_spawn = ownedjob.OwnedJob.spawn
+    started = {}
+
+    def unowned_spawn(self, args, **kw):
+        proc = real_spawn(self, args, **kw)
+        self.owned = False                     # simulate a job that could not be assigned
+        started["pid"] = proc.pid
+        return proc
+    monkeypatch.setattr(ownedjob.OwnedJob, "spawn", unowned_spawn)
+    import time as _t
+    t0 = _t.time()
+    orch.runverify("G9-slow", "slow")
+    rec = json.loads((orch._vdir() / "G9-slow.json").read_text(encoding="utf-8"))
+    assert "timed out" in (rec.get("ended_by") or "") and _t.time() - t0 < 30
+    assert orch.proc_start(started["pid"]) is None                      # the child is gone
+    orch.runverify("G9-fast", "fast")
+    rec = json.loads((orch._vdir() / "G9-fast.json").read_text(encoding="utf-8"))
+    assert rec["exit_code"] == 0 and rec["ended_by"] is None
+
+
+def test_g10c_non_ascii_authorization_is_a_clean_401(tmp_path):
+    """G10c: a non-ASCII bearer token must yield 401 (bytes comparison), never a server error."""
+    import http.client
+    import threading
+    import api
+    root = tmp_path / "data"
+    (root / "projects").mkdir(parents=True)
+    srv = api.ApiServer(root, 0, token="tok-123")
+    th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+    th.start()
+    try:
+        for auth in ("Bearer t\u00f6k-123", "Bearer tok-123"):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+            c.putrequest("GET", "/v1/projects")
+            c.putheader("Host", f"127.0.0.1:{srv.server_address[1]}")
+            c.putheader("Authorization", auth.encode("latin-1"))
+            c.endheaders()
+            r = c.getresponse()
+            r.read()
+            c.close()
+            assert r.status == (401 if "\u00f6" in auth else 200), (auth, r.status)
+    finally:
+        srv.shutdown()
+        srv.server_close()
