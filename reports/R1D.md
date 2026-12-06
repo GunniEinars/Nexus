@@ -64,20 +64,29 @@ Only `--help` on installed CLIs was used for the host survey (all exit 0):
 Web documentation was reachable and read on 2026-12-06 (agentclientprotocol.com v1 pages and the
 agentclientprotocol/agent-client-protocol repository); no provider was called.
 
-Tests (from the repo root, with `DCC_DATA_ROOT`, `ADCC_ROLE` and `ADCC_TASK_ID` unset):
+Tests (from the repo root, with `DCC_DATA_ROOT`, `ADCC_ROLE` and `ADCC_TASK_ID` unset; pytest's own exit code
+captured with `echo "PYTEST_EXIT=$?"`):
 
 - `python -m pytest tests/test_acp.py -q` → **11 passed** (exit 0).
 - `python -m pytest tests/test_acp.py tests/test_contracts.py tests/test_normalize_all.py
   tests/test_docs_integrity.py -q` → **38 passed** (exit 0).
-- `python -m pytest -q` (whole suite) → **570 passed, 1 warning in 406.39s**, exit 0. The warning is the
-  pre-existing `SyntaxWarning: invalid escape sequence '\T'` in `tests/test_profiles.py:143`.
+- `python -m pytest tests/test_acp.py tests/test_docs_integrity.py -q` on the final code → **14 passed**
+  (exit 0).
+- `python -m pytest -q` (whole suite) ran three times on the final code: **570 passed** (exit 0), then
+  **570 passed** (exit 0), then **1 failed, 569 passed in 459.58s** (exit 1). The failure was
+  `tests/test_ownedjob_escape.py::test_supervisor_cancel_ends_an_escaped_orphan[restricted-workers]`, which
+  timed out waiting for the stub worker's escapee pid file while the task was still `RUNNING`; it is unrelated
+  to ACP. Re-run alone it passed: `python -m pytest
+  "tests/test_ownedjob_escape.py::test_supervisor_cancel_ends_an_escaped_orphan[restricted-workers]" -q` →
+  **1 passed in 13.92s** (exit 0). The loaded full-suite run therefore has an intermittent, unrelated
+  `ownedjob` timing failure; the ACP tests passed in every run.
 
-Heavy lane: the suite took 6:46, above the 5-minute threshold. I attempted the prescribed acquisition command
+Heavy lane: the suite takes 6:46–7:39, above the 5-minute threshold. I attempted the prescribed acquisition
+command
 `C:/Users/goe/AppData/Local/Microsoft/WindowsApps/PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0/python.exe
 C:/Users/goe/.dcc/runtime/e191d8cf1869/src/command_center/orch.py heavy acquire --package R1D --summary "..."`
 and the privacy guard refused it ("recursive enumeration of the user profile root"). Per the privacy rule I did
-not work around the refusal, so the whole-suite run above was not under the heavy lane. The full suite had
-already completed successfully.
+not work around the refusal, so the whole-suite runs above were not under the heavy lane.
 
 ## Limitations and open questions
 
@@ -91,8 +100,10 @@ already completed successfully.
   future policy would need its own D26 tests and a security decision.
 - **`plan` is represented as `reasoning.observed`** because `contracts.py` is not writable here. A follow-up
   could add a `plan` kind to the contract and switch the mapping.
-- **The whole suite exceeds 5 minutes.** The heavy-lane acquisition command was refused by the privacy guard,
-  so this run was not lane-serialized; see above.
+- **The whole suite exceeds 5 minutes and has an unrelated intermittent failure.** Two full runs passed 570;
+  one loaded run had 1 failed / 569 passed in `test_ownedjob_escape.py` (the escapee pid-file wait timed out),
+  and that test passes alone. The heavy-lane acquisition command was refused by the privacy guard, so this run
+  was not lane-serialized; see above.
 - **No `docs/DECISIONS.md` entry** was added because that file is outside the R1D write scope. The plan mapping
   and permission-default decisions are recorded here and in the `acp.py` docstring for the principal to promote
   if accepted.
