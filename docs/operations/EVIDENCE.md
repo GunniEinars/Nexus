@@ -684,3 +684,28 @@ un-20261205T082852`.
 - `cargo test` fails to link on this host: `dlltool.exe` is missing from the GNU toolchain. This is a host toolchain
   limitation, not caused by T8B.
 - Gates at integration: pytest 550, vitest 616 (+1 skipped), tsc clean.
+
+## Dedicated runtime in real Low workers (Q5, Q6; D83), 2026-12-06 06:09–06:35 UTC
+
+- nexus-m1-qual with `restricted-workers` and `agent_python: 3.14.10`, Kilo 7.8.40 with `deepseek/deepseek-flash`.
+- **Q5** (runtime `03cc3205c579`): WORKER_DONE, exit 0, session `ses_db6073306ffeL1BI82eH4wxCAh`, commit `dc65597`,
+  no violation; broker served heavy_acquire, heavy_release and report; `escaped_alive_at_end` 0.
+  - **Finding:** the worker's default `python` was 3.14.10, but it ran the tests with the supervisor's Store-Python
+    path. The rendered prompt contains that path (the preamble's `{PYTHON}`). A reproduction at Low with the same
+    environment showed `python -m pytest` on 3.14.10 passing (9 tests).
+  - Fixed: `mode1_prompt` rewrites the supervisor's interpreter to the agent's `python`.
+- **Q6** (runtime `4660b4334bc1`, with the fix): WORKER_DONE at 06:35:05, exit 0, session
+  `ses_db5f0b38effeATx3473Ri2cOWF`, commit `42e63b4`, no violation. Broker: heavy_acquire, heavy_release and report
+  served. `escaped_alive_at_end` 0.
+  - The worker's own report: "Python 3.14.10 (64-bit MSC v.1944). python -m pytest -q: 9 passed".
+
+## Rust `cargo test` on this host (PYRT §5), 2026-12-06
+
+- The GNU toolchain's raw-dylib import libraries need `dlltool`. The toolchain's own `self-contained\dlltool.exe`
+  fails at CreateProcess, because it needs the GNU assembler, which the bundle lacks. No MSVC build tools are
+  installed.
+- **Resolved with an existing installation, nothing installed:** with the pre-existing MSYS2 MinGW binutils
+  (`C:\msys64\mingw64\bin`, GNU Binutils 2.45.1: `dlltool` and `as`) prepended to PATH for the build command only,
+  `cargo test` gives 4 passed, 0 failed.
+- The MSYS2 installation's provenance was not re-verified here (pre-existing on the workstation). It is used only
+  for developer test builds at Medium.
