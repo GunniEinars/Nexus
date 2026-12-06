@@ -3,21 +3,32 @@
 For each target it captures a screenshot into a run folder, compares it with
 ``tools/visual/baselines/<name>.png`` and writes ``<name>.diff.png`` plus one ``report.json``.
 
-The capture step is injectable: :func:`run` takes a ``capture(target, destination)`` callable. The
-real path (:func:`capture_with_edge`) starts a headless Edge in an ``ownedjob.OwnedJob`` (the D34
-mechanism already used by the gallery probes) and drives it with ``capture_drive.mjs`` over the
-loopback DevTools port. Tests and qualification runs pass their own callable and never start Edge.
+Two capture modes exist:
+
+* **native attach** (mission R4F): ``--cdp-attach 127.0.0.1:<port>`` attaches to an already-running
+  WebView2 (the desktop app) with the loopback-only client and allow-list from ``cdp_inspect`` and
+  captures the window's CSS-size viewport with ``Page.captureScreenshot``.  ``--sections`` captures
+  the desktop sections through a guarded same-origin ``#<section>`` navigation.
+* **headless Edge**: :func:`capture_with_edge` starts an ``ownedjob.OwnedJob`` (D34) and drives
+  ``capture_drive.mjs`` over the loopback DevTools port.  Tests never use this path.
+
+The capture step is injectable: :func:`run` takes a ``capture(target, destination)`` callable. Tests
+and qualification runs pass their own callable and never start Edge or a browser.
 
 Usage:
     python docs/operations/probes/visual_regression.py --run-dir OUT --base-url http://127.0.0.1:5173
     python docs/operations/probes/visual_regression.py --run-dir OUT --base-url ... --update
+    python docs/operations/probes/visual_regression.py --run-dir OUT --cdp-attach 127.0.0.1:9222
+    python docs/operations/probes/visual_regression.py --run-dir OUT --cdp-attach 127.0.0.1:9222 --sections
 
 Exit codes: 0 all identical/tolerated (or updated), 1 any changed/missing, 2 capture/harness error.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -28,15 +39,20 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "src" / "command_center"
+PROBES = Path(__file__).resolve().parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
+if str(PROBES) not in sys.path:
+    sys.path.insert(0, str(PROBES))
 
 from tools.visual import pngdiff  # noqa: E402
+import cdp_inspect  # noqa: E402  (the loopback validation, websocket client and allow-list)
 
 TOOL_DIR = REPO / "tools" / "visual"
 DEFAULT_BASELINES = TOOL_DIR / "baselines"
@@ -53,6 +69,31 @@ TARGETS = (
     {"name": "desktop-1024x768", "width": 1024, "height": 768, "path": "/", "mobile": False},
     {"name": "mobile-390x844", "width": 390, "height": 844, "path": "/app", "mobile": True},
 )
+
+
+#: Desktop section ids from ``apps/desktop/src/App.tsx`` (read-only reference).
+SECTIONS = (
+    "mission",
+    "principal",
+    "team",
+    "activity",
+    "plan",
+    "runs",
+    "visual",
+    "quality",
+    "projects",
+    "connections",
+    "teambuilder",
+    "settings",
+    "terminal",
+)
+
+#: Exact method set for the native attach mode.  ``Page.navigate`` is accepted only by the
+#: connection guard, which requires a same-origin, fragment-only change (see
+#: :func:`validate_hash_navigation`).  There is no ``Runtime.evaluate`` and no ``Input.*``.
+VISUAL_METHODS = frozenset({"Page.getLayoutMetrics", "Page.captureScreenshot", "Page.navigate"})
+SECTION_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
+MAX_SCREENSHOT_BYTES = 64 * 1024 * 1024
 
 
 class CaptureError(RuntimeError):
@@ -88,6 +129,223 @@ def _wait_cdp(port: int, timeout: float) -> None:
         except (urllib.error.URLError, OSError, ValueError):
             time.sleep(0.25)
     raise CaptureError(f"Edge DevTools endpoint did not come up on port {port}")
+
+
+def parse_cdp_attach(value: str) -> tuple[str, int]:
+    """Parse ``host:port`` for ``--cdp-attach`` and enforce the loopback rule.
+
+    Only the already-running native desktop (WebView2) is targeted.  The host validation is the
+    same one the inspector uses; a URL, a path or a non-loopback address is refused.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise cdp_inspect.SecurityError("--cdp-attach needs host:port")
+    if "://" in value or "/" in value or "\\" in value:
+        raise cdp_inspect.SecurityError("--cdp-attach takes host:port, not a URL")
+    host, separator, port_text = value.strip().rpartition(":")
+    if not separator or not host:
+        raise cdp_inspect.SecurityError("--cdp-attach needs host:port")
+    host = cdp_inspect.validate_host(host)
+    try:
+        port = int(port_text, 10)
+    except (TypeError, ValueError) as exc:
+        raise cdp_inspect.SecurityError("--cdp-attach port must be an integer") from exc
+    try:
+        cdp_inspect._validate_port(port)
+    except cdp_inspect.CdpError as exc:
+        raise cdp_inspect.SecurityError(str(exc)) from exc
+    return host, port
+
+
+def _url_parts(url: str):
+    if not isinstance(url, str) or not url.strip():
+        raise cdp_inspect.SecurityError("navigation URL is missing")
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https"):
+        raise cdp_inspect.SecurityError("navigation URL must use http or https")
+    if not parts.hostname:
+        raise cdp_inspect.SecurityError("navigation URL has no host")
+    if parts.username is not None or parts.password is not None:
+        raise cdp_inspect.SecurityError("navigation URL must not contain credentials")
+    try:
+        parts.port
+    except ValueError as exc:
+        raise cdp_inspect.SecurityError("navigation URL has an invalid port") from exc
+    return parts
+
+
+def validate_hash_navigation(current_url: str, target_url: str) -> str:
+    """Accept only a same-origin, fragment-only navigation and return the fragment.
+
+    The native desktop has no hash router yet (``App.tsx`` keeps the section in React state), so
+    this mode uses ``Page.navigate`` to a ``#<section>`` fragment.  This function is the complete
+    navigation guard: scheme, host, port, path and query must be identical, and the new fragment
+    must be a plain section token.  Any other navigation is refused *before* a CDP frame is sent.
+    """
+    current = _url_parts(current_url)
+    target = _url_parts(target_url)
+    if (current.scheme.lower(), (current.hostname or "").lower(), current.port) != (
+        target.scheme.lower(),
+        (target.hostname or "").lower(),
+        target.port,
+    ):
+        raise cdp_inspect.SecurityError("navigation must stay on the same origin")
+    if current.path != target.path:
+        raise cdp_inspect.SecurityError("navigation must not change the path")
+    if current.query != target.query:
+        raise cdp_inspect.SecurityError("navigation must not change the query")
+    fragment = target.fragment
+    if not fragment:
+        raise cdp_inspect.SecurityError("navigation must add a section fragment")
+    if not SECTION_RE.fullmatch(fragment):
+        raise cdp_inspect.SecurityError("section fragment is not a plain section token")
+    return fragment
+
+
+def build_hash_url(current_url: str, section: str) -> str:
+    """Return ``current_url`` with its fragment replaced by ``section`` (no other change)."""
+    if not isinstance(section, str) or not SECTION_RE.fullmatch(section):
+        raise cdp_inspect.SecurityError("section must be a plain section token")
+    parts = _url_parts(current_url)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, section))
+
+
+class VisualCaptureSession:
+    """Capture the already-running native WebView2 over a loopback CDP endpoint.
+
+    The connection carries :data:`VISUAL_METHODS` and a guard; ``Page.navigate`` is refused unless
+    it is a same-origin hash change relative to the last known target URL.
+    """
+
+    def __init__(self, connection, target: dict):
+        self.connection = connection
+        self.target = target
+        url = target.get("url") if isinstance(target, dict) else None
+        self.current_url = url if isinstance(url, str) else ""
+
+    @classmethod
+    def connect(cls, host: str, port: int, *, target_id: str | None = None,
+                timeout: float = 10.0, max_message: int = cdp_inspect.MAX_MESSAGE_BYTES):
+        cdp_inspect.validate_host(host)
+        cdp_inspect._validate_port(port)
+        targets = cdp_inspect.fetch_targets(host, port, timeout=timeout)
+        target = cdp_inspect.pick_target(targets, target_id)
+        websocket = cdp_inspect.WebSocket.connect(
+            target["webSocketDebuggerUrl"], timeout=timeout, max_message=max_message
+        )
+        session = cls.__new__(cls)
+        session.target = target
+        url = target.get("url") if isinstance(target, dict) else None
+        session.current_url = url if isinstance(url, str) else ""
+        session.connection = cdp_inspect.CdpConnection(
+            websocket,
+            timeout=timeout,
+            allowed=VISUAL_METHODS,
+            guard=session._guard_request,
+        )
+        return session
+
+    def _guard_request(self, method: str, params: dict) -> None:
+        if method == "Page.navigate":
+            validate_hash_navigation(self.current_url, params.get("url"))
+
+    def layout_metrics(self) -> dict:
+        return self.connection.call("Page.getLayoutMetrics")
+
+    def layout(self) -> dict:
+        return cdp_inspect.layout_mapping(self.layout_metrics())
+
+    def navigate_section(self, section: str) -> str:
+        url = build_hash_url(self.current_url, section)
+        validate_hash_navigation(self.current_url, url)
+        self.connection.call("Page.navigate", {"url": url})
+        self.current_url = url
+        return url
+
+    def capture(self, destination: Path) -> dict:
+        """Capture the current viewport at its CSS size and write a PNG.
+
+        ``Page.captureScreenshot`` is given a CSS-pixel clip derived only from
+        ``Page.getLayoutMetrics`` (no ``Runtime`` call), so the image is the window's CSS size
+        regardless of the device-pixel ratio.
+        """
+        destination = Path(destination)
+        mapping = self.layout()
+        clip = {
+            "x": 0,
+            "y": 0,
+            "width": mapping["width"],
+            "height": mapping["height"],
+            "scale": 1,
+        }
+        result = self.connection.call(
+            "Page.captureScreenshot", {"format": "png", "fromSurface": True, "clip": clip}
+        )
+        data = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(data, str) or not data:
+            raise CaptureError("Page.captureScreenshot returned no image data")
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except ValueError as exc:
+            raise CaptureError("Page.captureScreenshot data is not valid base64") from exc
+        if len(raw) > MAX_SCREENSHOT_BYTES:
+            raise CaptureError("screenshot exceeds the size limit")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(raw)
+        try:
+            image = pngdiff.load_png(destination)
+        except pngdiff.PngError as exc:
+            raise CaptureError(f"screenshot is not a usable PNG: {exc}") from exc
+        return {"mapping": mapping, "width": image.width, "height": image.height}
+
+    def close(self) -> None:
+        self.connection.close()
+
+
+def run_cdp_attach(attach: str, run_dir, baseline_dir, *, sections: bool = False,
+                   only=None, target_id: str | None = None, update: bool = False,
+                   pixel_tol: int = pngdiff.DEFAULT_PIXEL_TOL,
+                   ratio_tol: float = pngdiff.DEFAULT_RATIO_TOL,
+                   timeout: float = 10.0) -> tuple[dict, int]:
+    """Attach to a running WebView2, capture one target (or every section) and compare."""
+    host, port = parse_cdp_attach(attach)
+    session = VisualCaptureSession.connect(host, port, target_id=target_id, timeout=timeout)
+    try:
+        mapping = session.layout()
+        width = max(1, int(round(mapping["width"])))
+        height = max(1, int(round(mapping["height"])))
+        if sections:
+            wanted = [name for name in SECTIONS if not only or f"native-{name}" in only]
+            targets = [
+                {"name": f"native-{name}", "width": width, "height": height,
+                 "path": "", "mobile": False, "section": name}
+                for name in wanted
+            ]
+        else:
+            targets = [{"name": "native", "width": width, "height": height,
+                        "path": "", "mobile": False}]
+            if only:
+                targets = [target for target in targets if target["name"] in only]
+        if not targets:
+            raise CaptureError("no matching targets")
+
+        def capture(target: dict, destination: Path) -> None:
+            if target.get("section"):
+                session.navigate_section(target["section"])
+            session.capture(destination)
+
+        report, code = run(targets, Path(run_dir), Path(baseline_dir), capture, update=update,
+                           pixel_tol=pixel_tol, ratio_tol=ratio_tol)
+        report["cdp_attach"] = {
+            "host": host,
+            "port": port,
+            "target": cdp_inspect._target_view(session.target),
+            "layout": mapping,
+            "sections": sections,
+        }
+        (Path(run_dir) / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report, code
+    finally:
+        session.close()
 
 
 def capture_with_edge(target: dict, destination: Path, base_url: str, *, edge: str | None = None,
@@ -223,6 +481,10 @@ def main(argv=None, capture=None, targets=None) -> int:
     parser.add_argument("--run-dir", help="folder for captures, diff images and report.json (default: tools/visual/runs/<stamp>)")
     parser.add_argument("--baseline-dir", default=str(DEFAULT_BASELINES), help="baseline folder (default: tools/visual/baselines)")
     parser.add_argument("--base-url", help="URL the app is served at, e.g. http://127.0.0.1:5173 (needed for real capture)")
+    parser.add_argument("--cdp-attach", help="host:port of an already-running WebView2 (loopback only), e.g. 127.0.0.1:9222")
+    parser.add_argument("--target", help="CDP page target id for --cdp-attach (default: first page target)")
+    parser.add_argument("--sections", action="store_true",
+                        help="with --cdp-attach: capture every desktop section through a same-origin hash change")
     parser.add_argument("--update", action="store_true", help="refresh baselines from this run's captures")
     parser.add_argument("--only", action="append", help="limit to a target name (repeatable)")
     parser.add_argument("--edge", help="path to msedge.exe")
@@ -230,10 +492,38 @@ def main(argv=None, capture=None, targets=None) -> int:
     parser.add_argument("--ratio-tol", type=float, default=pngdiff.DEFAULT_RATIO_TOL)
     args = parser.parse_args(argv)
 
-    targets = [t for t in (targets or TARGETS) if not args.only or t["name"] in args.only]
-    if not targets:
-        parser.error("no matching targets")
+    if args.sections and not args.cdp_attach:
+        parser.error("--sections needs --cdp-attach (the headless Edge path has no CDP session)")
+    if args.cdp_attach and args.base_url:
+        parser.error("choose either --cdp-attach or --base-url")
+    if args.cdp_attach and capture is not None:
+        parser.error("--cdp-attach cannot be combined with an injected capture callable")
+
     run_dir = Path(args.run_dir) if args.run_dir else _default_run_dir()
+    if args.cdp_attach:
+        try:
+            report, code = run_cdp_attach(
+                args.cdp_attach,
+                run_dir,
+                Path(args.baseline_dir),
+                sections=args.sections,
+                only=args.only,
+                target_id=args.target,
+                update=args.update,
+                pixel_tol=args.pixel_tol,
+                ratio_tol=args.ratio_tol,
+            )
+        except (cdp_inspect.CdpError, CaptureError) as exc:
+            print(json.dumps({"error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False),
+                  file=sys.stderr)
+            return 2
+        summary = {entry["name"]: entry["verdict"] for entry in report["targets"]}
+        print(json.dumps({"report": str(run_dir / "report.json"), "verdicts": summary, "exit": code}, indent=2))
+        return code
+
+    selected = [t for t in (targets or TARGETS) if not args.only or t["name"] in args.only]
+    if not selected:
+        parser.error("no matching targets")
     run_capture = capture
     if run_capture is None:
         if not args.base_url:
@@ -243,7 +533,7 @@ def main(argv=None, capture=None, targets=None) -> int:
         run_capture = lambda target, destination: capture_with_edge(  # noqa: E731
             target, destination, args.base_url, edge=args.edge)
 
-    report, code = run(targets, run_dir, Path(args.baseline_dir), run_capture, update=args.update,
+    report, code = run(selected, run_dir, Path(args.baseline_dir), run_capture, update=args.update,
                        pixel_tol=args.pixel_tol, ratio_tol=args.ratio_tol)
     summary = {entry["name"]: entry["verdict"] for entry in report["targets"]}
     print(json.dumps({"report": str(run_dir / "report.json"), "verdicts": summary, "exit": code}, indent=2))

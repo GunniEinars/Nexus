@@ -10,7 +10,33 @@ for the Python side.
 - `docs/operations/probes/visual_regression.py` captures the fixed targets, compares each capture with
   `tools/visual/baselines/<name>.png`, writes `<name>.diff.png` for changed targets and one
   `report.json` in the run folder.
-- `capture_drive.mjs` is the CDP driver used by the real capture path. It is never used by tests.
+- `capture_drive.mjs` is the CDP driver used by the headless Edge capture path. It is never used by
+  tests.
+- `--cdp-attach` captures an **already-running native WebView2** (the desktop app) through a
+  loopback CDP endpoint. It reuses the transport and loopback validation in
+  `docs/operations/probes/cdp_inspect.py`, and sends only `Page.getLayoutMetrics`,
+  `Page.captureScreenshot` and a guarded same-origin `#<section>` `Page.navigate`.
+
+## Native attach (WebView2)
+
+With the native desktop started with `--cdp` (a NEXUS validation launch), attach to its loopback
+port:
+
+```text
+python docs/operations/probes/visual_regression.py --run-dir OUT --cdp-attach 127.0.0.1:9222
+python docs/operations/probes/visual_regression.py --run-dir OUT --cdp-attach 127.0.0.1:9222 --sections
+```
+
+- Only `127.0.0.1`/`localhost` is accepted, for the attach endpoint and for every target websocket.
+- The screenshot is taken with a CSS-pixel clip derived from `Page.getLayoutMetrics`, so the image
+  is the window's CSS size even when `devicePixelRatio` is greater than 1.
+- `--sections` visits the desktop section ids and captures one PNG per section. Navigation uses
+  `Page.navigate` with **only** a same-origin fragment change; a different scheme, host, port, path,
+  query, empty fragment or non-token fragment is refused before anything is sent.
+- **Limitation / wiring request:** `apps/desktop/src/App.tsx` currently keeps the active section in
+  React state and does not read `location.hash`. The probe therefore exercises the guarded hash
+  navigation, but a real section screenshot only differs after the desktop app adds a hash route
+  (`hashchange` + initial `location.hash`). That change is outside this task's write scope.
 
 ## Targets
 
@@ -78,9 +104,10 @@ git-ignored).
 
 ## Tests and qualification
 
-`tests/test_visual_regression.py` uses synthetic PNGs and an injected capture callable; it never
-starts Edge, Node or any app. The Edge capture path is qualified separately by the principal against
-a real served build.
+`tests/test_visual_regression.py` uses synthetic PNGs, an injected capture callable and the shared
+stub CDP server from `tests/test_cdp_inspect.py`; it never starts Edge, Node, a browser or an app.
+Both the Edge path and the native attach path are qualified separately by the principal against a
+real served build / running WebView2.
 
 ## Limitations
 
@@ -90,3 +117,7 @@ a real served build.
   Targets should render deterministically or use tolerances.
 - The harness records a single screenshot per target; it is a snapshot check, not a video or DOM
   assertion.
+- Native attach cannot wait for a render or animation to settle without `Runtime`/`Input`; it takes
+  the screenshot immediately after the section navigation. The desktop also lacks a hash router
+  today (see the wiring request above), so section captures only become visually distinct after that
+  route exists.
