@@ -8,6 +8,7 @@ import { agentIdentity } from "../design/agents";
 import { AgentMark, Empty, Mono, Timestamp, Unknown } from "../design/primitives";
 import { DiffView } from "../review/DiffView";
 import { FileBrowser } from "../review/FileBrowser";
+import { PreviewsPanel } from "./PreviewsPanel";
 import "./RunInspector.css";
 
 const UNKNOWN = "unknown";
@@ -131,7 +132,7 @@ function runStatus(run: RunView): { label: string; tone: string } {
   return { label: `Ended · exit ${run.exit_code}`, tone: "rose" };
 }
 
-type TabId = "timeline" | "tools" | "usage" | "raw" | "changes" | "files";
+type TabId = "timeline" | "tools" | "usage" | "raw" | "changes" | "files" | "previews";
 
 /** Embedded without a command channel: notes can be drafted but not sent. */
 const unavailableSubmit = (_kind: CommandKind, _args?: Record<string, unknown>): void => undefined;
@@ -270,7 +271,7 @@ export function RunInspector(props: {
     { id: "usage", label: "Usage", count: usageRows.length },
     { id: "raw", label: "Raw events", count: events?.length },
     { id: "changes", label: "Changes" },
-    ...(run.task_id ? [{ id: "files" as const, label: "Files" }] : []),
+    ...(run.task_id ? [{ id: "files" as const, label: "Files" }, { id: "previews" as const, label: "Previews" }] : []),
   ];
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -562,6 +563,17 @@ export function RunInspector(props: {
               <div className="ri-files">
                 <FileBrowser bridge={bridge} projectId={projectId} taskId={run.task_id} />
               </div>
+            </section>
+          )}
+
+          {tab === "previews" && run.task_id && (
+            <section aria-label="Previews" className="card ri-panel" role="tabpanel" id="ri-panel-previews"
+                     aria-labelledby="ri-tab-previews">
+              <div className="card-head"><div>
+                <h3 className="card-title">Previews</h3>
+                <div className="card-sub">Owner-declared application previews for this task, bound to loopback only. The URL is shown as text; it is never opened automatically.</div>
+              </div></div>
+              <PreviewsPanel bridge={bridge} projectId={projectId} taskId={run.task_id} />
             </section>
           )}
         </>

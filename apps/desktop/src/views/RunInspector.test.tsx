@@ -337,11 +337,11 @@ describe("RunInspector Files tab", () => {
     });
   }
 
-  it("shows a Files tab directly after Changes for a run with a task_id", async () => {
+  it("shows Files and Previews tabs after Changes for a run with a task_id", async () => {
     render(<RunInspector bridge={filesBridge()} projectId={PROJECT} run={run} />);
     const labels = (await screen.findAllByRole("tab")).map((el) => el.textContent ?? "");
     expect(labels.map((label) => label.replace(/\d+$/, ""))).toEqual([
-      "Timeline", "Tool calls", "Usage", "Raw events", "Changes", "Files",
+      "Timeline", "Tool calls", "Usage", "Raw events", "Changes", "Files", "Previews",
     ]);
 
     fireEvent.click(screen.getByRole("tab", { name: /^Files/ }));
@@ -350,17 +350,18 @@ describe("RunInspector Files tab", () => {
     expect(await within(panel).findByRole("button", { name: "src" })).toBeTruthy();
   });
 
-  it("has no Files tab for a principal run without a task_id", async () => {
+  it("has no Files or Previews tab for a principal run without a task_id", async () => {
     const principal: RunView = { ...run, task_id: null, role: "principal" };
     render(<RunInspector bridge={filesBridge()} projectId={PROJECT} run={principal} />);
     await screen.findByRole("tab", { name: /^Timeline/ });
     expect(screen.queryByRole("tab", { name: /^Files/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /^Previews/ })).toBeNull();
     // The existing tabs are untouched.
     expect(screen.getByRole("tab", { name: /^Changes/ })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /^Raw events/ })).toBeTruthy();
   });
 
-  it("moves ArrowRight from Changes to Files and wraps from Files to Timeline", async () => {
+  it("moves ArrowRight from Changes to Files to Previews and wraps from Previews to Timeline", async () => {
     render(<RunInspector bridge={filesBridge()} projectId={PROJECT} run={run} />);
     const changes = await screen.findByRole("tab", { name: /^Changes/ });
     fireEvent.click(changes);
@@ -369,6 +370,10 @@ describe("RunInspector Files tab", () => {
     expect(files.getAttribute("aria-selected")).toBe("true");
 
     fireEvent.keyDown(files, { key: "ArrowRight" });
+    const previews = screen.getByRole("tab", { name: /^Previews/ });
+    expect(previews.getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.keyDown(previews, { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: /^Timeline/ }).getAttribute("aria-selected")).toBe("true");
   });
 
@@ -377,5 +382,22 @@ describe("RunInspector Files tab", () => {
     const timeline = await screen.findByRole("tab", { name: /^Timeline/ });
     fireEvent.keyDown(timeline, { key: "ArrowLeft" });
     expect(screen.getByRole("tab", { name: /^Raw events/ }).getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+describe("RunInspector Previews tab", () => {
+  function previewsBridge(): FakeBridge {
+    return new FakeBridge({
+      projects: [], snapshots: {}, events: { [PROJECT]: [] },
+      previews: { [`${PROJECT}:T1`]: { configured: ["web"], previews: [], launcher: "unbound" } },
+    });
+  }
+
+  it("mounts the Previews panel for the run's task", async () => {
+    render(<RunInspector bridge={previewsBridge()} projectId={PROJECT} run={run} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Previews/ }));
+    const panel = screen.getByRole("tabpanel", { name: "Previews" });
+    expect(await within(panel).findByText("web")).toBeTruthy();
+    expect(within(panel).getByRole("status").textContent).toMatch(/preview launcher is not configured/);
   });
 });
