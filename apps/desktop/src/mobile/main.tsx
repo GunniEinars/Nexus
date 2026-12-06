@@ -12,6 +12,7 @@
 //   /app/p/:id/chat        conversation
 //   /app/p/:id/controls    owner controls
 //   /app/p/:id/goals       goal inspection and pause/resume/review
+//   /app/p/:id/usage       today's usage summary and recent runs
 //   /app/p/:id/diff/:task  read-only task diff
 // Anything else, and any invalid id, resolves to /app/. Project and task ids are untrusted strings from the URL and
 // are only accepted when they match the gateway's own id shapes.
@@ -31,6 +32,7 @@ import { ConversationScreen } from "./ConversationScreen";
 import { ControlsScreen } from "./ControlsScreen";
 import { DiffScreen } from "./DiffScreen";
 import { GoalsScreen } from "./GoalsScreen";
+import { UsageScreen } from "./UsageScreen";
 
 const APP_ROOT = "/app/";
 const PROJECT_ID = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -43,6 +45,7 @@ export type Route =
   | { name: "chat"; projectId: string }
   | { name: "controls"; projectId: string }
   | { name: "goals"; projectId: string }
+  | { name: "usage"; projectId: string }
   | { name: "diff"; projectId: string; taskId: string };
 
 /**
@@ -64,6 +67,7 @@ export function matchRoute(pathname: string): Route {
   if (rest.length === 3 && section === "chat") return { name: "chat", projectId };
   if (rest.length === 3 && section === "controls") return { name: "controls", projectId };
   if (rest.length === 3 && section === "goals") return { name: "goals", projectId };
+  if (rest.length === 3 && section === "usage") return { name: "usage", projectId };
   if (rest.length === 4 && section === "diff" && TASK_ID.test(rest[3])) {
     return { name: "diff", projectId, taskId: rest[3] };
   }
@@ -275,6 +279,16 @@ export function MobileApp({ client, store, initialSecret = null }: MobileAppProp
       case "goals":
         screen = (
           <GoalsScreen
+            client={guarded}
+            projectId={route.projectId}
+            onBack={() => navigate(`/app/p/${route.projectId}`)}
+            onPairAgain={goPair}
+          />
+        );
+        break;
+      case "usage":
+        screen = (
+          <UsageScreen
             client={guarded}
             projectId={route.projectId}
             onBack={() => navigate(`/app/p/${route.projectId}`)}

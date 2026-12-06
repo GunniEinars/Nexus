@@ -18,11 +18,16 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(not (REPO_ROOT / "docs" / "operations" / "probes").is_dir(),
                                 reason="probe drivers are not part of a runtime snapshot")
 
-# One repository-relative path per driver. R8B and R8C append one entry each.
+# One repository-relative path per driver. R8B and R8C append one entry each; R9A adds the refreshed gallery; R9B adds
+# the file and worktree inspection driver; R9C adds the native element inspection driver.
 DRIVERS = [
     "docs/operations/probes/preview_drive.mjs",
     "docs/operations/probes/goals_drive.mjs",
     "docs/operations/probes/visual_import_drive.mjs",
+    "docs/operations/probes/gallery_drive.mjs",
+    "docs/operations/probes/mobile_gallery_drive.mjs",
+    "docs/operations/probes/files_drive.mjs",
+    "docs/operations/probes/inspect_drive.mjs",
 ]
 
 
