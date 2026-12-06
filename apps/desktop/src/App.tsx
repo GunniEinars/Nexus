@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
-  Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, Users, UsersRound, Waves } from "lucide-react";
+  Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, SquareTerminal, Users, UsersRound, Waves } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
 import { HealthBar } from "./components/HealthBar";
@@ -30,6 +30,8 @@ import { SettingsView } from "./views/SettingsView";
 import { TeamBuilder } from "./views/TeamBuilder";
 import { TeamView } from "./views/TeamView";
 import { VisualView } from "./views/VisualView";
+import { TauriTerminalBridge } from "./terminal/bridge";
+import { TerminalView } from "./terminal/TerminalView";
 import "./shell/layout.css";
 import "./shell/signal2.css";
 
@@ -52,6 +54,8 @@ export const SECTIONS = [
   { id: "connections", label: "Connections", icon: Plug, group: "Workspace", subtitle: "Harnesses, local runtimes and this computer" },
   { id: "teambuilder", label: "Team Builder", icon: UsersRound, group: "Workspace", subtitle: "Models, effort and capacity per role" },
   { id: "settings", label: "Settings", icon: Settings, group: "Workspace", subtitle: "Appearance, models, policies and shortcuts" },
+  // Appended so Alt+1…9 keep pointing at the same existing sections; the sidebar groups it with Engineer.
+  { id: "terminal", label: "Terminal", icon: SquareTerminal, group: "Engineer", subtitle: "Owner shell or a Low clone of one task" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -84,6 +88,8 @@ export function App({ bridge }: { bridge: Bridge }) {
   useEffect(() => { document.title = PRODUCT.windowTitle; }, []);
 
   const project = useProject(bridge, selected);
+  // The terminal is its own Tauri IPC surface (D90); it is not part of the read-only `Bridge`.
+  const terminalBridge = useMemo(() => new TauriTerminalBridge(), []);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);
   const setCollapsed = useCallback((v: boolean) => { setCollapsedState(v); saveCollapsed(v); }, []);
   const toggleTheme = useCallback(() => setTheme(theme === "dark" ? "light" : "dark"), [theme, setTheme]);
@@ -285,6 +291,8 @@ export function App({ bridge }: { bridge: Bridge }) {
                                                onOpenRun={(id) => { setRunId(id); setSection("runs"); }} />}
               {section === "visual" && <VisualView bridge={bridge} projectId={selected} snapshot={snap} submit={submit} />}
               {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
+              {section === "terminal" && <TerminalView bridge={terminalBridge} projectId={selected} snapshot={snap}
+                                                        onOpenRuns={() => setSection("runs")} />}
             </>
           )}
           {section === "settings" && (
