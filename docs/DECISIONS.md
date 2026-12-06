@@ -1691,3 +1691,32 @@ commit `867444aa`, MIT):
 - **Flake note:** `test_low_worker_uses_its_runs_broker` failed once while two real workers were running (the stub
   exited 1 after 1 s). It passed 3 of 3 alone and in the next full run. It is load-sensitive and stays under
   observation.
+
+## D86 — A08 crash-injection suite and three crash-consistency fixes; Store-Python alias failure at Low
+
+- **`tests/test_crash_injection.py`.** The supervisor runs as a real separate process and is killed with
+  TerminateProcess six times at varied points, while six workers run and an owner command is pending; it restarts
+  each time. Invariants:
+  - each task finishes exactly once;
+  - dispatches equal the recorded attempts;
+  - the command is never reported successful with its effect lost;
+  - no runners are left behind;
+  - a stale `supervisor.pid` never blocks the restart, and a live one does.
+- **Three real crash windows were found and fixed:**
+  1. **Duplicate dispatch.** The runner was spawned before the RUNNING state was saved, so a crash in between started
+     a second runner for the same work. Now the dispatch intent (`dispatch_pending`, attempt, run record) is
+     persisted **before** the spawn. After a restart the live runner is **adopted** from its run record (`pid`,
+     `pid_start`), or the task is requeued if no runner appeared within 60 s.
+  2. **Duplicate completion events.** `worker_done` and the other completion events were written before the state
+     was saved, so a crash in between re-emitted them. They are now **exactly-once**: a deterministic id (the run's
+     end time, task, kind and attempt) is created exclusively.
+  3. **Lost command effect reported as success.** The command state was committed while the registry save came at
+     the end of the tick. Now the registry is saved **before** success is recorded. A crash in between is recovered as
+     "interrupted; outcome unknown" (existing D35 recovery), never as a success whose effect was lost.
+  - The suite passed 5 of 5 consecutive runs after the fixes.
+- **Finding: the Store-Python alias fails intermittently at Low.** Under load, `CreateProcess` on the Store-Python
+  App Execution Alias from a Low-integrity process sometimes fails with `WinError 1920` (reproduced in 2 of 8 parallel
+  runs; the stub's crash note is the evidence).
+  - This is a reliability reason, besides N6, to run Low workers on the dedicated runtime (`agent_python`, D83),
+    which uses no alias.
+  - The test stub retries this specific error up to 6 times; 12 of 12 parallel stress runs pass.

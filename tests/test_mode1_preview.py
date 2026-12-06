@@ -21,7 +21,10 @@ def m1_env(make_env, tmp_path, **runtime):
 
 def drive_done(e, tid):
     e.drive(lambda: e.state_of(tid) in ("WORKER_DONE", "DISPATCH_FAILED", "WORKER_FAILED", "RETRY_WAIT"))
-    assert e.state_of(tid) == "WORKER_DONE", e.tasks()[tid].get("history")
+    t = e.tasks()[tid]
+    note = Path(t["agent_dir"]) / "stub-crash.txt" if t.get("agent_dir") else None
+    crash = note.read_text(encoding="utf-8")[-1500:] if note and note.exists() else ""
+    assert e.state_of(tid) == "WORKER_DONE", (t.get("history"), crash)
 
 
 def git(cwd, *a):

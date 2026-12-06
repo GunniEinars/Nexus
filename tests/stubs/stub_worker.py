@@ -22,6 +22,19 @@ import subprocess
 import sys
 import time
 
+def _crash_note(etype, value, tb):  # diagnostics for intermittent stub failures: a note next to the done file
+    import traceback
+    done = os.environ.get("ADCC_DONE_FILE")
+    if done:
+        try:
+            with open(os.path.join(os.path.dirname(done), "stub-crash.txt"), "a", encoding="utf-8") as f:
+                f.write("".join(traceback.format_exception(etype, value, tb)))
+        except OSError:
+            pass
+    sys.__excepthook__(etype, value, tb)
+
+
+sys.excepthook = _crash_note
 prompt = sys.argv[-1] if len(sys.argv) > 1 else ""
 m = re.search(r"STUB-MODE:\s*(\w+)(?:\s+([\d.]+))?", prompt)
 mode, secs = (m.group(1), float(m.group(2) or 0)) if m else ("done", 0.0)
@@ -93,7 +106,14 @@ if "STUB-BROKER" in prompt and os.environ.get("ADCC_BROKER_PIPE"):  # T2: talk t
                  ["approve", "scope=plan:x"]):
         # the stub is a Store-Python (packaged) process: its python children stay in the run job, a PowerShell child
         # would not (N6), so the stub uses the Python client; Kilo-like shells use broker.ps1 (test_broker.py)
-        r = subprocess.run([sys.executable, cli[:-4] + ".py", *argv], capture_output=True, text=True)
+        for _try in range(6):  # D86: Store-Python alias launches from Low intermittently fail with WinError 1920
+            try:
+                r = subprocess.run([sys.executable, cli[:-4] + ".py", *argv], capture_output=True, text=True)
+                break
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1920 or _try == 5:
+                    raise
+                time.sleep(0.3 * (_try + 1))
         escapes["broker:" + argv[0]] = (r.stdout or r.stderr).strip()[:300]
 who = subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe"), "/groups"],
                      capture_output=True, text=True, errors="replace").stdout if os.name == "nt" else ""

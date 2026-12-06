@@ -949,9 +949,23 @@ def registry_events(old: dict, new: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------- events (exactly once per id)
-def emit(kind: str, task_id: str, **data) -> str:
+def emit(kind: str, task_id: str, *, once: tuple[str, str] | None = None, **data) -> str:
+    """Write a legacy event. `once=(stamp, tag)` makes it exactly-once (A08/D86): the id is deterministic
+    (`<stamp>-<task>-<kind>-<tag>`, stamp from the run's own end time) and created exclusively, so re-processing the
+    same completion after a supervisor crash finds it and writes nothing (no loss: the create is atomic)."""
     _need()
     EVENTS.mkdir(parents=True, exist_ok=True)
+    if once is not None:
+        eid = f"{once[0]}-{task_id}-{kind}-{once[1]}"
+        try:
+            fd = os.open(EVENTS / f"{eid}.json", os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            return eid
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"id": eid, "kind": kind, "task": task_id, "time": now(), "acked": False, **data}, f, indent=2)
+        if S.event_store:
+            record(lambda: [_legacy_event(eid, kind, task_id, data)])
+        return eid
     seq = len(list(EVENTS.glob(f"*-{task_id}-*.json"))) + 1
     stamp = datetime.now().strftime('%Y%m%dT%H%M%S')
     for _ in range(1000):  # concurrent emitters (threads, processes) can compute the same id: take the next seq
@@ -1372,7 +1386,7 @@ def acquire_global_slot(tag: str) -> Path | None:
     return None
 
 
-def launch(task: dict, cfg: dict) -> None:
+def launch(task: dict, cfg: dict, persist=None) -> None:
     tid = task["id"]
     attempt = task.get("attempts", 0) + 1
     if str(task.get("model", cfg["model"])).startswith("<"):
@@ -1407,18 +1421,31 @@ def launch(task: dict, cfg: dict) -> None:
     env = dict(os.environ)
     if slot.name != "unlimited":
         env["ADCC_SLOT"] = str(slot)
+    # A08/D86: persist the dispatch intent BEFORE spawning. A supervisor killed between spawn and the end-of-tick save
+    # would otherwise see the task as READY again and start a second runner for the same work. After a restart a
+    # pending dispatch is resolved from the runner's own run record (adopt a live runner, or requeue if none started).
+    prev = {k: task.get(k) for k in ("state", "attempts", "run_record", "started", "started_epoch")}
+    task.update(state="RUNNING", attempts=attempt, runner_pid=0, runner_start=None, run_record=str(run_rec),
+                started=now(), started_epoch=time.time(), dispatch_pending=True)
+    if persist is not None:
+        persist()
     try:
         p = spawn_detached([PY, str(Path(__file__)), "_runworker", tid, str(attempt), str(prompt_file),
                             str(run_rec), str(log)], Path(task["worktree"]), env)
     except BaseException:
         if slot.name != "unlimited":
             unlink_retry(slot)
+        task.update(prev)
+        task.pop("dispatch_pending", None)
+        if persist is not None:
+            persist()
         raise
     if slot.name != "unlimited":
         slot.write_text(json.dumps({"tag": f"{project_id()}:{tid}-{attempt}", "pid": p.pid,
                                     "pid_start": proc_start(p.pid), "since": now()}), encoding="utf-8")
     task.update(state="RUNNING", attempts=attempt, runner_pid=p.pid, runner_start=proc_start(p.pid),
-                run_record=str(run_rec), started=now(), started_epoch=time.time())
+                run_record=str(run_rec))
+    task.pop("dispatch_pending", None)
     task.pop("continue_prompt_file", None)
     history(task, f"dispatched attempt {attempt} runner pid {p.pid}")
     emit("dispatched", tid, attempt=attempt, worktree=task["worktree"])
@@ -1507,7 +1534,8 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     if task.get("session_id") and task.get("resume_session", True) and int(attempt) > 1:
         args += ["-s", task["session_id"]]
     args.append(text)
-    rec = {"task": tid, "attempt": int(attempt), "start": now(), "start_epoch": time.time(), "pid": os.getpid()}
+    rec = {"task": tid, "attempt": int(attempt), "start": now(), "start_epoch": time.time(), "pid": os.getpid(),
+           "pid_start": proc_start(os.getpid())}  # A08: lets a restarted supervisor adopt this runner
     Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
     with open(log, "w", encoding="utf-8") as out:
         env, dropped_env = worker_env(child_env(), task.get("model", cfg["model"]), cfg)  # D72 (G4)
@@ -1612,6 +1640,9 @@ def process_commands(tasks: dict) -> None:
                 sys.modules[__name__], cmd, tasks)
         except Exception as exc:  # noqa: BLE001 - recorded, never retried silently
             final, result = "failed", {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+        if final == "succeeded":
+            save_tasks(tasks)  # A08/D86: the effect is durable before success is recorded (a crash in between is
+            #                    recovered as "interrupted; outcome unknown", never as a success that was lost)
         st.set_command_state(cid, final, result, [_command_event(cid, kind, final, who)])
         emit("command_" + final, "OWNER", command_id=cid, command_kind=kind)
 
@@ -2129,10 +2160,36 @@ def tick(cfg: dict) -> None:
             if alive(t.get("runner_pid", 0), t.get("runner_start")):
                 running += 1
                 continue
+            if t.get("dispatch_pending"):  # A08/D86: the supervisor died between persisting the intent and the spawn
+                rec0 = {}
+                try:
+                    rec0 = json.loads(Path(t["run_record"]).read_text(encoding="utf-8"))
+                except (OSError, ValueError, KeyError):
+                    pass
+                if rec0.get("pid") and alive(int(rec0["pid"]), rec0.get("pid_start")):
+                    t.update(runner_pid=int(rec0["pid"]), runner_start=rec0.get("pid_start"))
+                    t.pop("dispatch_pending", None)
+                    history(t, f"runner pid {rec0['pid']} adopted after a supervisor restart")
+                    emit("runner_adopted", tid, attempt=t.get("attempts"), runner_pid=rec0["pid"])
+                    running += 1
+                    continue
+                if not rec0:
+                    if time.time() - float(t.get("started_epoch") or 0) < 60:
+                        running += 1  # the runner may still be starting
+                        continue
+                    t["state"] = "READY"
+                    t["attempts"] = max(0, int(t.get("attempts", 1)) - 1)
+                    t.pop("dispatch_pending", None)
+                    history(t, "dispatch interrupted before the runner started; requeued")
+                    emit("dispatch_requeued", tid)
+                    continue
+                t.pop("dispatch_pending", None)  # a record exists but the runner is gone: finish it normally
             rec = json.loads(Path(t["run_record"]).read_text(encoding="utf-8")) if Path(t["run_record"]).exists() else {}
             if rec.get("session_id"):
                 t["session_id"] = rec["session_id"]
             done_file = DONE / f"{tid}.json"
+            once_key = (re.sub(r"[^0-9T]", "", str(rec.get("end") or rec.get("start") or ""))[:15] or "0",
+                        f"a{t.get('attempts') or 1}")  # A08/D86: exactly-once completion events
             m1_problems = None
             if t.get("agent_dir"):  # restricted-workers: untrusted done file in the agent folder; safe integration
                 done = read_agent_done(Path(t["agent_dir"]) / "done.json")
@@ -2160,21 +2217,21 @@ def tick(cfg: dict) -> None:
                 (STATE / f"CANCEL-{tid}").unlink(missing_ok=True)
                 how = "terminated by DCC" if rec.get("terminated_reason") == "cancelled" else "ended by itself"
                 history(t, f"cancelled; run {how} (exit {rec.get('exit_code')}); worktree preserved")
-                emit("task_cancelled", tid, how=how, exit_code=rec.get("exit_code"), done_file=bool(done))
+                emit("task_cancelled", tid, once=once_key, how=how, exit_code=rec.get("exit_code"), done_file=bool(done))
             elif rec.get("terminated_reason") in ("timeout", "stalled"):
                 t["state"] = "WORKER_FAILED"
                 history(t, f"run ended by DCC: {rec['terminated_reason']}; worktree preserved")
-                emit("worker_failed", tid, ended_by=rec["terminated_reason"], **info)
+                emit("worker_failed", tid, once=once_key, ended_by=rec["terminated_reason"], **info)
             elif done:
                 t["state"] = "WORKER_DONE"
                 history(t, f"worker done: {done.get('status')} head {info['head']}")
-                emit("worker_done", tid, done=done, **info)
+                emit("worker_done", tid, once=once_key, done=done, **info)
                 viol = m1_problems if m1_problems is not None else scope_violations(t)
                 if viol:  # D72 (G3): detection; integration then needs the owner's acceptance
                     t["scope_violation"] = viol[:200]
                     t.pop("scope_violation_accepted", None)
                     history(t, f"write-scope violation: {len(viol)} file(s) outside the task's scope")
-                    emit("scope_violation", tid, files=",".join(viol[:50]), count=len(viol))
+                    emit("scope_violation", tid, once=once_key, files=",".join(viol[:50]), count=len(viol))
                 record_test_receipts(tid, t, done, cfg)
             elif rec.get("exit_code") not in (0, None) and dur < cfg["fast_fail_seconds"] \
                     and t.get("auto_retries", 0) < cfg["max_auto_retries"]:
@@ -2183,11 +2240,11 @@ def tick(cfg: dict) -> None:
                 t["state"] = "RETRY_WAIT"
                 t["retry_at"] = time.time() + cfg["retry_backoff_seconds"][min(n, len(cfg["retry_backoff_seconds"]) - 1)]
                 history(t, f"fast failure exit {rec.get('exit_code')} after {round(dur)} s; auto-retry {n + 1}")
-                emit("worker_fast_fail_retry", tid, **info)
+                emit("worker_fast_fail_retry", tid, once=once_key, **info)
             else:
                 t["state"] = "WORKER_STOPPED" if rec.get("exit_code") == 0 else "WORKER_FAILED"
                 history(t, f"worker exited without done file ({t['state']}, exit {rec.get('exit_code')})")
-                emit("worker_stopped" if rec.get("exit_code") == 0 else "worker_failed", tid, **info)
+                emit("worker_stopped" if rec.get("exit_code") == 0 else "worker_failed", tid, once=once_key, **info)
         for tid, t in tasks.items():
             if t.get("state") == "RETRY_WAIT" and time.time() >= t.get("retry_at", 0):
                 t["state"] = "CONTINUE"
@@ -2263,7 +2320,7 @@ def tick(cfg: dict) -> None:
                     emit("dispatch_failed", tid, error=f"execution profile: {exc}"[:400])
                     continue
                 try:
-                    launch(t, cfg)
+                    launch(t, cfg, persist=lambda: save_tasks(tasks))
                     running += 1
                 except GlobalCapReached:
                     if not t.get("global_wait"):
