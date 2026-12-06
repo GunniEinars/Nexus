@@ -407,14 +407,20 @@ if (ws && checks.every((c) => c.ok)) {
     // button: the panel's own handler runs and the API answers the conflict.
     const second = await evaluate(pageClickPreviewButton, previewName, "start", true);
     record("second start attempted", second.ok, second.ok ? `forced click (was disabled: ${second.wasDisabled})` : second.why);
+    // React ignores clicks on a button its own state disables, even with the attribute removed: while a preview is
+    // live the UI refuses a second start before any request (the server's own 409 for that case is covered by the
+    // API tests). Either refusal counts; in both cases exactly one preview stays ready at the same URL.
     const refused = await waitFor(pagePreviews, [], (p) => {
       if (!p || !p.present || !Array.isArray(p.alerts)) return null;
       return p.alerts.length > initial.alerts ? p : null;
-    }, 20000, "refusal error");
-    const after = refused.ok ? refused.value : null;
-    const errorText = after ? after.alerts.slice(initial.alerts).join(" | ") : "";
+    }, 6000, "refusal error");
+    const after = refused.ok ? refused.value : await evaluate(pagePreviews);
+    const errorText = refused.ok ? after.alerts.slice(initial.alerts).join(" | ") : "";
     const afterRow = panelRow(after, previewName);
-    record("refusal shows an error", !!after && errorText.length > 0, errorText || "no new error text in the panel");
+    const uiRefused = second.ok && second.wasDisabled === true;
+    record("second start refused", errorText.length > 0 || uiRefused,
+      errorText || (uiRefused ? "Start is disabled while the preview is live (UI refusal before any request)"
+                              : "no refusal observed"));
     record("refusal did not start a second preview",
       !!afterRow && afterRow.state === readyRow.state && afterRow.url === readyRow.url
         && after.rows.filter((r) => r.name === previewName).length === 1,

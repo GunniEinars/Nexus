@@ -39,8 +39,8 @@ def test_codex_task_dispatches_on_the_chatgpt_route_and_is_ingested(make_env, tm
     e.drive(lambda: e.state_of("CX1") == "WORKER_DONE", timeout=60)
     r = json.loads(rec.read_text(encoding="utf-8"))
     argv = r["argv"]
-    assert argv[:2] == ["exec", "--json"]
-    assert argv[argv.index("--sandbox") + 1] == "workspace-write"
+    assert argv[:4] == ["-c", "approval_policy=never", "exec", "--json"]
+    assert argv[argv.index("--sandbox") + 1] == "workspace-write"           # default sandbox mode
     assert "-m" not in argv                                          # the account's default model, never a guess
     assert argv[-1] == "-" and "Synthetic task CX1" in r["prompt"]   # prompt on stdin, not argv
     assert not any("Synthetic task" in a for a in argv)
@@ -78,3 +78,18 @@ def test_codex_needs_the_owners_assignment_and_project_route(make_env, tmp_path,
     e2.drive(lambda: e2.state_of("CX1") == "DISPATCH_FAILED", timeout=30)
     assert any("'codex'" in str(h) for h in e2.tasks()["CX1"].get("history", []))
     assert not rec.exists() and not rec2.exists()
+
+
+def test_unrestricted_codex_is_refused_at_medium(make_env, tmp_path, monkeypatch):
+    """CODEXSEC: danger-full-access (no Codex sandbox) is refused under mode0; it may only ever stand inside the
+    independently enforced restricted-workers profile, and nothing starts."""
+    e = make_env(runtime={"allowed_worker_providers": ["stub", "codex"], "codex_command": CODEX,
+                          "worker_env_allow": ["STUB_CODEX_RECORD"], "codex_task_allowlist": ["CX1"],
+                          "codex_sandbox": "danger-full-access"}, extra=SQLITE, sub="s")
+    rec = tmp_path / "codex-record-s.json"
+    monkeypatch.setenv("STUB_CODEX_RECORD", str(rec))
+    e.add(codex_task(e, "CX1"))
+    e.drive(lambda: e.state_of("CX1") == "DISPATCH_FAILED", timeout=60)
+    assert any("CODEXSEC" in str(h) for h in e.tasks()["CX1"].get("history", []))
+    assert not rec.exists()                                              # Codex never ran
+

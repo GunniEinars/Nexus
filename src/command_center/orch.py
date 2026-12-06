@@ -113,7 +113,7 @@ OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_provider
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
                                   "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python",
                                   "agy_command", "agy_mode", "agy_task_allowlist", "agy_min_remaining_pct",
-                                  "codex_command", "codex_task_allowlist"})
+                                  "codex_command", "codex_task_allowlist", "codex_sandbox"})
 
 
 def config() -> dict:
@@ -431,6 +431,9 @@ def worker_route_refusal(model: str, cfg: dict, harness: str | None = None) -> s
                     "'codex'); not dispatched (D96)")
         if model not in ("default", "") and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}", model):
             return f"codex model {model!r} is not a plain model id; not dispatched (D96)"
+        if cfg.get("codex_sandbox") == "danger-full-access" and security_profile(cfg) != RESTRICTED_WORKERS:
+            return ("codex_sandbox danger-full-access is refused outside restricted-workers (Low); not dispatched "
+                    "(CODEXSEC)")
         return None
     harness = profiles.harness_id(S.worker_command)
     if harness == "claude-code":
@@ -1717,6 +1720,16 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if model == "default":  # omit -m: the account's own default model, never a guessed id
             i = args.index("-m")
             del args[i:i + 2]
+        sandbox = cfg.get("codex_sandbox", "workspace-write")  # D97 (CODEXSEC): owner key, never silently changed
+        if sandbox not in ("workspace-write", "danger-full-access", "read-only"):
+            raise RuntimeError(f"codex_sandbox {sandbox!r} is not a Codex sandbox mode")
+        if sandbox == "danger-full-access" and security_profile(cfg) != RESTRICTED_WORKERS:
+            # CODEXSEC: no unrestricted Codex at Medium. Without Codex's own sandbox, only an independently enforced
+            # NEXUS profile (Low integrity, agent clone, broker, safe integration) may stand in for it.
+            raise RuntimeError("codex_sandbox danger-full-access is refused outside restricted-workers (Low); "
+                               "not dispatched (CODEXSEC)")
+        args[args.index("--sandbox") + 1] = sandbox
+        args[1:1] = ["-c", "approval_policy=never"]  # non-interactive exec: nobody can answer an approval prompt
         args = [*codex_command(cfg), *args[1:]]
     else:
         args = [*S.worker_command, "run", "--format", "json", "--dir", workdir, "-m",

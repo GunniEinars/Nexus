@@ -168,6 +168,7 @@ Mandatory product acceptance gates (SEC §13). No production-readiness claim whi
 | SD27 | R8 integration and qualification mission: harness dispatch (ACP, agy, Codex, Pi readiness), workspace wiring and native qualification, goals, desktop native qualification; evidence per qualified row (AUTH8 §5, §7) | Active |
 | SD28 | Refreshed consolidated visual acceptance package (all listed sections, active and idle states, corrected and outstanding defects) (AUTH8 §8) | Open |
 | SD29 | Silent background execution (permanent): no visible console window or focus theft from any NEXUS-managed process; lifecycle and security controls preserved; output inside NEXUS; native qualification with a real multi-agent mission (SILENT) | Open |
+| SD30 | Codex under the NEXUS restricted architecture researched from authoritative sources (Low integrity, writable dirs, ChatGPT credential exposure, sessions, helpers, child ownership, FS, commands, cancellation, network, billing); Windows sandbox setup requirements identified without running it; no Medium danger-full-access; CXQ1 HOLD; explicit status levels; never silently downgrade a profile (CODEXSEC) | Partial: Medium danger-full-access refused in code (D97, test); research in progress (docs/research/codex-restricted-execution.md); CXQ1 HOLD |
 
 ### Integrated engineering workspace (RES §4, REC §6)
 

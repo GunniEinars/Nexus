@@ -2059,3 +2059,36 @@ default team.
   classification: route `chatgpt`. `codex doctor`: stored auth mode chatgpt, stored API key false, provider openai,
   model default, sandbox restricted for file system and network.
 - **Not done yet:** the bounded real qualification task (next).
+
+## D97 — Codex execution security (CODEXSEC): no unrestricted Medium Codex; explicit status levels
+
+- **Finding (CXQ1, attempts 1–3):** on this host `codex doctor` reports `sandbox backend: disabled`. Under
+  `--sandbox workspace-write` Codex could not run commands (approval request failed), and with
+  `approval_policy=never` it treated the file system as read-only. Codex's Windows sandbox needs
+  `codex-windows-sandbox-setup`, which is not installed and is not authorized.
+- **Owner decision (mandate CODEXSEC):** no unrestricted Medium-integrity `danger-full-access`; the sandbox setup
+  program is not run; CXQ1 stays on HOLD; the Codex sign-in is preserved; a profile is never silently downgraded.
+- **Enforced in code:**
+  - `codex_sandbox` is an owner-authority key with only these values: `workspace-write` (the default),
+    `read-only` and `danger-full-access`. Any other value refuses the run.
+  - `danger-full-access` is refused before dispatch (`worker_route_refusal`) and again in `runworker` unless the
+    project's security profile is `restricted-workers`. The task becomes DISPATCH_FAILED with a `CODEXSEC` reason,
+    and Codex never starts. Test: `test_unrestricted_codex_is_refused_at_medium`.
+  - Even under restricted-workers, `danger-full-access` is **not yet authorized**. It needs completed research
+    (`docs/research/codex-restricted-execution.md`) and a separate owner authorization.
+  - `approval_policy=never` is passed by the code, so no approval prompt can block a headless run.
+- **Codex status levels**, reported separately and never merged into one "ready":
+  1. Installed;
+  2. Authenticated (ChatGPT);
+  3. Entitlement verified;
+  4. Execution compatible;
+  5. Security-profile compatible;
+  6. Operationally qualified;
+  7. Blocked by host limitation.
+- **Current state on this host:**
+  - Installed (0.174.0, verified);
+  - Authenticated (ChatGPT);
+  - Entitlement: verified only as the route; no usage meter is available without inference;
+  - **Blocked by host limitation**: no Codex sandbox backend, so workspace-write cannot execute commands;
+  - Not security-profile compatible under mode0;
+  - Not operationally qualified.

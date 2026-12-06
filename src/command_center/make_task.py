@@ -27,7 +27,7 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--depends", default="", help="comma-separated task ids that must be MERGED first")
     ap.add_argument("--cdp-port", type=int, default=None)
     ap.add_argument("--model", default=None, help="per-task worker model override")
-    ap.add_argument("--harness", default=None, choices=["agy"],
+    ap.add_argument("--harness", default=None, choices=["agy", "codex"],
                     help="D92: run this task on an integrated harness instead of the project worker command")
     ap.add_argument("--state", default="READY", help="initial state (READY, HOLD, ...)")
     ap.add_argument("--scope", action="append", default=[],
