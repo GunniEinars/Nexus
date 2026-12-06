@@ -41,6 +41,29 @@ describe("PairScreen", () => {
     expect(onPaired).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the confirmation code and the pairing guidance after a successful redeem", async () => {
+    const { client } = setup();
+    render(<PairScreen client={client} persistent onPaired={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("Pairing secret"), { target: { value: "one-time-secret" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Pair" })); });
+
+    expect(screen.getByText("123456")).toBeTruthy();
+    const command = screen.getByText("dcc remote pending");
+    expect(command.tagName).toBe("CODE");
+    expect(command.closest("p")?.textContent).toBe(
+      "Ask the workstation owner to confirm this code in NEXUS (Connections → Mobile devices) or with dcc remote pending. "
+        + "The code belongs to this phone only.",
+    );
+  });
+
+  it("does not show the pairing guidance before pairing", () => {
+    const { client } = setup();
+    render(<PairScreen client={client} persistent onPaired={vi.fn()} />);
+    expect(screen.queryByText("dcc remote pending")).toBeNull();
+    expect(screen.queryByText(/The code belongs to this phone only/)).toBeNull();
+  });
+
   it("does not call onPaired before the workstation confirms and stops polling on unmount", async () => {
     vi.useFakeTimers();
     const { client, checkConfirmed } = setup();
