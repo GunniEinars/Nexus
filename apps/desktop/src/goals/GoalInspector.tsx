@@ -8,8 +8,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import type { Bridge } from "../api/bridge";
-import type { CommandKind, Goal, GoalCriterion, GoalState, GoalsInfo, TaskView } from "../api/types";
-import { goalTree, progressText, stateTone, type GoalNode } from "./model";
+import type { CommandKind, Goal, GoalCriterion, GoalState, GoalsInfo, GoalTreeInfo, TaskView } from "../api/types";
+import { criteriaProgressText, goalNodesFromServerTree, goalTree, stateTone, type GoalNode } from "./model";
 import "./GoalInspector.css";
 
 const POLL_MS = 5_000;
@@ -141,6 +141,7 @@ export function GoalInspector(props: {
   const { bridge, projectId, submit, tasks } = props;
 
   const [view, setView] = useState<View>({ kind: projectId === null ? "none" : "loading" });
+  const [serverTree, setServerTree] = useState<GoalTreeInfo | null>(null);
   const [generation, setGeneration] = useState(0);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState<Record<string, PendingMark>>({});
@@ -173,6 +174,7 @@ export function GoalInspector(props: {
     setCancelGoalId(null);
     setCancelReason("");
     setEditDraft(null);
+    setServerTree(null);
     for (const timer of pendingTimers.current.values()) clearTimeout(timer);
     pendingTimers.current.clear();
   }, [projectId]);
@@ -195,9 +197,14 @@ export function GoalInspector(props: {
 
     const load = async () => {
       try {
-        const info = await bridge.goals(projectId);
+        // R1B: the server builds the bounded, cycle-safe hierarchy; goals() still supplies criteria and actions.
+        const [info, tree] = await Promise.all([
+          bridge.goals(projectId),
+          bridge.goalTree(projectId).catch(() => null),
+        ]);
         if (cancelled) return;
         setView({ kind: "ready", info });
+        setServerTree(tree);
         const known = Array.isArray(info.goals) ? info.goals : [];
         // A pending line ends as soon as the supervisor's next write shows up (or after PENDING_MS).
         setPending((prev) => {
@@ -356,7 +363,18 @@ export function GoalInspector(props: {
   const goals = Array.isArray(info.goals) ? info.goals : [];
   if (goals.length === 0) return <p className="gi-state">No goals yet</p>;
 
-  const roots = goalTree(goals);
+  const roots = (() => {
+    let result = goalTree(goals);
+    let truncated = false;
+    if (serverTree !== null && serverTree.schema === "v4" && serverTree.tree.length > 0) {
+      const fromServer = goalNodesFromServerTree(serverTree.tree, goals);
+      if (fromServer !== null) {
+        result = fromServer;
+        truncated = serverTree.truncated;
+      }
+    }
+    return { roots: result, truncated };
+  })();
 
   const renderGoal = (node: GoalNode): JSX.Element => {
     const goal = node.goal;
@@ -384,12 +402,13 @@ export function GoalInspector(props: {
             ) : <span className="gi-toggle-spacer" aria-hidden />}
             <h3 className="gi-goal-title">{titleOf(goal)}</h3>
             <span className={`badge tone-${stateTone(goal.state)}`}>{goal.state ?? "unknown"}</span>
+            <span className="badge gi-level-badge">{goal.level ?? "unknown"}</span>
           </header>
 
           <div className="gi-goal-meta">
             <span className="mono gi-goal-id">{id}</span>
             <span>Level: {goal.level ?? "unknown"}</span>
-            <span>{progressText(goal)}</span>
+            <span className="gi-progress">{criteriaProgressText(goal)}</span>
             <span>Priority: {typeof goal.priority === "number" ? goal.priority : "unknown"}</span>
           </div>
 
@@ -559,8 +578,13 @@ export function GoalInspector(props: {
 
   return (
     <div className="gi">
+      {roots.truncated && (
+        <p className="gi-truncated" role="status">
+          The hierarchy is large: showing at most 500 goals and 6 nesting levels.
+        </p>
+      )}
       <ul className="gi-tree">
-        {roots.map((root) => renderGoal(root))}
+        {roots.roots.map((root) => renderGoal(root))}
       </ul>
     </div>
   );

@@ -6,7 +6,7 @@
 
 import { useRef, useState } from "react";
 import type { JSX } from "react";
-import type { CriterionKind, CriterionSpec, GoalLevel, TaskView } from "../api/types";
+import type { CriterionKind, CriterionSpec, Goal, GoalLevel, TaskView } from "../api/types";
 import { validateGoalDraft, type GoalDraft } from "./model";
 import "./GoalInspector.css";
 
@@ -54,23 +54,43 @@ function rowSpec(row: Row): CriterionSpec {
   }
 }
 
-function buildDraft(title: string, outcome: string, level: GoalLevel, priority: string, rows: Row[]): GoalDraft {
+function buildDraft(title: string, outcome: string, level: GoalLevel, priority: string, parent: string,
+                    rows: Row[]): GoalDraft {
   const draft: GoalDraft = { title, outcome, level, criteria: rows.map(rowSpec) };
   const raw = priority.trim();
   if (raw !== "") draft.priority = Number(raw);
+  if (parent !== "") draft.parent = parent;
   return draft;
+}
+
+/** R1B: only a goal whose level is strictly higher (earlier in LEVELS) may be a parent, never itself or a peer. */
+function parentOptions(goals: Goal[], level: GoalLevel): Goal[] {
+  const selected = LEVELS.indexOf(level);
+  if (selected <= 0) return [];
+  const seen = new Set<string>();
+  const out: Goal[] = [];
+  for (const goal of Array.isArray(goals) ? goals : []) {
+    if (!goal || typeof goal.goal_id !== "string" || seen.has(goal.goal_id)) continue;
+    seen.add(goal.goal_id);
+    const index = LEVELS.indexOf(goal.level);
+    if (index >= 0 && index < selected) out.push(goal);
+  }
+  return out;
 }
 
 export function GoalForm(props: {
   tasks: TaskView[];
+  /** Existing goals the new goal may sit under (R1B). Omitted by callers that do not offer hierarchy yet. */
+  goals?: Goal[];
   onSubmit: (draft: GoalDraft) => Promise<void> | void;
   busy?: boolean;
 }): JSX.Element {
-  const { tasks, onSubmit, busy = false } = props;
+  const { tasks, goals = [], onSubmit, busy = false } = props;
 
   const [title, setTitle] = useState("");
   const [outcome, setOutcome] = useState("");
   const [level, setLevel] = useState<GoalLevel>("mission");
+  const [parent, setParent] = useState("");
   const [priority, setPriority] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -79,8 +99,17 @@ export function GoalForm(props: {
   const nextKey = useRef(1);
   const inFlight = useRef(false);
 
-  const draft = buildDraft(title, outcome, level, priority, rows);
+  const options = parentOptions(goals, level);
+  const draft = buildDraft(title, outcome, level, priority, parent, rows);
   const errors = validateGoalDraft(draft);
+
+  const changeLevel = (next: GoalLevel) => {
+    setLevel(next);
+    // Re-filter: a parent that is no longer strictly higher must not survive a level change.
+    if (parent !== "" && !parentOptions(goals, next).some((goal) => goal.goal_id === parent)) {
+      setParent("");
+    }
+  };
 
   const addRow = () => {
     setRows((prev) => [...prev, newRow(nextKey.current++)]);
@@ -105,6 +134,7 @@ export function GoalForm(props: {
       setTitle("");
       setOutcome("");
       setLevel("mission");
+      setParent("");
       setPriority("");
       setRows([]);
     } catch (err) {
@@ -124,8 +154,20 @@ export function GoalForm(props: {
         </label>
         <label className="gf-field gf-field-narrow">
           <span>Level</span>
-          <select value={level} onChange={(event) => setLevel(event.currentTarget.value as GoalLevel)}>
+          <select value={level} onChange={(event) => changeLevel(event.currentTarget.value as GoalLevel)}>
             {LEVELS.map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </label>
+        <label className="gf-field gf-field-narrow">
+          <span>Parent goal (optional)</span>
+          <select aria-label="Parent goal" value={parent} disabled={options.length === 0}
+                  onChange={(event) => setParent(event.currentTarget.value)}>
+            <option value="">No parent</option>
+            {options.map((goal) => (
+              <option key={goal.goal_id} value={goal.goal_id}>
+                {goal.level}: {goal.goal_id} — {goal.title}
+              </option>
+            ))}
           </select>
         </label>
         <label className="gf-field gf-field-narrow">

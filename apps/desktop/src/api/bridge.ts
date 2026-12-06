@@ -1,8 +1,8 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
-  GoalsInfo, HostInfo, PendingDevice, ProjectSummary, RemoteConfirmResult, Snapshot, TaskDiff, TaskFile, TaskRef,
-  TaskTree, VisualCapture, VisualImage } from "./types";
+  GoalsInfo, GoalTreeInfo, HostInfo, PendingDevice, ProjectSummary, RemoteConfirmResult, Snapshot, TaskDiff, TaskFile,
+  TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -42,6 +42,9 @@ export interface Bridge {
   taskFile(projectId: string, taskId: string, path: string, ref?: TaskRef): Promise<TaskFile | null>;
   /** Goals with criteria and supervisor-measured evidence (D53). Read-only; completion is never a command. */
   goals(projectId: string): Promise<GoalsInfo>;
+  /** The server-built goal hierarchy (R1B), bounded to 500 goals and 6 nesting levels. An older API without this
+   *  route resolves to null; the goals panel then builds the tree from `goals()` client-side (model.goalTree). */
+  goalTree(projectId: string): Promise<GoalTreeInfo | null>;
   /** Mobile devices that redeemed a pairing link and wait for confirmation, each with the code its phone shows
    *  (D84). Read-only; names, projects and ids are untrusted display data. A missing route (older API) resolves
    *  to an empty list. */
@@ -168,6 +171,12 @@ export class TauriBridge implements Bridge {
 
   goals(projectId: string): Promise<GoalsInfo> {
     return this.get<GoalsInfo>(`/v1/projects/${assertProjectId(projectId)}/goals`);
+  }
+
+  /** R1B: the bounded server-built hierarchy. `getOrNull` maps an older API's 404 to null, so the panel can fall
+   *  back to the client-side `goalTree(goals)` it already renders. */
+  goalTree(projectId: string): Promise<GoalTreeInfo | null> {
+    return this.getOrNull<GoalTreeInfo>(`/v1/projects/${assertProjectId(projectId)}/goals/tree`);
   }
 
   private async getOrNull<T>(path: string): Promise<T | null> {
@@ -308,6 +317,7 @@ export class FakeBridge implements Bridge {
                              execution?: Record<string, ExecutionInfo>; diffs?: Record<string, TaskDiff>;
                              visual?: Record<string, VisualCapture[]>; images?: Record<string, VisualImage>;
                              goals?: Record<string, GoalsInfo>; host?: HostInfo;
+                             goalTrees?: Record<string, GoalTreeInfo>;
                              trees?: Record<string, TaskTree>; files?: Record<string, TaskFile>;
                              remotePending?: PendingDevice[] }) {
     this.pendingDevices = (data.remotePending ?? []).map((d) => ({ ...d }));
@@ -364,6 +374,9 @@ export class FakeBridge implements Bridge {
   }
   async goals(projectId: string): Promise<GoalsInfo> {
     return this.data.goals?.[projectId] ?? { goals: [], schema: "v4" };
+  }
+  async goalTree(projectId: string): Promise<GoalTreeInfo | null> {
+    return this.data.goalTrees?.[projectId] ?? null;
   }
   /** Keys: "<project>:<task>:<ref>:<path>" (path "" for the root). */
   async taskTree(projectId: string, taskId: string, path = "", ref: TaskRef = "branch"): Promise<TaskTree | null> {
