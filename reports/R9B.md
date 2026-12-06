@@ -128,13 +128,15 @@ for Before during the reload.
   `invalid arguments; refusing to connect`), exit **1**. This exercised the pre-connection refusal; no directory was
   created and no socket was opened.
 - `env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest tests/test_drivers_syntax.py -q` →
-  `6 passed in 0.70s`, exit **0**.
+  `6 passed in 0.68s`, exit **0**.
 - `env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest -q` →
-  `1354 passed, 6 xfailed in 526.59s (0:08:46)`, exit **0**. (The known `SyntaxWarning` at
-  `tests/test_profiles.py:143` appeared during collection; no test failed.)
+  `1354 passed, 6 xfailed in 528.27s (0:08:48)`, exit **0**. (The known `SyntaxWarning` at
+  `tests/test_profiles.py:143` appeared during collection; no test failed.) This run was made on the final driver
+  head after the small exact-label diff-section fix; an earlier identical run before that fix reported
+  `1354 passed, 6 xfailed in 526.59s`.
 - The prescribed heavy-lane acquire command was attempted before the full run but was **refused by the session's
   content-free privacy guard** (it classified the command as touching a protected user-profile path). The guard was
-  not worked around, so the full suite was run directly in the worktree; the run took 526.59 s.
+  not worked around, so the full suite was run directly in the worktree; the final run took 528.27 s.
 
 ## Native-lane command (not run here)
 
