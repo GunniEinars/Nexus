@@ -1818,7 +1818,8 @@ def execute_goal_command(cmd: dict) -> tuple[str, dict]:
         if kind == "goal_create":
             goal = {"goal_id": a["goal_id"], "level": a["level"], "parent_id": a.get("parent"), "title": a["title"],
                     "outcome": a["outcome"], "priority": a.get("priority", 50), "limits": a.get("limits") or {},
-                    "responsible": a.get("responsible", "principal")}
+                    "responsible": a.get("responsible", "principal"),
+                    "spec": {"mandate": a["mandate"]} if a.get("mandate") else {}}  # GL7: linked, not merged
             g = st.create_goal(goal, a["criteria"], a.get("depends_on") or [], who,
                                events_for=lambda row: [_goal_event(row["goal_id"], "active", created_by=who,
                                                                    level=row["level"])])
@@ -2612,13 +2613,46 @@ def _run_principal_streaming(args: list[str], prompt_text: str, out_f, env: dict
     return code if code is not None else -1
 
 
+def goal_brief() -> str:
+    """GL7 (D87): the durable goal state, composed from the store at EVERY principal activation. Goals live in SQLite and
+    survive session renewal, compaction, client closure and runtime recovery; this brief is how a renewed or compacted
+    principal session learns them again, instead of relying on conversation memory. Linked mandates are named, not
+    merged (goals are distinct from enduring mandates)."""
+    st = event_store()
+    if st is None or st.version() < 4:
+        return ""
+    goals = list(st.goals(("active", "blocked", "paused")))
+    if not goals:
+        return ""
+    lines = ["\n\n## Durable goals (from the store; authoritative across sessions)\n",
+             "Completion is decided only by the supervisor's evidence gate. Continue the active ones; a blocked goal "
+             "needs the owner.\n"]
+    for g in sorted(goals, key=lambda x: (-int(x.get("priority") or 50), x["goal_id"]))[:30]:
+        crit = g.get("criteria") or []
+        unmet = [c for c in crit if c["state"] != "satisfied"]
+        mandate = (g.get("spec") or {}).get("mandate")
+        lines.append(f"- **{g['goal_id']}** [{g['level']}, {g['state']}] {g['title'][:160]}"
+                     + (f" (mandate {mandate})" if mandate else "")
+                     + f": {len(crit) - len(unmet)}/{len(crit)} criteria met"
+                     + (f"; blocked: {g.get('blocked_reason')}" if g.get("blocked_reason") else ""))
+        for c in unmet[:8]:
+            lines.append(f"  - unmet {c['kind']} {json.dumps(c.get('spec'))[:160]}")
+    return "\n".join(lines) + "\n"
+
+
 def compose_principal_prompt(base: Path, trigger_events: list[dict], out: Path) -> tuple[Path, list[str]]:
     """D36: an activation woken by owner messages carries their text, so the principal answers the owner directly
-    (its final message is shown in the DCC principal workspace). Returns the prompt file and delivered ids."""
+    (its final message is shown in the DCC principal workspace). Returns the prompt file and delivered ids.
+    GL7: every activation also carries the durable goal brief."""
     msgs = [e for e in trigger_events if e["kind"] == "owner_instruction"]
+    brief = goal_brief()
     if not msgs:
-        return base, []
-    parts = [base.read_text(encoding="utf-8"), "\n\n## Owner messages delivered in this activation\n"
+        if not brief:
+            return base, []
+        composed = out.with_suffix(".prompt.md")
+        composed.write_text(base.read_text(encoding="utf-8") + brief, encoding="utf-8")
+        return composed, []
+    parts = [base.read_text(encoding="utf-8"), brief, "\n\n## Owner messages delivered in this activation\n"
              "The owner wrote the following in the DCC desktop. Treat a `mission` as an owner_instruction to plan and "
              "execute; answer a `message` directly. A `plan` (G4, D60) asks for a plan ONLY: tasks with write scopes, "
              "dependencies, risks, verification and the goal criteria you would use; do not add, dispatch or modify "

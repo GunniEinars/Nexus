@@ -336,3 +336,30 @@ def test_verification_runs_at_low_under_restricted_workers(make_env, tmp_path):
     c = _wait_criterion(e, "V-low-bad", lambda c: c["state"] == "failed", timeout=90)
     assert c["evidence"]["exit_code"] == 3
     e.wait_runners_gone()
+
+
+
+def test_gl7_goals_survive_restart_and_reach_every_activation_brief(make_env, tmp_path):
+    """GL7 / D87: a goal (with its mandate link) persists across a supervisor reconfigure (recovery) and appears in
+    the principal prompt of any activation, also one without owner messages (session renewal/compaction)."""
+    e = make_env(extra=SQLITE)
+    cmd(e, "goal_create", {"goal_id": "G-durable", "title": "durable goal", "outcome": "survives", "level": "mission",
+                           "mandate": "PERSIST", "criteria": [{"kind": "task_merged", "spec": {"task": "Z9"}}]},
+        cid="c-gl7")
+    settle(e, ["c-gl7"])
+    orch.configure(e.config_file)                                       # a fresh supervisor process configuration
+    brief = orch.goal_brief()
+    assert "G-durable" in brief and "mandate PERSIST" in brief and "0/1 criteria met" in brief and "Z9" in brief
+    base = tmp_path / "base.md"
+    base.write_text("BASE PROMPT", encoding="utf-8")
+    composed, ids = orch.compose_principal_prompt(base, [], tmp_path / "a.jsonl")
+    text = composed.read_text(encoding="utf-8")
+    assert text.startswith("BASE PROMPT") and "G-durable" in text and ids == []
+    r, _ = cmd(e, "goal_create", {"goal_id": "G-bad", "title": "x", "outcome": "y", "level": "mission",
+                                  "mandate": "not a mandate", "criteria": [{"kind": "task_merged", "spec": {"task": "Z8"}}]},
+               cid="c-gl7-bad")
+    if r.returncode == 0:                                                # accepted into the inbox: must be rejected
+        settle(e, ["c-gl7-bad"])
+        assert store_of(e).get_command("c-gl7-bad")["state"] == "rejected"
+    else:
+        assert "mandate" in (r.stdout + r.stderr)                       # refused at submission

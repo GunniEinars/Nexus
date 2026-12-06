@@ -1720,3 +1720,16 @@ commit `867444aa`, MIT):
   - This is a reliability reason, besides N6, to run Low workers on the dedicated runtime (`agent_python`, D83),
     which uses no alias.
   - The test stub retries this specific error up to 6 times; 12 of 12 parallel stress runs pass.
+
+## D87 — GL7 goal durability across session renewal, compaction, client closure and recovery
+
+- Goals already live in SQLite, so they survive client closure and supervisor or runtime restarts.
+- The missing piece was the principal. A renewed or compacted principal session knew goals only if an event happened
+  to carry them.
+- **`goal_brief()`** composes the durable goal state from the store: active, blocked and paused goals; criteria
+  progress; unmet criteria; blocked reason; linked mandate. **`compose_principal_prompt` adds it to every principal
+  activation,** including activations without owner messages.
+- **Mandate link:** `goal_create` accepts an optional `mandate` id (validated against the mandate-id format), stored
+  in the goal's `spec`. Goals stay distinct from enduring mandates; they are linked, not merged.
+- Test `test_gl7_goals_survive_restart_and_reach_every_activation_brief`: the goal persists across reconfiguration,
+  appears in the brief and in an event-less activation prompt, and an invalid mandate id is refused.

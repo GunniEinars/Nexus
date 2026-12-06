@@ -32,7 +32,8 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # D53 goals (G1). Completion is never a command: the supervisor's evidence gate decides it.
     "goal_create": {"goal_id": (str, True), "title": (str, True), "outcome": (str, True), "level": (str, True),
                     "parent": (str, False), "priority": (int, False), "criteria": (list, True),
-                    "depends_on": (list, False), "limits": (dict, False), "responsible": (str, False)},
+                    "depends_on": (list, False), "limits": (dict, False), "responsible": (str, False),
+                    "mandate": (str, False)},
     "goal_pause": {"goal": (str, True), "reason": (str, False)},
     "goal_resume": {"goal": (str, True)},
     "goal_cancel": {"goal": (str, True), "reason": (str, False)},
@@ -174,6 +175,8 @@ def validate(kind: str, args: dict) -> list[str]:
             for k in ("title", "outcome"):
                 if not args[k].strip() or len(args[k]) > 4000:
                     errs.append(f"{k} must be 1..4000 characters")
+            if "mandate" in args and not re.fullmatch(r"[A-Z][A-Z0-9-]{0,31}", args["mandate"]):
+                errs.append("mandate must be a mandate id from docs/product/MANDATES.md (e.g. PERSIST)")
         if "limits" in args:
             bad = set(args["limits"]) - LIMIT_KEYS
             if bad:
