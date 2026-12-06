@@ -41,15 +41,18 @@ node --check docs/operations/probes/inspect_drive.mjs
   exit code 0
 
 env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest tests/test_drivers_syntax.py -q
-  7 passed in 0.96s
+  7 passed in 0.66s
   pytest exit code 0
 
 env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest -q
-  1355 passed, 6 xfailed, 1 warning in 468.12s (0:07:48)
+  1355 passed, 6 xfailed in 511.23s (0:08:31)
   pytest exit code 0
 ```
 
-The warning is the pre-existing `SyntaxWarning: invalid escape sequence '\T'` in `tests/test_profiles.py:143`; it is not related to this change.
+These are the final-head runs (code head `3f04ade`). An earlier full run in this session printed the same
+`1355 passed, 6 xfailed` plus the pre-existing `SyntaxWarning: invalid escape sequence '\T'` in
+`tests/test_profiles.py:143`; the final-head run printed no warning summary. Any later commit is this report's own
+markdown only and cannot change a test result.
 
 The heavy-lane `acquire` command from the assignment was attempted first and was refused by the content-free privacy guard
 (`CONTENT-FREE GUARD (WORKFLOW 4.2): this call touches a protected location …`). It was not worked around; the whole suite
