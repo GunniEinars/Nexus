@@ -109,8 +109,9 @@ All Python commands were run from the worktree root with `DCC_DATA_ROOT`, `ADCC_
 | `python docs/operations/probes/cdp_inspect.py --help` | usage printed; `--port`, `--target`, `--x`, `--y`, `--json`, `--timeout` |
 | heavy-lane `acquire` (given command, then wrapped in `privacy/content_free.py run --`) | refused by the content-free privacy guard on both attempts; no exit code reported |
 
-An earlier full-suite run on the pre-final head (before the last port-validation fix and its test case) was
-**677 passed in 494.60s**, exit 0. The final head is the 678-passed run above.
+An earlier full-suite run on the pre-final code head (before the last port-validation fix and its test case) was
+**677 passed in 494.60s**, exit 0. The 678-passed run is the final code; the only later commits add this report and
+update the research note's recorded counts.
 
 The 25 test cases cover the required list: legitimate end-to-end inspection (D26), the allow-list refusing six
 mutating methods with zero connection calls, six non-loopback host forms, eight unsafe websocket URLs (including

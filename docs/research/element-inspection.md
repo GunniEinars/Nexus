@@ -362,7 +362,8 @@ This stays behind the same owner-only, diagnostics/qualification boundary.
 
 `python -m pytest tests/test_cdp_inspect.py -q` → **25 passed** (exit 0).
 
-The whole suite, `env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest -q`, ran on the final head:
+The whole suite, `env -u DCC_DATA_ROOT -u ADCC_ROLE -u ADCC_TASK_ID python -m pytest -q`, ran on the final code
+head (the only later changes are this note's recorded counts and the handback report):
 **678 passed in 451.06s (0:07:31)**, exit code **0**. The run took more than five minutes; the required heavy-lane
 `acquire` command was attempted first but the content-free privacy guard refused the command (it treats the runtime
 path and script invocation as touching the user profile), so the suite ran without the lane. The principal re-runs
