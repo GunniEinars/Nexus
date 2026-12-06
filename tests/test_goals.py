@@ -2,6 +2,8 @@
 lifecycle transitions. Stub workers only; no provider calls."""
 from __future__ import annotations
 
+import json
+
 import orch
 import store as st
 from conftest import git
@@ -363,3 +365,26 @@ def test_gl7_goals_survive_restart_and_reach_every_activation_brief(make_env, tm
         assert store_of(e).get_command("c-gl7-bad")["state"] == "rejected"
     else:
         assert "mandate" in (r.stdout + r.stderr)                       # refused at submission
+
+
+
+def test_goal_refuses_task_merged_criteria_on_already_merged_tasks(make_env):
+    """D88: a task_merged criterion naming a task merged BEFORE the goal existed would be satisfied by old evidence
+    (live finding: id collision). It is refused; a task that is merely in progress remains allowed (D26)."""
+    e = make_env(extra=SQLITE)
+    e.add(e.task("OLD1", "done"), e.task("NEW1", "done"))
+    e.drive(lambda: e.state_of("OLD1") == "WORKER_DONE" and e.state_of("NEW1") == "WORKER_DONE")
+    assert e.cli("set", "OLD1", "MERGED").returncode == 0
+    cmd(e, "goal_create", {"goal_id": "G-old", "title": "t", "outcome": "o", "level": "mission",
+                           "criteria": [{"kind": "task_merged", "spec": {"task": "OLD1"}}]}, cid="c-old")
+    cmd(e, "goal_create", {"goal_id": "G-new", "title": "t", "outcome": "o", "level": "mission",
+                           "criteria": [{"kind": "task_merged", "spec": {"task": "NEW1"}}]}, cid="c-new")
+    settle(e, ["c-old", "c-new"])
+    s = store_of(e)
+    try:
+        old, new = s.get_command("c-old"), s.get_command("c-new")
+    finally:
+        s.close()
+    assert old["state"] == "rejected" and "merged before this goal" in json.dumps(old["result"])
+    assert new["state"] == "succeeded"
+    e.wait_runners_gone()

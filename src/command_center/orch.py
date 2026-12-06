@@ -1816,6 +1816,11 @@ def execute_goal_command(cmd: dict) -> tuple[str, dict]:
     a, kind, who = cmd["args"], cmd["kind"], cmd.get("issued_by") or "owner"
     try:
         if kind == "goal_create":
+            merged_before = [c["spec"]["task"] for c in a["criteria"] if c.get("kind") == "task_merged"
+                             and load_tasks().get(c["spec"]["task"], {}).get("state") == "MERGED"]
+            if merged_before:  # D88: evidence that predates the goal would satisfy it falsely (id collision found live)
+                return "rejected", {"error": f"task(s) {', '.join(merged_before)} were merged before this goal existed; "
+                                             "name new task ids for task_merged criteria"}
             goal = {"goal_id": a["goal_id"], "level": a["level"], "parent_id": a.get("parent"), "title": a["title"],
                     "outcome": a["outcome"], "priority": a.get("priority", 50), "limits": a.get("limits") or {},
                     "responsible": a.get("responsible", "principal"),

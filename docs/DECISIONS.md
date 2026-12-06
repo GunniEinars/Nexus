@@ -1733,3 +1733,36 @@ commit `867444aa`, MIT):
   in the goal's `spec`. Goals stay distinct from enduring mandates; they are linked, not merged.
 - Test `test_gl7_goals_survive_restart_and_reach_every_activation_brief`: the goal persists across reconfiguration,
   appears in the brief and in an event-less activation prompt, and an invalid mandate id is refused.
+
+## D88 — Persistent development mission through NEXUS's own durable execution (owner mandate PERSIST)
+
+- **Mechanism (existing, no new orchestrator):**
+  - the dcc-auto supervisor;
+  - the headless principal, auto-activated on events (at most 40 activations a day);
+  - worker dispatch (3 slots, global cap);
+  - goals with the evidence gate (D53);
+  - **guarded goal continuation**, now enabled for dcc-auto in owner config: `goal_continuation: true`, cooldown
+    900 s, at most 20 continuations per goal, blocked after 3 continuations without progress. The supervisor wakes the
+    principal for an active goal with unmet criteria only when nothing is in flight. Model, effort, provider and
+    spending are never changed.
+- **Missions:**
+  - R1 (workspace previews, goal hierarchy, visual regression, ACP) tracked by goal `G-R1-roadmap`;
+  - R2 (terminal, checkpoints, element inspection, Codex, Antigravity, lightweight harnesses) tracked by goal
+    `G-R2-workspace-v2`.
+  - Both are delivered as mission files with objective, packages, write scopes, dependencies, verification, security
+    boundaries, stop conditions and owner approvals.
+- **Evidence it is active (2026-12-06):**
+  - principal activations at 08:55 and later;
+  - R1A–R1F registered, dispatched, reviewed and merged on dcc-auto (R1A–R1D and R1F integrated into canonical
+    after review; pytest 652, vitest 654, tsc clean);
+  - R2 tasks registered and dispatched from 10:08.
+- **Live finding and fix:** goal `G-R2-workspace` named task ids R2A–R2C that already existed as merged tasks from
+  2026-12-04, so three criteria were satisfied by old evidence. The goal was cancelled and replaced
+  (`G-R2-workspace-v2`, actual ids R2WA–R2WC).
+  - **Guard:** `goal_create` now refuses `task_merged` criteria naming tasks merged before the goal existed. A task
+    still in progress is allowed. Test `test_goal_refuses_task_merged_criteria_on_already_merged_tasks`.
+- **Limits, stated honestly:**
+  - Continuation across the end of a development conversation is not yet observed. The mechanism runs in the
+    detached supervisor and needs no conversation, but it has not been seen spanning one.
+  - Promotion, integration into canonical, and the binding of previews and ACP to Low execution remain principal-
+    engineer actions, done when this conversation is active.
