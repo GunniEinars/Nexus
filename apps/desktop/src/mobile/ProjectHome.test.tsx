@@ -92,6 +92,9 @@ describe("ProjectHome", () => {
     expect(id.parentElement).toBe(branch.parentElement);
     expect(id.textContent).toBe("Worker T1");
 
+    // The rendered text keeps the id and the branch as separate words even though the branch is block-level.
+    expect(id.parentElement?.textContent).toBe("Worker T1 branch-T1");
+
     // Block-level secondary line, muted and monospace (Signal 2 tokens, existing mono font token).
     expect(branch.tagName).toBe("SPAN");
     expect(branch.className).toContain("mt-row-sub");
@@ -112,6 +115,9 @@ describe("ProjectHome", () => {
     expect(branch.className).toContain("mt-row-sub");
     expect(branch.className).toContain("mt-muted");
     expect(branch.className).toContain("mt-mono");
+
+    // A missing branch still reads as two words, not "Worker T9branch unknown".
+    expect(id.parentElement?.textContent).toBe("Worker T9 branch unknown");
   });
 
   it("renders the Goals card as one link with a title, description and chevron", async () => {
@@ -125,8 +131,14 @@ describe("ProjectHome", () => {
     const link = screen.getByRole("link", { name: /Goals/ });
     expect(link.getAttribute("href")).toBe(href);
     expect(link.className).toContain("mt-card");
+    expect(link.className).toContain("mt-goal-card");
+    expect(link.className).toContain("mt-touch");
     expect(within(link).getByText("Goals")).toBeTruthy();
     expect(within(link).getByText("Inspect, pause, resume and review goals")).toBeTruthy();
+
+    // The title and the description are separate words for assistive technology, not "GoalsInspect…".
+    expect(link.textContent).toBe("Goals Inspect, pause, resume and review goals");
+    expect(screen.getByRole("link", { name: "Goals Inspect, pause, resume and review goals" })).toBe(link);
 
     const chevron = link.querySelector("svg");
     expect(chevron).not.toBeNull();

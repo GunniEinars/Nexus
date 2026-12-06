@@ -181,7 +181,7 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
 
             <a className="mt-card mt-goal-card mt-touch" href={`/app/p/${encodeURIComponent(projectId)}/goals`}>
               <span className="mt-row-main">
-                <span className="mt-card-title">Goals</span>
+                <span className="mt-card-title">Goals</span>{" "}
                 <span className="mt-row-sub">Inspect, pause, resume and review goals</span>
               </span>
               <ChevronRight size={18} aria-hidden />
@@ -200,7 +200,7 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
                     <li key={task.id} className="mt-row">
                       <span className="mt-dot mt-tone-blue" aria-hidden />
                       <span className="mt-row-main">
-                        <span className="mt-row-title">Worker {task.id}</span>
+                        <span className="mt-row-title">Worker {task.id}</span>{" "}
                         <span className="mt-row-sub mt-mono mt-muted">{task.branch ?? "branch unknown"}</span>
                       </span>
                       <span className="mt-row-tail mt-mono">{modelFor(task)}</span>
