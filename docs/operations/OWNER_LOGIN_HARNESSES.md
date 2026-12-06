@@ -37,27 +37,36 @@ The token is stored in Windows Credential Manager by `agy` itself. NEXUS does no
 - pass `--settings {"useG1Credits": false}` on every run;
 - start the first bounded qualification run only after that check passes.
 
-## 2. Codex CLI: needs an installation decision first
+## 2. Codex CLI 0.174.0: READY for your ChatGPT login
 
-Codex is **not installed** on this host. APPR4 authorizes adapter work without authentication; DEC2 authorizes
-investigating the ChatGPT-account route. **Installing Codex itself has not been authorized.** The adapter (R4D) is
-built and tested against fixtures meanwhile.
+**Installed** 2026-12-06 (authorized by AUTH8): `%USERPROFILE%\.nexus-tools\codex\0.174.0\codex.exe`.
+- It is verified as OpenAI-signed, and its SHA-256 equals the GitHub release digest
+  (`docs/security/SUPPLY_CHAIN_CODEX_2026-12-06.md`).
+- It is not on PATH, so use the full path below. `codex login status` currently says "Not logged in".
 
-To proceed, the principal engineer needs your decision:
-
-> Authorize installation of the official OpenAI Codex CLI, version **0.174.0** (the version the research and
-> fixtures are pinned to: tag `rust-v0.174.0`), user-local, after verification of publisher, source, integrity and
-> signatures. No global npm install and no PATH or system changes.
-
-After installation, the login (you, interactively):
+In a normal PowerShell window (your own, not a NEXUS terminal):
 
 ```powershell
 Remove-Item Env:OPENAI_API_KEY, Env:CODEX_API_KEY, Env:OPENAI_BASE_URL -ErrorAction SilentlyContinue
-& "<install path>\codex.exe" login          # browser sign-in with your ChatGPT account (Plus/Pro)
-& "<install path>\codex.exe" login status   # must say ChatGPT, not API key
+& "$HOME\.nexus-tools\codex\0.174.0\codex.exe" login
 ```
 
-- **Do not** use `codex login --with-api-key` or `--with-access-token`.
-- NEXUS refuses an API-key login (`api_key_route_not_authorized`), strips `OPENAI_API_KEY`, `CODEX_API_KEY` and
-  `OPENAI_BASE_URL` from every Codex run, and never falls back to a paid route.
-- NEXUS checks the login only with `codex login status` and never reads `auth.json`.
+1. A browser window opens. Choose **Sign in with ChatGPT** and use your ChatGPT account (your existing plan).
+2. **Do not** choose an API key, and do not use `--with-api-key` or `--with-access-token`.
+3. When the browser says you are signed in, return to PowerShell and check:
+
+```powershell
+& "$HOME\.nexus-tools\codex\0.174.0\codex.exe" login status
+```
+
+It must report a ChatGPT sign-in, not an API key. **Do not start a Codex session or send a prompt.** Then tell the
+principal engineer "codex login done".
+
+NEXUS will:
+- check the login only with `codex login status`; it never reads `~/.codex/auth.json`;
+- strip `OPENAI_API_KEY`, `CODEX_API_KEY` and `OPENAI_BASE_URL` from every run;
+- refuse an API-key login;
+- never fall back to a paid route;
+- run one small, bounded qualification task only after you confirm.
+
+No Codex desktop app is needed or installed.

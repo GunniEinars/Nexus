@@ -25,7 +25,7 @@ SCHEMA_VERSION = 1
 MAX_PAYLOAD_BYTES = 8192
 MAX_CONTENT_CHARS = 65536
 
-SOURCES = {"supervisor", "kilo", "claude", "owner", "principal", "cli", "dcc", "stub"}
+SOURCES = {"supervisor", "kilo", "claude", "agy", "codex", "owner", "principal", "cli", "dcc", "stub"}
 ROLES = {"supervisor", "principal", "worker", "owner", "reviewer", "system"}
 PROVENANCE = {"provider_reported", "supervisor_measured", "principal_verified", "owner_stated"}
 VISIBILITY = {"project_local", "transcript"}

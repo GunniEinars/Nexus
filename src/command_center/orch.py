@@ -111,7 +111,8 @@ def ensure_dirs() -> None:
 # the installation config (outside <state>, which agents can write), never from <state>/config.json.
 OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
-                                  "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python"})
+                                  "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python",
+                                  "agy_command", "agy_mode"})
 
 
 def config() -> dict:
@@ -405,7 +406,7 @@ def _ev(kind: str, payload: dict, **kw) -> dict:
     return contracts.make_event(kind, project_id=project_id(), payload=payload, **kw)
 
 
-def worker_route_refusal(model: str, cfg: dict) -> str | None:
+def worker_route_refusal(model: str, cfg: dict, harness: str | None = None) -> str | None:
     """D72/T3: deny by default. A worker model must stay on an authorized route, checked at dispatch and again in
     launch() (every attempt: first run, retry, correction).
     - Kilo: `provider/model` with the provider in allowed_worker_providers. A bare model is refused, because Kilo would
@@ -415,8 +416,15 @@ def worker_route_refusal(model: str, cfg: dict) -> str | None:
     - An unidentified harness with a bare model (the test stubs) is not a provider route and passes."""
     import profiles
     model = str(model or "")
-    harness = profiles.harness_id(S.worker_command)
     allowed = list(cfg.get("allowed_worker_providers") or [])
+    if harness == "agy":  # D92: Antigravity only when the owner allowed it, and only on a verified agy model slug
+        if "antigravity" not in allowed:
+            return ("harness agy is not an authorized worker route for this project (allowed_worker_providers lacks "
+                    "'antigravity'); not dispatched (D92)")
+        if not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
+            return f"agy model {model!r} is not an agy model slug (see `agy models`); not dispatched (D92)"
+        return None
+    harness = profiles.harness_id(S.worker_command)
     if harness == "claude-code":
         if not PRINCIPAL_MODEL_RE.match(model):
             return (f"worker model {model!r} is not a Claude model; the Claude Code harness runs only on the "
@@ -953,11 +961,59 @@ def principal_execution(cfg: dict) -> tuple[list[str], list[dict]]:
     return profiles.apply(profiles.harness_id(S.architect_command), cfg.get("architect_model"), resolved)
 
 
-def worker_provider() -> str:
-    """Provider attribution from the worker executable's file name (never from its directory, D54)."""
+def worker_provider(task: dict | None = None) -> str:
+    """Provider attribution: the task's integrated harness (D92), else the worker executable's file name (never its
+    directory, D54)."""
     _need()
+    if task is not None and task.get("harness") in TASK_HARNESSES:
+        return task["harness"]
     import profiles
     return "kilo" if profiles.harness_id(S.worker_command) == "kilo" else "stub"
+
+
+#: D92 (AUTH8): harnesses a task may select with `harness`. Absent means the project's worker command (Kilo, the
+#: qualified default team). Codex joins after the owner's ChatGPT login is verified and qualified.
+TASK_HARNESSES = ("agy",)
+
+
+def task_harness(task: dict | None) -> str | None:
+    h = (task or {}).get("harness")
+    if h is None:
+        return None
+    if h not in TASK_HARNESSES:
+        raise RuntimeError(f"harness {h!r} is not integrated for dispatch (D92); not dispatched")
+    return h
+
+
+def agy_command(cfg: dict) -> list[str]:
+    """The verified agy binary: owner-configured `agy_command` (argv prefix), else the newest NEXUS-managed copy under
+    ~/.nexus-tools/agy/<version>/ (docs/security/SUPPLY_CHAIN_ANTIGRAVITY_2026-12-06.md)."""
+    if cfg.get("agy_command"):
+        c = cfg["agy_command"]
+        return [str(x) for x in (c if isinstance(c, list) else [c])]
+    root = Path.home() / ".nexus-tools" / "agy"
+    vers = [d for d in root.iterdir() if (d / "agy.exe").is_file()] if root.is_dir() else []
+    if not vers:
+        raise RuntimeError("agy is not installed (no ~/.nexus-tools/agy/<version>/agy.exe); not dispatched")
+    vers.sort(key=lambda d: tuple(int(x) for x in re.findall(r"\d+", d.name)))
+    return [str(vers[-1] / "agy.exe")]
+
+
+def agy_gate(cfg: dict) -> dict:
+    """D92/AUTH8 §1, before every agy attempt and without inference: `agy usage` must show remaining included quota
+    in the verified shape, and agy's own auth record must show the personal consumer route with no Cloud quota
+    project. Any doubt refuses (the dispatch fails with the reason; nothing billed can start)."""
+    import agy_adapter
+    env = agy_adapter.child_env(dict(os.environ))
+    try:
+        r = subprocess.run([*agy_command(cfg), "usage"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=env, timeout=120, stdin=subprocess.DEVNULL, creationflags=0x08000000)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"agy: entitlement_unverified ({type(exc).__name__})") from None
+    why = agy_adapter.entitlement_check(lambda _a: (r.returncode, r.stdout)) or agy_adapter.auth_evidence_refusal(r.stderr)
+    if why:
+        raise RuntimeError(f"agy: {why}; not dispatched (AUTH8 §1)")
+    return {"usage": r.stdout.strip()[:200], "checked": now()}
 
 
 def registry_events(old: dict, new: dict) -> list[dict]:
@@ -1361,7 +1417,7 @@ def record_test_receipts(tid: str, t: dict, done: dict, cfg: dict) -> None:
                 if isinstance(r.get(k), int) and not isinstance(r.get(k), bool) and r[k] >= 0:
                     payload[k] = r[k]
             out.append(_ev("test.result", payload, task_id=tid, attempt=att, run_id=f"{tid}-{att}", source="supervisor",
-                           actor_role="worker", provenance="provider_reported", provider=worker_provider(),
+                           actor_role="worker", provenance="provider_reported", provider=worker_provider(t),
                            idempotency_key=f"test:{tid}-{att}:{i}"))
         return out
     record(build)
@@ -1415,11 +1471,14 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     attempt = task.get("attempts", 0) + 1
     if str(task.get("model", cfg["model"])).startswith("<"):
         raise RuntimeError("worker model is a placeholder; set runtime.model in the configuration")
-    why_route = worker_route_refusal(task.get("model", cfg["model"]), cfg)
+    harness = task_harness(task)
+    why_route = worker_route_refusal(task.get("model", cfg["model"]), cfg, harness)
     if why_route:  # T3: every attempt rechecks the route, not only the first dispatch
         raise RuntimeError(why_route)
+    if harness == "agy":  # D92: entitlement and personal route, every attempt; stops at quota exhaustion
+        task["agy_gate"] = agy_gate(cfg)
     route = (cfg.get("auth_route") or {}).get("kilo")
-    if route and worker_provider() == "kilo":  # D25: refuse before a billed call can happen
+    if route and worker_provider(task) == "kilo":  # D25: refuse before a billed call can happen
         import authroute
         v = authroute.check({"kilo": route}, {"kilo_model": task.get("model", cfg["model"])})
         if v["status"] != authroute.OK:
@@ -1477,7 +1536,7 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
         model = task.get("model", cfg["model"])
         record(lambda: [_ev("task.dispatched", {"attempt": attempt, "branch": task.get("branch"),
                                                 "worktree": task["worktree"], "base": task.get("base")},
-                            task_id=tid, attempt=attempt, run_id=f"{tid}-{attempt}", provider=worker_provider(),
+                            task_id=tid, attempt=attempt, run_id=f"{tid}-{attempt}", provider=worker_provider(task),
                             model=model, actor_role="worker", idempotency_key=f"dispatched:{tid}-{attempt}")])
 
 
@@ -1549,15 +1608,25 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if not (ad / "repo").is_dir():
             raise RuntimeError(f"restricted-workers: agent clone {ad / 'repo'} missing; refusing to run weaker (D73)")
     workdir = str(ad / "repo") if ad else task["worktree"]
-    args = [*S.worker_command, "run", "--format", "json", "--dir", workdir, "-m",
-            task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
-    args += [str(a) for a in (task.get("execution_applied") or {}).get("argv") or []]  # D46, frozen at dispatch
-    if task.get("kilo_config") and cfg.get("local_lean_agent", False):
-        import localroute
-        args += ["--agent", localroute.LEAN_AGENT]  # D68: explicit, so a global default_agent can never take over
-    if task.get("session_id") and task.get("resume_session", True) and int(attempt) > 1:
-        args += ["-s", task["session_id"]]
-    args.append(text)
+    harness = task_harness(task)
+    if harness == "agy":  # D92: verified binary, stream-json, useG1Credits:false per session, no forbidden flags
+        import agy_adapter
+        model = task.get("model", "")
+        args = agy_adapter.build_argv(model, agy_adapter._embedded_effort(model) or "medium",
+                                      mode=cfg.get("agy_mode", "auto"),
+                                      print_timeout_s=int(min(cfg["task_timeout_seconds"], 86_400)) if cfg.get("task_timeout_seconds", 0) > 0 else 86_400,
+                                      prompt=text)  # 0 = no NEXUS timeout: agy's maximum; NEXUS still watches stalls
+        args = [*agy_command(cfg), *args[1:]]
+    else:
+        args = [*S.worker_command, "run", "--format", "json", "--dir", workdir, "-m",
+                task.get("model", cfg["model"]), "--title", f"{tid} #{attempt}"]
+        args += [str(a) for a in (task.get("execution_applied") or {}).get("argv") or []]  # D46, frozen at dispatch
+        if task.get("kilo_config") and cfg.get("local_lean_agent", False):
+            import localroute
+            args += ["--agent", localroute.LEAN_AGENT]  # D68: explicit, so a global default_agent can never take over
+        if task.get("session_id") and task.get("resume_session", True) and int(attempt) > 1:
+            args += ["-s", task["session_id"]]
+        args.append(text)
     rec = {"task": tid, "attempt": int(attempt), "start": now(), "start_epoch": time.time(), "pid": os.getpid(),
            "pid_start": proc_start(os.getpid())}  # A08: lets a restarted supervisor adopt this runner
     Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
@@ -1571,11 +1640,16 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             env["KILO_CONFIG"] = task["kilo_config"]
             if cfg.get("local_lean_agent", False):  # D68: lean agent + no optional plugins (the privacy guard stays)
                 env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"
+        if harness == "agy":
+            import agy_adapter
+            env = agy_adapter.child_env(env)  # no Gemini key, no ADC, no Cloud project; auto-update off
         if S.export_task_env and ad:  # Low agents get no path into the supervisor's state
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_DONE_FILE=str(ad / "done.json"))
         elif S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_STATE_DIR=str(STATE),
                        ADCC_DONE_FILE=str(DONE / f"{tid}.json"))
+        if harness == "agy" and S.export_task_env:  # D92: agy may write only inside its workspace; collected after
+            env["ADCC_DONE_FILE"] = str(Path(workdir) / AGY_DONE_NAME)
         import ownedjob
         job = ownedjob.OwnedJob()
         guard = None
@@ -1587,7 +1661,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                 local_cfg = ad / "kilo-local.json"
                 local_cfg.write_bytes(Path(task["kilo_config"]).read_bytes())
                 env["KILO_CONFIG"] = str(local_cfg)
-            else:
+            elif harness is None:
                 kdir = ad / "xdg" / "config" / "kilo"
                 kdir.mkdir(parents=True, exist_ok=True)
                 (kdir / "kilo.jsonc").write_text(json.dumps(mode1_kilo_config(task.get("model", cfg["model"])),
@@ -1614,6 +1688,8 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             pass
         if ended_by:
             rec["terminated_reason"] = ended_by
+        if harness == "agy":
+            collect_workspace_done(tid, Path(workdir), ad)
         job.close()
         if guard:
             brk.close()
@@ -1635,6 +1711,24 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     rec.update(end=now(), end_epoch=time.time(), exit_code=code, session_id=session,
                guard_loaded_advanced=(marker.stat().st_mtime if marker and marker.exists() else 0) > guard_before)
     Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+
+
+AGY_DONE_NAME = ".nexus-done.json"
+
+
+def collect_workspace_done(tid: str, workdir: Path, ad: Path | None) -> bool:
+    """D92: a harness confined to its workspace writes the done file there; move it to where the supervisor reads it
+    (the agent folder for restricted workers, validated by read_agent_done; else <state>/done) and remove it from the
+    worktree so it is never integrated. Bounded size; the content stays untrusted worker output."""
+    p = workdir / AGY_DONE_NAME
+    if not p.is_file():
+        return False
+    data = p.read_bytes()[:1_000_000]
+    target = (ad / "done.json") if ad else (DONE / f"{tid}.json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    p.unlink(missing_ok=True)
+    return True
 
 
 def branch_head(task: dict) -> str | None:
@@ -2239,7 +2333,7 @@ def tick(cfg: dict) -> None:
                                                   "duration_s": info["duration_s"], "head": info["head"],
                                                   "dirty_files": info["dirty_files"], "done_file": bool(done),
                                                   "execution": (t.get("execution_applied") or {}).get("records")},
-                                    task_id=tid, attempt=att, run_id=f"{tid}-{att}", provider=worker_provider(),
+                                    task_id=tid, attempt=att, run_id=f"{tid}-{att}", provider=worker_provider(t),
                                     model=t.get("model", cfg["model"]), session_id=t.get("session_id"),
                                     actor_role="worker", idempotency_key=f"run.ended:{tid}-{att}")])
             if t.get("cancel_requested"):  # D34: owned tree terminated (or the run ended by itself)
@@ -2317,7 +2411,10 @@ def tick(cfg: dict) -> None:
                     break
                 import localroute  # D61: a local-model worker starts only on a verified local route; no fallback
                 model = t.get("model", cfg["model"])
-                why_route = worker_route_refusal(model, cfg)
+                try:
+                    why_route = worker_route_refusal(model, cfg, task_harness(t))
+                except RuntimeError as exc:
+                    why_route = str(exc)
                 if not why_route:
                     try:
                         why_route = mode1_refusal(cfg) if security_profile(cfg) != "mode0" else None
@@ -2414,8 +2511,8 @@ def ingest_pass(tasks: dict, cfg: dict) -> None:
             return  # no normalizer registry in this runtime yet
         st = event_store()
         pid = project_id()
-        prov = worker_provider()
         for tid, t in tasks.items():
+            prov = worker_provider(t)
             for att in range(1, int(t.get("attempts") or 0) + 1):
                 log = LOGS / f"{tid}-{att}.jsonl"
                 if not log.exists() or prov not in normalize.NORMALIZERS:

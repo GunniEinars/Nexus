@@ -967,3 +967,35 @@ REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
 - **Pending:** a recheck of `agy usage` after the owner closes the application (background watcher armed).
 
 - **Recheck after the owner closed the Antigravity application** (no Antigravity IDE process at 17:45:34 UTC): `agy usage` exit 0, `Gemini Models / Weekly Limit Remaining / 100% / 2026-12-13T17:45:37Z`. The CLI keeps its own sign-in, so the application does not need to stay open.
+
+## Guarded goal continuation: controlled operational qualification (2026-12-06 17:49–18:17 UTC; AUTH8 §6, SD21)
+
+- **Plan:** `docs/plan/missions/2026-12-06-CQ-guarded-continuation-qualification.md`.
+- **Project nexus-r6-units:** idle, with its own supervisor. dcc-auto was not touched.
+- **Configuration for the run:** `goal_continuation` true, cooldown 180 s, no-progress limit 2. Reverted afterwards.
+- **No mission was delivered and no trigger event was pending,** so the only path to the principal was guarded
+  continuation.
+- **Finding, not a defect:** the project's `runtime` block is read at supervisor start, and only
+  `<state>/config.json` is re-read per tick. The first 11 minutes passed without a continuation until the
+  supervisor was restarted (18:01:15). This is documented in `orch.config()`.
+
+| Check | Observed | Result |
+|---|---|---|
+| Continuation activates the principal when idle with unmet criteria | 18:01:19: continuation 1 for `G-CQ-progress`; principal session 18:01:13 (lease 47352). It created **CQ1**; the DeepSeek worker ran it; principal 18:04:05 reviewed and merged it | PASS |
+| Evidence-based completion | `G-CQ-progress` complete at 18:05:20 when its criterion (CQ1 merged) was satisfied | PASS |
+| Completed goals do not restart | `G-CQ-progress` stayed at 1 continuation until the end (18:17+) | PASS |
+| Blocked goals do not loop | `G-CQ-blocked`: continuations at 18:05:40 and 18:08:40 (the principal created no task, as instructed), then **blocked** at 18:11:40, "no measurable progress after 2 continuations" | PASS |
+| Owner pause suppresses continuation | Pause at 18:11:59, then eligible goal `G-CQ-pause` created: **0 continuations and no principal session in 4 min** (to 18:16:06) | PASS |
+| Resume restores eligibility | Resume 18:16:16; continuation at 18:16:27 | PASS |
+| Owner stop of a goal | `goal_cancel` for `G-CQ-pause`, accepted | PASS (cancelled goals are not eligible, by state) |
+| No duplicate principal sessions | Four activations (18:01:13, 18:04:05, 18:05:21, 18:08:24), strictly sequential; the lease was free between holders | PASS |
+| Provider and route policy | Every activation: Claude Code `opus`, effort flag omitted (Opus 5.5 default Medium), subscription route; the worker ran DeepSeek Flash (project default) | PASS |
+| Durable continuation evidence | `goal_continuations` rows and goal events in the store; `goal_continue` events | PASS |
+
+- **Not exercised in this run:**
+  - project **emergency stop** during a continuation (its effect on workers and the lease is qualified separately,
+    T5/D34);
+  - the per-day activation cap (40/day), which was not reached.
+
+SD21 is now qualified for the mechanism. The promotion-architecture part of SD21 remains research only.
+

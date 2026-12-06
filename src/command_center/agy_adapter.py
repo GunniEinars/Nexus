@@ -183,6 +183,21 @@ def entitlement_check(run) -> str | None:
     return None if remaining > 0 else "entitlement_exhausted"
 
 
+def auth_evidence_refusal(stderr: str) -> str | None:
+    """The personal-route evidence agy 1.5.25 itself logs on `agy usage` (verified 2026-12-06): `authMethod=consumer`
+    (personal Google OAuth) and an empty `quotaProject=` (no Google Cloud project, so no Cloud billing). Anything else
+    refuses: `non_personal_route`, `cloud_project_route` or `entitlement_unverified` when the lines are absent. Only
+    these two fields are inspected; the account e-mail on the same line is never returned or stored."""
+    m = re.search(r"authMethod=([A-Za-z_-]+),\s*quotaProject=([^\s,]*)", stderr or "")
+    if not m:
+        return "entitlement_unverified"
+    if m.group(1).lower() != "consumer":
+        return "non_personal_route"
+    if m.group(2):
+        return "cloud_project_route"
+    return None
+
+
 def _usage_remaining(text: str) -> float | None:
     """Lowest remaining quota (percent) in `agy usage` output, or None when the output is not in the verified shape.
 
