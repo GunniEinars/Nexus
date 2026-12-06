@@ -65,13 +65,11 @@ No other file was modified. `Cargo.toml`, `Cargo.lock`, `package.json`, `package
 No test command was run: this is a docs-only task and no Python/code changed. Per the task rules, `python -m pytest`
 is not applicable.
 
-| Command | Result |
-|---|---|
-| `git diff --check` | exit 0, no output (no whitespace errors) |
-| `grep -c '^| S[0-9][0-9]* |' docs/research/terminal.md` | `56` source rows |
-| `grep -o '\[S[0-9][0-9]*\]' docs/research/terminal.md \| sort -u \| wc -l` | `56` distinct cited source IDs |
-| `wc -l docs/research/terminal.md` | `758` lines |
-| `git status --short` (before staging) | `?? docs/research/terminal.md`, `?? reports/R2WA.md` |
+- `git diff --check` — exit 0, no output (no whitespace errors).
+- `grep -c '^| S[0-9][0-9]* |' docs/research/terminal.md` — `56` source rows.
+- `grep -o '\[S[0-9][0-9]*\]' docs/research/terminal.md | sort -u | wc -l` — `56` distinct cited source IDs.
+- `wc -l docs/research/terminal.md` — `758` lines.
+- `git status --short` (before staging) — `?? docs/research/terminal.md`, `?? reports/R2WA.md`.
 
 Web research used the search and fetch tools. The exact 56 source URLs/versions are in
 `docs/research/terminal.md` §11 (48 external URLs, S1–S48, plus 8 repository sources, S49–S56), all accessed
