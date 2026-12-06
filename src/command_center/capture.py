@@ -187,7 +187,7 @@ def scoped_windows(records: list[dict], alive, descendants, windows_of, window_c
             continue
         if rec.get("closed") or not alive(rec.get("pid", 0), rec.get("pid_start")):
             continue
-        for p in descendants(rec["pid"]):
+        for p in descendants(rec["pid"], rec.get("pid_start")):
             for hwnd in windows_of(p):
                 if window_class(hwnd) in app_classes:
                     out.append((rec, hwnd, p))

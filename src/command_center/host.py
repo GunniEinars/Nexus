@@ -170,15 +170,53 @@ def candidates(rule: dict, env: dict | None = None, which=shutil.which) -> list[
     return out
 
 
+def _run_version_probe(path: str, timeout: float) -> tuple[int | None, str]:
+    """G17 (D85): a discovered executable is untrusted. Its `--version` runs at Low integrity inside an owned Job
+    Object (terminated on timeout), with a minimal environment (no credentials, no user PATH) and its output captured
+    to a Low-labelled scratch folder. Falls back to a plain bounded run only where Low execution is unavailable
+    (non-Windows)."""
+    if sys.platform != "win32":
+        r = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout or "") + "\n" + (r.stderr or "")
+    import tempfile
+    import lowil
+    import ownedjob
+    work = Path(tempfile.mkdtemp(prefix="nexus-probe-"))
+    try:
+        lowil.set_label(work, "LW", no_write_up=True)
+        sysroot = os.environ.get("SystemRoot", r"C:\Windows")
+        env = {"SystemRoot": sysroot, "PATH": os.pathsep.join([str(Path(path).parent), str(Path(sysroot) / "System32")]),
+               "TEMP": str(work), "TMP": str(work), "USERPROFILE": str(work), "HOME": str(work),
+               "LOCALAPPDATA": str(work), "APPDATA": str(work), "NO_COLOR": "1"}
+        job = ownedjob.OwnedJob()
+        out_file = work / "out.txt"
+        try:
+            with open(out_file, "w", encoding="utf-8", errors="replace") as out:
+                proc = job.spawn_low([path, "--version"], cwd=str(work), env=env, stdout=out)
+                try:
+                    code = proc.wait(timeout)
+                except subprocess.TimeoutExpired:
+                    job.terminate()
+                    code = None
+                finally:
+                    proc.close()
+        finally:
+            job.close()
+        return code, out_file.read_text(encoding="utf-8", errors="replace")
+    finally:
+        import shutil
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def version(path: str, timeout: float = 30) -> str | None:
     if path.lower().endswith(SHIM_SUFFIXES):
         return None
     try:
-        r = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=timeout, creationflags=NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired):
+        code, text = _run_version_probe(path, timeout)
+    except (OSError, subprocess.TimeoutExpired, PermissionError):
         return None
-    lines = [l.strip() for l in ((r.stdout or "") + "\n" + (r.stderr or "")).splitlines() if l.strip()]
-    if r.returncode != 0 or not lines:
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    if code != 0 or not lines:
         return None
     hits = [l for l in lines if re.search(r"\d+\.\d+", l)]  # e.g. Ollama prints a "could not connect" warning first
     pick = next((l for l in hits if not l.lower().startswith("warning")), hits[0] if hits else lines[0])

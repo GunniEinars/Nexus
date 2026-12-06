@@ -1677,3 +1677,17 @@ commit `867444aa`, MIT):
   - The desktop UI is delegated (T9).
 - **G6e CLI.** `dcc remote renew <device>` and `dcc remote device-days <1..365>` (`set_device_days`, audited).
   Both are refused inside agents.
+
+## D85 — G17 version probes at Low; G18 creation-time-validated native process tree
+
+- **G17.** `host.version()` runs a discovered executable's `--version` **at Low integrity inside an owned Job
+  Object**, with a timeout and a minimal environment: no credentials, no user PATH, a Low-labelled scratch folder for
+  output. The legitimate path is unchanged (git 2.52.0 and Kilo 7.8.40 probed live in 0.1 s). Test:
+  `test_g17_version_probes_run_at_low_in_an_owned_job`.
+- **G18.** `native.descendants(pid, pid_start)` includes a child only if it was created at or after its parent, and
+  only when the root's start time matches the recorded one; otherwise it returns just the root. `graceful_close`,
+  `tree_windows` and the visual capture pass the recorded start, so a recycled parent id can never direct WM_CLOSE
+  at an unrelated process. Tests: `tests/test_native_tree.py` (3).
+- **Flake note:** `test_low_worker_uses_its_runs_broker` failed once while two real workers were running (the stub
+  exited 1 after 1 s). It passed 3 of 3 alone and in the next full run. It is load-sensitive and stays under
+  observation.

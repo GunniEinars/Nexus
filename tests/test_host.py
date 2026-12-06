@@ -90,3 +90,24 @@ def test_discover_writes_a_profile_without_running_anything(tmp_path):
     assert "service" not in prof["tools"]["ollama"]
     assert json.loads((tmp_path / "host-profile.json").read_text(encoding="utf-8"))["host_id"] == prof["host_id"]
     assert any("not found" in line for line in host.summary(prof))
+
+
+def test_g17_version_probes_run_at_low_in_an_owned_job(monkeypatch):
+    """G17 / D85: a discovered executable's `--version` runs at Low integrity inside an owned job; the legitimate
+    path still yields the version string."""
+    import sys as _sys
+    if _sys.platform != "win32":
+        return
+    import ownedjob
+    calls = []
+    real = ownedjob.OwnedJob.spawn_low
+
+    def spy(self, args, **kw):
+        calls.append(args)
+        return real(self, args, **kw)
+    monkeypatch.setattr(ownedjob.OwnedJob, "spawn_low", spy)
+    import host as h
+    v = h.version(_sys.executable)
+    assert v and v.startswith("Python 3.")
+    assert calls and calls[0][1] == "--version"
+

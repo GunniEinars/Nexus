@@ -70,12 +70,30 @@ def windows_of(pid: int) -> list[int]:
     return found
 
 
-def descendants(pid: int) -> list[int]:
-    """pid and all its descendants (dev command -> app -> WebView)."""
+def _created(pid: int):
+    return orch.proc_start(pid)
+
+
+def descendants(pid: int, pid_start=None) -> list[int]:
+    """pid and all its descendants (dev command -> app -> WebView).
+
+    G18 (D85): parent ids alone are not identity. Windows reuses pids, so an unrelated process can carry a parent id
+    that names one of ours. A child is included only if it was created at or after its parent; the root must match
+    its recorded start time when one is given. Otherwise only the root is returned and nothing unrelated is touched."""
+    root_start = _created(pid)
+    if root_start is None or (pid_start is not None and root_start != pid_start):
+        return [pid]
     parents = janitor.snapshot()
+    created = {pid: root_start}
     out, frontier = [pid], [pid]
     while frontier:
-        nxt = [c for c, pp in parents.items() if pp in frontier and c not in out]
+        nxt = []
+        for c, pp in parents.items():
+            if pp in frontier and c not in created:
+                c_start = _created(c)
+                if c_start is not None and c_start >= created[pp]:
+                    created[c] = c_start
+                    nxt.append(c)
         out += nxt
         frontier = nxt
     return out
@@ -87,8 +105,8 @@ def window_class(hwnd: int) -> str:
     return buf.value
 
 
-def tree_windows(pid: int) -> list[int]:
-    return [h for p in descendants(pid) for h in windows_of(p)]
+def tree_windows(pid: int, pid_start=None) -> list[int]:
+    return [h for p in descendants(pid, pid_start) for h in windows_of(p)]
 
 
 def graceful_close(pid: int, wait_s: float = 20.0, pid_start=None) -> str:
@@ -102,8 +120,8 @@ def graceful_close(pid: int, wait_s: float = 20.0, pid_start=None) -> str:
     cfg = _cfg()
     internal = set(cfg.get("internal_window_classes") or [])
     app_classes = set(cfg.get("app_window_classes") or [])
-    tree = [(p, orch.proc_start(p)) for p in descendants(pid)[1:]]
-    wins = tree_windows(pid)
+    tree = [(p, orch.proc_start(p)) for p in descendants(pid, pid_start)[1:]]
+    wins = tree_windows(pid, pid_start)
     if any(window_class(h) == "#32770" for h in wins):
         return "blocked_by_dialog"  # never act on a native dialog (file-dialog incident); report it
     # Close only what a user can close. An event-loop helper window may report visible; posting WM_CLOSE to it
