@@ -64,6 +64,8 @@ From `apps/desktop`:
   → 3 test files passed, 33 tests passed, exit code 0, 7.43 s.
 - `node node_modules/vitest/vitest.mjs run` (whole suite) → 63 test files passed, 820 passed / 1 skipped (821
   total), exit code 0, 34.08 s.
+- Re-ran both checks after committing the code (the head then differs only by this report): `tsc` exit 0; the whole
+  suite again reported 63 files passed, 820 passed / 1 skipped, exit 0, 25.88 s.
 
 Contrast numbers above were measured from the `tokens.css` hex values with a one-off `node -e` calculation in this
 session (not from a screenshot).
