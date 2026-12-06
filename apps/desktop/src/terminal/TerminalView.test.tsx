@@ -313,6 +313,20 @@ describe("terminal lifecycle", () => {
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
 
+  it("shows a task-low session as ended after an emergency project close, with no polling", async () => {
+    setup();
+    renderView();
+    await waitFor(() => expect(fake.listCalls).toBe(1));
+    await openSession("task-low", "T1");
+    await waitFor(() => expect(fake.subscriberCount).toBe(1));
+    expect(screen.queryByText("ended")).toBeNull();
+
+    await act(async () => { expect(await fake.closeProject("p1", "task-low")).toBe(1); });
+
+    expect(screen.getAllByText("ended").length).toBeGreaterThan(0);
+    expect(screen.getByText("p1 · T1 · task-low")).toBeTruthy();
+  });
+
   it("shows terminal_list survivors with their reported state and attaches the stream", async () => {
     setup({
       sessions: [
@@ -324,7 +338,7 @@ describe("terminal lifecycle", () => {
     });
     renderView();
     await waitFor(() => expect(fake.listCalls).toBe(1));
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
     expect(screen.getByText("p1 · main · owner")).toBeTruthy();
     expect(screen.getByText("p2 · T9 · task-low")).toBeTruthy();
     expect(screen.getAllByText("ended (exit 2)").length).toBeGreaterThan(0);
