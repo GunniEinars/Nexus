@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import type { Bridge } from "../api/bridge";
-import type { HostInfo, HostProfile } from "../api/types";
+import type { HostInfo, HostProfile, PendingDevice, RemoteConfirmResult } from "../api/types";
 import { hardwareSummary, harnessRows, runtimeRows, shortHostId, staleness, toolRows } from "../connections/model";
 import { Mono } from "../design/primitives";
 import "./ConnectionsView.css";
@@ -16,6 +16,11 @@ const SHIM_NOTE = "script shim — reported only, never launched automatically";
 const RUNTIME_NOTE =
   "NEXUS never starts local runtimes. A local worker waits until its runtime serves the model; there is no cloud fallback.";
 const RESOURCE_NOTE = "These values are read-only here: edited on the host, not here.";
+const PENDING_TITLE = "Mobile devices awaiting confirmation";
+const PENDING_GUIDANCE = "Confirm only if the phone shows the same code";
+const PENDING_MISMATCH = "The code does not match this device";
+const PENDING_CLI_HINT = "You can also confirm on this computer with `dcc remote confirm`.";
+const PENDING_POLL_MS = 10_000;
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -48,6 +53,151 @@ function RediscoverButton({ busy, onClick }: { busy: boolean; onClick: () => voi
       {busy ? <Loader2 size={13} className="cv-spin" aria-hidden /> : <RefreshCw size={13} aria-hidden />}
       {busy ? "Discovering…" : "Rediscover"}
     </button>
+  );
+}
+
+/** Missing names are labelled, never guessed. Everything here is untrusted display text. */
+function deviceName(device: PendingDevice): string {
+  const name = device.name?.trim();
+  return name ? name : "Unnamed device";
+}
+
+type PendingProblem = Extract<RemoteConfirmResult, { detail: string }>;
+type PendingOutcome = { kind: "confirmed"; name: string } | { kind: "problem"; result: PendingProblem };
+
+/** G6h/D84: pending mobile devices, each with the device-bound code its phone shows. Confirming is a two-step
+ *  action (the owner compares the codes first); the list refreshes after every attempt and every 10 s while the
+ *  view is open. The success line is a sibling of the card so it can stay visible after the device leaves the
+ *  list and the card hides. A failed poll keeps the last list and shows nothing alarming. */
+function PendingDevicesCard({ bridge }: { bridge: Bridge }) {
+  const [devices, setDevices] = useState<PendingDevice[]>([]);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [running, setRunning] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<PendingOutcome | null>(null);
+  const inFlight = useRef(false);
+  const refreshAgain = useRef(false);
+
+  const refresh = useCallback(async () => {
+    if (inFlight.current) {
+      // A poll is running: have it fetch once more so an action's refresh is never lost.
+      refreshAgain.current = true;
+      return;
+    }
+    inFlight.current = true;
+    try {
+      do {
+        refreshAgain.current = false;
+        setDevices(await bridge.remotePending());
+      } while (refreshAgain.current);
+    } catch {
+      // A failed refresh keeps the last list; a transient API outage is not alarm-worthy here.
+    } finally {
+      refreshAgain.current = false;
+      inFlight.current = false;
+    }
+  }, [bridge]);
+
+  useEffect(() => {
+    void refresh();
+    const id = setInterval(() => { void refresh(); }, PENDING_POLL_MS);
+    return () => clearInterval(id);
+  }, [refresh]);
+
+  const confirm = useCallback(async (device: PendingDevice) => {
+    if (running !== null) return;
+    setRunning(device.device_id);
+    setOutcome(null);
+    let result: RemoteConfirmResult;
+    try {
+      result = await bridge.remoteConfirm(device.device_id, device.confirmation_code);
+    } catch (e) {
+      // The bridge contract says it never rejects; a broken implementation still fails visibly, not silently.
+      result = { outcome: "failed", detail: errText(e) };
+    }
+    setOutcome(result.outcome === "confirmed"
+      ? { kind: "confirmed", name: deviceName(device) }
+      : { kind: "problem", result });
+    setConfirming(null);
+    setRunning(null);
+    await refresh();
+  }, [bridge, refresh, running]);
+
+  const card = devices.length > 0 ? (
+    <section className="card cv-card" aria-label={PENDING_TITLE}>
+      <div className="card-head">
+        <div>
+          <h2 className="card-title">{PENDING_TITLE}</h2>
+          <div className="card-sub">A phone appears here after it redeems a pairing link. Confirming lets that phone act
+            on its projects.</div>
+        </div>
+        <span className="count-chip tone-slate">{devices.length} waiting</span>
+      </div>
+      <p className="cv-pending-guidance">{PENDING_GUIDANCE}</p>
+      <ul className="cv-pending-list">
+        {devices.map((device) => {
+          const name = deviceName(device);
+          const busy = running === device.device_id;
+          const open = confirming === device.device_id;
+          return (
+            <li key={device.device_id} className="cv-pending" data-device-id={device.device_id}>
+              <div className="cv-pending-main">
+                <div className="cv-pending-name">{name}</div>
+                <div className="cv-pending-meta">
+                  {device.redeemed_utc && (
+                    <span>Redeemed <time dateTime={device.redeemed_utc}>{device.redeemed_utc}</time></span>
+                  )}
+                  {device.projects && device.projects.length > 0 && (
+                    <span>Projects: {device.projects.join(", ")}</span>
+                  )}
+                </div>
+                <div className="cv-pending-id"><Mono title={device.device_id}>{device.device_id}</Mono></div>
+              </div>
+              <div className="cv-pending-code-block">
+                <span className="cv-pending-code">{device.confirmation_code}</span>
+                <span className="cv-pending-code-label">code on the phone</span>
+              </div>
+              {open ? (
+                <div className="cv-pending-confirm">
+                  <p className="cv-pending-question">Confirm {name} with code {device.confirmation_code}?</p>
+                  <div className="cv-pending-actions">
+                    <button type="button" className="btn primary" disabled={busy}
+                            onClick={() => void confirm(device)}>Yes, confirm</button>
+                    <button type="button" className="btn" disabled={busy}
+                            onClick={() => setConfirming(null)}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="cv-pending-action">
+                  <button type="button" className="btn" disabled={running !== null}
+                          onClick={() => { setConfirming(device.device_id); setOutcome(null); }}>Confirm…</button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {outcome?.kind === "problem" && (
+        <div role="alert" className="cv-pending-problem">
+          {outcome.result.outcome === "mismatch"
+            ? <span>{PENDING_MISMATCH}</span>
+            : (
+              <>
+                <span>Could not confirm: {outcome.result.detail}</span>
+                <p>{PENDING_CLI_HINT}</p>
+              </>
+            )}
+        </div>
+      )}
+    </section>
+  ) : null;
+
+  return (
+    <>
+      {card}
+      {outcome?.kind === "confirmed" && (
+        <p role="status" className="cv-pending-confirmed">{outcome.name} is confirmed</p>
+      )}
+    </>
   );
 }
 
@@ -485,6 +635,7 @@ export function ConnectionsView({ bridge }: { bridge: Bridge }) {
         <RediscoverButton busy={busy} onClick={() => void rediscover()} />
       </header>
       {rediscoverError && <p role="alert" className="cv-error">{rediscoverError}</p>}
+      <PendingDevicesCard bridge={bridge} />
       <ComputerCard host={host} />
       <HarnessesCard profile={profile} />
       <RuntimesCard profile={profile} />
