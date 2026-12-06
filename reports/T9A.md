@@ -22,47 +22,54 @@ Connections view and their tests. No Python, `src-tauri`, `mobile/client.ts` or 
     a matching code removes the device and resolves confirmed, a wrong code resolves mismatch; `remoteConfirmError`
     forces any outcome for a test.
 - `apps/desktop/src/views/ConnectionsView.tsx` / `.css`
-  - New `PendingDevicesCard` rendered first among the cards. Hidden entirely while the list is empty or not yet
-    loaded. Per device: name (fallback "Unnamed device"), redeem time (`<time>` with the raw UTC string), projects when
-    present, device id, and the 6-digit code in large monospace (`var(--font-mono)`, `var(--t-hero)`).
+  - New `PendingDevicesCard` rendered at the top of **every** return branch of `ConnectionsView` (loading, host
+    load error, missing host, not-yet-discovered profile, and the main view), mounted once per branch, so its 10 s
+    polling runs whenever the Connections view is open. It has no dependency on host discovery. Hidden entirely while
+    the list is empty or not yet loaded. Per device: name (fallback "Unnamed device"), redeem time (`<time>` with the
+    raw UTC string), projects when present, device id, and the 6-digit code in large monospace (`var(--font-mono)`,
+    `var(--t-hero)`).
   - Guidance exactly `Confirm only if the phone shows the same code`.
   - Two-step confirm: `Confirm…` opens an inline `Confirm <name> with code <code>?` with `Yes, confirm` / `Cancel`;
     only `Yes, confirm` calls `remoteConfirm`, and every button is disabled while a request runs.
   - Outcomes: success `role="status"` "`<name> is confirmed`"; mismatch `role="alert"` exactly "The code does not
     match this device"; invalid/rate_limited/failed `role="alert"` "Could not confirm: `<detail>`" plus the hint
-    "You can also confirm on this computer with `dcc remote confirm`.".
+    rendered as text with a `<code>dcc remote confirm</code>` element (no literal backticks in the DOM).
   - The list refreshes on mount, after every confirm attempt and every 10 s; the interval is cleared on unmount and a
     re-entrancy guard prevents overlapping requests (a refresh requested during a poll is folded into one more fetch).
     A failed refresh keeps the last list and shows no error.
   - All device strings (name, projects, code, id) are React text only; no HTML injection path.
-- `apps/desktop/src/api/bridge.test.ts` (new) and `apps/desktop/src/views/ConnectionsView.test.tsx` (extended).
+- `apps/desktop/src/api/bridge.test.ts` (new) and `apps/desktop/src/views/ConnectionsView.test.tsx` (extended: list
+  content, guidance, two-step confirm, success/mismatch/failure outcomes, internal `<code>` hint, hidden when empty,
+  10 s refresh, hostile name as text, and the card shown and confirmable before discovery and when `host()` fails).
 
 ## Decisions made alone
 
 - **Success message placement.** The success `role="status"` line is a sibling of the card, so it stays visible after
   the confirmed device leaves the list and the card hides (the spec allowed this choice). Problem outcomes stay
   inside the card, where the device remains pending.
-- **Card only in the discovered-profile view.** The card lives in the card column, so the view's existing loading,
-  host-error and not-discovered states are unchanged; mobile confirmation is shown once host information is present.
+- **Card independent of discovery (review fix 1).** The card is mounted at the top of all five return branches, so a
+  waiting phone is visible and confirmable while the host is loading, when `host()` fails, and before discovery.
 - **Raw UTC redeem time.** The raw string is shown in a `<time dateTime>` element, which the spec accepts and keeps
   tests locale-independent.
 - **FakeBridge failure injection.** `remoteConfirmError` is a mutable field rather than seeded data, matching the
   existing `controlErrors` test-helper style.
 - **Confirmed device id.** Taken from the response body when it is a string, otherwise the requested id.
+- **CLI hint as markup (review fix 2).** The hint is plain text plus a real `<code>` element rather than a string with
+  backticks, so the DOM carries no backtick characters.
 - **No docs/DECISIONS edit.** The scheduler's write scope forbids it; D84 already records the behaviour.
 
-## Commands run (final source head)
+## Commands run (final source head after review fixes)
 
 From `apps/desktop`:
 
 1. `node node_modules/typescript/bin/tsc --noEmit -p .` — exit 0, no diagnostics.
 2. `node node_modules/vitest/vitest.mjs run src/views/ConnectionsView.test.tsx src/api/bridge.test.ts` — 2 files
-   passed, 31 tests passed, exit 0.
-3. `node node_modules/vitest/vitest.mjs run` — 54 files passed, 639 passed, 1 skipped (640), exit 0, 21.86 s.
+   passed, 33 tests passed, exit 0.
+3. `node node_modules/vitest/vitest.mjs run` — 54 files passed, 641 passed, 1 skipped (642), exit 0, 20.31 s.
 
 The heavy-lane helper (`orch.py heavy acquire --package T9A`) was refused by the privacy/content-free guard (a script
 under the user profile touched a protected path); per the rules I did not work around it. The whole suite completed
-in 21.86 s, well under the 5-minute heavy-lane threshold, so no lane was held.
+in 20.31 s, well under the 5-minute heavy-lane threshold, so no lane was held.
 
 ## Limitations
 
