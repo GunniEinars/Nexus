@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "docs" / "operations" / "probes"))
 
+if not (ROOT / "tools" / "visual" / "pngdiff.py").is_file():  # runtime snapshots carry src/ and tests/ only
+    pytest.skip("visual-regression tool not present (runtime snapshot)", allow_module_level=True)
 from tools.visual import pngdiff  # noqa: E402
 import visual_regression as probe  # noqa: E402
 

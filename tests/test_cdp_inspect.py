@@ -21,6 +21,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "docs" / "operations" / "probes"))
 
+if not (ROOT / "docs" / "operations" / "probes" / "cdp_inspect.py").is_file():  # runtime snapshots carry src/ and tests/ only
+    pytest.skip("qualification probe not present (runtime snapshot)", allow_module_level=True)
 import cdp_inspect as probe  # noqa: E402
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
