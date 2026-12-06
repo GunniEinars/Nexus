@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GoalDraft } from "./model";
-import type { TaskView } from "../api/types";
+import type { Goal, TaskView } from "../api/types";
 import { GoalForm } from "./GoalForm";
 
 const T1: TaskView = {
@@ -168,5 +168,85 @@ describe("GoalForm", () => {
   it("disables Create goal while busy", () => {
     renderForm(vi.fn(async (_draft: GoalDraft) => {}), true);
     expect((screen.getByRole("button", { name: "Create goal" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// R1B: optional parent selection, limited to strictly higher levels.
+function makeGoal(id: string, level: Goal["level"], title = `Goal ${id}`): Goal {
+  return {
+    goal_id: id, parent_id: null, level, title, outcome: "o", state: "active", priority: 50,
+    responsible: "owner", spec: {}, limits: {}, created_by: "owner",
+    created_utc: "2026-12-05T10:00:00Z", updated_utc: "2026-12-05T10:00:00Z", completed_utc: null,
+    blocked_reason: null, version: 1, criteria: [], depends_on: [],
+  };
+}
+
+const PARENT_GOALS: Goal[] = [
+  makeGoal("P-1", "project", "Project goal"),
+  makeGoal("M-1", "mission", "Mission goal"),
+  makeGoal("W-1", "worker", "Worker goal"),
+];
+
+function renderWithGoals(onSubmit: (draft: GoalDraft) => Promise<void> | void, level = "mission") {
+  render(<GoalForm tasks={[T1, T2]} goals={PARENT_GOALS} onSubmit={onSubmit} />);
+  fireEvent.change(screen.getByLabelText("Level"), { target: { value: level } });
+}
+
+function parentSelect(): HTMLSelectElement {
+  return screen.getByLabelText("Parent goal") as HTMLSelectElement;
+}
+
+function parentOptionValues(): string[] {
+  return within(parentSelect()).getAllByRole("option").map((option) => (option as HTMLOptionElement).value);
+}
+
+describe("GoalForm — parent selection (R1B)", () => {
+  it("offers only goals whose level is strictly higher and re-filters when the level changes", () => {
+    renderWithGoals(vi.fn(async (_draft: GoalDraft) => {}), "worker");
+    expect(parentOptionValues()).toEqual(["", "P-1", "M-1"]);      // project + mission, never worker/task peers
+
+    fireEvent.change(screen.getByLabelText("Level"), { target: { value: "task" } });
+    expect(parentOptionValues()).toEqual(["", "P-1", "M-1", "W-1"]);
+  });
+
+  it("clears a parent that is no longer strictly higher after a level change, and project has no options", () => {
+    renderWithGoals(vi.fn(async (_draft: GoalDraft) => {}), "task");
+    fireEvent.change(parentSelect(), { target: { value: "W-1" } });
+    expect(parentSelect().value).toBe("W-1");
+
+    fireEvent.change(screen.getByLabelText("Level"), { target: { value: "worker" } });
+    expect(parentSelect().value).toBe("");                         // worker is not higher than worker
+    expect(parentOptionValues()).toEqual(["", "P-1", "M-1"]);
+
+    fireEvent.change(screen.getByLabelText("Level"), { target: { value: "project" } });
+    expect(parentOptionValues()).toEqual([""]);
+    expect(parentSelect().disabled).toBe(true);                    // project is top level
+  });
+
+  it("carries the chosen parent in the draft and omits it when none is chosen", async () => {
+    const onSubmit = vi.fn(async (_draft: GoalDraft) => {});
+    renderWithGoals(onSubmit, "mission");
+    fillBasics();
+    addCriterion();
+    fireEvent.change(screen.getByLabelText("Criterion 1 task"), { target: { value: "T1" } });
+    fireEvent.change(parentSelect(), { target: { value: "P-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create goal" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+      title: "Ship the goal", outcome: "The outcome is real", level: "mission",
+      criteria: [{ kind: "task_merged", spec: { task: "T1" } }], parent: "P-1",
+    }));
+
+    // With no parent selected the draft must not carry the key at all (the caller sends no `parent`).
+    await waitFor(() => expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe(""));
+    fillBasics();
+    addCriterion();
+    fireEvent.change(screen.getByLabelText("Criterion 1 task"), { target: { value: "T1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create goal" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith({
+      title: "Ship the goal", outcome: "The outcome is real", level: "mission",
+      criteria: [{ kind: "task_merged", spec: { task: "T1" } }],
+    }));
+    expect(Object.prototype.hasOwnProperty.call(onSubmit.mock.calls[1][0], "parent")).toBe(false);
   });
 });

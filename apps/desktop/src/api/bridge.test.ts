@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import { invoke } from "@tauri-apps/api/core";
 import { FakeBridge, TauriBridge } from "./bridge";
-import type { PendingDevice } from "./types";
+import type { GoalTreeInfo, PendingDevice } from "./types";
 
 const DEVICE: PendingDevice = {
   device_id: "dev-0123456789",
@@ -134,5 +134,32 @@ describe("FakeBridge remote pending", () => {
     await expect(bridge.remoteConfirm(DEVICE.device_id, DEVICE.confirmation_code))
       .resolves.toEqual({ outcome: "rate_limited", detail: "slow down" });
     await expect(bridge.remotePending()).resolves.toHaveLength(1);
+  });
+});
+
+describe("R1B goal tree bridge", () => {
+  const TREE: GoalTreeInfo = {
+    tree: [{
+      goal_id: "G1", title: "Root", level: "project", state: "active", parent_id: null,
+      criteria: { total: 2, met: 1, items: [] }, depends_on: [], blocked_reason: null, children: [],
+    }],
+    count: 1, truncated: false, schema: "v4",
+  };
+
+  it("TauriBridge reads GET /v1/projects/{id}/goals/tree", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify(TREE));
+    await expect(new TauriBridge().goalTree("proj-alpha")).resolves.toEqual(TREE);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("api_get", { path: "/v1/projects/proj-alpha/goals/tree" });
+  });
+
+  it("TauriBridge resolves null when an older API has no tree route (404)", async () => {
+    vi.mocked(invoke).mockRejectedValue("HTTP 404: not found");
+    await expect(new TauriBridge().goalTree("proj-alpha")).resolves.toBeNull();
+  });
+
+  it("FakeBridge returns the seeded tree or null", async () => {
+    const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {}, goalTrees: { "proj-alpha": TREE } });
+    await expect(bridge.goalTree("proj-alpha")).resolves.toEqual(TREE);
+    await expect(bridge.goalTree("other")).resolves.toBeNull();
   });
 });

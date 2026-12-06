@@ -25,6 +25,8 @@ Endpoints (JSON unless noted):
   GET /v1/projects/{id}/conversation?after=SEQ  owner messages and principal activity (text inline, untrusted)
   GET /v1/projects/{id}/execution               execution options/overrides per role (D50)
   GET /v1/projects/{id}/goals                   goals, criteria and evidence (D53)
+  GET /v1/projects/{id}/goals/tree              goals nested by parent_id (R1B): roots, criteria counts,
+                                                dependencies, blocked reasons; <=500 goals, nesting <=6 levels
   GET /v1/host                                  this host's identity and last discovered profile (D59; read-only)
   GET /v1/projects/{id}/tasks/{task}/tree?path=&ref=branch|base   directory listing of the task branch (D70)
   GET /v1/projects/{id}/tasks/{task}/file?path=&ref=branch|base   one file, bounded, untrusted text (D70)
@@ -67,6 +69,11 @@ COMMAND_WINDOW_S = 60.0
 STREAM_RETRY_AFTER_S = 5
 MAX_RATE_KEYS = 1024            # cap on distinct rate-limit buckets (loopback uses one host)
 
+# R1B: the goal tree is a bounded read model. At most 500 goals are returned (by the existing goals order) and
+# nesting is expanded to at most 6 levels; the next level is attached as leaves and `truncated` is set.
+GOAL_TREE_MAX = 500
+GOAL_TREE_MAX_DEPTH = 6
+
 # G10d: stable 409 messages. Exception text is never echoed to the client; it is logged server-side
 # with a per-occurrence id.
 ERROR_COMMAND_NOT_ACCEPTED = "command could not be accepted"
@@ -97,6 +104,20 @@ def _conflict_body(error: str, exc: BaseException) -> dict:
     error_id = secrets.token_hex(6)
     _LOG.error("api 409 error_id=%s detail=%s: %s", error_id, type(exc).__name__, str(exc)[:300])
     return {"error": error, "error_id": error_id}
+
+
+def _criterion_label(kind: str, spec: dict) -> str:
+    """One human-readable label for a criterion's spec (R1B tree view). Untrusted data, rendered as text only."""
+    if kind == "task_merged":
+        return f"task {spec.get('task', '')} merged"
+    if kind == "artifact":
+        return f"artifact {spec.get('path', '')}"
+    if kind == "verify_command":
+        return f"verification {spec.get('name', '')}"
+    if kind == "owner_review":
+        return str(spec.get("question") or "owner review")
+    return kind
+
 
 
 class Backend:
@@ -312,6 +333,103 @@ class Backend:
                                                             (d["goal_id"],))]
                 out.append(d)
             return {"goals": out, "schema": "v4"}
+        finally:
+            db.close()
+
+    def goal_tree(self, pid: str) -> dict:
+        """R1B: goals nested by `parent_id`, read-only and bounded (<=500 goals, nesting <=6 levels).
+
+        Shape: `{tree: [node], count, truncated, schema}` where a node is
+        `{goal_id, title, level, state, parent_id, criteria: {total, met, items: [{criterion_id, name, state}]},
+        depends_on: [goal_id], blocked_reason, children: [node]}`.
+
+        Roots are goals without a parent or whose parent is not among the returned goals. Corrupt parent cycles are
+        broken deterministically (the smallest id in a cycle is rooted), so every goal appears exactly once. A deeper
+        level than six is attached as leaves (`children: []`) with `truncated: true`; the 501st goal and beyond are
+        omitted (the existing `priority, created_utc` order decides which 500 are returned).
+        """
+        db = self._db(pid)
+        if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE name='goals'").fetchone():
+            if db:
+                db.close()
+            return {"tree": [], "count": 0, "truncated": False, "schema": "pre-v4"}
+        try:
+            rows = db.execute("SELECT * FROM goals ORDER BY priority, created_utc, goal_id LIMIT ?",
+                              (GOAL_TREE_MAX + 1,)).fetchall()
+            truncated = len(rows) > GOAL_TREE_MAX
+            rows = rows[:GOAL_TREE_MAX]
+            by_id = {r["goal_id"]: r for r in rows}
+            order = [r["goal_id"] for r in rows]
+
+            items: dict[str, list[dict]] = {}
+            for c in db.execute("SELECT * FROM goal_criteria ORDER BY criterion_id"):
+                if c["goal_id"] not in by_id:
+                    continue
+                spec = json.loads(c["spec_json"] or "{}")
+                items.setdefault(c["goal_id"], []).append(
+                    {"criterion_id": c["criterion_id"], "name": _criterion_label(c["kind"], spec),
+                     "state": c["state"]})
+            deps: dict[str, list[str]] = {}
+            for d in db.execute("SELECT goal_id, depends_on FROM goal_dependencies ORDER BY depends_on"):
+                if d["goal_id"] in by_id:
+                    deps.setdefault(d["goal_id"], []).append(d["depends_on"])
+
+            # Effective parent: only a parent that is part of the bounded set and is not the goal itself.
+            parent: dict[str, str | None] = {}
+            for gid in order:
+                p = by_id[gid]["parent_id"]
+                parent[gid] = p if isinstance(p, str) and p in by_id and p != gid else None
+
+            # Break each parent cycle by rooting its smallest id. Without this, a corrupt store would loop forever.
+            broken: set[str] = set()
+            for start in order:
+                path: list[str] = []
+                seen: dict[str, int] = {}
+                cur: str | None = start
+                while cur is not None and cur not in broken:
+                    if cur in seen:
+                        broken.add(min(path[seen[cur]:]))
+                        break
+                    seen[cur] = len(path)
+                    path.append(cur)
+                    cur = parent.get(cur)
+            for gid in broken:
+                parent[gid] = None
+
+            children: dict[str, list[str]] = {gid: [] for gid in order}
+            roots: list[str] = []
+            for gid in order:
+                p = parent.get(gid)
+                if p is not None and p in children:
+                    children[p].append(gid)
+                else:
+                    roots.append(gid)
+
+            def node(gid: str, kids: list[dict]) -> dict:
+                r = by_id[gid]
+                crit = items.get(gid, [])
+                return {"goal_id": gid, "title": r["title"], "level": r["level"], "state": r["state"],
+                        "parent_id": parent.get(gid), "criteria": {
+                            "total": len(crit), "met": sum(1 for c in crit if c["state"] == "satisfied"),
+                            "items": crit},
+                        "depends_on": deps.get(gid, []), "blocked_reason": r["blocked_reason"],
+                        "children": kids}
+
+            def build(gid: str, depth: int) -> dict:
+                nonlocal truncated
+                if depth >= GOAL_TREE_MAX_DEPTH:
+                    kids = [node(c, []) for c in children[gid]]
+                    if kids:
+                        truncated = True
+                    return node(gid, kids)
+                return node(gid, [build(c, depth + 1) for c in children[gid]])
+
+            tree = [build(gid, 1) for gid in roots]
+
+            def total(node_: dict) -> int:
+                return 1 + sum(total(child) for child in node_["children"])
+
+            return {"tree": tree, "count": sum(total(n) for n in tree), "truncated": truncated, "schema": "v4"}
         finally:
             db.close()
 
@@ -770,6 +888,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, self.backend.execution(pid))
                 if rest == ["goals"]:
                     return self._send(200, self.backend.goals(pid))
+                if rest == ["goals", "tree"]:
+                    return self._send(200, self.backend.goal_tree(pid))
                 if rest == ["visual"]:
                     return self._send(200, self.backend.visual(pid))
                 if len(rest) == 3 and rest[0] == "visual" and rest[2] == "image":

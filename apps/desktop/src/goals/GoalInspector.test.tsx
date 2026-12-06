@@ -108,7 +108,7 @@ describe("GoalInspector — tree and criteria", () => {
     const rootEl = container.querySelector<HTMLElement>('[data-goal-id="G1"]')!;
     expect(rootEl.querySelector(".badge")?.className).toContain("tone-rose");
     expect(within(rootEl).getByText("blocked")).toBeTruthy();
-    expect(within(rootEl).getByText("1 of 2 criteria satisfied")).toBeTruthy();
+    expect(within(rootEl).getByText("1/2 criteria")).toBeTruthy();
     expect(within(rootEl).getByText(/Priority: 80/)).toBeTruthy();
     expect(within(rootEl).getByText("Waiting on the API key")).toBeTruthy();
     expect(within(rootEl).getByText("G0")).toBeTruthy();
