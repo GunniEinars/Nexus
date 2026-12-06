@@ -8,15 +8,91 @@ import { stateVisual } from "../design/states";
 import { operationalStatus } from "../shell/status";
 import {
   BottomNav, ErrorNotice, HoldButton, Loading, MobileSurface, ScreenHeader,
-  firstLine, projectPath, type MobileClientLike, type NavTarget,
+  projectPath, type MobileClientLike, type NavTarget,
 } from "./shared";
 
-const RECENT_EVENTS = 200;
+// D5: the desktop Mission Control runs on the last MAX_EVENTS (10,000) retained events; the mobile home used to look
+// at only the last 200, so a mission delivered earlier than that window read as "No active mission". Mirror the
+// desktop retention bound and page the events route (which has no `next_after`) forward to the newest event.
+const EVENT_HISTORY = 10_000;
+const EVENTS_PAGE = 1_000;
 
 const isMerge = (event: DccEvent) =>
   event.kind === "task.transition" && (event.payload as Record<string, unknown> | undefined)?.to_state === "MERGED";
 
 const payloadOf = (event: DccEvent) => (event.payload ?? {}) as Record<string, unknown>;
+
+/**
+ * Which owner instruction is the current mission. This mirrors the mission selection in
+ * `views/MissionControl.tsx` (`[...missions].reverse().find(e => mode !== "message")`), deliberately without its
+ * "latest instruction" fallback: a message-mode instruction alone is chat, not a mission. Re-implemented here
+ * because the mobile bundle must not import desktop views.
+ */
+export function currentMission(events: DccEvent[]): DccEvent | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.kind === "owner.instruction" && payloadOf(event).mode !== "message") return event;
+  }
+  return undefined;
+}
+
+const TITLE_MAX = 120;
+
+/** Cap untrusted display text; the ellipsis keeps the total at most `max` (same bound as desktop). */
+function capText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max - 1).trimEnd()}…`;
+}
+
+/**
+ * Short mission title derived only from the mission text. This is the same rule as the exported `missionTitle` in
+ * `views/MissionControl.tsx` (delegated provenance preface after the last `):`, else the first Markdown heading,
+ * else the first sentence), re-implemented locally because the mobile bundle must not import desktop views.
+ */
+export function missionTitle(text: string): { title: string; provenance: string | null } {
+  const lines = (text ?? "").split(/\r?\n/);
+  const first = lines.find((line) => line.trim().length > 0)?.trim() ?? "";
+  if (!first) return { title: "", provenance: null };
+
+  const cut = first.lastIndexOf("):");
+  if (cut >= 0) {
+    const provenance = first.slice(0, cut + 1).trim();
+    return {
+      title: capText(first.slice(cut + 2).trim(), TITLE_MAX),
+      provenance: provenance || null,
+    };
+  }
+
+  for (const line of lines) {
+    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+    if (heading) return { title: capText(heading[2].replace(/\s+#+\s*$/, "").trim(), TITLE_MAX), provenance: null };
+  }
+
+  const sentence = first.match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] ?? first;
+  return { title: capText(sentence.trim(), TITLE_MAX), provenance: null };
+}
+
+/** The last `eventHistory` events, walking the gateway's forward-only page route to the newest event. */
+async function loadRecentEvents(
+  client: MobileClientLike,
+  projectId: string,
+  headSeq: number,
+): Promise<DccEvent[]> {
+  const events: DccEvent[] = [];
+  let after = Math.max(0, headSeq - EVENT_HISTORY);
+  for (let page = 0; page < EVENT_HISTORY / EVENTS_PAGE; page++) {
+    const chunk = await client.get<{ events: DccEvent[] }>(
+      projectPath(projectId, `/events?after=${after}&limit=${EVENTS_PAGE}`),
+    );
+    const batch = Array.isArray(chunk.events) ? chunk.events : [];
+    events.push(...batch);
+    if (batch.length < EVENTS_PAGE) break;
+    const next = batch[batch.length - 1].seq;
+    if (next <= after || next >= headSeq) break;
+    after = next;
+  }
+  return events;
+}
 
 interface Attention {
   key: string;
@@ -34,7 +110,8 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [events, setEvents] = useState<DccEvent[]>([]);
-  const [headline, setHeadline] = useState<string | null>(null);
+  // null = the rule found no mission; { title: null } = a mission exists but its text is not available.
+  const [mission, setMission] = useState<{ title: string | null } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [reload, setReload] = useState(0);
 
@@ -46,7 +123,7 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
     let alive = true;
     setSnapshot(null);
     setEvents([]);
-    setHeadline(null);
+    setMission(null);
     setError(null);
 
     (async () => {
@@ -55,35 +132,39 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
         if (!alive) return;
         setSnapshot(snap);
 
-        const after = Math.max(0, (snap.head_seq ?? 0) - RECENT_EVENTS);
         let recent: DccEvent[] = [];
         try {
-          const page = await client.get<{ events: DccEvent[] }>(
-            projectPath(projectId, `/events?after=${after}&limit=${RECENT_EVENTS}`),
-          );
-          recent = Array.isArray(page.events) ? page.events : [];
+          recent = await loadRecentEvents(client, projectId, snap.head_seq ?? 0);
         } catch {
           recent = []; // the home screen still works from the snapshot alone
         }
         if (!alive) return;
         setEvents(recent);
 
-        // The mission text lives with the conversation, not in the event payload; read only that one item.
-        const reversed = [...recent].reverse();
-        const mission =
-          reversed.find((e) => e.kind === "owner.instruction" && payloadOf(e).mode !== "message") ??
-          reversed.find((e) => e.kind === "owner.instruction");
-        if (mission) {
-          try {
-            const page = await client.get<ConversationPage>(
-              projectPath(projectId, `/conversation?after=${Math.max(0, mission.seq - 1)}&limit=1`),
-            );
-            const item = page.items?.find((i) => i.seq === mission.seq);
-            if (alive && item?.content) setHeadline(firstLine(item.content));
-          } catch {
-            /* a missing headline is not an error; the hero says "No active mission" instead */
-          }
+        const found = currentMission(recent);
+        if (!found) {
+          if (alive) setMission(null);
+          return;
         }
+
+        // The mission text lives with the conversation; read the item at that exact sequence. The event payload is a
+        // fallback only for an older gateway that does not inline content.
+        let text: string | null = null;
+        try {
+          const page = await client.get<ConversationPage>(
+            projectPath(projectId, `/conversation?after=${Math.max(0, found.seq - 1)}&limit=5`),
+          );
+          const item = page.items?.find((i) => i.seq === found.seq);
+          if (typeof item?.content === "string" && item.content.trim() !== "") text = item.content;
+        } catch {
+          /* a missing body is not an error; the hero still reports that a mission exists */
+        }
+        if (!text) {
+          const payloadText = payloadOf(found).text;
+          if (typeof payloadText === "string" && payloadText.trim() !== "") text = payloadText;
+        }
+        const parsed = text ? missionTitle(text) : null;
+        if (alive) setMission({ title: parsed?.title || null });
       } catch (e) {
         if (alive) setError(e);
       }
@@ -95,6 +176,11 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
   const status = useMemo(() => (snapshot ? operationalStatus(true, snapshot) : null), [snapshot]);
   const running = useMemo(() => (snapshot ? snapshot.tasks.filter((t) => t.state === "RUNNING") : []), [snapshot]);
   const merges = useMemo(() => events.filter(isMerge).slice(-6).reverse(), [events]);
+  // Same completion rule as Mission Control's hero: no task outstanding means the delivered mission is complete.
+  const missionComplete = useMemo(() => {
+    if (!snapshot || snapshot.tasks.length === 0) return false;
+    return snapshot.tasks.every((t) => ["integrated", "cancelled"].includes(stateVisual(t.state).ui));
+  }, [snapshot]);
   const attention = useMemo<Attention[]>(() => {
     if (!snapshot) return [];
     const items: Attention[] = [];
@@ -164,8 +250,12 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
         ) : (
           <>
             <section className="mt-hero" aria-label="Mission">
-              <span className="mt-eyebrow">{snapshot.auth_hold ? "Auth hold" : "Current mission"}</span>
-              <h2 className="mt-mission">{headline ?? "No active mission"}</h2>
+              <span className="mt-eyebrow">
+                {snapshot.auth_hold ? "Auth hold" : !mission ? "Mission" : missionComplete ? "Mission complete" : "Current mission"}
+              </span>
+              <h2 className="mt-mission">
+                {mission ? (mission.title ?? "Owner mission in progress") : "No active mission"}
+              </h2>
               <div className="mt-hero-floor">
                 {status && (
                   <span className={`mt-status mt-tone-${status.tone}`}>
