@@ -1,8 +1,8 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
-  GoalsInfo, GoalTreeInfo, HostInfo, PendingDevice, ProjectSummary, RemoteConfirmResult, Snapshot, TaskDiff, TaskFile,
-  TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
+  GoalsInfo, GoalTreeInfo, HostInfo, PendingDevice, PreviewControlResult, PreviewStatus, PreviewsInfo, ProjectSummary,
+  RemoteConfirmResult, Snapshot, TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -52,6 +52,12 @@ export interface Bridge {
   /** Confirm a pending device after comparing the code the phone shows (D84). Never rejects: HTTP errors are
    *  mapped to an outcome the view can render. A malformed id or code is rejected locally without a request. */
   remoteConfirm(deviceId: string, code: string): Promise<RemoteConfirmResult>;
+  /** R1E: configured previews for the project and this task's status records (D81). Read-only. */
+  previews(projectId: string, taskId: string): Promise<PreviewsInfo>;
+  /** R1E: start one preview through the Tauri `api_preview_control` route. Never rejects. */
+  previewStart(projectId: string, taskId: string, name: string): Promise<PreviewControlResult>;
+  /** R1E: stop one preview through the Tauri `api_preview_control` route. Never rejects. */
+  previewStop(projectId: string, taskId: string, name: string): Promise<PreviewControlResult>;
   /** Visual captures and their feedback, newest first (D58). Read-only; window titles are untrusted. */
   visualCaptures(projectId: string): Promise<VisualCapture[]>;
   /** One stored PNG of a capture: the original (file omitted) or an annotated variant listed in its feedback.
@@ -64,6 +70,9 @@ export interface Bridge {
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const TASK_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+/** R1E: the same preview-name shape the server validates (`previews.parse_previews`). */
+const PREVIEW_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const PREVIEW_DETAIL_MAX = 300;
 export const CAPTURE_ID_RE = /^V-\d{8}T\d{6}-[0-9a-f]{4}$/;
 const CAPTURE_FILE_RE = /^V-\d{8}T\d{6}-[0-9a-f]{4}(\.fb\d{1,4})?\.png$/;
 /** D84: the pending-device id and the 6-digit device-bound confirmation code accepted by the API. */
@@ -201,6 +210,49 @@ export class TauriBridge implements Bridge {
     return this.getOrNull<TaskFile>(`/v1/projects/${assertProjectId(projectId)}/tasks/${encodeURIComponent(taskId)}/file?${q}`);
   }
 
+  /** R1E: the read is a normal GET. An invalid task id is refused locally before any request. */
+  previews(projectId: string, taskId: string): Promise<PreviewsInfo> {
+    if (!TASK_ID_RE.test(taskId)) throw new Error(`invalid task id: ${taskId}`);
+    return this.get<PreviewsInfo>(`/v1/projects/${assertProjectId(projectId)}/tasks/${encodeURIComponent(taskId)}/previews`);
+  }
+
+  previewStart(projectId: string, taskId: string, name: string): Promise<PreviewControlResult> {
+    return this.previewControl(projectId, taskId, name, "start");
+  }
+
+  previewStop(projectId: string, taskId: string, name: string): Promise<PreviewControlResult> {
+    return this.previewControl(projectId, taskId, name, "stop");
+  }
+
+  /** The webview has no generic POST/DELETE route; the dedicated Tauri command `api_preview_control` performs it.
+   *  Its error convention matches `api_post_command`: body text on 2xx, `HTTP <code>: <body>` on an HTTP error,
+   *  another string otherwise. Every outcome is typed and resolved; this never rejects. */
+  private async previewControl(projectId: string, taskId: string, name: string,
+                               action: "start" | "stop"): Promise<PreviewControlResult> {
+    try {
+      if (!ID_RE.test(projectId)) throw new Error(`invalid project id: ${projectId}`);
+      if (!TASK_ID_RE.test(taskId)) throw new Error(`invalid task id: ${taskId}`);
+      if (!PREVIEW_NAME_RE.test(name)) throw new Error(`invalid preview name: ${name}`);
+      const { invoke } = await import("@tauri-apps/api/core");
+      const text = await invoke<string>("api_preview_control", { projectId, taskId, name, action });
+      let preview: PreviewStatus | undefined;
+      try {
+        preview = JSON.parse(text) as PreviewStatus;
+      } catch {
+        // The API answers JSON; an unexpected 2xx body still means the request succeeded.
+      }
+      return { outcome: action === "start" ? "started" : "stopped", preview };
+    } catch (err) {
+      const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      const detail = message.slice(0, PREVIEW_DETAIL_MAX);
+      if (message.startsWith("HTTP 503:")) return { outcome: "unconfigured", detail };
+      if (message.startsWith("HTTP 409:")) return { outcome: "conflict", detail };
+      if (message.startsWith("HTTP 404:")) return { outcome: "not_found", detail };
+      if (message.startsWith("HTTP 429:")) return { outcome: "rate_limited", detail };
+      return { outcome: "failed", detail };
+    }
+  }
+
   async remotePending(): Promise<PendingDevice[]> {
     const body = await this.getOrNull<{ pending: PendingDevice[] }>("/v1/remote/pending");
     return body?.pending ?? [];
@@ -319,7 +371,8 @@ export class FakeBridge implements Bridge {
                              goals?: Record<string, GoalsInfo>; host?: HostInfo;
                              goalTrees?: Record<string, GoalTreeInfo>;
                              trees?: Record<string, TaskTree>; files?: Record<string, TaskFile>;
-                             remotePending?: PendingDevice[] }) {
+                             remotePending?: PendingDevice[];
+                             previews?: Record<string, PreviewsInfo> }) {
     this.pendingDevices = (data.remotePending ?? []).map((d) => ({ ...d }));
   }
 
@@ -384,6 +437,21 @@ export class FakeBridge implements Bridge {
   }
   async taskFile(projectId: string, taskId: string, path: string, ref: TaskRef = "branch"): Promise<TaskFile | null> {
     return this.data.files?.[`${projectId}:${taskId}:${ref}:${path}`] ?? null;
+  }
+  /** R1E: keys "<project>:<task>". Records are returned as seeded unless a test overrides `previewResults`. */
+  previewCalls: { action: "start" | "stop"; projectId: string; taskId: string; name: string }[] = [];
+  previewResults: Partial<Record<"start" | "stop", PreviewControlResult>> = {};
+  async previews(projectId: string, taskId: string): Promise<PreviewsInfo> {
+    return this.data.previews?.[`${projectId}:${taskId}`]
+      ?? { configured: [], previews: [], launcher: "unbound" };
+  }
+  async previewStart(projectId: string, taskId: string, name: string): Promise<PreviewControlResult> {
+    this.previewCalls.push({ action: "start", projectId, taskId, name });
+    return this.previewResults.start ?? { outcome: "started" };
+  }
+  async previewStop(projectId: string, taskId: string, name: string): Promise<PreviewControlResult> {
+    this.previewCalls.push({ action: "stop", projectId, taskId, name });
+    return this.previewResults.stop ?? { outcome: "stopped" };
   }
   async visualCaptures(projectId: string): Promise<VisualCapture[]> {
     return this.data.visual?.[projectId] ?? [];

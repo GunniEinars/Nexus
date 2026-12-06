@@ -2,8 +2,11 @@
 import http.client
 import json
 import logging
+import os
+import socket
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -672,3 +675,299 @@ def test_goal_tree_pre_v4_store_is_empty_and_unknown_project_is_404(served, tmp_
     con.close()
     assert api.Backend(root).goal_tree("legacy") == {
         "tree": [], "count": 0, "truncated": False, "schema": "pre-v4"}
+
+
+# ---- R1E: WS4 previews API (D81) ----------------------------------------------------------------
+# Hermetic: the API never starts a process itself; the injected launcher starts a stub HTTP server inside the test
+# process, exactly as the R1A tests do. `preview_launcher` stays None in production (serve()).
+
+class _ReadyHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/ready":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+class _PreviewServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class _PreviewHandle:
+    def __init__(self, server, thread):
+        self.pid = os.getpid()
+        self.server = server
+        self.thread = thread
+        self.terminated = 0
+
+    def poll(self):
+        return None if self.thread.is_alive() else 0
+
+    def terminate(self):
+        self.terminated += 1
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+class _InertHandle:
+    """A running-looking handle that never answers HTTP; lets readiness time out."""
+
+    def __init__(self):
+        self.pid = os.getpid()
+        self.terminated = 0
+
+    def poll(self):
+        return None
+
+    def terminate(self):
+        self.terminated += 1
+
+
+class _Launcher:
+    def __init__(self):
+        self.calls = []
+        self.handles = []
+        self.mode = "ready"
+
+    def __call__(self, argv, cwd, env):
+        self.calls.append({"argv": list(argv), "cwd": Path(cwd), "env": dict(env)})
+        if self.mode == "raise":
+            raise RuntimeError("launcher refused")
+        if self.mode == "inert":
+            handle = _InertHandle()
+            self.handles.append(handle)
+            return handle
+        server = _PreviewServer(("127.0.0.1", int(env["PREVIEW_PORT"])), _ReadyHandler)
+        thread = threading.Thread(target=server.serve_forever, name="r1e-preview", daemon=True)
+        thread.start()
+        handle = _PreviewHandle(server, thread)
+        self.handles.append(handle)
+        return handle
+
+
+def _free_port_range(width=40):
+    for _ in range(100):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.bind(("127.0.0.1", 0))
+            base = sock.getsockname()[1]
+        finally:
+            sock.close()
+        if base + width <= 65535:
+            return base, base + width
+    raise RuntimeError("no free port range")
+
+
+PREVIEW_SPEC = {"argv": ["app", "serve"], "port_env": "PREVIEW_PORT", "ready_path": "/ready", "timeout_s": 10}
+
+
+def _configure_previews(state, previews_cfg):
+    path = state.parent / "command_center.json"
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    if previews_cfg is None:
+        cfg.pop("previews", None)
+    else:
+        cfg["previews"] = previews_cfg
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+
+
+def _set_task(state, tid="T1", *, task_state=None, worktree=None):
+    path = state / "tasks.json"
+    tasks = json.loads(path.read_text(encoding="utf-8"))
+    if task_state is not None:
+        tasks[tid]["state"] = task_state
+    if worktree is not None:
+        tasks[tid]["worktree"] = str(worktree)
+    path.write_text(json.dumps(tasks), encoding="utf-8")
+
+
+def _worktree_dir(state):
+    path = state.parent / "worktrees" / "wt-t1"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _previews_server(served, launcher, spec=None):
+    srv, s, state = served
+    _configure_previews(state, {"web": spec or PREVIEW_SPEC})
+    _set_task(state, "T1", worktree=_worktree_dir(state))
+    srv.preview_port_range = _free_port_range()
+    srv.preview_launcher = launcher
+    return srv, s, state
+
+
+def _stop_handles(launcher):
+    for handle in launcher.handles:
+        if isinstance(handle, _PreviewHandle) and handle.thread.is_alive():
+            handle.terminate()
+
+
+START = "/v1/projects/proj/tasks/T1/previews/web"
+LIST = "/v1/projects/proj/tasks/T1/previews"
+
+
+def test_previews_get_lists_configured_and_reports_an_unbound_launcher(served):
+    srv, _, state = served
+    _configure_previews(state, {"web": PREVIEW_SPEC})
+    _set_task(state, "T1", worktree=_worktree_dir(state))
+    code, body, _ = get(srv, LIST)
+    assert code == 200
+    assert body == {"configured": ["web"], "previews": [], "launcher": "unbound"}
+
+
+def test_previews_start_reaches_ready_on_loopback_and_stop_stops(served):
+    launcher = _Launcher()
+    srv, _, state = _previews_server(served, launcher)
+    try:
+        code, record = post(srv, START, {})
+        assert code == 200 and record["state"] == "ready", record
+        assert record["url"] == f"http://127.0.0.1:{record['port']}/"
+        assert launcher.calls[0]["argv"] == ["app", "serve"]
+        assert launcher.calls[0]["cwd"] == _worktree_dir(state)
+        assert launcher.calls[0]["env"]["PREVIEW_PORT"] == str(record["port"])
+
+        code, body, _ = get(srv, LIST)
+        assert code == 200 and body["launcher"] == "bound"
+        assert [p["state"] for p in body["previews"]] == ["ready"]
+        assert body["previews"][0]["url"] == record["url"]
+
+        code, stopped, _ = get(srv, START, method="DELETE")
+        assert code == 200 and stopped["state"] == "stopped" and stopped["url"] is None
+        assert launcher.handles[0].terminated == 1
+        assert get(srv, START, method="DELETE")[0] == 404     # nothing live to stop
+    finally:
+        _stop_handles(launcher)
+
+
+def test_previews_unbound_launcher_is_503_and_creates_no_manager(served, monkeypatch):
+    srv, _, state = served
+    _configure_previews(state, {"web": PREVIEW_SPEC})
+    _set_task(state, "T1", worktree=_worktree_dir(state))
+    created = []
+    import previews as pv
+
+    class _NeverManager:
+        def __init__(self, *args, **kwargs):
+            created.append("manager")
+
+    monkeypatch.setattr(pv, "PreviewManager", _NeverManager)
+    code, body = post(srv, START, {})
+    assert code == 503 and body == {"error": "preview launcher not configured"}
+    code, body, _ = get(srv, START, method="DELETE")
+    assert code == 503 and body == {"error": "preview launcher not configured"}
+    assert created == []                                       # nothing was ever constructed or executed
+
+
+def test_previews_terminal_task_is_409_and_live_previews_are_torn_down(served):
+    launcher = _Launcher()
+    srv, _, state = _previews_server(served, launcher)
+    try:
+        assert post(srv, START, {})[0] == 200
+        _set_task(state, "T1", task_state="MERGED")
+        code, body, _ = get(srv, LIST)                          # the next previews request tears the task down
+        assert code == 200 and [p["state"] for p in body["previews"]] == ["stopped"]
+        assert launcher.handles[0].terminated == 1
+        assert post(srv, START, {})[0] == 409
+        assert get(srv, START, method="DELETE")[0] == 409
+    finally:
+        _stop_handles(launcher)
+
+
+@pytest.mark.parametrize("task_state", ["MERGED", "CANCELLED", "PARKED", "REJECTED"])
+def test_previews_refuses_every_terminal_task_state(served, task_state):
+    launcher = _Launcher()
+    srv, _, state = _previews_server(served, launcher)
+    _set_task(state, "T1", task_state=task_state)
+    code, body = post(srv, START, {})
+    assert code == 409 and "not live" in body["error"]
+    assert launcher.calls == []
+
+
+def test_previews_worktree_outside_the_project_worktrees_is_409(served, tmp_path):
+    launcher = _Launcher()
+    srv, _, state = _previews_server(served, launcher)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    for bad in (outside, (state.parent / "worktrees" / ".." / "elsewhere")):
+        _set_task(state, "T1", worktree=bad)
+        code, body = post(srv, START, {})
+        assert code == 409 and "worktree" in body["error"]
+    assert launcher.calls == []
+
+
+def test_previews_invalid_config_reports_get_error_and_start_409(served):
+    launcher = _Launcher()
+    srv, _, state = served
+    _configure_previews(state, {"web": {"argv": "python -m app", "port_env": "P", "ready_path": "/"}})
+    _set_task(state, "T1", worktree=_worktree_dir(state))
+    srv.preview_port_range = _free_port_range()
+    srv.preview_launcher = launcher
+    code, body, _ = get(srv, LIST)
+    assert code == 200 and body["configured"] == [] and body["launcher"] == "bound"
+    assert "argv" in body["error"]
+    assert post(srv, START, {})[0] == 409
+    assert launcher.calls == []
+
+
+def test_previews_unknown_and_invalid_ids_and_names(served):
+    launcher = _Launcher()
+    srv, _, _ = _previews_server(served, launcher)
+    assert post(srv, "/v1/projects/proj/tasks/NOPE/previews/web", {})[0] == 404
+    assert post(srv, "/v1/projects/proj/tasks/T1/previews/nope", {})[0] == 404
+    assert post(srv, "/v1/projects/nope/tasks/T1/previews/web", {})[0] == 404
+    assert post(srv, "/v1/projects/BAD/tasks/T1/previews/web", {})[0] == 400
+    assert post(srv, "/v1/projects/proj/tasks/bad%20task/previews/web", {})[0] == 400
+    assert post(srv, "/v1/projects/proj/tasks/T1/previews/Web", {})[0] == 400
+    assert get(srv, "/v1/projects/proj/tasks/NOPE/previews")[0] == 404
+    assert get(srv, "/v1/projects/nope/tasks/T1/previews")[0] == 404
+    assert get(srv, "/v1/projects/BAD/tasks/T1/previews")[0] == 400
+    assert get(srv, "/v1/projects/proj/tasks/bad%20task/previews")[0] == 400
+
+
+def test_previews_require_the_token(served):
+    launcher = _Launcher()
+    srv, _, _ = _previews_server(served, launcher)
+    assert get(srv, LIST, token=None)[0] == 401
+    assert post(srv, START, {}, token=None)[0] == 401
+    assert get(srv, START, method="DELETE", token=None)[0] == 401
+    assert launcher.calls == []
+
+
+def test_previews_rate_limit_applies_and_reads_are_exempt(served):
+    launcher = _Launcher()
+    srv, _, _ = _previews_server(served, launcher)
+    srv.max_commands_per_min = 1
+    now = [1_000_000.0]
+    srv.clock = lambda: now[0]
+    try:
+        assert post(srv, START, {})[0] == 200
+        code, body, r = post_r(srv, START, {})
+        assert code == 429 and body["error"] == "too many commands"
+        assert int(r.getheader("Retry-After")) >= 1
+        assert get(srv, LIST)[0] == 200                        # reads are not rate limited
+        now[0] += api.COMMAND_WINDOW_S + 1
+        assert post(srv, START, {})[0] == 409                   # allowed again; the preview is already live
+    finally:
+        _stop_handles(launcher)
+
+
+@pytest.mark.parametrize("mode,expected", [("raise", 502), ("inert", 504)])
+def test_previews_start_failure_and_timeout_map_to_502_and_504(served, mode, expected):
+    launcher = _Launcher()
+    launcher.mode = mode
+    srv, _, _ = _previews_server(served, launcher, spec={**PREVIEW_SPEC, "timeout_s": 1})
+    try:
+        code, record = post(srv, START, {})
+        assert code == expected
+        assert record["state"] == ("failed" if mode == "raise" else "timeout")
+        assert record["url"] is None
+    finally:
+        _stop_handles(launcher)
