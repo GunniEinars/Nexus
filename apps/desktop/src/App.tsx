@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
+import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, Gauge, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
   Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, SquareTerminal, Users, UsersRound, Waves } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
@@ -30,6 +30,7 @@ import { SettingsView } from "./views/SettingsView";
 import { TeamBuilder } from "./views/TeamBuilder";
 import { TeamView } from "./views/TeamView";
 import { VisualView } from "./views/VisualView";
+import { UsageView } from "./usage/UsageView";
 import { TauriTerminalBridge } from "./terminal/bridge";
 import { TerminalView } from "./terminal/TerminalView";
 import "./shell/layout.css";
@@ -56,6 +57,8 @@ export const SECTIONS = [
   { id: "settings", label: "Settings", icon: Settings, group: "Workspace", subtitle: "Appearance, models, policies and shortcuts" },
   // Appended so Alt+1…9 keep pointing at the same existing sections; the sidebar groups it with Engineer.
   { id: "terminal", label: "Terminal", icon: SquareTerminal, group: "Engineer", subtitle: "Owner shell or a Low clone of one task" },
+  // Appended for the same reason; the sidebar groups it with Operate.
+  { id: "usage", label: "Usage", icon: Gauge, group: "Operate", subtitle: "Tokens and reported cost, per run, task and provider" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -291,6 +294,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                                                onOpenRun={(id) => { setRunId(id); setSection("runs"); }} />}
               {section === "visual" && <VisualView bridge={bridge} projectId={selected} snapshot={snap} submit={submit} />}
               {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
+              {section === "usage" && <div className="page-body"><UsageView events={project.events} /></div>}
               {section === "terminal" && <TerminalView bridge={terminalBridge} projectId={selected} snapshot={snap}
                                                         onOpenRuns={() => setSection("runs")} />}
             </>
