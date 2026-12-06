@@ -9,6 +9,18 @@
 > The class counts in the summary predate this update.
 
 
+> **Update 2026-12-06 (NEXUS principal): security acceptance scoreboard.** Security requirements added since this
+> audit: SG1–SG8 (SEC) and SD1–SD13 (SECDEC, N6R, PYRT). Statuses are in REQUIREMENTS.md; per-finding classification
+> is in `SECURITY_REREVIEW_PACKAGE_2026-12-06.md`.
+> - **Qualified with real runs:** SD5 (agent Git), SD6/SD9 (process ownership), SD11/SD12 (dedicated runtime, Q6),
+>   SG5 (restricted workers, Q2–Q6).
+> - **Implemented and tested, awaiting operational qualification:** SG2, SG4 (mobile re-run pending), SG6, SD2, SD7.
+> - **Restricted workers only:** SG1, SG3 (N1 open against Medium agents).
+> - **Outstanding:** SG8 (independent review), G11, G12, G17, G18.
+> - `restricted-workers` is not Mode 1.
+> - The 97-row product scoreboard is unchanged by this update. Area 9 (OP8) now has a prepared re-review package; the
+>   review itself is still outstanding.
+
 Serves owner mandate LAI §12 "Operational qualification" (requirement LA10), including its closing instruction:
 "Identify which requirements are genuinely complete and which still require operational evidence. Do not repeatedly
 implement new features while leaving previous operational acceptance requirements unresolved."
