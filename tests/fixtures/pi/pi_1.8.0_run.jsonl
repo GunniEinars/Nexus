@@ -1,0 +1,15 @@
+{"type":"session","version":3,"id":"0199bbbb-2222-7000-8000-000000000001","timestamp":"2026-12-06T12:00:00.000Z","cwd":"C:\\work\\trees\\wt-1"}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"user","content":"Review this repository","timestamp":1765022400000}}
+{"type":"message_end","message":{"role":"user","content":"Review this repository","timestamp":1765022400000}}
+{"type":"message_start","message":{"role":"assistant","content":[],"stopReason":"pending","timestamp":1765022400100}}
+{"type":"message_update","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"I will inspect "}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"I will inspect the files."},{"type":"thinking","thinking":"Need to read the top-level tree."},{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"git status --short"}}],"api":"openai-completions","provider":"lmstudio","model":"qwen3.5-4b","usage":{"input":1200,"output":40,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":1240,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":1765022400200}}
+{"type":"tool_execution_start","toolCallId":"call_1","toolName":"bash","args":{"command":"git status --short"}}
+{"type":"tool_execution_end","toolCallId":"call_1","toolName":"bash","result":{"content":[{"type":"text","text":" M src/example.py"}],"details":{}},"isError":false,"durationMs":37}
+{"type":"turn_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"git status --short"}}],"stopReason":"toolUse"},"toolResults":[]}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"One file is modified; no untracked files."}],"api":"openai-completions","provider":"lmstudio","model":"qwen3.5-4b","usage":{"input":1800,"output":60,"cacheRead":1200,"cacheWrite":0,"reasoning":0,"totalTokens":1860,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1765022400300}}
+{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text","text":"One file is modified; no untracked files."}],"stopReason":"stop"},"toolResults":[]}
+{"type":"agent_end","messages":[],"willRetry":false}
+{"type":"agent_settled","aborted":false}

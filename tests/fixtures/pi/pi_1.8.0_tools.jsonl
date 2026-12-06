@@ -1,0 +1,11 @@
+{"type":"session","version":3,"id":"0199bbbb-2222-7000-8000-000000000002","timestamp":"2026-12-06T12:10:00.000Z","cwd":"C:\\work\\trees\\wt-2"}
+{"type":"tool_execution_start","toolCallId":"call_2","toolName":"bash","args":{"command":"cat secret.txt"}}
+{"type":"tool_execution_update","toolCallId":"call_2","toolName":"bash","args":{"command":"cat secret.txt"},"partialResult":{"content":[{"type":"text","text":"SECRET-PARTIAL-OUTPUT"}],"details":{}}}
+{"type":"tool_execution_end","toolCallId":"call_2","toolName":"bash","result":{"content":[{"type":"text","text":"SECRET-COMPLETE-OUTPUT"}],"details":{}},"isError":true,"durationMs":12}
+{"type":"message_end","message":{"role":"toolResult","toolCallId":"call_2","toolName":"bash","content":[{"type":"text","text":"SECRET-COMPLETE-OUTPUT"}],"isError":true,"timestamp":1765023000000}}
+{"type":"queue_update","steering":[],"followUp":[]}
+{"type":"future_event","payload":"SECRET-FUTURE-PAYLOAD","count":2}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"The command failed."}],"api":"openai-completions","provider":"lmstudio","model":"qwen3.5-4b","usage":{"input":900,"output":20,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":920},"stopReason":"stop","timestamp":1765023000100}}
+{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text","text":"The command failed."}],"stopReason":"stop"},"toolResults":[]}
+{"type":"agent_end","messages":[],"willRetry":false}
+{"type":"agent_settled","aborted":false}
