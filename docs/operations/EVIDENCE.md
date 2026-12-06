@@ -722,7 +722,7 @@ un-20261205T082852`.
     refused without confirmation (428) and executed with it; restricted command 403; revoked device 401.
   - Remote access disabled again (503). Afterwards `dcc remote status` shows `enabled: false`.
 
-## Visual checkpoint, active state, 2026-12-06 10:25–10:45 UTC (owner mandate PERSIST §7)
+## Visual checkpoint, active state, 2026-12-06 10:20–10:28 UTC (owner mandate PERSIST §7)
 
 - **When:** during the live persistent mission (R2 running: workers R2D and R2WC building, principal working). The
   desktop shows "2 workers", "51/59 integrated" and the current mission R2.
