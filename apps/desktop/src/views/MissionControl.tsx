@@ -13,6 +13,7 @@ import { isPlanHeld, PLAN_HELD_LABEL, planHolds } from "../plans/holds";
 import type { OpStatus } from "../shell/status";
 import { principalWorking } from "../shell/status";
 import { criticalPath } from "./PlanView";
+import { classifyTestReceipts } from "./quality";
 
 export function stateCounts(tasks: TaskView[]): [UiState, number][] {
   const c = new Map<UiState, number>();
@@ -101,6 +102,20 @@ function capText(text: string, max: number): string {
 }
 
 /**
+ * D2: capitalise the first character only when it is a lowercase letter. An uppercase, digit or punctuation start
+ * is preserved exactly, and nothing else in the title changes (including the length cap applied before this).
+ */
+function capitaliseTitle(title: string): string {
+  const match = /^(\p{Ll})([\s\S]*)$/u.exec(title);
+  return match ? match[1].toUpperCase() + match[2] : title;
+}
+
+/** Final display form of a derived title: capped, then first-letter capitalised when lowercase. */
+function finishTitle(raw: string): string {
+  return capitaliseTitle(capText(raw, TITLE_MAX));
+}
+
+/**
  * Short title for the Mission Control hero, derived only from the mission text (untrusted display data).
  * Delegated missions begin with a provenance preface ending in `):`; the title is what follows the last such
  * marker and the preface becomes the provenance. Otherwise the first Markdown ATX heading in the text wins, and as
@@ -116,18 +131,18 @@ export function missionTitle(text: string): { title: string; provenance: string 
   if (cut >= 0) {
     const provenance = first.slice(0, cut + 1).trim();
     return {
-      title: capText(first.slice(cut + 2).trim(), TITLE_MAX),
+      title: finishTitle(first.slice(cut + 2).trim()),
       provenance: provenance ? capText(provenance, PROVENANCE_MAX) : null,
     };
   }
 
   for (const line of lines) {
     const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
-    if (heading) return { title: capText(heading[2].replace(/\s+#+\s*$/, "").trim(), TITLE_MAX), provenance: null };
+    if (heading) return { title: finishTitle(heading[2].replace(/\s+#+\s*$/, "").trim()), provenance: null };
   }
 
   const sentence = first.match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] ?? first;
-  return { title: capText(sentence.trim(), TITLE_MAX), provenance: null };
+  return { title: finishTitle(sentence.trim()), provenance: null };
 }
 
 /** Headline of the latest owner mission, split into a short title and the delegated-provenance preface (if any). */
@@ -174,12 +189,18 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
   const headline = useMissionHeadline(bridge ?? NULL_BRIDGE, projectId ?? snapshot.project_id, bridge ? mission : undefined);
   const merges = useMemo(() => events.filter(isMerge), [events]);
   const mergedTotal = tasks.filter((t) => t.state === "MERGED").length;
-  const tests = useMemo(() => events.filter((e) => e.kind === "test.result"), [events]);
-  const testsFailed = tests.filter((e) => Number(pl(e).failed ?? 0) > 0 || (pl(e).exit_code != null && pl(e).exit_code !== 0)).length;
+  // The shared classification (D3): unknown receipts are their own count, never passing, and failed receipts are
+  // attention items (D4).
+  const receiptCounts = useMemo(() => classifyTestReceipts(events), [events]);
   const activations = useMemo(() => events.filter((e) => e.kind === "session.started" && e.actor_role === "principal").length, [events]);
   const sparkMerges = useMemo(() => histogram(events, now, 12, 2 * 3600_000, isMerge), [events, now]);
   const sparkActivity = useMemo(() => histogram(events, now, 24, 5 * 60_000), [events, now]);
   const attention = [
+    ...(receiptCounts.failed > 0 ? [{
+      key: "test-receipts", state: "WORKER_FAILED",
+      text: `${receiptCounts.failed} failed test receipt${receiptCounts.failed === 1 ? "" : "s"}`,
+      tone: "rose",
+    }] : []),
     ...tasks.filter((t) => stateVisual(t.state).ui === "failed").map((t) => ({ key: t.id, state: t.state, text: `${t.id} failed — needs principal review`, tone: "rose" })),
     ...tasks.filter((t) => stateVisual(t.state).ui === "blocked").map((t) => ({
       key: t.id, state: t.state,
@@ -263,8 +284,10 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
         </Kpi>
         <Kpi icon={<CircleAlert size={15} aria-hidden />} tone={attention.length ? "rose" : "slate"} label="Attention items" value={String(attention.length)}
              sub={attention.length ? attention[0].text : "no failures, holds or drift"} />
-        <Kpi icon={<FlaskConical size={15} aria-hidden />} tone={testsFailed ? "amber" : "cyan"} label="Test receipts" value={String(tests.length)}
-             sub={tests.length ? `${tests.length - testsFailed} passing · ${testsFailed} failing` : "no test receipts yet"} />
+        <Kpi icon={<FlaskConical size={15} aria-hidden />} tone={receiptCounts.failed ? "amber" : "cyan"} label="Test receipts" value={String(receiptCounts.total)}
+             sub={receiptCounts.total
+               ? `${receiptCounts.passed} passed · ${receiptCounts.failed} failed · ${receiptCounts.unknown} unknown`
+               : "no test receipts yet"} />
         <Kpi icon={<Sparkles size={15} aria-hidden />} tone="violet" label="Principal activations" value={String(activations)}
              sub={lastPrincipal ? <>last active <Timestamp iso={lastPrincipal.observed_at_utc} /></> : "no principal activity"}>
           <Sparkline values={sparkActivity} tone="violet" label="All events per 5 minutes, last 2 hours" />

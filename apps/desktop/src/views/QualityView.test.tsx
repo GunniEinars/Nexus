@@ -182,7 +182,34 @@ describe("QualityView", () => {
     expect(within(card).getByText("<img src=x onerror=alert(1)>")).toBeTruthy();
     expect(container.querySelector("img")).toBeNull();
     expect(within(card).getByText(/Source: 2 test\.result events, seq 10–11/)).toBeTruthy();
-    expect(screen.getByText("1 principal-verified · 1 worker-reported")).toBeTruthy();
+    expect(screen.getByText("1 passed · 1 failed · 0 unknown")).toBeTruthy();
+    expect(within(card).getByText("1 worker-reported")).toBeTruthy();
+    expect(within(card).getByText("1 principal-verified")).toBeTruthy();
+  });
+
+  it("counts unknown receipts as their own class and failed receipts as failures (D3, D4)", () => {
+    const receipts = [
+      event(10, "test.result", { payload: { command: "pytest", exit_code: 0, passed: 6 } }),
+      event(11, "test.result", { payload: { command: "vitest", exit_code: 1, passed: 2, failed: 3 } }),
+      event(12, "test.result", { payload: { command: "tsc", passed: 4 } }),
+    ];
+    render(<QualityView events={receipts} snapshot={snapshot()} />);
+
+    const kpi = (label: string) => screen.getByText(label, { selector: ".kpi-label" }).closest(".kpi") as HTMLElement;
+    expect(kpi("Test receipts").querySelector(".kpi-value")?.textContent).toBe("3");
+    expect(kpi("Test receipts").querySelector(".kpi-sub")?.textContent).toBe("1 passed · 1 failed · 1 unknown");
+    // Unknown is never folded into "passed": one passed receipt, one unknown.
+    expect(kpi("Failures").querySelector(".kpi-value")?.textContent).toBe("1");
+
+    const card = panel("Test results");
+    expect(within(card).getByText("1 passed")).toBeTruthy();
+    expect(within(card).getByText("1 failed")).toBeTruthy();
+    expect(within(card).getByText("1 unknown")).toBeTruthy();
+    const failuresCard = panel("Failures");
+    expect(within(failuresCard).getByText("Failed test receipts")).toBeTruthy();
+    expect(
+      within(failuresCard).getByText(/Source: 1 test\.result event, seq 11/),
+    ).toBeTruthy();
   });
 
   it("shows run durations from the snapshot's recorded start and end times only", () => {

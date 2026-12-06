@@ -13,8 +13,8 @@ import { Empty, Mono, Timestamp, Unknown } from "../design/primitives";
 import { humanizeKind } from "../shell/humanize";
 import { Donut, Sparkline } from "./MissionControl";
 import {
-  cancellations, corrections, failures, integration, runDurations, runOutcomes, testReceipts, throughput,
-  type Figure, type TestReceipt, type Throughput,
+  cancellations, classifyTestReceipts, corrections, failuresWithReceipts, integration, runDurations, runOutcomes,
+  testReceipts, throughput, type Figure, type TestReceipt, type TestReceiptCounts, type Throughput,
 } from "./quality";
 import "./QualityView.css";
 
@@ -356,13 +356,14 @@ function receiptCounts(r: TestReceipt): string {
 const RESULT_TONE = { passed: "emerald", failed: "rose", unknown: "slate" } as const;
 const RESULT_LABEL = { passed: "Passed", failed: "Failed", unknown: "Unknown" } as const;
 
-function ReceiptsCard({ events, retained }: { events: DccEvent[]; retained: number }) {
+function ReceiptsCard({ events, retained, counts }: {
+  events: DccEvent[]; retained: number; counts: TestReceiptCounts;
+}) {
   const figure = useMemo(() => testReceipts(events), [events]);
   const [all, setAll] = useState(false);
   const title = "Test results";
   const rows = figure.rows;
   const verified = rows.filter((r) => r.verified).length;
-  const tally = (k: TestReceipt["result"]) => rows.filter((r) => r.result === k).length;
   const shown = all ? rows : rows.slice(0, 8);
   return (
     <Card className="span-2" title={title} tone="blue" icon={<FlaskConical size={16} />}
@@ -374,9 +375,9 @@ function ReceiptsCard({ events, retained }: { events: DccEvent[]; retained: numb
       ) : (
         <>
           <div className="qi-receipt-summary">
-            <span className="state-chip tone-emerald">{formatCount(tally("passed"))} passed</span>
-            <span className="state-chip tone-rose">{formatCount(tally("failed"))} failed</span>
-            {tally("unknown") > 0 && <span className="state-chip tone-slate">{formatCount(tally("unknown"))} unknown</span>}
+            <span className="state-chip tone-emerald">{formatCount(counts.passed)} passed</span>
+            <span className="state-chip tone-rose">{formatCount(counts.failed)} failed</span>
+            <span className="state-chip tone-slate">{formatCount(counts.unknown)} unknown</span>
             <span className="qi-receipt-prov">
               <span>{formatCount(rows.length - verified)} worker-reported</span>
               <span aria-hidden="true">·</span>
@@ -493,11 +494,10 @@ export function QualityView({ events, snapshot }: { events: DccEvent[]; snapshot
   const retained = events.length;
   const thru = useMemo(() => throughput(events), [events]);
   const reviews = useMemo(() => corrections(events), [events]);
-  const failureCounts = useMemo(() => failures(events), [events]);
+  const failureCounts = useMemo(() => failuresWithReceipts(events), [events]);
   const integ = useMemo(() => integration(events), [events]);
-  const receipts = useMemo(() => testReceipts(events), [events]);
+  const receiptCounts = useMemo(() => classifyTestReceipts(events), [events]);
   const cancelled = useMemo(() => cancellations(events), [events]);
-  const verified = receipts.rows.filter((r) => r.verified).length;
   const spark = thru.buckets.map((b) => b.count);
 
   const span = useMemo(() => {
@@ -535,14 +535,16 @@ export function QualityView({ events, snapshot }: { events: DccEvent[]; snapshot
              sub={`${formatCount(integ.corrected.length)} ${integ.corrected.length === 1 ? "task" : "tasks"} sent back after review`} />
         <Kpi tone="rose" icon={<CircleAlert size={15} />} label="Failures" value={formatCount(failureCounts.eventCount)}
              sub={`${formatCount(cancelled)} ${cancelled === 1 ? "cancellation" : "cancellations"}`} />
-        <Kpi tone="blue" icon={<FlaskConical size={15} />} label="Test receipts" value={formatCount(receipts.rows.length)}
-             sub={receipts.rows.length === 0 ? "none recorded yet" : `${formatCount(verified)} principal-verified · ${formatCount(receipts.rows.length - verified)} worker-reported`} />
+        <Kpi tone="blue" icon={<FlaskConical size={15} />} label="Test receipts" value={formatCount(receiptCounts.total)}
+             sub={receiptCounts.total === 0
+               ? "none recorded yet"
+               : `${formatCount(receiptCounts.passed)} passed · ${formatCount(receiptCounts.failed)} failed · ${formatCount(receiptCounts.unknown)} unknown`} />
       </div>
 
       <div className="qi-grid">
         <ThroughputCard data={thru} retained={retained} />
         <OutcomesCard events={events} retained={retained} />
-        <ReceiptsCard events={events} retained={retained} />
+        <ReceiptsCard events={events} retained={retained} counts={receiptCounts} />
         <Card title="Corrections after review" tone="amber" icon={<RotateCcw size={16} />}
               sub="Work the principal sent back to a worker"
               footer={reviews.rows.length > 0 && <SourceFooter title="Corrections after review" figure={reviews} qualifier=" (CONTINUE after review)" retained={retained} />}>
@@ -550,12 +552,16 @@ export function QualityView({ events, snapshot }: { events: DccEvent[]; snapshot
             ? <Empty title="No corrections after review in the retained events" detail="Every reviewed task so far was accepted as handed back." />
             : <BarList title="Corrections after review" tone="amber" rows={reviews.rows.map((r) => ({ label: r.taskId, count: r.count }))} />}
         </Card>
-        <Card title="Failures" tone="rose" icon={<CircleAlert size={16} />} sub="Worker, dispatch, provider and supervisor failures"
+        <Card title="Failures" tone="rose" icon={<CircleAlert size={16} />} sub="Worker, dispatch, provider and supervisor failures, and failed test receipts"
               footer={failureCounts.rows.length > 0 && <SourceFooter title="Failures" figure={failureCounts} qualifier="" retained={retained} />}>
           {failureCounts.rows.length === 0
-            ? <Empty title="No failures in the retained events" detail="Failed runs and provider or supervisor errors are listed here." />
+            ? <Empty title="No failures in the retained events" detail="Failed runs, failed test receipts and provider or supervisor errors are listed here." />
             : <BarList title="Failures" tone="rose"
-                       rows={failureCounts.rows.map((r) => ({ label: humanizeKind(r.kind), count: r.count, title: r.kind }))} />}
+                       rows={failureCounts.rows.map((r) => ({
+                         label: r.kind === "test.result" ? "Failed test receipts" : humanizeKind(r.kind),
+                         count: r.count,
+                         title: r.kind,
+                       }))} />}
         </Card>
         <DurationsCard snapshot={snapshot} />
         <IntegrityCard snapshot={snapshot} events={events} />
