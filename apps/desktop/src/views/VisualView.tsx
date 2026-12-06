@@ -5,12 +5,14 @@
 // annotation text are untrusted: they are rendered as React text only, never as HTML. A submit means "accepted by
 // NEXUS", never "done": the supervisor executes the visual commands.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { JSX } from "react";
+import type { ChangeEvent, JSX, KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Bridge } from "../api/bridge";
 import type { CommandKind, Snapshot, VisualAnnotation, VisualCapture, VisualImage } from "../api/types";
 import { Empty } from "../design/primitives";
 import { AnnotationCanvas, type AnnotationTool } from "../visual/AnnotationCanvas";
-import { MAX_NOTE, validateAnnotations } from "../visual/annotations";
+import { MAX_NOTE, describe, validateAnnotations } from "../visual/annotations";
+import { prepareImportedImage, releaseImportedImage } from "../visual/importImage";
+import type { ImportedImage } from "../visual/importImage";
 import "./VisualView.css";
 
 type Submit = (kind: CommandKind, args?: Record<string, unknown>) => Promise<void> | void;
@@ -30,6 +32,11 @@ const REVIEW_NOTE = "Review sent — accepted by NEXUS";
 const NO_PROJECT = "Select a project";
 const IMAGE_UNAVAILABLE = "Image unavailable";
 const NO_CAPTURES = "No captures yet";
+const IMPORT_SENT_NOTE =
+  "Sent as an owner message — accepted by NEXUS; the principal answers in the Principal workspace. The image itself " +
+  "was not uploaded.";
+/** commands.py MAX_TEXT: the owner-message text limit. */
+const OWNER_MESSAGE_LIMIT = 20000;
 
 /** Short source revision, or the explicit truth when the capture is not attributable. Never guessed. */
 export function revisionLabel(revision: string | null | undefined): string {
@@ -205,35 +212,114 @@ function CaptureForm({ snapshot, submit, onRequested }: {
   );
 }
 
-function CompareBlock({ capture, beforeCapture, beforeImage, afterImage, split, onSplit }: {
-  capture: VisualCapture; beforeCapture: VisualCapture;
+function AnnotationToolbar({ tool, onTool }: { tool: AnnotationTool; onTool: (tool: AnnotationTool) => void }): JSX.Element {
+  return (
+    <>
+      {(["box", "arrow", "note", "select"] as const).map((t) => (
+        <button key={t} type="button" className="vv-tool" aria-pressed={tool === t} onClick={() => onTool(t)}>
+          {t === "box" ? "Box" : t === "arrow" ? "Arrow" : t === "note" ? "Note" : "Select"}
+        </button>
+      ))}
+    </>
+  );
+}
+
+type CompareMode = "slider" | "side-by-side";
+
+function clampSplit(value: number): number {
+  if (!Number.isFinite(value)) return 50;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+/** The split control is a native range (role slider) with explicit arrow/Home/End handling and aria-valuenow. */
+function SplitSlider({ split, onSplit }: { split: number; onSplit: (value: number) => void }): JSX.Element {
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    let next: number;
+    switch (e.key) {
+      case "ArrowLeft":
+      case "ArrowDown":
+        next = split - 1;
+        break;
+      case "ArrowRight":
+      case "ArrowUp":
+        next = split + 1;
+        break;
+      case "PageDown":
+        next = split - 10;
+        break;
+      case "PageUp":
+        next = split + 10;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = 100;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    onSplit(clampSplit(next));
+  };
+
+  return (
+    <label className="vv-field vv-split">
+      <span className="vv-field-label">Before/after split</span>
+      <input type="range" min={0} max={100} step={1} value={split} aria-label="Before/after split"
+             aria-valuemin={0} aria-valuemax={100} aria-valuenow={split}
+             onChange={(e) => onSplit(clampSplit(Number(e.target.value)))} onKeyDown={onKeyDown} />
+    </label>
+  );
+}
+
+function CompareBlock({ beforeLabel, afterLabel, beforeAlt, afterAlt, beforeImage, afterImage, split, onSplit }: {
+  beforeLabel: string; afterLabel: string; beforeAlt: string; afterAlt: string;
   beforeImage: VisualImage | null | undefined; afterImage: VisualImage | null | undefined;
   split: number; onSplit: (v: number) => void;
 }): JSX.Element {
+  const [mode, setMode] = useState<CompareMode>("slider");
   return (
     <div className="vv-compare">
       <div className="vv-compare-head">
-        <span className="vv-before-label">Before: {beforeCapture.capture_id} · {beforeCapture.created_utc}</span>
-        <span className="vv-after-label">After: {capture.capture_id} · {capture.created_utc}</span>
+        <span className="vv-before-label">{beforeLabel}</span>
+        <span className="vv-after-label">{afterLabel}</span>
       </div>
-      <p className="vv-muted">Left of the split is the earlier capture (before); right is this capture (after).</p>
+      <div className="vv-compare-modes" role="group" aria-label="Comparison mode">
+        <button type="button" className="vv-tool" aria-pressed={mode === "slider"} onClick={() => setMode("slider")}>
+          Slider
+        </button>
+        <button type="button" className="vv-tool" aria-pressed={mode === "side-by-side"}
+                onClick={() => setMode("side-by-side")}>
+          Side by side
+        </button>
+      </div>
       {beforeImage === undefined || afterImage === undefined ? (
         <p className="vv-muted"><span className="spinner" aria-hidden /> Loading comparison…</p>
       ) : beforeImage === null || afterImage === null ? (
         <p className="vv-muted">{IMAGE_UNAVAILABLE}</p>
-      ) : (
-        <div className="vv-compare-frame">
-          <img className="vv-compare-img" src={afterImage.data_url} alt={`After capture ${capture.capture_id}`} />
-          <img className="vv-compare-img vv-compare-before" src={beforeImage.data_url}
-               alt={`Before capture ${beforeCapture.capture_id}`}
-               style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />
+      ) : mode === "side-by-side" ? (
+        <div className="vv-side-by-side" data-testid="vv-side-by-side">
+          <figure className="vv-side-figure">
+            <img className="vv-side-img" src={beforeImage.data_url} alt={beforeAlt} />
+            <figcaption>{beforeLabel}</figcaption>
+          </figure>
+          <figure className="vv-side-figure">
+            <img className="vv-side-img" src={afterImage.data_url} alt={afterAlt} />
+            <figcaption>{afterLabel}</figcaption>
+          </figure>
         </div>
+      ) : (
+        <>
+          <p className="vv-muted">Left of the split is the earlier image (before); right is the newer image (after).</p>
+          <div className="vv-compare-frame">
+            <img className="vv-compare-img" src={afterImage.data_url} alt={afterAlt} />
+            <img className="vv-compare-img vv-compare-before" src={beforeImage.data_url} alt={beforeAlt}
+                 style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />
+          </div>
+          <SplitSlider split={split} onSplit={onSplit} />
+        </>
       )}
-      <label className="vv-field vv-split">
-        <span className="vv-field-label">Before/after split</span>
-        <input type="range" min={0} max={100} value={split} aria-label="Before/after split"
-               onChange={(e) => onSplit(Number(e.target.value))} />
-      </label>
     </div>
   );
 }
@@ -284,10 +370,14 @@ function CaptureDetail({ capture, captures, snapshot, bridge, projectId, submit,
   cache: Map<string, VisualImage | null>; onRefresh: () => void;
 }): JSX.Element {
   const image = useVisualImage(bridge, projectId, capture.capture_id);
+  const taskOptions = snapshot?.tasks ?? [];
   const [tool, setTool] = useState<AnnotationTool>("box");
   const [annotations, setAnnotations] = useState<VisualAnnotation[]>([]);
   const [note, setNote] = useState("");
-  const [task, setTask] = useState(capture.task ?? "");
+  // Only a task from this snapshot can be linked; a capture's historical task is not offered when it is absent.
+  const [task, setTask] = useState(() => (
+    capture.task && taskOptions.some((t) => t.id === capture.task) ? capture.task : ""
+  ));
   const [compareTo, setCompareTo] = useState("");
   const [split, setSplit] = useState(50);
   const [sending, setSending] = useState(false);
@@ -315,8 +405,9 @@ function CaptureDetail({ capture, captures, snapshot, bridge, projectId, submit,
     .slice()
     .sort((a, b) => timeValue(a.created_utc) - timeValue(b.created_utc));
 
-  const taskOptions = snapshot?.tasks ?? [];
-  const taskMissing = task !== "" && !taskOptions.some((t) => t.id === task);
+  const taskValid = task !== "" && taskOptions.some((t) => t.id === task);
+  const taskUnavailable = capture.task !== null && capture.task !== undefined &&
+    !taskOptions.some((t) => t.id === capture.task);
 
   const changeNote = (value: string) => {
     setNote([...value].slice(0, MAX_NOTE).join(""));
@@ -333,7 +424,7 @@ function CaptureDetail({ capture, captures, snapshot, bridge, projectId, submit,
       annotations,
     };
     if (note.trim()) args.note = note;
-    if (task) args.task = task;
+    if (taskValid) args.task = task;
     if (compareTo) args.compare_to = compareTo;
     try {
       await submit("visual_feedback", args);
@@ -393,12 +484,7 @@ function CaptureDetail({ capture, captures, snapshot, bridge, projectId, submit,
         ) : (
           <>
             <div className="vv-toolbar" role="toolbar" aria-label="Annotation tools">
-              {(["box", "arrow", "note", "select"] as const).map((t) => (
-                <button key={t} type="button" className="vv-tool" aria-pressed={tool === t}
-                        onClick={() => setTool(t)}>
-                  {t === "box" ? "Box" : t === "arrow" ? "Arrow" : t === "note" ? "Note" : "Select"}
-                </button>
-              ))}
+              <AnnotationToolbar tool={tool} onTool={setTool} />
             </div>
             <AnnotationCanvas src={image.data_url} width={image.width} height={image.height}
                               annotations={annotations} onChange={setAnnotations} tool={tool} />
@@ -412,9 +498,13 @@ function CaptureDetail({ capture, captures, snapshot, bridge, projectId, submit,
           <select value={task} onChange={(e) => setTask(e.target.value)} aria-label="Link to task">
             <option value="">No task</option>
             {taskOptions.map((t) => <option key={t.id} value={t.id}>{t.id}</option>)}
-            {taskMissing ? <option value={task}>{task}</option> : null}
           </select>
         </label>
+        {taskUnavailable ? (
+          <p className="vv-muted">
+            The capture&apos;s task {capture.task} is not in this snapshot; only current tasks can be linked.
+          </p>
+        ) : null}
 
         <label className="vv-field">
           <span className="vv-field-label">Compare with…</span>
@@ -435,8 +525,11 @@ function CaptureDetail({ capture, captures, snapshot, bridge, projectId, submit,
         </label>
 
         {compareTo && beforeCapture ? (
-          <CompareBlock capture={capture} beforeCapture={beforeCapture} beforeImage={beforeImage}
-                        afterImage={image} split={split} onSplit={setSplit} />
+          <CompareBlock beforeLabel={`Before: ${beforeCapture.capture_id} · ${beforeCapture.created_utc}`}
+                        afterLabel={`After: ${capture.capture_id} · ${capture.created_utc}`}
+                        beforeAlt={`Before capture ${beforeCapture.capture_id}`}
+                        afterAlt={`After capture ${capture.capture_id}`}
+                        beforeImage={beforeImage} afterImage={image} split={split} onSplit={setSplit} />
         ) : null}
 
         {/* An empty draft is not an error (found in the native end-to-end run): the Send button is simply disabled. */}
@@ -488,6 +581,226 @@ function CaptureDetail({ capture, captures, snapshot, bridge, projectId, submit,
           </ul>
         )}
       </section>
+    </section>
+  );
+}
+
+/** The owner-message hand-off for an imported image: text only, because there is no server capture to point at. */
+export function importedHandoffText(image: ImportedImage, annotations: VisualAnnotation[], note: string): string {
+  const lines = [
+    "Visual feedback on an imported screenshot.",
+    "The image is local to the NEXUS desktop and was not uploaded or stored as a server capture.",
+  ];
+  const trimmed = note.trim();
+  if (trimmed) lines.push("", `Owner note: ${trimmed}`);
+  const name = image.name.trim() || "unnamed file";
+  lines.push("", `Annotations (${annotations.length}) on ${name} (${image.width} × ${image.height} px):`);
+  annotations.forEach((a, i) => lines.push(describe(a, i + 1, image.width, image.height)));
+  return lines.join("\n");
+}
+
+/**
+ * External screenshot import (R4G). The image is only an annotation base: it has no server capture id, so the
+ * hand-off is the existing `owner_message` text path and `visual_feedback` is never called for it.
+ */
+function ImportPanel({ bridge, projectId, captures, submit }: {
+  bridge: Bridge; projectId: string; captures: VisualCapture[]; submit: Submit;
+}): JSX.Element {
+  const [image, setImage] = useState<ImportedImage | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tool, setTool] = useState<AnnotationTool>("box");
+  const [annotations, setAnnotations] = useState<VisualAnnotation[]>([]);
+  const [note, setNote] = useState("");
+  const [compareTo, setCompareTo] = useState("");
+  const [split, setSplit] = useState(50);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+
+  const imageRef = useRef<ImportedImage | null>(null);
+  const requestRef = useRef(0);
+  const sendingRef = useRef(false);
+
+  const replaceImage = useCallback((next: ImportedImage | null) => {
+    if (imageRef.current) releaseImportedImage(imageRef.current);
+    imageRef.current = next;
+    setImage(next);
+  }, []);
+
+  // Every object URL this panel created is revoked when it is replaced or the panel unmounts.
+  useEffect(() => () => {
+    requestRef.current += 1;
+    if (imageRef.current) releaseImportedImage(imageRef.current);
+    imageRef.current = null;
+  }, []);
+
+  const compareCapture = compareTo ? captures.find((c) => c.capture_id === compareTo) ?? null : null;
+  const compareImage = useVisualImage(bridge, projectId, compareCapture?.capture_id ?? null);
+
+  const accepted = image !== null && annotations.length > 0;
+  const errors = validateAnnotations(annotations);
+  const noteLength = [...note].length;
+  const noteTooLong = noteLength > MAX_NOTE;
+  const message = image && annotations.length > 0 ? importedHandoffText(image, annotations, note) : "";
+  const messageTooLong = message.length > OWNER_MESSAGE_LIMIT;
+  const canSend = accepted && errors.length === 0 && !noteTooLong && !messageTooLong && !sending;
+
+  async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    // Allow choosing the same file again after a refusal.
+    event.target.value = "";
+    if (!file) return;
+    const token = ++requestRef.current;
+    setBusy(true);
+    setError(null);
+    setSendError(null);
+    setSent(false);
+    const result = await prepareImportedImage(file);
+    if (token !== requestRef.current) {
+      if (result.ok) releaseImportedImage(result.image);
+      return;
+    }
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    replaceImage(result.image);
+    setAnnotations([]);
+    setNote("");
+    setCompareTo("");
+    setTool("box");
+  }
+
+  function removeImage() {
+    requestRef.current += 1;
+    replaceImage(null);
+    setAnnotations([]);
+    setNote("");
+    setCompareTo("");
+    setError(null);
+    setSendError(null);
+    setSent(false);
+    setBusy(false);
+  }
+
+  function changeNote(value: string) {
+    setNote([...value].slice(0, MAX_NOTE).join(""));
+  }
+
+  async function send() {
+    if (!canSend || !image || sendingRef.current) return;
+    // Guard synchronously: two clicks in one tick must still send exactly one command.
+    sendingRef.current = true;
+    setSending(true);
+    setSendError(null);
+    try {
+      await submit("owner_message", { text: message, mode: "message" });
+      setAnnotations([]);
+      setNote("");
+      setSent(true);
+    } catch (err) {
+      setSendError(String(err));
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  }
+
+  return (
+    <section className="vv-import" aria-label="Import an external screenshot">
+      <div className="vv-capture-head">
+        <h2 className="vv-capture-title">Import an external screenshot</h2>
+        <p className="vv-capture-hint">
+          A PNG or JPEG up to 10 MB, decoded here and used only as an annotation base. The image is never uploaded or
+          stored as a capture; annotations are sent to the principal as a text owner message.
+        </p>
+      </div>
+      <div className="vv-import-controls">
+        <label className="vv-field vv-field-grow">
+          <span className="vv-field-label">Screenshot file</span>
+          <input type="file" accept="image/png,image/jpeg" aria-label="Screenshot file"
+                 onChange={(e) => void chooseFile(e)} />
+        </label>
+        {image ? (
+          <button type="button" className="btn" onClick={removeImage}>Remove imported screenshot</button>
+        ) : null}
+      </div>
+      {busy ? <p className="vv-muted"><span className="spinner" aria-hidden /> Decoding image…</p> : null}
+      {error !== null ? <p role="alert" className="error">{error}</p> : null}
+
+      {image ? (
+        <>
+          <p className="vv-muted">
+            Imported: {image.name.trim() || "unnamed file"} · {image.width} × {image.height} px ·{" "}
+            {image.mime === "image/png" ? "PNG" : "JPEG"} · local only
+          </p>
+          <div className="vv-canvas-block" aria-label="Annotate the imported screenshot">
+            <div className="vv-toolbar" role="toolbar" aria-label="Imported screenshot annotation tools">
+              <AnnotationToolbar tool={tool} onTool={setTool} />
+            </div>
+            <AnnotationCanvas src={image.src} width={image.width} height={image.height}
+                              annotations={annotations} onChange={setAnnotations} tool={tool}
+                              alt="Imported screenshot (annotation base)" />
+          </div>
+
+          <div className="vv-draft">
+            <label className="vv-field">
+              <span className="vv-field-label">Compare with capture (optional)</span>
+              <select value={compareTo} onChange={(e) => setCompareTo(e.target.value)}
+                      aria-label="Compare imported screenshot with capture">
+                <option value="">None</option>
+                {captures.map((c) => (
+                  <option key={c.capture_id} value={c.capture_id}>
+                    {c.capture_id} — {c.created_utc}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="vv-field vv-field-grow">
+              <span className="vv-field-label">
+                Owner note (optional) <span className="vv-counter">{noteLength} / {MAX_NOTE}</span>
+              </span>
+              <textarea value={note} maxLength={MAX_NOTE} rows={3} aria-label="Imported screenshot owner note"
+                        onChange={(e) => changeNote(e.target.value)} />
+            </label>
+
+            {compareCapture ? (
+              <CompareBlock beforeLabel={`Before: capture ${compareCapture.capture_id}`}
+                            afterLabel={`After: imported ${image.name.trim() || "screenshot"}`}
+                            beforeAlt={`Capture ${compareCapture.capture_id}`}
+                            afterAlt="Imported screenshot"
+                            beforeImage={compareImage}
+                            afterImage={{ capture_id: "imported", file: image.name, width: image.width,
+                                          height: image.height, data_url: image.src }}
+                            split={split} onSplit={setSplit} />
+            ) : null}
+
+            {annotations.length > 0 && errors.length > 0 ? (
+              <ul className="vv-errors" aria-label="Annotation errors">
+                {errors.map((e) => <li key={e}>{e}</li>)}
+              </ul>
+            ) : null}
+            {noteTooLong ? <p className="error">The owner note is at most {MAX_NOTE} characters.</p> : null}
+            {messageTooLong ? (
+              <p className="error">The message is too long ({message.length} / {OWNER_MESSAGE_LIMIT} characters).</p>
+            ) : null}
+            {sendError !== null ? <p role="alert" className="error">{sendError}</p> : null}
+            {sent ? <p role="status" className="vv-sent">{IMPORT_SENT_NOTE}</p> : null}
+
+            <button type="button" className="btn primary vv-send" disabled={!canSend}
+                    onClick={() => void send()}>
+              {sending ? "Sending…" : `Send annotations to the principal (${annotations.length} annotations)`}
+            </button>
+            <p className="vv-muted">
+              This sends the annotation text and note only. Without a server capture there is no visual_feedback
+              record.
+            </p>
+          </div>
+        </>
+      ) : null}
     </section>
   );
 }
@@ -572,6 +885,7 @@ export function VisualView({ bridge, projectId, snapshot, submit }: VisualViewPr
   return (
     <div className="vv">
       <CaptureForm snapshot={snapshot} submit={submit} onRequested={requestRefresh} />
+      <ImportPanel bridge={bridge} projectId={projectId} captures={captures} submit={submit} />
       {notice !== null && <p role="status" className="vv-notice">{notice}</p>}
       {loadError !== null && <p role="alert" className="error">{loadError}</p>}
 
