@@ -343,6 +343,45 @@ export function testReceipts(events: DccEvent[]): Figure<TestReceipt> {
   return makeFigure(contributing, rows);
 }
 
+export interface TestReceiptCounts {
+  passed: number;
+  failed: number;
+  unknown: number;
+  total: number;
+}
+
+/**
+ * The single classification of retained test receipts (D3). Mission Control and Quality both use it, so the same
+ * receipts always produce the same numbers. A receipt with no decisive exit code stays "unknown" and is never
+ * counted as passing.
+ */
+export function classifyTestReceipts(events: DccEvent[]): TestReceiptCounts {
+  const counts: TestReceiptCounts = { passed: 0, failed: 0, unknown: 0, total: 0 };
+  for (const receipt of testReceipts(events).rows) {
+    counts[receipt.result] += 1;
+    counts.total += 1;
+  }
+  return counts;
+}
+
+/**
+ * Failures figure for the Quality view: the five recorded failure kinds plus failed test receipts (D4), so a
+ * failed receipt can never sit beside "Failures 0". Provenance covers every contributing event.
+ */
+export function failuresWithReceipts(events: DccEvent[]): Figure<{ kind: string; count: number }> {
+  const base = failures(events);
+  const counts = classifyTestReceipts(events);
+  if (counts.failed === 0) return base;
+  const failedSeqs = new Set(
+    testReceipts(events).rows.filter((r) => r.result === "failed").map((r) => r.seq),
+  );
+  const contributors = events.filter(
+    (e) => (FAILURE_KINDS as readonly string[]).includes(e.kind)
+      || (e.kind === "test.result" && failedSeqs.has(e.seq)),
+  );
+  return makeFigure(contributors, [...base.rows, { kind: "test.result", count: counts.failed }]);
+}
+
 /** Distinct tasks integrated in the retained events, and those without a correction after review. */
 export function integration(events: DccEvent[]): { tasks: string[]; firstPass: string[]; corrected: string[] } {
   const merged = new Set<string>();

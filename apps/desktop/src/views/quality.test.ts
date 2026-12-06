@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { DccEvent } from "../api/types";
 import {
-  cancellations, corrections, failures, integration, mergesPerDay, runDurations, runOutcomes, testReceipts, throughput,
+  cancellations, classifyTestReceipts, corrections, failures, failuresWithReceipts, integration, mergesPerDay,
+  runDurations, runOutcomes, testReceipts, throughput,
 } from "./quality";
 
 function event(seq: number, kind: string, over: Partial<DccEvent> = {}): DccEvent {
@@ -401,6 +402,61 @@ describe("testReceipts", () => {
     expect(f.rows[0].command).toBe("command not recorded");
     expect(f.rows[0].passed).toBeNull();
     expect(f.eventCount).toBe(3);
+  });
+});
+
+describe("classifyTestReceipts", () => {
+  const receipts = [
+    event(1, "test.result", { payload: { command: "pytest", exit_code: 0, passed: 6 } }),
+    event(2, "test.result", { payload: { command: "vitest", exit_code: 1, passed: 2, failed: 3 } }),
+    event(3, "test.result", { payload: { command: "tsc", passed: 4 } }),
+    event(4, "task.created"),
+  ];
+
+  it("counts passed, failed and unknown receipts once each; unknown is never passing (D3)", () => {
+    expect(classifyTestReceipts(receipts)).toEqual({ passed: 1, failed: 1, unknown: 1, total: 3 });
+  });
+
+  it("returns zero counts for no receipts", () => {
+    expect(classifyTestReceipts([event(1, "task.created")])).toEqual({ passed: 0, failed: 0, unknown: 0, total: 0 });
+    expect(classifyTestReceipts([])).toEqual({ passed: 0, failed: 0, unknown: 0, total: 0 });
+  });
+
+  it("counts a receipt whose only evidence is a non-zero exit code as failed, and one with no exit code as unknown", () => {
+    expect(classifyTestReceipts([
+      event(1, "test.result", { payload: { exit_code: 2 } }),
+      event(2, "test.result", { payload: { passed: 9 } }),
+    ])).toEqual({ passed: 0, failed: 1, unknown: 1, total: 2 });
+  });
+});
+
+describe("failuresWithReceipts", () => {
+  it("adds failed test receipts to the failure figure with their provenance (D4)", () => {
+    const figure = failuresWithReceipts([
+      event(1, "error.provider"),
+      event(2, "test.result", { payload: { command: "pytest", exit_code: 1, failed: 2 } }),
+      event(3, "test.result", { payload: { command: "pytest", exit_code: 0, passed: 4 } }),
+      event(4, "test.result", { payload: { command: "tsc", passed: 1 } }),
+    ]);
+    expect(figure.rows).toEqual([
+      { kind: "error.provider", count: 1 },
+      { kind: "test.result", count: 1 },
+    ]);
+    expect(figure.eventCount).toBe(2);
+    expect(figure.seqs).toEqual([1, 2]);
+    expect(figure.sourceKinds).toEqual(["error.provider", "test.result"]);
+  });
+
+  it("leaves the failures figure unchanged when no receipt failed (legitimate path)", () => {
+    const events = [
+      event(1, "legacy.worker_failed"),
+      event(2, "test.result", { payload: { command: "pytest", exit_code: 0, passed: 4 } }),
+      event(3, "test.result", { payload: { command: "tsc", passed: 1 } }),
+    ];
+    const figure = failuresWithReceipts(events);
+    expect(figure.rows).toEqual([{ kind: "legacy.worker_failed", count: 1 }]);
+    expect(figure.eventCount).toBe(1);
+    expect(figure.sourceKinds).toEqual(["legacy.worker_failed"]);
   });
 });
 
