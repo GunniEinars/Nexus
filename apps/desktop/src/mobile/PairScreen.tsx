@@ -136,6 +136,10 @@ export function PairScreen({ client, initialSecret, persistent = true, onPaired 
             <h1 className="mt-title">Confirm this device</h1>
             <p className="mt-note">Confirm this code on your workstation:</p>
             <div className="mt-pair-code" aria-label="Confirmation code">{result.confirmationCode}</div>
+            <p className="mt-note" style={{ marginTop: "var(--s-3)" }}>
+              Ask the workstation owner to confirm this code in NEXUS (Connections → Mobile devices) or with{" "}
+              <code>dcc remote pending</code>. The code belongs to this phone only.
+            </p>
             <p className="mt-note" style={{ textAlign: "center" }}>
               <Loader2 size={15} className="mt-spin" aria-hidden /> Waiting for confirmation…
             </p>
