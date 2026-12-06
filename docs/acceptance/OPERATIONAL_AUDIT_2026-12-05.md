@@ -70,6 +70,30 @@ and its git history), the M04 and LAI mandates, `docs/CURRENT_STATE.md`, `docs/p
 `docs/operations/IDE_CLOSED_QUALIFICATION.md`. Repository HEAD at audit time: `1e1dbb0`. Nothing was run for this
 audit; no provider, app or worker log was touched.
 
+> **Update 2026-12-06 ~17:00 UTC (NEXUS principal, owner mandate STATUS5): scoreboard against the 09:57 baseline.**
+>
+> | Class | 09:57 | Now | % now |
+> |---|---|---|---|
+> | Operationally qualified | 38 | 39 | 32.8% |
+> | Implemented, awaiting qualification | 24 | 29 | 24.4% |
+> | Partial | 35 | 31 | 26.1% |
+> | Not started | 8 | 8 | 6.7% |
+> | Owner-blocked | 14 | 12 | 10.1% |
+> | Host-blocked | 0 | 0 | 0% |
+>
+> Changed:
+> - SD14 is now qualified: continuation after a development turn ended was observed for R1–R3 and R6.
+> - Now implemented, awaiting qualification:
+>   - WS5 terminal (was owner-blocked);
+>   - WS4 previews (was partial);
+>   - GL3 (was partial);
+>   - GL6 (was partial);
+>   - WS2 (rest) (was partial).
+> - U3 is now partial (was owner-blocked).
+>
+> The new requirement rows SD15–SD22 (APPR4) are tracked in REQUIREMENTS outside this 119-row baseline: SD15, SD20
+> and SD22 done; SD16–SD19 and SD21 partial or active.
+
 > **Update 2026-12-06 ~15:35 UTC (NEXUS principal, owner mandate APPR4):** rows WS5 terminal, WS5 checkpoints, U1, U3, WS3, WS6 and A08 updated. WS5 terminal and U3 moved from OWNER-ACTION to PARTIAL: decisions #15 and #16 were approved and implementation is underway. Mission R4 (R4A–R4H) and R5 (R5A–R5B) are in the durable queue on dcc-auto. No row is reclassified to COMPLETE-QUALIFIED by this update.
 
 ## Classes
@@ -237,8 +261,8 @@ repair; no new run is needed.
 | LA12, D66 | Supervisor-enforced Plan approval | COMPLETE-QUALIFIED | EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §2: real principal; PH1–PH3 held by the supervisor (plan_hold, 0 attempts); approved through the native app; released and built by DeepSeek workers. (updated 2026-12-05 evening) |
 | GL2, GL5 | Goals over the lifecycle; completion only on objective evidence | COMPLETE-QUALIFIED | EVIDENCE "Real goal completed through the evidence gate": G-plan-visibility, merge + ancestry verified for PH1–PH3, complete at 17:25:13Z. (updated 2026-12-05 evening) |
 | GL4 | Safe continuation (opt-in) | IMPLEMENTED-NEEDS-EVIDENCE | I, S. **Missing:** a bounded real run with `goal_continuation` on, showing one activation per continuation and the no-progress block. |
-| GL6 | Chat/Plan/Goal UI, Goals panel, notifications | PARTIAL | G4 native 6/6 plus the Plan mode used end to end through the app (Approve plan). A goal was created through the CLI, not the UI; budgets are not surfaced. (updated 2026-12-05 evening) |
-| GL3 | Full goal hierarchy | PARTIAL | R1B/R1F integrated (goal tree API, desktop tree, parent selection); goal-field display and mandate in GoalForm queued as R3C. (2026-12-06) |
+| GL6 | Chat/Plan/Goal UI, Goals panel, notifications | IMPLEMENTED-NEEDS-EVIDENCE | G4 native 6/6 and Plan mode end to end; goal creation in the GoalForm; budgets and limits in the inspector and form (R4H) wired to the API (R4I). Needs a native run creating a goal with limits through the UI. (2026-12-06 STATUS5) |
+| GL3 | Full goal hierarchy | IMPLEMENTED-NEEDS-EVIDENCE | Goal tree API, desktop tree, parent selection (R1B/R1F); goal fields and mandate in the inspector and GoalForm (R3C); goal mandate forwarded (R3E). Needs a native run creating a child goal through the UI. (2026-12-06 STATUS5) |
 | GL7 | Goals survive compaction, client closure and recovery | IMPLEMENTED-NEEDS-EVIDENCE | D87: goals in SQLite + durable goal brief in every principal activation + mandate link; unit-tested; awaiting an observed session renewal/compaction with a live goal. (2026-12-06) |
 | GL8 | Goals never change effort, provider or spend | IMPLEMENTED-NEEDS-EVIDENCE | I by construction. Would be confirmed by the GL2 run's execution records. |
 | GL9 | Native Codex Goals | OWNER-ACTION | Depends on U3. **Action:** Codex login through an existing ChatGPT entitlement (DEC2 §3); no billed API. |
@@ -262,10 +286,10 @@ repair; no new run is needed.
 |---|---|---|---|
 | WS1 | Inline diffs and line notes | IMPLEMENTED-NEEDS-EVIDENCE | Native render screenshot `nexus-diff-inspector-integrated-1920x1080.png`; no EVIDENCE entry. **Missing:** an end-to-end run, as in A05 (UI). |
 | WS2 | Native capture, annotation, feedback to the principal | COMPLETE-QUALIFIED | EVIDENCE "W3 native capture qualification", 7/7, and "W3 UI native end-to-end", 9/9 ("delivered to the dcc-auto principal"). |
-| WS2 (rest) | Import of external screenshots; before/after; task linking acceptance | PARTIAL | REQUIREMENTS: "import of external screenshots P". No before/after run is recorded. |
+| WS2 (rest) | Import of external screenshots; before/after; task linking acceptance | IMPLEMENTED-NEEDS-EVIDENCE | R4G: external PNG/JPEG import (10 MB cap), before/after comparison and task linking, with vitest coverage. No native run yet. (2026-12-06 STATUS5) |
 | WS3 | Visual regression | PARTIAL | R1C harness integrated. Native attach mode is task R4F (queued); the principal then captures the native baselines. (2026-12-06 APPR4) |
-| WS4 | Per-task application previews | PARTIAL | R1A backend + R1E API/panel integrated (503 until a launcher is bound); Low-integrity launcher binding and the Tauri control (owner-decisions #13) pending with the principal engineer. (2026-12-06) |
-| WS5 | Integrated terminal | PARTIAL | APPR4 approved the dependencies (verified and pinned, `1e9f4a9`). The principal implemented the backend (`terminal.rs`; D90) with **native ConPTY qualification** (cargo 14/14: I/O, resize, exit code, job ends descendants on close, close on request) and the Low task sandbox (`terminal_host.py`, pytest: Low, clone, no credentials). Front end R4A merged and integrated (`ef85651`, vitest 738). **Open:** desktop end-to-end run of both profiles; emergency-stop wiring in the UI. (2026-12-06 APPR4) |
+| WS4 | Per-task application previews | IMPLEMENTED-NEEDS-EVIDENCE | R1A/R1E backend, API and panel. The Low launcher is bound in `api.serve` (D89; the test proves Low integrity, the committed clone and the denied trusted write) and the Tauri `api_preview_control` command exists. No native start/stop run from the desktop yet. (2026-12-06 STATUS5) |
+| WS5 | Integrated terminal | IMPLEMENTED-NEEDS-EVIDENCE | APPR4 dependencies verified and pinned. Backend natively qualified (cargo, real ConPTY). Front end R4A, emergency-stop wiring R6A. **Native desktop end to end** (`terminal_drive.mjs`): the owner session is Medium in the registered checkout with no provider key; the task sandbox is Low (S-1-16-4096) in a clone with no provider key, and its write to the trusted worktree is denied; Close all ends both. The one failing check (the Low clone is left behind after a console close) has its fix committed (`25b02cf`) and awaits the promoted rerun. (2026-12-06 STATUS5) |
 | WS5 | File and worktree inspection | PARTIAL | D70 read-only tree and file API through git with tests; UI delegated (mission W6); no native run yet. (updated 2026-12-05 evening) |
 | WS5 | Conversation checkpoints | PARTIAL | Anchor mode approved by APPR4 §4 interpretation (D90). Implementation is task R4C (running on dcc-auto); the principal wires the store v5 migration and owner-only commands. (2026-12-06 APPR4) |
 | A0-7 | Persistent principal sessions (exact continuation) | COMPLETE-QUALIFIED† | A0-7; session `92eae73a…` carried across R3, R4 and R5†. |
