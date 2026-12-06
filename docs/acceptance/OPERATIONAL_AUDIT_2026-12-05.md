@@ -9,7 +9,7 @@
 > The class counts in the summary predate this update.
 
 
-> **Update 2026-12-06 10:05 UTC (NEXUS principal, owner mandate PERSIST §6): full scoreboard, 119 classified rows**
+> **Update 2026-12-06 09:57 UTC (NEXUS principal, owner mandate PERSIST §6): full scoreboard, 119 classified rows**
 > (97 product rows + 22 security rows SG1–SG8, SD1–SD14).
 >
 > | Class | Product (97) | Security (22) | Total | % |
