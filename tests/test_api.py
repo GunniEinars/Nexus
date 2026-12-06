@@ -504,3 +504,51 @@ def test_health_stays_200_when_promotion_is_missing_or_corrupt(served):
     assert code == 200 and health["runtime"] == want
     code, snap, _ = get(srv, "/v1/projects/proj/snapshot")
     assert code == 200 and snap["api_runtime"] == want
+
+
+
+def test_g6h_desktop_lists_and_confirms_pending_devices(tmp_path):
+    """G6h: GET /v1/remote/pending shows pending devices with their device-bound codes; POST /v1/remote/confirm
+    activates exactly that device with its code; a wrong code, a malformed request and a missing token are refused."""
+    import http.client
+    import json as _json
+    import threading
+    import api
+    import gateway as gw
+    root = tmp_path / "data"
+    (root / "projects").mkdir(parents=True)
+    state = gw.RemoteState(root)
+    state.set_enabled(True)
+    p = state.start_pairing("Phone", ["alpha"])
+    red = state.redeem(p["pairing_secret"])
+    srv = api.ApiServer(root, 0, token="t" * 32)
+    th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+    th.start()
+    try:
+        def call(method, path, body=None, token="t" * 32):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+            h = {"Host": f"127.0.0.1:{srv.server_address[1]}"}
+            if token:
+                h["Authorization"] = "Bearer " + token
+            data = None
+            if body is not None:
+                data = _json.dumps(body).encode()
+                h["Content-Type"] = "application/json"
+            c.request(method, path, body=data, headers=h)
+            r = c.getresponse()
+            out = r.read()
+            c.close()
+            return r.status, (_json.loads(out) if out else None)
+        st, body = call("GET", "/v1/remote/pending")
+        assert st == 200 and body["pending"][0]["device_id"] == red["device_id"]
+        assert body["pending"][0]["confirmation_code"] == red["confirmation_code"]
+        assert call("GET", "/v1/remote/pending", token=None)[0] == 401
+        wrong = "000000" if red["confirmation_code"] != "000000" else "111111"
+        assert call("POST", "/v1/remote/confirm", {"device_id": red["device_id"], "confirmation_code": wrong})[0] == 409
+        assert call("POST", "/v1/remote/confirm", {"device_id": "x", "confirmation_code": "1"})[0] == 400
+        st, out = call("POST", "/v1/remote/confirm", {"device_id": red["device_id"], "confirmation_code": red["confirmation_code"]})
+        assert st == 200 and out["status"] == "active" and out["confirmed_by"] == "desktop"
+        assert call("GET", "/v1/remote/pending")[1]["pending"] == []
+    finally:
+        srv.shutdown()
+        srv.server_close()

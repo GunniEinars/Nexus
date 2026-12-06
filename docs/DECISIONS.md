@@ -1659,3 +1659,21 @@ commit `867444aa`, MIT):
     interpreter-aware.
 - **Scope of adoption:** Low agents (workers, the sandbox, verification) when `agent_python` is configured. The
   supervisor, API and CLI stay on their current interpreter (phase 2, after operational qualification).
+
+## D84 — Device-bound pairing confirmation (G6f), desktop confirmation API (G6h), device renewal CLI (G6e)
+
+- **G6f.** The confirmation code is computed at redeem as HMAC-SHA256, keyed by the pairing secret, over
+  `nexus-confirm/1`, the device id and a fresh 128-bit nonce (`device_confirmation_code`).
+  - `start_pairing` no longer returns a code. A second redeemer of a leaked link gets a different device and code,
+    and the secret stays single use.
+  - The owner compares the code the phone shows with `dcc remote pending` (`pending_devices()`), then confirms.
+  - Tests: codes are device-bound, another device's code is refused, pending lists exactly the waiting devices, and
+    every existing pairing test passes through the new flow.
+- **G6h.** The local API offers `GET /v1/remote/pending` and `POST /v1/remote/confirm {device_id, confirmation_code}`.
+  - Both are token-authenticated and rate-limited; the device id and the 6-digit code are validated; a wrong code
+    gets 409.
+  - Only confirmation is offered: enable, pair and revoke stay in the CLI.
+  - The token is unreadable to Low processes (D75) and readable by Medium processes (N1).
+  - The desktop UI is delegated (T9).
+- **G6e CLI.** `dcc remote renew <device>` and `dcc remote device-days <1..365>` (`set_device_days`, audited).
+  Both are refused inside agents.

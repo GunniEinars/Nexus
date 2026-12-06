@@ -659,8 +659,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard():
             return
         parts = [p for p in urlparse(self.path).path.split("/") if p]
+        if parts == ["v1", "remote", "confirm"]:
+            return self._remote_confirm(raw, n)
         if not (len(parts) == 4 and parts[:2] == ["v1", "projects"] and parts[3] == "commands"):
-            return self._send(405, {"error": "only POST /v1/projects/{id}/commands is writable"})
+            return self._send(405, {"error": "only POST /v1/projects/{id}/commands and /v1/remote/confirm are writable"})
         # G10a: per-client-address limit, applied only after authentication so a missing/invalid token
         # is still a 401 (unchanged). Keyed by the client host (not host:port): on loopback every
         # client is 127.0.0.1, and keying by the ephemeral port would create a new bucket per connection.
@@ -688,6 +690,32 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 - e.g. schema too old
             return self._send(409, _conflict_body(ERROR_COMMAND_NOT_ACCEPTED, exc))
         return self._send(code, out)
+
+    def _remote_confirm(self, raw: bytes, n: int) -> None:
+        """G6h: the owner confirms a pending mobile device from the desktop, after comparing the device-bound code
+        the phone shows (G6f). Token-authenticated like every API call (the token is unreadable to Low agents, D75;
+        a Medium process remains able to read it, N1). Only confirmation: enabling, pairing and revocation stay in
+        the CLI."""
+        retry_after = self.server.rate_limit_command(self.client_address[0])
+        if retry_after is not None:
+            return self._send(429, {"error": "too many commands"}, headers={"Retry-After": str(retry_after)})
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+            return self._send(415, {"error": "Content-Type must be application/json"})
+        if not 0 < n <= 4096:
+            return self._send(413, {"error": "body must be 1..4096 bytes"})
+        try:
+            body = json.loads(raw.decode("utf-8"))
+            device, code = str(body.get("device_id", "")), str(body.get("confirmation_code", ""))
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            return self._send(400, {"error": "invalid JSON"})
+        if not re.fullmatch(r"dev-[0-9a-f]{10}", device) or not re.fullmatch(r"[0-9]{6}", code):
+            return self._send(400, {"error": "device_id and a 6-digit confirmation_code are required"})
+        import gateway
+        try:
+            out = gateway.RemoteState(self.backend.root).confirm_device(device, code)
+        except ValueError:
+            return self._send(409, {"error": "no pending device with that id and code"})
+        return self._send(200, {**out, "confirmed_by": "desktop"})
 
     def do_PUT(self):
         self._send(405, {"error": "method not allowed"})
@@ -718,6 +746,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"projects": self.backend.projects()})
             if parts == ["v1", "host"]:
                 return self._send(200, self.backend.host())
+            if parts == ["v1", "remote", "pending"]:  # G6h: pending devices with their device-bound codes (G6f)
+                import gateway
+                return self._send(200, {"pending": gateway.RemoteState(self.backend.root).pending_devices()})
             if len(parts) >= 4 and parts[:2] == ["v1", "projects"]:
                 pid, rest = parts[2], parts[3:]
                 if len(rest) == 3 and rest[0] == "tasks" and rest[2] in ("tree", "file"):

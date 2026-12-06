@@ -63,7 +63,9 @@ def pair(srv, state, projects=("alpha",)):
     p = state.start_pairing("Owner phone", list(projects))
     code, body, *_ = Device(srv).call("POST", "/r/v1/pair", {"pairing_secret": p["pairing_secret"]})
     assert code == 200, body
-    assert body["confirmation_code"] == p["confirmation_code"] and body["status"] == "pending"
+    assert "confirmation_code" not in p and body["status"] == "pending"           # G6f: bound to the device, not the QR
+    assert body["confirmation_code"] == state.load()["devices"][body["device_id"]]["confirmation_code"]
+    p = dict(p, confirmation_code=body["confirmation_code"])
     assert body["host"]["host_id"].startswith("h-")  # D59: the device learns which host it paired with
     return p, Device(srv, body["device_id"], body["device_key"])
 
@@ -232,7 +234,7 @@ def test_host_identity_is_proven_at_pairing_and_every_response_is_signed(remote)
     assert code == 200 and hid == p["host_id"]
     assert red["host_proof"] == gw.host_proof(p["pairing_secret"], hid, red["device_id"])         # legitimate host
     assert red["host_proof"] != gw.host_proof("guessed-secret", hid, red["device_id"])            # impostor cannot
-    state.confirm_device(red["device_id"], p["confirmation_code"])
+    state.confirm_device(red["device_id"], red["confirmation_code"])
     d = Device(srv, red["device_id"], red["device_key"])
     code, body, nonce, _ = d.call("GET", "/r/v1/host")
     status, raw, headers, _ = d.last
@@ -287,7 +289,7 @@ def test_host_identity_key_is_pinned_at_pairing_and_provable_on_demand(remote):
     msg = hostkey.pairing_message(hid, red["device_id"], red["host_proof"], hk["key_id"])
     assert hostkey.verify(hk["public_raw"], msg, red["host_key_signature"])                     # legitimate
     assert not hostkey.verify(hk["public_raw"], msg + b"x", red["host_key_signature"])
-    state.confirm_device(red["device_id"], p["confirmation_code"])
+    state.confirm_device(red["device_id"], red["confirmation_code"])
     d = Device(srv, red["device_id"], red["device_key"])
     code, body, nonce, _ = d.call("GET", "/r/v1/host")
     assert body["host_key"] == hk                                                               # same pinned key
@@ -857,3 +859,41 @@ def test_g6e_devices_listing_exposes_expiry_fields(remote):
     state.confirm_device(dev.id, p["confirmation_code"])
     row = next(r for r in state.devices() if r["device_id"] == dev.id)
     assert row["expires_utc"] and row["confirmed_utc"]
+
+
+
+def test_g6f_confirmation_code_is_bound_to_the_redeeming_device(remote):
+    """G6f: a leaked pairing link redeemed by someone else yields a device-bound code different from the owner's;
+    pending_devices shows each pending device with its code; the right code confirms only its own device."""
+    srv, state, _ = remote
+    state.set_enabled(True)
+    p1, d1 = pair(srv, state)
+    p2, d2 = pair(srv, state)
+    assert p1["confirmation_code"] != p2["confirmation_code"] or d1.id != d2.id
+    pend = {x["device_id"]: x["confirmation_code"] for x in state.pending_devices()}
+    assert pend == {d1.id: p1["confirmation_code"], d2.id: p2["confirmation_code"]}
+    if p1["confirmation_code"] != p2["confirmation_code"]:
+        with pytest.raises(ValueError):
+            state.confirm_device(d1.id, p2["confirmation_code"])                 # another device's code is refused
+    state.confirm_device(d1.id, p1["confirmation_code"])
+    assert d1.call("GET", "/r/v1/projects")[0] == 200 and d2.call("GET", "/r/v1/projects")[0] == 401
+    assert [x["device_id"] for x in state.pending_devices()] == [d2.id]
+    # the code is not derivable from the pairing secret alone (it depends on the device id and a fresh nonce)
+    assert gw.device_confirmation_code("s", "dev-a", "n1") != gw.device_confirmation_code("s", "dev-a", "n2")
+
+
+
+def test_g6e_owner_controls_device_days_and_renewal(remote):
+    srv, state, _ = remote
+    state.set_enabled(True)
+    for bad in (0, 366, True, "30"):
+        with pytest.raises(ValueError):
+            state.set_device_days(bad)
+    assert state.set_device_days(7) == {"device_days": 7}
+    p, dev = pair(srv, state)
+    state.confirm_device(dev.id, p["confirmation_code"])
+    exp1 = state.load()["devices"][dev.id]["expires_utc"]
+    state.set_device_days(60)
+    state.renew(dev.id)
+    assert state.load()["devices"][dev.id]["expires_utc"] > exp1
+    assert dev.call("GET", "/r/v1/projects")[0] == 200

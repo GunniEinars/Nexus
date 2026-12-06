@@ -661,6 +661,9 @@ def main(argv: list[str] | None = None) -> int:
     rmx.add_parser("enable"); rmx.add_parser("disable"); rmx.add_parser("status")
     rp1 = rmx.add_parser("pair"); rp1.add_argument("--name", required=True); rp1.add_argument("--project", action="append", required=True)
     rp2 = rmx.add_parser("confirm"); rp2.add_argument("device"); rp2.add_argument("code")
+    rmx.add_parser("pending", help="devices awaiting confirmation, with the code each phone shows (G6f)")
+    rr = rmx.add_parser("renew", help="extend an active device's session (G6e)"); rr.add_argument("device")
+    rdd = rmx.add_parser("device-days", help="device-session lifetime in days, 1..365 (G6e)"); rdd.add_argument("days", type=int)
     rp3 = rmx.add_parser("revoke"); rp3.add_argument("device")
     rp4 = rmx.add_parser("serve"); rp4.add_argument("--port", type=int, default=0); rp4.add_argument("--max-seconds", type=float, default=None)
     rp4.add_argument("--static", default=None, help="directory of the built mobile web app (served at /app/)")
@@ -767,7 +770,7 @@ def main(argv: list[str] | None = None) -> int:
     elif ns.cmd == "remote":
         import gateway
         rs = gateway.RemoteState(data_root())
-        if ns.op in ("enable", "disable", "pair", "confirm", "revoke"):
+        if ns.op in ("enable", "disable", "pair", "confirm", "revoke", "renew", "device-days"):
             refuse_inside_worker(f"remote {ns.op}")  # D72 (review G2): agents cannot pair or enable devices
         if ns.op in ("enable", "disable"):
             print(json.dumps(rs.set_enabled(ns.op == "enable")))
@@ -782,6 +785,12 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(rs.start_pairing(ns.name, ns.project), indent=2))
         elif ns.op == "confirm":
             print(json.dumps(rs.confirm_device(ns.device, ns.code)))
+        elif ns.op == "pending":
+            print(json.dumps(rs.pending_devices(), indent=2))
+        elif ns.op == "renew":
+            print(json.dumps(rs.renew(ns.device)))
+        elif ns.op == "device-days":
+            print(json.dumps(rs.set_device_days(ns.days)))
         elif ns.op == "revoke":
             print(json.dumps(rs.revoke(ns.device)))
         else:

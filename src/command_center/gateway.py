@@ -353,6 +353,14 @@ def response_signature(secret: bytes, host_id: str, request_nonce: str, status: 
 
 
 # ------------------------------------------------------------------------------------------------ state
+def device_confirmation_code(pair_secret: str, device_id: str, nonce: str) -> str:
+    """G6f: a 6-digit code bound to the device that redeemed the pairing secret: HMAC-SHA256 keyed by the secret over
+    the device id and a fresh nonce. A second redeemer (a leaked QR) gets a different device id and nonce, so its code
+    differs from the one the owner's phone shows; the secret itself is single use."""
+    mac = hmac.new(pair_secret.encode(), f"nexus-confirm/1\n{device_id}\n{nonce}".encode(), hashlib.sha256).digest()
+    return f"{int.from_bytes(mac[:4], 'big') % 1_000_000:06d}"
+
+
 class RemoteState:
     """`<data root>/remote/state.json` (enabled flag, devices, pending pairings) + audit log. Thread-safe."""
 
@@ -538,7 +546,6 @@ class RemoteState:
         if not name.strip() or len(name) > 60 or not projects:
             raise ValueError("a device name (<= 60 chars) and at least one project are required")
         pair_secret = secrets.token_urlsafe(32)
-        confirm = f"{int.from_bytes(hashlib.sha256(('confirm:' + pair_secret).encode()).digest()[:4], 'big') % 1_000_000:06d}"
         pid = secrets.token_hex(6)
         with self.lock:
             st = self.load()
@@ -550,8 +557,18 @@ class RemoteState:
             self.save(st)
         self.audit(event="pairing_started", pairing=pid, name=name.strip(), projects=sorted(set(projects)))
         import host
-        return {"pairing_id": pid, "pairing_secret": pair_secret, "confirmation_code": confirm,
-                "expires_in_s": PAIRING_SECONDS, "host_id": host.identity(self.dir.parent)["host_id"]}
+        # G6f: no confirmation code here. It is bound to the device that redeems the secret (see redeem); the owner
+        # compares the code the phone shows with `pending_devices()` before confirming.
+        return {"pairing_id": pid, "pairing_secret": pair_secret, "expires_in_s": PAIRING_SECONDS,
+                "host_id": host.identity(self.dir.parent)["host_id"],
+                "confirm_with": "compare the code on the phone with `dcc remote pending`, then `dcc remote confirm`"}
+
+    def pending_devices(self) -> list[dict]:
+        """G6f: devices waiting for the owner's confirmation, with the device-bound code each phone displays."""
+        st = self.load()
+        return [{"device_id": k, "name": v.get("name"), "projects": v.get("projects"),
+                 "redeemed_utc": v.get("redeemed_utc") or v.get("created_utc"), "confirmation_code": v.get("confirmation_code")}
+                for k, v in st["devices"].items() if v.get("status") == "pending"]
 
     def confirm_device(self, device_id: str, code: str) -> dict:
         with self.lock:
@@ -568,6 +585,17 @@ class RemoteState:
             self.save(st)
         self.audit(event="device_confirmed", device=device_id)
         return {"device_id": device_id, "status": "active"}
+
+    def set_device_days(self, days: int) -> dict:
+        """G6e: the owner sets the device-session lifetime for confirmations and renewals from now on (1..365)."""
+        if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 365:
+            raise ValueError("device_days must be an integer from 1 to 365")
+        with self.lock:
+            st = self.load()
+            st["device_days"] = days
+            self.save(st)
+        self.audit(event="device_days_set", days=days)
+        return {"device_days": days}
 
     def renew(self, device_id: str) -> dict:
         """G6e: owner-side renewal. Only an active device can be renewed (also when it has already expired)."""
@@ -626,9 +654,10 @@ class RemoteState:
             p = st["pairings"].pop(match)  # single use
             device_id = f"dev-{secrets.token_hex(5)}"
             device_secret = secrets.token_bytes(32)
-            confirm = f"{int.from_bytes(hashlib.sha256(('confirm:' + pair_secret).encode()).digest()[:4], 'big') % 1_000_000:06d}"
+            confirm = device_confirmation_code(pair_secret, device_id, secrets.token_hex(16))
             st["devices"][device_id] = {"name": p["name"], "projects": p["projects"], "status": "pending",
                                         "confirmation_code": confirm,
+                                        "redeemed_utc": _utc(now),
                                         "secret_dpapi": _b64(protect(device_secret)),
                                         "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             self.save(st)
