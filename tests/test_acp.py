@@ -30,9 +30,10 @@ def make_client():
     clients: list[acp.AcpClient] = []
 
     def factory(**kwargs) -> acp.AcpClient:
+        argv = list(kwargs.pop("argv", ["acp"]))
         kwargs.setdefault("response_timeout", 5.0)
         kwargs.setdefault("close_grace", 2.0)
-        client = acp.AcpClient(_launcher, ["acp"], str(REPO), **kwargs)
+        client = acp.AcpClient(_launcher, argv, str(REPO), **kwargs)
         clients.append(client)
         return client
 
@@ -189,3 +190,57 @@ def test_close_is_idempotent(make_client):
     client.close()
     client.close()
     assert client._handle.poll() is not None
+
+
+def _message_text(events: list[dict]) -> str:
+    return "".join(event.get("content") or "" for event in events if event["kind"] == "message.final")
+
+
+def test_load_session_when_advertised_sends_session_load(make_client):
+    client = make_client()
+    result = client.initialize()
+    assert result["agentCapabilities"]["loadSession"] is True
+
+    assert client.load_session("stub-session-7", str(REPO)) == "stub-session-7"
+    events: list[dict] = []
+    assert client.prompt("stub-session-7", "STUB-ACP: loads", events.append) == "end_turn"
+    text = _message_text(events)
+    assert "loads:1" in text          # exactly one session/load reached the agent
+    assert "loaded:yes" in text       # the prompt ran on the loaded session
+    assert all(contracts.validate(event) == [] for event in events)
+
+
+def test_load_session_refused_without_capability_and_nothing_is_sent(make_client):
+    client = make_client(argv=["acp", "--no-load-session"])
+    result = client.initialize()
+    assert result["agentCapabilities"]["loadSession"] is False
+
+    with pytest.raises(acp.AcpError) as caught:
+        client.load_session("stub-session-1", str(REPO))
+    assert "loadSession" in str(caught.value) or "session/load" in str(caught.value)
+
+    session = client.new_session(str(REPO))
+    events: list[dict] = []
+    assert client.prompt(session, "STUB-ACP: loads", events.append) == "end_turn"
+    text = _message_text(events)
+    assert "loads:0" in text          # the refused call wrote nothing
+    assert "loaded:no" in text
+
+
+def test_load_session_validates_the_session_id_before_sending(make_client):
+    client = make_client()
+    client.initialize()
+    for bad in ["", "stub session", "stub\nsession", "x" * 257, 123, None]:
+        with pytest.raises(ValueError):
+            client.load_session(bad, str(REPO))
+
+    session = client.new_session(str(REPO))
+    events: list[dict] = []
+    assert client.prompt(session, "STUB-ACP: loads", events.append) == "end_turn"
+    assert "loads:0" in _message_text(events)  # no malformed id was written
+
+
+def test_load_session_requires_initialize(make_client):
+    client = make_client()
+    with pytest.raises(acp.AcpError):
+        client.load_session("stub-session-1", str(REPO))

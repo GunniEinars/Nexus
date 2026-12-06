@@ -82,5 +82,19 @@
       "session_default_observed": "low",
       "warning": "ACP sessions start at low; NEXUS must set the owner's effort explicitly (D48)"
     }
+  },
+  "transports": {
+    "headless": {
+      "command": [
+        "kilo",
+        "acp"
+      ]
+    },
+    "acp": {
+      "argv": [
+        "acp"
+      ],
+      "qualified": false
+    }
   }
 }
