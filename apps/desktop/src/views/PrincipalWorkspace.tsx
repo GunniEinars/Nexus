@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import type { Bridge } from "../api/bridge";
 import type {
-  CommandKind, ConversationItem, CriterionSpec, DccEvent, ConversationPage, OwnerMessage, Snapshot,
+  CommandKind, ConversationItem, CriterionSpec, DccEvent, ConversationPage, Goal, OwnerMessage, Snapshot,
 } from "../api/types";
 import { AgentMark, Mono, Timestamp } from "../design/primitives";
 import { principalWorking } from "../shell/status";
@@ -67,6 +67,9 @@ const DELIVERY_LABEL: Record<string, string> = {
 /** Turns rendered at once; older turns stay one click away so long histories remain smooth. */
 export const TURN_PAGE = 60;
 
+/** R1F: refresh the parent-goal options while the create form is visible, matching the goals panel cadence. */
+export const GOAL_FORM_POLL_MS = 10_000;
+
 type Mode = "chat" | "plan" | "goal";
 const MODE_LABELS: Record<Mode, string> = { chat: "Chat", plan: "Plan", goal: "Goal" };
 const PLAN_HELP = "The principal proposes a plan (tasks, scopes, risks, verification) and does not start work until you approve it.";
@@ -120,6 +123,10 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   const [sendState, setSendState] = useState<{ kind: "idle" | "sending" | "sent" | "error"; detail?: string }>({ kind: "idle" });
   const [goalBusy, setGoalBusy] = useState(false);
   const [goalStatus, setGoalStatus] = useState<string | null>(null);
+  // R1F: existing goals offered as parents by the create form. A failed read leaves the list empty, so the select
+  // simply offers no parents rather than surfacing an error in the composer.
+  const [formGoals, setFormGoals] = useState<Goal[]>([]);
+  const [goalsRefresh, setGoalsRefresh] = useState(0);
   const [pendingMission, setPendingMission] = useState<{ goal: CreatedGoal; text: string } | null>(null);
   const [missionError, setMissionError] = useState<string | null>(null);
   const [approving, setApproving] = useState<string | null>(null);
@@ -160,6 +167,27 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   }, [bridge, projectId, liveTick]);
 
   useEffect(() => () => { if (sentTimer.current) clearTimeout(sentTimer.current); }, []);
+
+  // R1F: a project change must not leave another project's goals offered as parents. The load effect's `cancelled`
+  // flag also drops a response that arrives for the previous project.
+  useEffect(() => { setFormGoals([]); }, [projectId]);
+
+  // R1F: load the existing goals for the create form's parent select while the goal form is visible, then refresh
+  // every 10 s (and after each successful goal_create via `goalsRefresh`). Read errors are ignored: the select just
+  // offers no parents. Clearing on a poll error would discard usable options, so the last good list is kept.
+  useEffect(() => {
+    if (mode !== "goal") return;
+    let cancelled = false;
+    const load = () => bridge.goals(projectId)
+      .then((info) => {
+        if (cancelled) return;
+        setFormGoals(Array.isArray(info?.goals) ? info.goals : []);
+      })
+      .catch(() => { /* ignore: no parents are offered until a read succeeds */ });
+    load();
+    const t = setInterval(load, GOAL_FORM_POLL_MS);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [bridge, projectId, mode, goalsRefresh]);
 
   // Relative times in memoised turns refresh once a minute.
   const [minute, setMinute] = useState(0);
@@ -281,7 +309,11 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
       };
       if (draft.priority !== undefined) args.priority = draft.priority;
       if (draft.depends_on !== undefined) args.depends_on = draft.depends_on;
+      // R1F: the command contract names this `parent`; the supervisor maps it to `parent_id`. Never send `parent_id`.
+      if (draft.parent !== undefined) args.parent = draft.parent;
       await submit("goal_create", args);
+      // The new goal can itself become a parent, so reload the options for the next draft.
+      setGoalsRefresh((n) => n + 1);
     } catch (e) {
       setGoalBusy(false);
       throw e; // GoalForm shows the error and keeps every input for a retry.
@@ -485,7 +517,7 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
 
           {mode === "goal" ? (
             <div className="pw-goal-dock">
-              <GoalForm tasks={snapshot?.tasks ?? []} onSubmit={createGoal} busy={goalBusy} />
+              <GoalForm tasks={snapshot?.tasks ?? []} goals={formGoals} onSubmit={createGoal} busy={goalBusy} />
               {pendingMission && (
                 <div className="pw-goal-mission" role="alert">
                   <p>Goal {pendingMission.goal.goal_id} was accepted, but the mission was not sent: {missionError}</p>

@@ -37,6 +37,12 @@
 .gi-goal-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); margin: 0;
                 color: var(--fg-muted); font-size: var(--t-small); }
 .gi-goal-id { color: var(--fg); font-size: var(--t-micro); overflow-wrap: anywhere; }
+.gi-level-badge { text-transform: uppercase; letter-spacing: 0.04em; }
+.gi-progress { color: var(--fg); font-variant-numeric: tabular-nums; }
+.gi-truncated {
+  margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--amber-soft);
+  color: var(--fg); font-size: var(--t-small);
+}
 .gi-blocked { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--rose-soft);
               color: var(--fg); font-size: var(--t-small); overflow-wrap: anywhere; }
 .gi-blocked strong { color: var(--rose); }

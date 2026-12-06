@@ -228,6 +228,40 @@ export interface GoalsInfo {
   schema: "v4" | "pre-v4";      // pre-v4: the project's store predates goals (no goals possible yet)
 }
 
+/** R1B: one criterion as the bounded goal tree reports it (a label plus its state, never the evidence body). */
+export interface GoalTreeCriterion {
+  criterion_id: string;
+  name: string;                 // UNTRUSTED derived label (e.g. an owner question); render as text only
+  state: CriterionState;
+}
+
+export interface GoalTreeCriteria {
+  total: number;
+  met: number;                  // criteria whose state is "satisfied"
+  items: GoalTreeCriterion[];
+}
+
+/** R1B: one node of `GET /v1/projects/{id}/goals/tree`. Title and blocked_reason are untrusted text. */
+export interface GoalTreeNode {
+  goal_id: string;
+  title: string;
+  level: GoalLevel;
+  state: GoalState;
+  parent_id: string | null;
+  criteria: GoalTreeCriteria;
+  depends_on: string[];
+  blocked_reason: string | null;
+  children: GoalTreeNode[];
+}
+
+/** The server-built goal hierarchy. Bounded server-side: at most 500 goals, nesting at most 6 levels. */
+export interface GoalTreeInfo {
+  tree: GoalTreeNode[];
+  count: number;                // nodes present in the returned tree
+  truncated: boolean;           // more goals exist, or nesting was cut at the depth bound
+  schema: "v4" | "pre-v4";
+}
+
 // ---------------------------------------------------------------- visual feedback (W3, D58)
 /** Annotation geometry is normalized to the image: 0..1 fractions of width/height, origin top-left. */
 export type VisualAnnotation =

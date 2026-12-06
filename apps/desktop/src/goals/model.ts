@@ -2,7 +2,7 @@
 // These mirror the backend command contract (src/command_center/commands.py) so the desktop can reject a bad
 // draft before it becomes a command, but the backend remains the authority: a submitted goal is only *accepted*,
 // and completion is decided by NEXUS's evidence gate, never by this module or by a principal/agent.
-import type { CriterionSpec, CriterionState, DccEvent, Goal, GoalLevel, GoalState } from "../api/types";
+import type { CriterionSpec, CriterionState, DccEvent, Goal, GoalLevel, GoalState, GoalTreeNode } from "../api/types";
 
 export const GOAL_ID_RE = /^[A-Za-z0-9_.-]{2,64}$/;
 export const TASK_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -25,6 +25,8 @@ export interface GoalDraft {
   criteria: CriterionSpec[];
   priority?: number;
   depends_on?: string[];
+  /** R1B: the chosen parent goal id; the caller forwards it as `parent` in `goal_create` args. */
+  parent?: string;
 }
 
 export interface GoalProgress {
@@ -163,6 +165,10 @@ export function validateGoalDraft(draft: GoalDraft): string[] {
     errs.push("depends_on must be goal ids");
   }
 
+  if (d.parent !== undefined && (typeof d.parent !== "string" || !GOAL_ID_RE.test(d.parent))) {
+    errs.push("parent must be a goal id");
+  }
+
   return errs;
 }
 
@@ -183,6 +189,12 @@ export function progressText(goal: Goal): string {
   const progress = goalProgress(goal);
   const noun = progress.total === 1 ? "criterion" : "criteria";
   return `${progress.satisfied} of ${progress.total} ${noun} satisfied`;
+}
+
+/** R1B: the compact tree form, e.g. "2/3 criteria". Satisfied (met) over total, never a percentage. */
+export function criteriaProgressText(goal: Goal): string {
+  const progress = goalProgress(goal);
+  return `${progress.satisfied}/${progress.total} criteria`;
 }
 
 function compareGoals(a: Goal, b: Goal): number {
@@ -249,6 +261,34 @@ export function goalTree(goals: Goal[]): GoalNode[] {
   sortNodes(roots);
   for (const node of nodes.values()) sortNodes(node.children);
   return roots;
+}
+
+/**
+ * R1B: adapt the server-built, bounded tree to the inspector's `GoalNode` shape (full `Goal` for the criteria and
+ * action UI). The server decides nesting, order and truncation; `goals` supplies the detail. Returns null when a
+ * tree node has no matching goal (a concurrent write or a partial read), so the caller can fall back to
+ * `goalTree(goals)` rather than render a misleading partial hierarchy.
+ */
+export function goalNodesFromServerTree(tree: GoalTreeNode[], goals: Goal[]): GoalNode[] | null {
+  const byId = new Map<string, Goal>();
+  for (const goal of Array.isArray(goals) ? goals : []) {
+    if (goal && typeof goal.goal_id === "string") byId.set(goal.goal_id, goal);
+  }
+  let complete = true;
+  const convert = (nodes: GoalTreeNode[]): GoalNode[] => {
+    const out: GoalNode[] = [];
+    for (const node of Array.isArray(nodes) ? nodes : []) {
+      const goal = node && typeof node.goal_id === "string" ? byId.get(node.goal_id) : undefined;
+      if (!goal) {
+        complete = false;
+        continue;
+      }
+      out.push({ goal, children: convert(Array.isArray(node.children) ? node.children : []) });
+    }
+    return out;
+  };
+  const roots = convert(tree);
+  return complete ? roots : null;
 }
 
 /** Tone name for existing `tone-*` classes. Unknown states never look like success. */
