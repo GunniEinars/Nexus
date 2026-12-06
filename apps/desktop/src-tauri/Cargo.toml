@@ -22,3 +22,6 @@ lto = true
 # loads devUrl (found by the first smoke test, 2026-12-04).
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+[target."cfg(windows)".dependencies]
+conpty = "=0.7.0"

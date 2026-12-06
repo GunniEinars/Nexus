@@ -13,3 +13,4 @@ published or distributed until the owner records a decision.
 | `docs/DECISIONS.md` D1–D9 (incident history) | distilled from the source harness README | **unresolved** (contains no source code or data) |
 | Everything written in this repository since `cf7f226` (dcc.py, contracts, store, ingest, api, normalizers, authroute, scope, launchenv, desktop app, tests, docs) | new work for DCC (by the principal and DCC-managed workers) | new; licence still to be chosen by the owner |
 | Third-party npm/crates dependencies | lockfiles in `apps/desktop` | their own licences (MIT/Apache/ISC/OFL); copyleft-only packages avoided (D31) |
+| `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 (npm), `conpty` =0.7.0 (crates.io) | owner decision #15 (APPR4 §1); verified 2026-12-06 ([record](../security/SUPPLY_CHAIN_TERMINAL_2026-12-06.md)) | MIT; pinned exactly; lockfiles committed |
