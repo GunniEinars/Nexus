@@ -1093,3 +1093,32 @@ their tests now passing, and the legitimate paths kept:
 4. **The principal broker's `register_task`** accepted branch `x.`, which git rejects. It now uses `valid_branch`
    (git's ref rules for the allowed characters).
 
+## SILENT: attribution of the remaining windows, and a clean 30-minute observation (2026-12-06 19:53–20:42 UTC)
+
+- **19:53–20:08:** every window was attributed through the watcher's recent-process ancestry.
+  - Most came from `tests/test_dcc.py::test_supervisor_lifecycle_from_snapshot` running in **trees without the D93
+    fix**. Its test supervisor was started with `DETACHED_PROCESS`, so its `git` opened a visible Windows Terminal
+    window. One of these took focus (19:58:09, 20:08:27).
+  - The runs in question:
+    - dcc-auto's principal (headless `claude -p`) at 19:53;
+    - the R9A worker's worktree, branched 19:49, before the D93 sync into dcc-auto at 20:00.
+  - Others came from the principal engineer's own promotion chain (`git archive`) and from the owner's IDE (Trae's
+    `git`).
+- **One window seemed to come from the production supervisor** (20:08:30, `git merge-base` under the supervisor's
+  pid). That is not confirmed:
+  - an attach probe shows the supervisor holds a **hidden** console (no window);
+  - a controlled experiment (150 short `git` calls and 15 failing ones, with and without `CREATE_NO_WINDOW`, from a
+    hidden-console parent) produced **no** window;
+  - the six-second attribution window also contained the R9A worker's pre-fix `git` processes, the likely real
+    source.
+- **20:12:56–20:42 (clean period):** **0 new visible console windows** across:
+  - two full canonical gate runs (1356 and 1357 tests, including the supervisor-lifecycle test);
+  - two promotion test runs;
+  - three service restarts;
+  - dcc-auto's R9B worker in a post-fix worktree;
+  - normal supervisor ticks.
+- **Runtime `7825f06bb8f3`** (all fixes) now serves both supervisors and the API.
+- **Remaining for SD29:**
+  - a longer observation over a full multi-agent mission on the current runtime;
+  - Windows Terminal hosts consoles, so a flash shorter than the 0.5 s poll can be missed. The evidence above
+    therefore relies on attribution plus the experiment, not on polling alone.
