@@ -1,0 +1,12 @@
+{"type":"thread.started","thread_id":"0199aaaa-1111-7000-8000-000000000002"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_4","type":"file_change","changes":[{"path":"src/example.py","kind":"add"},{"path":"docs/old.md","kind":"delete"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_5","type":"mcp_tool_call","server":"filesystem","tool":"read_file","arguments":{"path":"src/example.py"},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_5","type":"mcp_tool_call","server":"filesystem","tool":"read_file","arguments":{"path":"src/example.py"},"result":{"content":[{"type":"text","text":"MCP-RESULT-TEXT-NEVER-COPIED"}]},"error":null,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_6","type":"web_search","query":"WEB-SEARCH-QUERY-NEVER-COPIED","action":{"type":"search","query":"WEB-SEARCH-QUERY-NEVER-COPIED"}}}
+{"type":"item.completed","item":{"id":"item_6","type":"web_search","query":"WEB-SEARCH-QUERY-NEVER-COPIED","action":{"type":"search","query":"WEB-SEARCH-QUERY-NEVER-COPIED"},"results":[{"title":"WEB-SEARCH-RESULT-NEVER-COPIED"}]}}
+{"type":"item.started","item":{"id":"item_7","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"thread-1","receiver_thread_ids":["thread-2"],"prompt":"COLLAB-PROMPT-NEVER-COPIED","agents_states":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_7","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"thread-1","receiver_thread_ids":["thread-2"],"prompt":"COLLAB-PROMPT-NEVER-COPIED","agents_states":{"thread-2":{"status":"running","message":"COLLAB-MESSAGE-NEVER-COPIED"}},"status":"completed"}}
+{"type":"item.started","item":{"id":"item_8","type":"todo_list","items":[{"text":"TODO-TEXT-NEVER-COPIED","completed":false}]}}
+{"type":"item.completed","item":{"id":"item_8","type":"todo_list","items":[{"text":"TODO-TEXT-NEVER-COPIED","completed":true}]}}
+{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"cache_write_input_tokens":7,"output_tokens":20,"reasoning_output_tokens":5}}

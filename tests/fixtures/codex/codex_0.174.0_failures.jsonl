@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"0199aaaa-1111-7000-8000-000000000003"}
+{"type":"turn.started"}
+{"type":"error","message":"transient stream warning"}
+{"type":"item.completed","item":{"id":"item_10","type":"error","message":"MCP server filesystem is unavailable"}}
+{"type":"turn.failed","error":{"message":"turn aborted by provider"}}
