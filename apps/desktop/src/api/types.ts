@@ -396,7 +396,7 @@ export type CommandKind =
   | "cancel_task" | "cancel_principal" | "owner_message" | "approve" | "new_principal_session" | "set_execution"
   | "visual_capture" | "visual_feedback" | "visual_review"
   | "goal_create" | "goal_pause" | "goal_resume" | "goal_cancel" | "goal_edit" | "goal_review"
-  | "set_model" | "set_capacity" | "set_activation_allowance" | "checkpoint_create";
+  | "set_model" | "set_capacity" | "set_activation_allowance" | "checkpoint_create" | "set_runtime_settings";
 
 /** owner_message modes: chat (`message`), plan only, no dispatch (`plan`, D60), plan and execute (`mission`). */
 export type OwnerMessageMode = "message" | "plan" | "mission";

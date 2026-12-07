@@ -12,9 +12,11 @@ import dcc
 import inference_guard as ig
 
 MODEL = "openai/gpt-oss-120b"
-POLICY = {"providers": {"groq": {"base_url": "https://mock.invalid/openai", "credential": "groq",
-                                 "models": {MODEL: {"max_request_tokens": 7000, "rpm": 30, "rpd": 1000,
-                                                    "tpm": 8000, "tpd": 200000, "reserve_pct": 10}}}}}
+POLICY = {"providers": {"groq": {"mode": "free_only", "mechanism": "free_tier",   # D113 providers.json entry
+                                 "base_url": "https://mock.invalid/openai", "credential": "groq",
+                                 "models": {MODEL: {"limits": {"max_request_tokens": 7000, "rpm": 30, "rpd": 1000,
+                                                               "tpm": 8000, "tpd": 200000, "reserve_pct": 10,
+                                                               "source": "test", "as_of": "2026-12-07"}}}}}}
 SECRET = "gsk_synthetic_not_a_real_key_0123456789"
 
 

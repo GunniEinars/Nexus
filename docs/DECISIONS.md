@@ -2585,13 +2585,16 @@ no matched lines or file contents reached the provider. The hydration was local 
 NEXUS to an end-to-end build, through NEXUS missions and DeepSeek workers wherever possible. Every earlier constraint
 stays in force: no billed routes without authorization (D14), security profiles, no push, and owner-only decisions.
 
-**Defect found on taking charge.**
+**Finding on taking charge (corrected after the Windows event log was read).**
 - dcc-auto had been paused since 16:53 UTC. Its principal merged R16A into main (`d6db904`) and paused dispatch, as
-  D5 requires. It then started the full suite in the background of its own activation and ended the activation.
-- The suite died at 16 % with the activation's job, and no event woke the principal again, so the project stayed
-  paused.
-- The "re-run the tests on the merged result" step had no owner other than a principal whose activation can end at
-  any time.
+  D5 requires. It then started the full suite as a background task inside its own activation, kept the session open
+  (keep-alives until 16:55:29) and waited.
+- At 16:55:50 the owner restarted the computer from the Start menu (System log: User32 1074, Kernel-Power 109; the OS
+  started again at 16:56:47). The suite died at 16 %, together with the activation, both supervisors and the keeper.
+- **NEXUS does not start at logon:** MORN forbids startup-policy changes without authorization. The services were
+  therefore down until the principal restarted them at 19:08 (about 2 h 13 min), and the pause stayed.
+- The "re-run the tests on the merged result" step was owned only by an activation. That activation holds the lease,
+  keeps a costly session open while waiting, and dies with the session (crash, timeout, reboot).
 
 **Decision: the supervisor owns the merge gate.**
 - **Request.** `ORCH gate --task <ID> [--note]` records a request for the current base head under `<state>/verify/`
@@ -2623,3 +2626,79 @@ stays in force: no billed routes without authorization (D14), security profiles,
 - a failing suite;
 - uncommitted changes, and a head moved before the start, each invalidating the gate;
 - a hermetic environment, and a command that never comes from the request.
+
+
+## D116 — Workers reach only the lane locks, through an entry point the privacy guard can judge (SD44)
+
+**Finding (R16A, R16B; reproduced).**
+- Workers were told to run `<python> <runtime>/orch.py heavy acquire ...`.
+- The content-free guard judges a command by the script it runs and scans that script's whole text.
+- `orch.py` legitimately contains housekeeping code that walks folders near home references, so every lane request
+  was refused as "recursive enumeration of the user profile root (inside a script the command runs)".
+- Reproduced against the guard that mode0 workers actually load: the owner's global plugin, which uses the Formatting
+  project's `content_free.py`.
+- Workers correctly did not work around the refusal, so long suites ran without the heavy lane.
+
+**Decision.**
+- `src/command_center/worker_cli.py` is a 20-line entry point that accepts only `heavy acquire|release|show
+  [--lane native]` and delegates to `orch.main`. Anything else exits 2.
+- `make_task` renders `{ORCH}` in worker prompts as this file. The guard now judges exactly what runs, and its verdict
+  is `allow` (verified with the owner's guard).
+- Workers lose access to the rest of the supervisor CLI (least privilege).
+- The guard itself is not changed or weakened (GROQ §9).
+- Project configs `dcc-auto` and `nexus-r6-units` now name the dedicated runtime as `python`: prompts still named the
+  Store alias. Backups were kept.
+
+**Tests:** `tests/test_worker_cli.py` (3):
+- lane acquire, show and release work, and every other command is refused;
+- the entry point contains no folder-walking code;
+- prompts name the entry point.
+
+## D117 — Owner-adjustable runtime settings from the apps (SETUI, permanent)
+
+**Decision.**
+- **Registry.** `src/command_center/runtime_settings.py` holds a typed registry of the project runtime settings the
+  owner may change: type, bounds, group (recovery, autonomy, resources) and label. It covers the SETTINGS_AUDIT gaps
+  #8, #9 and the resource keys:
+  - retries, backoff, network wait and probe hosts;
+  - timeouts, stall detection, lease staleness and overrun;
+  - the principal breaker and housekeeping;
+  - `auto_architect`, goal continuation and its limits, write-scope enforcement;
+  - local RAM floor and visual storage.
+
+  Owner-authority keys (provider permissions, security profile, allow-lists) are excluded by test and keep their own
+  flows (D72).
+- **Command.** The owner-only command `set_runtime_settings {settings, reason}` is validated on submission and again
+  at execution. It writes `<state>/config.json` atomically and applies on the next tick, without a restart. It is
+  audited by the command store and a `runtime_settings_changed` event; the result carries the previous and new
+  values. Mobile may send it at the gateway's `restricted` tier.
+- **API.** `GET /v1/projects/{id}/settings` returns the registry with effective values and defaults, so the desktop and
+  mobile controls are built from data.
+
+**Tests:** `tests/test_runtime_settings.py` (4):
+- the owner path, applied without a restart and audited;
+- invalid and unregistered settings refused, including owner-authority keys;
+- a principal is refused;
+- the API reports effective values.
+
+### Addendum to D113 — provider policy wired (recorded with D117)
+
+- **Guard.** `inference_guard.py` now admits every upstream call through `provider_policy.admit`:
+  - `never_fits` returns 413;
+  - `wait` returns 429 with `Retry-After`;
+  - `budget` returns 402;
+  - `disabled` returns 403.
+
+  In-flight estimates are reserved, and released on every error path. Limits are refreshed from response headers.
+  Usage windows count the larger of the actual tokens and the requested budget (conservative on free tiers).
+- **Command.** The owner-only, desktop-only command `set_provider_policy {provider, entry, reason}`:
+  - writes `<data root>/providers.json`;
+  - refuses any entry that `provider_policy.validate` rejects, and any credential-shaped field;
+  - is audited by `provider_policy_changed`.
+
+  It has no gateway tier: enabling paid inference from a phone waits for the passkey step-up (MB4).
+- **API.** `GET /v1/providers` returns each policy's effective mode, mechanism, budgets, models and problems
+  (credential names only).
+- **Tests:** guard 16 (policy in the providers.json shape), policy 8, command 3.
+- **Not done:** the guard service command and the bounded live Groq qualification, which still wait for the owner's
+  key and authorization.

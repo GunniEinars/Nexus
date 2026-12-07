@@ -66,7 +66,7 @@ TIERS = {
     "standard": {"resume", "owner_message", "set_priority", "set_task_state", "set_execution",
                  "goal_pause", "goal_resume", "goal_review"},
     "restricted": {"approve", "new_principal_session", "goal_create", "goal_edit", "goal_cancel",
-                   "set_model", "set_capacity"},
+                   "set_model", "set_capacity", "set_runtime_settings"},  # D117 (SETUI: mobile too)
 }
 
 
