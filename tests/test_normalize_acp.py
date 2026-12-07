@@ -31,8 +31,10 @@ def envelope(kind: str = "message.final", payload: dict | None = None, content: 
 
 
 def one(event: dict, line_no: int = 1, ctx: contracts.RunContext | None = None) -> tuple[contracts.RunContext, list]:
+    """Normalize a one-line batch: a message run at the end of the batch is flushed by the ingester."""
     ctx = ctx or make_ctx()
-    return ctx, normalize_acp.normalize({"nexus_acp": event}, line_no, ctx)
+    events = normalize_acp.normalize({"nexus_acp": event}, line_no, ctx)
+    return ctx, events + normalize_acp.flush(ctx)
 
 
 # ------------------------------------------------------------------------------------------------- re-binding
@@ -87,6 +89,7 @@ def test_extra_sibling_keys_on_the_log_line_are_ignored():
     original = envelope(content="ok")
     ctx = make_ctx()
     events = normalize_acp.normalize({"nexus_acp": original, "noise": True}, 1, ctx)
+    events += normalize_acp.flush(ctx)
 
     assert len(events) == 1 and events[0]["content"] == "ok"
 
@@ -108,8 +111,8 @@ def test_session_id_is_learned_and_carried_to_later_events():
     first = envelope(content="one", session="session-abc")
     second = envelope(content="two", session=None)  # a later event may omit it
 
-    out1 = normalize_acp.normalize({"nexus_acp": first}, 1, ctx)
-    out2 = normalize_acp.normalize({"nexus_acp": second}, 2, ctx)
+    out1 = normalize_acp.normalize({"nexus_acp": first}, 1, ctx) + normalize_acp.flush(ctx)
+    out2 = normalize_acp.normalize({"nexus_acp": second}, 2, ctx) + normalize_acp.flush(ctx)
 
     assert ctx.session_id == "session-abc"
     assert out1[0]["provider"]["session_id"] == "session-abc"
@@ -199,13 +202,16 @@ def test_reingesting_the_same_log_yields_identical_keys():
 
 
 def test_two_lines_get_distinct_idempotency_keys():
+    """A non-message event ends the first message run, so the second chunk is a new event with its own line key."""
     ctx = make_ctx()
-    out1 = normalize_acp.normalize({"nexus_acp": envelope(content="a")}, 1, ctx)
-    out2 = normalize_acp.normalize({"nexus_acp": envelope(content="b")}, 2, ctx)
+    out = normalize_acp.normalize({"nexus_acp": envelope(content="a")}, 1, ctx)
+    out += normalize_acp.normalize({"nexus_acp": envelope(kind="tool.started",
+                                   payload={"tool": "read_file", "call_id": "call-1"}, content=None)}, 2, ctx)
+    out += normalize_acp.normalize({"nexus_acp": envelope(content="b")}, 3, ctx) + normalize_acp.flush(ctx)
 
-    assert out1[0]["idempotency_key"] == "T1-1:1:0"
-    assert out2[0]["idempotency_key"] == "T1-1:2:0"
-    assert ctx.acp_rebound == 2
+    messages = [e for e in out if e["kind"] == "message.final"]
+    assert [e["idempotency_key"] for e in messages] == ["T1-1:1:0", "T1-1:3:0"]
+    assert ctx.acp_rebound == 3
 
 
 def test_consecutive_reasoning_chunks_are_coalesced_into_one_observation():
@@ -221,3 +227,85 @@ def test_consecutive_reasoning_chunks_are_coalesced_into_one_observation():
         out += normalize_acp.normalize(line(kind, n), n + 1, ctx)
     assert [e["kind"] for e in out] == ["reasoning.observed", "message.final", "reasoning.observed"]
     assert ctx.acp_coalesced == 6
+
+
+# ---------------------------------------------------------------------------------- message coalescing (R15A)
+
+
+def message_line(text: str, role: str = "assistant") -> dict:
+    return {"nexus_acp": {"kind": "message.final", "payload": {"role": role, "chars": len(text)},
+                          "content": text}}
+
+
+def test_five_message_chunks_followed_by_a_tool_are_one_message():
+    """QACP1 streamed 334 `message.final` chunks; a contiguous run is one event (D111, R15A)."""
+    ctx = make_ctx()
+    out = []
+    for n, text in enumerate(["one ", "two ", "three ", "four ", "five"]):
+        out += normalize_acp.normalize(message_line(text), n + 1, ctx)
+    out += normalize_acp.normalize({"nexus_acp": {"kind": "tool.started",
+                                   "payload": {"tool": "read_file", "call_id": "call-1"}}}, 6, ctx)
+
+    assert [e["kind"] for e in out] == ["message.final", "tool.started"]
+    message, tool = out
+    joined = "one two three four five"
+    assert message["content"] == joined
+    assert message["payload"]["chars"] == len(joined)
+    assert message["payload"]["role"] == "assistant"
+    assert message["idempotency_key"] == "T1-1:1:0"  # the first chunk's line keeps re-ingest stable
+    assert contracts.validate(message) == []
+    assert ctx.acp_coalesced == 4                    # five chunks: four folded into the first
+    assert ctx.acp_rebound == 2
+    assert normalize_acp.flush(ctx) == []            # the tool already ended the run
+
+
+def test_interleaved_message_reasoning_and_message_chunks_produce_three_events():
+    ctx = make_ctx()
+    lines = [message_line("alpha"),
+             {"nexus_acp": {"kind": "reasoning.observed", "payload": {"chars": 4}}},
+             message_line("omega")]
+    out = []
+    for n, line in enumerate(lines):
+        out += normalize_acp.normalize(line, n + 1, ctx)
+    out += normalize_acp.flush(ctx)
+
+    assert [e["kind"] for e in out] == ["message.final", "reasoning.observed", "message.final"]
+    assert [e["content"] for e in out] == ["alpha", None, "omega"]
+    assert getattr(ctx, "acp_coalesced", 0) == 0     # neither message run has a second chunk
+    assert ctx.acp_rebound == 3
+
+
+def test_coalesced_message_content_is_clipped_to_the_contract_limit():
+    ctx = make_ctx()
+    first = "x" * (contracts.MAX_CONTENT_CHARS - 10)
+    second = "y" * 20
+    out = normalize_acp.normalize(message_line(first), 1, ctx)
+    out += normalize_acp.normalize(message_line(second), 2, ctx)
+    out += normalize_acp.flush(ctx)
+
+    assert len(out) == 1
+    event = out[0]
+    joined = first + second
+    assert len(event["content"]) == contracts.MAX_CONTENT_CHARS
+    assert event["content"] == joined[: contracts.MAX_CONTENT_CHARS]
+    assert event["payload"]["chars"] == len(joined)  # the run total, not the clipped length
+    assert contracts.validate(event) == []
+
+
+def test_a_message_chunk_of_another_role_starts_a_separate_event():
+    """A user message and an agent message are different messages even when adjacent."""
+    ctx = make_ctx()
+    out = normalize_acp.normalize(message_line("question", role="user"), 1, ctx)
+    out += normalize_acp.normalize(message_line("answer", role="assistant"), 2, ctx)
+    out += normalize_acp.flush(ctx)
+
+    assert [e["content"] for e in out] == ["question", "answer"]
+    assert [e["payload"]["role"] for e in out] == ["user", "assistant"]
+    assert getattr(ctx, "acp_coalesced", 0) == 0
+
+
+def test_the_registered_normalizer_exposes_the_batch_end_flush_hook():
+    """The ingester only holds the callable; it can drain a pending run without importing this module."""
+    import normalize
+    registered = normalize.NORMALIZERS["acp"]
+    assert getattr(registered, "flush", None) is normalize_acp.flush
