@@ -14,6 +14,10 @@ The module takes an :class:`sqlite3.Connection` supplied by the caller; it never
 durable place for the D35 ``command_id`` idempotency key, so this module also owns the small
 ``checkpoint_commands`` table (``IDEMPOTENCY_DDL``), created lazily on the first create.  It is included in the
 wiring request for the v5 migration.
+
+``SCHEMA_V6_DDL`` (R19A; docs/research/checkpoint-restore.md §5) rebuilds ``checkpoint_operations`` so its ``kind``
+accepts the three separate operations (``resume``, ``fork``, ``worktree_restore``) while the legacy ``restore`` rows
+remain readable.  The principal wires it into ``store.MIGRATIONS[6]``; this module only owns the DDL.
 """
 from __future__ import annotations
 
@@ -89,6 +93,35 @@ CREATE TABLE checkpoint_operations (
 CREATE INDEX checkpoint_operations_checkpoint ON checkpoint_operations(checkpoint_id, created_utc);
 """
 
+#: R19A v6: SQLite cannot alter a CHECK constraint, so rebuild the table.  The three separate operations are
+#: ``resume`` (conversation only, existing worktree), ``fork`` (new task/branch/worktree plus a harness fork) and
+#: ``worktree_restore`` (destructive; rescue ref first).  ``restore`` is the legacy kind and is copied so old rows
+#: stay readable; no row is rewritten and no column changes.
+SCHEMA_V6_DDL = """
+CREATE TABLE checkpoint_operations_v6 (
+  operation_id TEXT PRIMARY KEY,
+  command_id TEXT NOT NULL UNIQUE,
+  checkpoint_id TEXT NOT NULL REFERENCES checkpoints(checkpoint_id),
+  kind TEXT NOT NULL CHECK (kind IN ('restore','resume','fork','worktree_restore')),
+  new_task_id TEXT,
+  new_run_id TEXT,
+  new_session_id TEXT,
+  new_branch TEXT,
+  new_commit TEXT,
+  result TEXT NOT NULL CHECK (result IN ('succeeded','rejected','failed')),
+  detail_json TEXT,
+  created_by TEXT NOT NULL,
+  created_utc TEXT NOT NULL
+);
+INSERT INTO checkpoint_operations_v6 (operation_id, command_id, checkpoint_id, kind, new_task_id, new_run_id,
+  new_session_id, new_branch, new_commit, result, detail_json, created_by, created_utc)
+SELECT operation_id, command_id, checkpoint_id, kind, new_task_id, new_run_id, new_session_id, new_branch,
+  new_commit, result, detail_json, created_by, created_utc FROM checkpoint_operations;
+DROP TABLE checkpoint_operations;
+ALTER TABLE checkpoint_operations_v6 RENAME TO checkpoint_operations;
+CREATE INDEX checkpoint_operations_checkpoint ON checkpoint_operations(checkpoint_id, created_utc);
+"""
+
 #: D35 command-id idempotency.  Not in the note's DDL (the note assumes the `commands` inbox); kept here so this
 #: module is self-contained and durable when wired by the principal.
 IDEMPOTENCY_DDL = """
@@ -124,6 +157,8 @@ CHECKPOINT_NOT_FOUND = "checkpoint_not_found"            # missing or belongs to
 CHECKPOINT_NOT_VALID = "checkpoint_not_valid"            # superseded/archived/unknown state
 CONFIRM_REQUIRED = "confirm_required"                    # consequential action needs confirm: true
 PROMPT_REQUIRED = "prompt_required"                      # worker restore/fork needs the owner instruction
+DISCARD_UNCONFIRMED = "discard_unconfirmed"              # destructive worktree restore not acknowledged
+RESCUE_REF_FAILED = "rescue_ref_failed"                  # rescue ref could not be created; nothing reset
 INVALID_INPUT = "invalid_input"                          # malformed/oversized field, control chars, device names
 
 REFUSAL_CODES = frozenset({
@@ -131,8 +166,16 @@ REFUSAL_CODES = frozenset({
     WORKTREE_MOVED, RUN_ACTIVE, SNAPSHOT_CORRUPT, SNAPSHOTS_DISABLED, HARNESS_VERSION_CHANGED,
     SESSION_MISMATCH, TASK_MERGED, PRINCIPAL_FORK_UNSUPPORTED, CROSS_WORKTREE_FORK_UNQUALIFIED,
     FORK_ARTIFACT_CONFLICT, COMMAND_ID_CONFLICT, CHECKPOINT_NOT_FOUND, CHECKPOINT_NOT_VALID,
-    CONFIRM_REQUIRED, PROMPT_REQUIRED, INVALID_INPUT,
+    CONFIRM_REQUIRED, PROMPT_REQUIRED, DISCARD_UNCONFIRMED, RESCUE_REF_FAILED, INVALID_INPUT,
 })
+
+#: R19A: the kinds a v6 ``checkpoint_operations`` row may carry.  ``restore`` is accepted for legacy callers and
+#: copied rows; new commands use one of the three explicit operations.
+OPERATION_KINDS = ("restore", "resume", "fork", "worktree_restore")
+OPERATION_RESULTS = ("succeeded", "rejected", "failed")
+#: ``checkpoint_operations`` fields that define the idempotency payload of a command id.
+OPERATION_PAYLOAD_FIELDS = ("checkpoint_id", "kind", "new_task_id", "new_run_id", "new_session_id", "new_branch",
+                            "new_commit", "result", "detail_json", "created_by")
 
 HARNESSES = ("claude-code", "kilo")
 SURFACES = ("headless-cli", "acp")
@@ -147,6 +190,10 @@ MAX_PROMPT = 20000
 
 TASK_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,255}$")
+#: A full git commit id (SHA-1 or SHA-256).  Checkpoints record ``git rev-parse HEAD`` output, never an abbreviation.
+HEAD_RE = re.compile(r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
+#: R19A: rescue refs make a discarded worktree state recoverable.  Namespace follows ``refs/nexus/incoming/<task>``.
+RESCUE_REF_PREFIX = "refs/nexus/rescue/"
 #: Windows reserved device names.  They are never a transcript file, with or without an extension, so they are
 #: refused before any filesystem call instead of being `stat`ed (which may talk to the device or a directory).
 RESERVED_DEVICE_NAMES = frozenset(
@@ -426,6 +473,76 @@ def _payload(command_id: str, **fields: Any) -> dict[str, Any]:
     return {"command_id": command_id, **fields}
 
 
+def _valid_head(value: Any) -> bool:
+    return isinstance(value, str) and bool(HEAD_RE.fullmatch(value))
+
+
+def _safe_ref_component(value: str) -> str:
+    """A checkpoint id used inside ``refs/nexus/rescue/<id>-<stamp>``; never a path separator or a ref metachar."""
+    return re.sub(r"[^A-Za-z0-9._-]", "-", value).strip(".-")[:MAX_ID] or "checkpoint"
+
+
+def _fork_digest(record: Mapping[str, Any], command_id: str | None) -> str:
+    """Deterministic per (checkpoint, command) suffix, so a fork never silently collides with another fork."""
+    seed = f"{record['checkpoint_id']}:{command_id or 'no-command'}"
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:10]
+
+
+def _fork_stem(record: Mapping[str, Any]) -> str:
+    base = record.get("task_id") or "principal"
+    return re.sub(r"[^A-Za-z0-9_.-]", "-", str(base)).strip(".-")[:40] or "checkpoint"
+
+
+def _derive_fork_artifacts(record: Mapping[str, Any], command_id: str | None, *, new_task: str | None = None,
+                           new_branch: str | None = None, target_worktree: str | None = None) -> dict[str, Any]:
+    """Derive (or accept) the new task id, branch and worktree path for a fork.
+
+    The defaults are functions of the checkpoint and the command id only; callers may supply explicit values, which
+    are validated by the plan/validator.  The path is a sibling of the checkpoint's worktree so a fork never moves or
+    reuses the original worktree.
+    """
+    digest = _fork_digest(record, command_id)
+    stem = _fork_stem(record)
+    task_id = new_task if new_task is not None else f"fork-{stem}-{digest}"
+    branch = new_branch if new_branch is not None else f"fork/{stem}-{digest}"
+    if target_worktree is not None:
+        worktree = target_worktree
+    else:
+        recorded = record.get("git") or {}
+        source = recorded.get("worktree")
+        if not source:
+            raise CheckpointRefused(CHECKPOINT_NOT_VALID, "the checkpoint has no recorded worktree")
+        source_norm = os.path.normpath(source)
+        worktree = os.path.join(os.path.dirname(source_norm), f"{os.path.basename(source_norm)}-fork-{digest}")
+    return {"task_id": task_id, "branch": branch, "worktree": worktree, "head": (record.get("git") or {}).get("head")}
+
+
+def _validate_fork_artifacts(artifacts: Mapping[str, Any]) -> None:
+    task = artifacts.get("task_id")
+    branch = artifacts.get("branch")
+    worktree = artifacts.get("worktree")
+    if not isinstance(task, str) or not TASK_RE.fullmatch(task):
+        raise CheckpointRefused(INVALID_INPUT, "invalid fork task id")
+    if not isinstance(branch, str) or not BRANCH_RE.fullmatch(branch):
+        raise CheckpointRefused(INVALID_INPUT, "invalid fork branch")
+    if (not isinstance(worktree, str) or not worktree or len(worktree) > MAX_PATH
+            or _has_control_characters(worktree) or _is_reserved_device_name(worktree)):
+        raise CheckpointRefused(INVALID_INPUT, "invalid fork worktree path")
+    if not _valid_head(artifacts.get("head")):
+        raise CheckpointRefused(INVALID_INPUT, "the checkpoint head is not a commit id")
+
+
+def _operation_payload(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    return tuple(row.get(field) for field in OPERATION_PAYLOAD_FIELDS)
+
+
+def _parse_operation(row: Mapping[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    raw = out.pop("detail_json", None)
+    out["detail"] = json.loads(raw) if raw else None
+    return out
+
+
 # ----------------------------------------------------------------------------------------------- create/read
 def create_anchor(
     conn: sqlite3.Connection,
@@ -641,13 +758,15 @@ def get_checkpoint(conn: sqlite3.Connection, checkpoint_id: str) -> dict[str, An
 
 
 # ----------------------------------------------------------------------------------------------- validation
-def validate_restore(conn: sqlite3.Connection, checkpoint_id: str, *, live: LiveState, confirm: bool = True,
-                     prompt: str | None = None) -> str | None:
-    """Return ``None`` when an anchor restore is exact, else a stable refusal code.
+def validate_resume(conn: sqlite3.Connection, checkpoint_id: str, *, live: LiveState, confirm: bool = True,
+                    prompt: str | None = None) -> str | None:
+    """Return ``None`` when a conversation resume is exact, else a stable refusal code (R19A).
 
-    The caller performs the checks in the note's order and does not touch git/processes until this returns None.
-    A worker restore requires the owner's continuation ``prompt``; a principal restore does not.  A verified
-    snapshot skips the conversation-exactness gate but still requires the source worktree to match.
+    A resume is the existing anchor path made explicit as "resume": it continues the recorded session as a new
+    attempt in the *existing* worktree and never touches files.  The caller performs the checks in the note's order
+    and does not touch git/processes until this returns ``None``.  A worker resume requires the owner's continuation
+    ``prompt``; a principal resume does not.  A verified snapshot skips the conversation-exactness gate but still
+    requires the source worktree to match.
     """
     record, code = _load(conn, checkpoint_id, live.project)
     if code:
@@ -686,14 +805,22 @@ def validate_restore(conn: sqlite3.Connection, checkpoint_id: str, *, live: Live
     return None
 
 
+def validate_restore(conn: sqlite3.Connection, checkpoint_id: str, *, live: LiveState, confirm: bool = True,
+                     prompt: str | None = None) -> str | None:
+    """Deprecated alias of :func:`validate_resume` (kept for pre-R19A callers)."""
+    return validate_resume(conn, checkpoint_id, live=live, confirm=confirm, prompt=prompt)
+
+
 def validate_fork(conn: sqlite3.Connection, checkpoint_id: str, *, live: LiveState, confirm: bool = True,
                   prompt: str | None = None, new_task: str | None = None, new_branch: str | None = None,
-                  task_exists: bool = False, branch_exists: bool = False) -> str | None:
+                  task_exists: bool = False, branch_exists: bool = False, worktree_exists: bool = False,
+                  command_id: str | None = None) -> str | None:
     """Return ``None`` when a fork is safe, else a stable refusal code.
 
     Principal forks are refused in v1 (no isolated principal workspace) and a Kilo fork into a different worktree
     is unqualified (the session's stored directory may win over ``--dir``).  Artifact collisions are refusals, never
-    deletes or resets.
+    deletes or resets.  ``new_task``/``new_branch`` may be omitted when ``command_id`` is supplied; the plan then
+    derives them exactly as :func:`plan_fork` does.
     """
     record, code = _load(conn, checkpoint_id, live.project)
     if code:
@@ -706,11 +833,24 @@ def validate_fork(conn: sqlite3.Connection, checkpoint_id: str, *, live: LiveSta
         return PROMPT_REQUIRED
     if len(prompt) > MAX_PROMPT:
         return INVALID_INPUT
+    if command_id is not None:
+        try:
+            command_id = _text(command_id, "command_id", MAX_ID)
+        except CheckpointRefused:
+            return INVALID_INPUT
+    if new_task is None or new_branch is None:
+        if command_id is not None:
+            try:
+                derived = _derive_fork_artifacts(record, command_id, new_task=new_task, new_branch=new_branch)
+            except CheckpointRefused as exc:
+                return exc.code
+            new_task = new_task if new_task is not None else derived["task_id"]
+            new_branch = new_branch if new_branch is not None else derived["branch"]
     if new_task is not None and (not isinstance(new_task, str) or not TASK_RE.fullmatch(new_task)):
         return INVALID_INPUT
     if new_branch is not None and (not isinstance(new_branch, str) or not BRANCH_RE.fullmatch(new_branch)):
         return INVALID_INPUT
-    if task_exists or branch_exists:
+    if task_exists or branch_exists or worktree_exists:
         return FORK_ARTIFACT_CONFLICT
     recorded_worktree = (record.get("git") or {}).get("worktree")
     if record["harness"] == "kilo" and (live.target_worktree is None or live.target_worktree != recorded_worktree):
@@ -737,6 +877,35 @@ def validate_fork(conn: sqlite3.Connection, checkpoint_id: str, *, live: LiveSta
     return None
 
 
+def validate_worktree_restore(conn: sqlite3.Connection, checkpoint_id: str, *, live: LiveState,
+                              confirm: bool = False, discard_worktree_changes: bool = False) -> str | None:
+    """Return ``None`` when resetting the existing worktree to the checkpoint head is confirmed (R19A).
+
+    This is the only destructive checkpoint operation.  It requires both ``confirm=True`` (like every consequential
+    action) and the explicit ``discard_worktree_changes=True`` acknowledgement; a missing discard acknowledgement is
+    ``discard_unconfirmed`` (checked first, so the common accidental call gets the destructive warning).  The
+    worktree being moved is *not* a refusal here: moving it is the point.  Only a checkpoint that is still ``valid``
+    qualifies, and an active run or a ``MERGED`` task is always refused.
+    """
+    record, code = _load(conn, checkpoint_id, live.project)
+    if code:
+        return code
+    if not discard_worktree_changes:
+        return DISCARD_UNCONFIRMED
+    if not confirm:
+        return CONFIRM_REQUIRED
+    if record.get("state") != "valid":
+        return CHECKPOINT_NOT_VALID
+    recorded = record.get("git") or {}
+    if not recorded.get("worktree") or not _valid_head(recorded.get("head")):
+        return INVALID_INPUT
+    if live.task_state == "MERGED":
+        return TASK_MERGED
+    if live.run_active:
+        return RUN_ACTIVE
+    return None
+
+
 # ----------------------------------------------------------------------------------------------- plans
 def _require(conn: sqlite3.Connection, checkpoint_id: str) -> dict[str, Any]:
     record = get_checkpoint(conn, checkpoint_id)
@@ -752,25 +921,222 @@ def _snapshot_path(record: Mapping[str, Any], supplied: str | None) -> str | Non
     return snapshot.get("path") or (snapshot.get("locator") or {}).get("path")
 
 
+def plan_resume(conn: sqlite3.Connection, checkpoint_id: str, *, builder: ArgvBuilder,
+                prompt: str | None = None, worktree: str | None = None) -> list[str]:
+    """Return the harness argv that resumes the recorded session through the injected builder (R19A).
+
+    Resume continues the *recorded* session as a new attempt in the existing worktree: ``fork`` is always false and
+    no snapshot path is passed.  A snapshot is a fork-from-copy, never silently a continuation, so it is planned by
+    :func:`plan_fork` rather than here.  Never runs anything.
+    """
+    record = _require(conn, checkpoint_id)
+    cwd = worktree or (record.get("git") or {}).get("worktree")
+    argv = builder(harness=record["harness"], session_id=record["session_id"], cwd=cwd, prompt=prompt,
+                   fork=False, snapshot_path=None)
+    return list(argv)
+
+
 def plan_restore(conn: sqlite3.Connection, checkpoint_id: str, *, builder: ArgvBuilder,
                  prompt: str | None = None, snapshot_path: str | None = None,
                  worktree: str | None = None) -> list[str]:
-    """Return the harness argv for a restore through the injected builder.  Never runs anything."""
+    """Deprecated pre-R19A restore planner.
+
+    It delegates to :func:`plan_resume` unless a snapshot exists; the legacy snapshot path forks from a copy (the
+    behaviour the R16B design asks to move to :func:`plan_fork`).  New callers use ``plan_resume`` (no fork) or
+    ``plan_fork`` (explicit fork) so a snapshot is never presented as "the same session continued".
+    """
     record = _require(conn, checkpoint_id)
-    cwd = worktree or (record.get("git") or {}).get("worktree")
     path = _snapshot_path(record, snapshot_path)
+    if path is None:
+        return plan_resume(conn, checkpoint_id, builder=builder, prompt=prompt, worktree=worktree)
+    cwd = worktree or (record.get("git") or {}).get("worktree")
     argv = builder(harness=record["harness"], session_id=record["session_id"], cwd=cwd, prompt=prompt,
-                   fork=path is not None, snapshot_path=path)
+                   fork=True, snapshot_path=path)
     return list(argv)
+
+
+def plan_fork_worktree(conn: sqlite3.Connection, checkpoint_id: str, *, command_id: str | None = None,
+                       new_task: str | None = None, new_branch: str | None = None,
+                       target_worktree: str | None = None, task_exists: bool = False,
+                       branch_exists: bool = False, worktree_exists: bool = False) -> dict[str, Any]:
+    """Return the git worktree plan for a fork: artifacts plus ``git worktree add -b <branch> <path> <head>``.
+
+    The new task id, branch and path default to deterministic functions of the checkpoint and ``command_id``.  Any
+    existing artifact — task, branch or path — is ``fork_artifact_conflict``; a fork never deletes or reuses one.
+    The returned ``git_argv`` is executed through the injected ``git(argv, cwd)`` runner by the caller, from the
+    checkpoint's own worktree.
+    """
+    record = _require(conn, checkpoint_id)
+    artifacts = _derive_fork_artifacts(record, command_id, new_task=new_task, new_branch=new_branch,
+                                       target_worktree=target_worktree)
+    _validate_fork_artifacts(artifacts)
+    if task_exists or branch_exists or worktree_exists or os.path.exists(artifacts["worktree"]):
+        raise CheckpointRefused(FORK_ARTIFACT_CONFLICT, "a fork artifact already exists")
+    argv = ["worktree", "add", "-b", artifacts["branch"], artifacts["worktree"], artifacts["head"]]
+    return {**artifacts, "git_argv": argv}
 
 
 def plan_fork(conn: sqlite3.Connection, checkpoint_id: str, *, builder: ArgvBuilder, prompt: str,
               new_task: str | None = None, new_branch: str | None = None, target_worktree: str | None = None,
-              snapshot_path: str | None = None) -> list[str]:
-    """Return the harness argv for a fork through the injected builder.  Never runs anything."""
+              snapshot_path: str | None = None, command_id: str | None = None, task_exists: bool = False,
+              branch_exists: bool = False, worktree_exists: bool = False) -> list[str]:
+    """Return the harness argv for a fork through the injected builder.  Never runs anything.
+
+    This is the harness half of the fork; :func:`plan_fork_worktree` supplies the git half.  The new artifacts are
+    derived and collision-checked here too, so a caller cannot fork into an existing task/branch/path.
+    """
+    checkout = plan_fork_worktree(conn, checkpoint_id, command_id=command_id, new_task=new_task,
+                                  new_branch=new_branch, target_worktree=target_worktree,
+                                  task_exists=task_exists, branch_exists=branch_exists,
+                                  worktree_exists=worktree_exists)
     record = _require(conn, checkpoint_id)
-    cwd = target_worktree or (record.get("git") or {}).get("worktree")
     path = _snapshot_path(record, snapshot_path)
-    argv = builder(harness=record["harness"], session_id=record["session_id"], cwd=cwd, prompt=prompt,
-                   fork=True, snapshot_path=path)
+    argv = builder(harness=record["harness"], session_id=record["session_id"], cwd=checkout["worktree"],
+                   prompt=prompt, fork=True, snapshot_path=path)
     return list(argv)
+
+
+def plan_fork_operation(conn: sqlite3.Connection, checkpoint_id: str, *, builder: ArgvBuilder, command_id: str,
+                        prompt: str, new_task: str | None = None, new_branch: str | None = None,
+                        target_worktree: str | None = None, snapshot_path: str | None = None,
+                        task_exists: bool = False, branch_exists: bool = False,
+                        worktree_exists: bool = False) -> dict[str, Any]:
+    """The complete fork plan: git worktree step, artifacts and the harness argv.  Never runs anything."""
+    checkout = plan_fork_worktree(conn, checkpoint_id, command_id=command_id, new_task=new_task,
+                                  new_branch=new_branch, target_worktree=target_worktree,
+                                  task_exists=task_exists, branch_exists=branch_exists,
+                                  worktree_exists=worktree_exists)
+    record = _require(conn, checkpoint_id)
+    path = _snapshot_path(record, snapshot_path)
+    argv = builder(harness=record["harness"], session_id=record["session_id"], cwd=checkout["worktree"],
+                   prompt=prompt, fork=True, snapshot_path=path)
+    return {**checkout, "harness_argv": list(argv)}
+
+
+def plan_worktree_restore(conn: sqlite3.Connection, checkpoint_id: str, *, live: LiveState, git: GitRunner,
+                          confirm: bool = True, discard_worktree_changes: bool = False,
+                          now: datetime | str | None = None) -> dict[str, Any]:
+    """Create the rescue ref and return the reset plan (R19A; destructive).
+
+    It first refuses with :func:`validate_worktree_restore`'s code when any gate fails.  It then, using the injected
+    ``git`` runner:
+
+    1. reads the current ``HEAD`` and porcelain status;
+    2. when the worktree is dirty, commits the dirty tracked state with ``git stash create`` (which does not touch
+       the worktree) and uses that commit as the rescue target; a clean worktree rescues ``HEAD`` itself;
+    3. creates ``refs/nexus/rescue/<checkpoint>-<stamp>`` with ``git update-ref`` and verifies it;
+    4. returns ``reset_argv`` (``git reset --hard <checkpoint head>``) for the caller to execute.
+
+    Any failure in 1–3 is ``rescue_ref_failed`` *before* the reset: nothing destructive has happened.
+    """
+    code = validate_worktree_restore(conn, checkpoint_id, live=live, confirm=confirm,
+                                     discard_worktree_changes=discard_worktree_changes)
+    if code:
+        raise CheckpointRefused(code)
+    record = _require(conn, checkpoint_id)
+    recorded = record.get("git") or {}
+    worktree = recorded["worktree"]
+    target_head = recorded["head"]
+    rescue_ref = f"{RESCUE_REF_PREFIX}{_safe_ref_component(record['checkpoint_id'])}-{_stamp(now)}"
+    try:
+        current_head = _git_text(git, ["rev-parse", "HEAD"], worktree).strip()
+        if not _valid_head(current_head):
+            raise ValueError("current HEAD is not a commit id")
+        status = _git_text(git, ["status", "--porcelain"], worktree)
+        dirty = bool(status.strip())
+        rescue_commit = current_head
+        if dirty:
+            rescue_commit = _git_text(git, ["stash", "create"], worktree).strip()
+            if not _valid_head(rescue_commit):
+                raise ValueError("git stash create produced no commit for the dirty worktree")
+        _git_text(git, ["update-ref", rescue_ref, rescue_commit], worktree)
+        verified = _git_text(git, ["rev-parse", "--verify", f"{rescue_ref}^{{commit}}"], worktree).strip()
+        if verified != rescue_commit:
+            raise ValueError("the rescue ref did not resolve to the rescued commit")
+    except CheckpointRefused as exc:
+        if exc.code == INVALID_INPUT:
+            raise
+        raise CheckpointRefused(RESCUE_REF_FAILED, str(exc)) from exc
+    except Exception as exc:
+        raise CheckpointRefused(RESCUE_REF_FAILED, str(exc)) from exc
+    return {
+        "checkpoint_id": checkpoint_id,
+        "worktree": worktree,
+        "branch": recorded.get("branch"),
+        "current_head": current_head,
+        "target_head": target_head,
+        "rescue_ref": rescue_ref,
+        "rescue_commit": rescue_commit,
+        "dirty": dirty,
+        "reset_argv": ["reset", "--hard", target_head],
+    }
+
+
+def record_operation(conn: sqlite3.Connection, *, command_id: str, checkpoint_id: str, kind: str, result: str,
+                     created_by: str = "cli", new_task_id: str | None = None, new_run_id: str | None = None,
+                     new_session_id: str | None = None, new_branch: str | None = None,
+                     new_commit: str | None = None, detail: Any = None,
+                     now: datetime | str | None = None) -> dict[str, Any]:
+    """Record one ``checkpoint_operations`` row per command id, idempotently (R19A).
+
+    The same ``command_id`` with the same payload returns the first row (whatever its result); a different payload
+    for that id is ``command_id_conflict``.  The payload is the operation's semantic fields, so a retry may pass a
+    new ``now``.  A command id is never reused to rewrite history.
+    """
+    command_id = _text(command_id, "command_id", MAX_ID)
+    checkpoint_id = _text(checkpoint_id, "checkpoint_id", MAX_ID)
+    kind = _text(kind, "kind", 40)
+    if kind not in OPERATION_KINDS:
+        raise CheckpointRefused(INVALID_INPUT, f"kind must be one of {OPERATION_KINDS}")
+    result = _text(result, "result", 40)
+    if result not in OPERATION_RESULTS:
+        raise CheckpointRefused(INVALID_INPUT, f"result must be one of {OPERATION_RESULTS}")
+    created_by = _text(created_by, "created_by", MAX_ID)
+    if not ISSUER_RE.fullmatch(created_by):
+        raise CheckpointRefused(INVALID_INPUT, "created_by must be desktop, cli or device:<id>")
+    new_task_id = _text(new_task_id, "new_task_id", 64, optional=True)
+    if new_task_id is not None and not TASK_RE.fullmatch(new_task_id):
+        raise CheckpointRefused(INVALID_INPUT, "invalid new task id")
+    new_branch = _text(new_branch, "new_branch", 255, optional=True)
+    if new_branch is not None and not BRANCH_RE.fullmatch(new_branch):
+        raise CheckpointRefused(INVALID_INPUT, "invalid new branch")
+    new_commit = _text(new_commit, "new_commit", 64, optional=True)
+    if new_commit is not None and not _valid_head(new_commit):
+        raise CheckpointRefused(INVALID_INPUT, "new_commit is not a commit id")
+    new_run_id = _text(new_run_id, "new_run_id", MAX_ID, optional=True)
+    new_session_id = _text(new_session_id, "new_session_id", MAX_ID, optional=True)
+    try:
+        detail_json = None if detail is None else _json(detail)
+    except (TypeError, ValueError) as exc:
+        raise CheckpointRefused(INVALID_INPUT, f"detail is not JSON-serializable: {exc}") from None
+
+    requested = {
+        "checkpoint_id": checkpoint_id, "kind": kind, "new_task_id": new_task_id, "new_run_id": new_run_id,
+        "new_session_id": new_session_id, "new_branch": new_branch, "new_commit": new_commit, "result": result,
+        "detail_json": detail_json, "created_by": created_by,
+    }
+    existing = _query(conn, "SELECT * FROM checkpoint_operations WHERE command_id=?", (command_id,))
+    if existing:
+        if _operation_payload(existing[0]) != _operation_payload(requested):
+            raise CheckpointRefused(COMMAND_ID_CONFLICT, "command_id reused with a different payload")
+        return _parse_operation(existing[0])
+
+    if get_checkpoint(conn, checkpoint_id) is None:
+        raise CheckpointRefused(CHECKPOINT_NOT_FOUND)
+    operation_id = f"OP-{_stamp(now)}-{secrets.token_hex(3)}"
+    created_utc = _utc(now)
+    try:
+        conn.execute(
+            "INSERT INTO checkpoint_operations (operation_id, command_id, checkpoint_id, kind, new_task_id, "
+            "new_run_id, new_session_id, new_branch, new_commit, result, detail_json, created_by, created_utc) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (operation_id, command_id, checkpoint_id, kind, new_task_id, new_run_id, new_session_id, new_branch,
+             new_commit, result, detail_json, created_by, created_utc),
+        )
+    except sqlite3.IntegrityError:
+        existing = _query(conn, "SELECT * FROM checkpoint_operations WHERE command_id=?", (command_id,))
+        if existing and _operation_payload(existing[0]) == _operation_payload(requested):
+            return _parse_operation(existing[0])
+        raise CheckpointRefused(COMMAND_ID_CONFLICT, "command_id reused with a different payload") from None
+    row = _query(conn, "SELECT * FROM checkpoint_operations WHERE command_id=?", (command_id,))[0]
+    return _parse_operation(row)
