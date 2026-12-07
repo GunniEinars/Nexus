@@ -407,7 +407,8 @@ def _ev(kind: str, payload: dict, **kw) -> dict:
     return contracts.make_event(kind, project_id=project_id(), payload=payload, **kw)
 
 
-def worker_route_refusal(model: str, cfg: dict, harness: str | None = None) -> str | None:
+def worker_route_refusal(model: str, cfg: dict, harness: str | None = None,
+                         transport: str | None = None) -> str | None:
     """D72/T3: deny by default. A worker model must stay on an authorized route, checked at dispatch and again in
     launch() (every attempt: first run, retry, correction).
     - Kilo: `provider/model` with the provider in allowed_worker_providers. A bare model is refused, because Kilo would
@@ -425,6 +426,12 @@ def worker_route_refusal(model: str, cfg: dict, harness: str | None = None) -> s
         if not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
             return f"agy model {model!r} is not an agy model slug (see `agy models`); not dispatched (D92)"
         return None
+    if transport == "acp":  # D95/D108: ACP needs a pinned authorized model and mode0
+        if security_profile(cfg) == RESTRICTED_WORKERS:
+            return ("transport acp is not available under restricted-workers yet (Low pipes, D95 §3); not dispatched "
+                    "and never downgraded to headless")
+        if "/" not in str(model) or str(model).split("/", 1)[0] not in allowed:
+            return f"transport acp needs a pinned model of an authorized provider, not {model!r}; not dispatched (D95)"
     if harness == "codex":  # D96: Codex only when the owner allowed it for the project; model "default" or a plain id
         if "codex" not in allowed:
             return ("harness codex is not an authorized worker route for this project (allowed_worker_providers lacks "
@@ -1003,6 +1010,8 @@ def worker_provider(task: dict | None = None) -> str:
     _need()
     if task is not None and task.get("harness") in TASK_HARNESSES:
         return task["harness"]
+    if task is not None and task.get("transport") == "acp":  # D108: nexus_acp run-log lines (acp normalizer)
+        return "acp"
     import profiles
     return "kilo" if profiles.harness_id(S.worker_command) == "kilo" else "stub"
 
@@ -1641,7 +1650,7 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     if str(task.get("model", cfg["model"])).startswith("<"):
         raise RuntimeError("worker model is a placeholder; set runtime.model in the configuration")
     harness = task_harness(task)
-    why_route = worker_route_refusal(task.get("model", cfg["model"]), cfg, harness)
+    why_route = worker_route_refusal(task.get("model", cfg["model"]), cfg, harness, task.get("transport"))
     if why_route:  # T3: every attempt rechecks the route, not only the first dispatch
         raise RuntimeError(why_route)
     if harness == "agy":  # D92: entitlement and personal route, every attempt; stops at quota exhaustion
@@ -1829,7 +1838,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         args.append(text)
     rec = {"task": tid, "attempt": int(attempt), "start": now(), "start_epoch": time.time(), "pid": os.getpid(),
            "pid_start": proc_start(os.getpid())}  # A08: lets a restarted supervisor adopt this runner
-    Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    write_json_atomic(Path(run_rec), rec)  # D109: readers never see a torn run record
     with open(log, "w", encoding="utf-8") as out:
         env, dropped_env = worker_env(child_env(), task.get("model", cfg["model"]), cfg)  # D72 (G4)
         env["PATH"] = os.pathsep.join(S.extra_path + [env.get("PATH", "")])
@@ -1891,12 +1900,17 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             rec["msys_guarded"] = guard.names
             proc = job.spawn_low([lowil.resolve_exe(args[0]), *args[1:]], cwd=workdir, env=env, stdout=out,
                                  stdin=stdin_f)
+        elif task.get("transport") == "acp":
+            out.close()  # the ACP runner appends {"nexus_acp": event} lines to the run log itself (D95 §5)
+            acp_out = run_acp_task(tid, attempt, task, text, job, env, Path(log), cfg, rec, run_rec)
+            proc, code, ended_by = acp_out
         else:
             proc = job.spawn(args, cwd=task["worktree"], stdin=stdin_f or subprocess.DEVNULL, stdout=out,
                              stderr=subprocess.STDOUT, env=env)
-        rec.update(worker_pid=proc.pid, worker_start=proc_start(proc.pid), job_owned=job.owned)
-        Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
-        code, ended_by = monitor_owned_run(tid, proc, job, Path(log), cfg)
+        if task.get("transport") != "acp":
+            rec.update(worker_pid=proc.pid, worker_start=proc_start(proc.pid), job_owned=job.owned)
+            write_json_atomic(Path(run_rec), rec)  # D109: readers never see a torn run record
+            code, ended_by = monitor_owned_run(tid, proc, job, Path(log), cfg)
         rec.update(job.accounting())
         try:  # N6/D80: escapees still alive at run end are recorded (normal end terminates nothing)
             rec["escaped_alive_at_end"] = job.track()["escaped_alive"]
@@ -1914,21 +1928,86 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             release_heavy_of(tid)  # a Low worker's lane never outlives its run
             rec["broker_audit"] = audit_log
             guard.close()
-    session = None
+    session = rec.get("acp_session_id")  # D108: an ACP turn reports its session directly
     try:
-        with open(log, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                m = re.search(r'"sessionID"\s*:\s*"([^"]+)"', line)
-                if m:
-                    session = m.group(1)
-                    break
+        if session is None:
+            with open(log, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    m = re.search(r'"sessionID"\s*:\s*"([^"]+)"', line)
+                    if m:
+                        session = m.group(1)
+                        break
     except OSError:
         pass
     if os.environ.get("ADCC_SLOT"):
         unlink_retry(Path(os.environ["ADCC_SLOT"]))  # D40: free the cross-project slot
     rec.update(end=now(), end_epoch=time.time(), exit_code=code, session_id=session,
                guard_loaded_advanced=(marker.stat().st_mtime if marker and marker.exists() else 0) > guard_before)
-    Path(run_rec).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    write_json_atomic(Path(run_rec), rec)  # D109: readers never see a torn run record
+
+
+def acp_kilo_config(model: str) -> dict:
+    """D95 §1/D108: the NEXUS-owned Kilo configuration for an ACP run. `kilo acp` has no `-m`, so the model is pinned
+    here: only the task's authorized provider is enabled, the model and small model are the task's, MCP is empty, and
+    edits and commands are `ask`, so every one reaches the NEXUS permission policy (acp_policy)."""
+    out = mode1_kilo_config(model)
+    perm = dict(out["permission"])
+    perm.update(edit="ask", bash="ask", external_directory="deny", task="deny")
+    out["permission"] = perm
+    return out
+
+
+def run_acp_task(tid: str, attempt: str, task: dict, text: str, job, env: dict, log: Path, cfg: dict, rec: dict,
+                 run_rec: str):
+    """D108: one ACP worker turn. The agent (`kilo acp`) starts inside the task's owned job with pipes; the turn runs
+    in a thread (acp_runner) while this thread applies the usual D34 monitor (owner cancel, wall clock, stall) to
+    the agent process. Returns (proc, exit_code, ended_by). Exit code 0 only for a completed turn without error."""
+    import threading
+    import acp_policy
+    import acp_runner
+    kcfg = RUNS / f"{tid}-{attempt}.kilo-acp.json"
+    kcfg.write_text(json.dumps(acp_kilo_config(task.get("model", cfg["model"])), indent=2), encoding="utf-8")
+    env = dict(env, KILO_CONFIG=str(kcfg), KILO_DISABLE_AUTOUPDATE="1")
+    err = open(RUNS / f"{tid}-{attempt}.acp-stderr.log", "w", encoding="utf-8")
+    holder: dict = {}
+
+    def launcher(argv, cwd):
+        p = job.spawn(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env)
+        holder["proc"] = p
+        return p
+    audit: list[dict] = []
+    policy = acp_policy.workspace_policy(task["worktree"], lambda r: audit.append(r) if len(audit) < 500 else None)
+    cancel = threading.Event()
+    resume = task.get("session_id") if int(attempt) > 1 and task.get("resume_session", True) else None
+    timeout = float(cfg.get("task_timeout_seconds") or 0) or None
+    box: dict = {}
+
+    def turn():
+        box["r"] = acp_runner.run_acp_worker(launcher, [*S.worker_command, "acp"], task["worktree"], text, None,
+                                             cancel, timeout, resume, log_path=str(log), permission_policy=policy)
+    th = threading.Thread(target=turn, name=f"acp-{tid}", daemon=True)
+    th.start()
+    for _ in range(600):  # the agent is started by the turn; wait for its process (or an early failure)
+        if "proc" in holder or not th.is_alive():
+            break
+        time.sleep(0.05)
+    proc = holder.get("proc")
+    code, ended_by = None, None
+    if proc is not None:
+        rec.update(worker_pid=proc.pid, worker_start=proc_start(proc.pid), job_owned=job.owned, transport="acp")
+        write_json_atomic(Path(run_rec), rec)  # D109: readers never see a torn run record
+        if (STATE / f"CANCEL-{tid}").exists():
+            cancel.set()
+        code, ended_by = monitor_owned_run(tid, proc, job, log, cfg)
+        if ended_by:
+            cancel.set()
+    th.join(timeout=30)
+    err.close()
+    r = box.get("r") or {"error": "ACP turn did not finish"}
+    rec.update(acp_session_id=r.get("session_id"), acp_stop_reason=r.get("stop_reason"), acp_error=r.get("error"),
+               acp_cancelled=bool(r.get("cancelled")), acp_permission_audit=audit[:200])
+    ok = not r.get("error") and r.get("stop_reason") not in (None, "cancelled", "refusal")
+    return proc, (0 if ok and not ended_by else (code if code not in (None, 0) else 1)), ended_by
 
 
 AGY_DONE_NAME = ".nexus-done.json"
@@ -2312,7 +2391,9 @@ def _verification(c: dict, cfg: dict):
     if spec is None:
         return "failed", {"name": name, "check": why}
     rec_file = _vdir() / f"{cid}.json"
-    rec = json.loads(rec_file.read_text(encoding="utf-8")) if rec_file.exists() else None
+    rec = read_done_file(rec_file)  # D109: the verify runner replaces this file; a mid-write read is transient
+    if rec is NOT_YET:
+        return None  # look again on the next tick; never abort the tick (2026-12-07 promotion failure)
     head = _base_head()
     if rec and rec.get("state") == "running":
         if alive(rec.get("runner_pid", 0), rec.get("runner_start")):
@@ -2673,7 +2754,7 @@ def tick(cfg: dict) -> None:
                 import localroute  # D61: a local-model worker starts only on a verified local route; no fallback
                 model = t.get("model", cfg["model"])
                 try:
-                    why_route = worker_route_refusal(model, cfg, task_harness(t))
+                    why_route = worker_route_refusal(model, cfg, task_harness(t), t.get("transport"))
                 except RuntimeError as exc:
                     why_route = str(exc)
                 if not why_route:

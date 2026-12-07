@@ -2339,3 +2339,41 @@ The former strict-xfail tests in `tests/test_state_invariants.py` now pass; they
     when no supervisor runs.
 - **Tests** (`tests/test_checkpoint_wiring.py`): the migration; creation with a fake home; each refusal with its
   code and nothing created; the API list and queued creation.
+
+## D108 — ACP worker dispatch, mode0 (MORN §21; D95 §1, §2, §5)
+
+- **Opt-in.** A task opts in with `transport: "acp"`. Dispatch is refused before launch, every attempt, when the
+  model is not `provider/model` of an authorized provider, or when the project runs restricted-workers. ACP under
+  restricted-workers needs Low pipes (D95 §3) and is never downgraded to headless.
+- **Model pinning** (D95 §1). `kilo acp` has no `-m`, so each run gets a NEXUS-owned `KILO_CONFIG`
+  (`acp_kilo_config`), derived from `mode1_kilo_config`:
+  - only the task's provider is enabled;
+  - model and small model are the task's;
+  - no MCP;
+  - edit and bash `ask`, `external_directory` and `task` `deny`;
+  - autoupdate off.
+- **Execution.** The agent (`<worker_command> acp`) starts inside the task's owned job with pipes. The turn runs in
+  a thread (`acp_runner.run_acp_worker`). The runner thread applies the usual D34 monitor to the agent process:
+  owner cancel, wall clock, stall, job termination.
+- **Permissions** (D95 §2). Requests go to `acp_policy.workspace_policy` (R11A). The run record keeps up to 200
+  content-free audit records.
+- **Events** (D95 §5). The run log holds `{"nexus_acp": event}` lines. Provider attribution is `acp`, so the R11B
+  normalizer ingests them.
+- **Run record:** session id, stop reason, error and cancelled flag. Exit code 0 only for a completed turn.
+- **Tests** (`tests/test_acp_dispatch.py`, stub ACP agent): pinned config and ingest; policy audit; owner
+  cancellation; refusals with the legitimate path.
+- **Not yet done:** live qualification against the real `kilo acp`, with model attribution verified on a real
+  DeepSeek turn (next).
+
+## D109 — Torn-read fixes found by promotion and gate runs (MORN §23 intermittent work)
+
+- **Verification records.** Promotion `4098fdf26a1d` failed with `test_goals::test_verification_is_bounded...`: a
+  `PermissionError` reading `verify/<criterion>.json` while its runner replaced it aborted the tick. This is a
+  product defect of the D24 class, and very likely the "intermittent goals failure" R13C recorded.
+  - `_verification` now reads through `read_done_file`. A fresh unreadable record means "look again next tick"; one
+    still malformed after 10 s counts as absent and is rescheduled.
+  - Regression: `tests/test_verify_record_race.py`, with a simulated sharing violation and the legitimate collection
+    path.
+- **Run records** are now written atomically (`write_json_atomic`, four places in `runworker`). Before this a reader
+  could see an empty file mid-write; the D108 ACP cancel test hit exactly that in its own polling.
+- **Classification.** These are fixed defects. The rerun passing is not used as evidence.

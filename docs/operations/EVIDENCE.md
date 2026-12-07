@@ -1365,3 +1365,30 @@ their tests now passing, and the legitimate paths kept:
   - **Correction:** the `App.tsx` line was reverted in canonical (tsc exit 0, vitest exit 0). `ServiceHealth` and
     the `/v1/services` route stay; the panel is simply not mounted until the owner decides `approve scope:R13D`.
   - R13D stays WORKER_DONE.
+
+## Morning 2026-12-07: interruption review, recovery, MORN/ACT100/SETUI work (07:44–09:50 UTC)
+
+- **State after the overnight interruption** (07:45, observed, nothing restarted):
+  - Both supervisors (pids 49328 and 79200), the API (87056) and the keeper (78308) were alive with the same pids
+    on the dedicated Python. The keeper made no restarts overnight and its status was `ok`.
+  - No runners, no orphaned harness processes (only the owner's Trae Kilo and Claude), all worktrees clean, no
+    lease held.
+  - G21 verify: 0 of 287 readable. `codex login status` = ChatGPT.
+- **Power evidence** (System log, Kernel-Power, read-only): Modern Standby 03:26:32–06:57:39 and 07:03:50–07:32:48
+  UTC. No reboot and no shutdown. No NEXUS process ended.
+- **Classification.** Infrastructure survival through standby and network loss is **observed**. Task recovery under
+  network loss was **not exercised**: no worker was running (the last finished at 03:12:32). It is qualified by
+  simulated outages instead (D105, `tests/test_network_resilience.py`).
+- **Principal capacity.** 40 of 40 for 2026-12-07 (Greenwich Standard Time, UTC+0, reset at local midnight).
+  - ACT100 applied at 08:05 without a restart. Activation 41 ran at 08:05:37: R13A, R13C and R13D reviewed and
+    merged, 105 events acknowledged, full suite on dcc-auto's main 1655 passed.
+  - Dated form since the deploy: limit 100 today, default 40, consumed 41.
+- **R13D.** Owner approval executed (`approve scope:R13D`, cli, 07:46:18). Exact diff: the prop `bridge={bridge}`.
+  Integrated. The scope gate (D102) refused and accepted as tested.
+- **Interpreter.** R14A and R14B dispatched with `worker_python` = `~/.nexus-tools/python/3.14.10/python.exe`
+  (D104 live).
+- **Gates.**
+  - 664baae: 1672 passed. dc886d5: 1678 passed, promoted (1598).
+  - 4098fdf (D107): 1685 passed in the gate, but promotion refused (1 failed: the verification torn read, fixed in
+    D109).
+  - D108 gate: 1 failed, an ACP test's own torn read (fixed in D109).
