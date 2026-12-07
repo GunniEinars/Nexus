@@ -22,6 +22,20 @@ sys.path.insert(0, str(ROOT / "privacy"))
 
 import orch  # noqa: E402
 
+
+#: D110: variables a NEXUS supervisor exports to its runners and principal. A suite run from such a context (a
+#: worker's or the principal's own `pytest`) inherited them, so every dispatching test took and released slots in the
+#: LIVE `<data root>/slots` (2026-12-07: the live slot files vanished while three workers ran, and the cross-project
+#: cap stopped holding). Every test starts without them; a test that needs a data root sets its own.
+NEXUS_RUNTIME_VARS = ("DCC_DATA_ROOT", "DCC_PROJECT_ID", "DCC_RUNTIME", "ADCC_SLOT", "ADCC_TASK_ID", "ADCC_ROLE",
+                      "ADCC_ATTEMPT", "ADCC_DONE_FILE", "ADCC_STATE_DIR", "ADCC_BROKER_PIPE", "ADCC_BROKER_CLIENT")
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_nexus_env(monkeypatch):
+    for name in NEXUS_RUNTIME_VARS:
+        monkeypatch.delenv(name, raising=False)
+
 GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
 
 

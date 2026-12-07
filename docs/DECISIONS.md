@@ -2377,3 +2377,19 @@ The former strict-xfail tests in `tests/test_state_invariants.py` now pass; they
 - **Run records** are now written atomically (`write_json_atomic`, four places in `runworker`). Before this a reader
   could see an empty file mid-write; the D108 ACP cancel test hit exactly that in its own polling.
 - **Classification.** These are fixed defects. The rerun passing is not used as evidence.
+
+## D110 — Test runs are hermetic against live NEXUS state
+
+- **Found 2026-12-07 10:33.** While R14C, R14E and R14F were running, the live `~/.dcc/slots` became empty, and the
+  cross-project cap of 2 stopped holding (three workers ran).
+- **Cause.** The supervisor exports `DCC_DATA_ROOT` and other runtime variables to its runners and to the principal.
+  When the dcc-auto principal ran the full suite, which it does on review, the tests inherited the live data root.
+  Every dispatching test then acquired and released slots in the live `slots` folder.
+- **Fix.** `tests/conftest.py` has an autouse fixture that clears `DCC_DATA_ROOT`, `DCC_PROJECT_ID`, `DCC_RUNTIME`,
+  `ADCC_SLOT`, `ADCC_TASK_ID`, `ADCC_ROLE`, `ADCC_ATTEMPT`, `ADCC_DONE_FILE`, `ADCC_STATE_DIR`, `ADCC_BROKER_PIPE` and
+  `ADCC_BROKER_CLIENT` for every test. Tests that need a data root set their own, as they already did.
+  - Regression: `tests/test_hermetic_env.py`. It passes even with `DCC_DATA_ROOT` pointing at the live root.
+- **Live remediation.** The slot records of the two live runners (R14E pid 98384, R14F pid 119352) were restored
+  with pid and creation time. QACP1 then waited for a free slot as the cap requires.
+- **Disclosed.** R14C's second attempt ran over the owner's cap (three workers) until it ended. Worker prompts
+  already said to unset these variables. Prompts are not enforcement; the fixture is.
