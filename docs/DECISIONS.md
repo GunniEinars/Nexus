@@ -2923,3 +2923,52 @@ explicit opt-in.
   start stubbed.
 
 Also the guard user-agent test. The Rust code compiles (`cargo check`).
+
+
+## D124 — Architecture direction for a self-sufficient, multi-device NEXUS (PORTABLE)
+
+**Owner mandate PORTABLE (permanent, 2026-12-07 23:40Z).** NEXUS is for many computers, not this one:
+- it sets itself up after installation;
+- the user configures it their way, enters keys in the app, and links or syncs with their tools (Kilo, Trae, others);
+- a phone with the mobile app pairs and syncs with the desktop;
+- all of it is user-friendly.
+
+**Principles. Every new or changed feature must satisfy them; review rejects work that does not.**
+1. **Nothing machine-specific in code or committed config.** User names, absolute paths, tool install locations,
+   ports and interpreter aliases come from:
+   - discovery (D59 host profile);
+   - a setting with a safe default;
+   - or a guided step.
+
+   Paths are derived from the installation, as with the D123 sign-in start. R23A inventories every current
+   violation.
+2. **A first-run wizard in the desktop app.**
+   - The steps: runtime check, data root, tool discovery and linking, service keys (D123), first project, services
+     and the start at sign-in, phone pairing.
+   - Each step detects state first, offers one action, and explains a failure in plain words.
+   - Every step is re-runnable from Settings. No terminal step remains for a normal user.
+3. **Linking, not assuming.**
+   - Harnesses (Kilo, Claude Code, Codex, Antigravity, local runtimes) are found by bounded discovery of known
+     per-user locations and PATH, never a profile-wide search (RGSEARCH).
+   - The chosen binary, version and sign-in or key status are stored per host.
+   - Projects refer to a linked harness, not a path. The Kilo path inside a Trae extension, for example, becomes a
+     discovered link.
+4. **Keys and spending stay owner-only.**
+   - Keys are entered in the app, travel on stdin, and are stored with DPAPI (D123).
+   - Billing modes (D113) need the owner's explicit choice on each installation. A fresh installation starts with
+     every billed route disabled (D14).
+5. **Every service is operable from the app:** keeper, API, supervisors, sign-in start (D123), runtime updates
+   (snapshot and promote as an app action), and diagnostics.
+6. **Phone pairing as a user flow.**
+   - Install the mobile app, scan a QR code shown by the desktop, compare the device code (D84), sync.
+   - The network path (LAN, Tailscale Serve, or another tunnel) is a choice the owner makes once in the app, with
+     its security trade-offs shown. Remote access stays off until chosen (D52).
+7. **The runtime travels with the product.** Today the dedicated Python under `~/.nexus-tools` was set up on this
+   computer (D99). A distributable NEXUS bundles or provisions its runtime itself. The **installer and distribution
+   remain unauthorized (C1)** until the owner decides; this design keeps them a packaging step, not a rewrite.
+
+**Plan.**
+1. R23A (DeepSeek, read-only): portability and first-run audit, with a gap list ranked by user impact.
+2. The principal designs the wizard and the link model from it, then splits the work: the protected backend
+   (host links, project→link, runtime provisioning) to the principal, the wizard and pairing UI to workers.
+3. A qualification on a clean Windows user account or a second computer (HO2, owner action) proves the result.
