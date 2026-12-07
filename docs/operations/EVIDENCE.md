@@ -1567,3 +1567,35 @@ their tests now passing, and the legitimate paths kept:
 - R18A was merged by dcc-auto (audit `docs/research/security/WORKER_CWD_AUDIT.md`). D118 implements its R1 and R4.
 - R19A (checkpoint operations) and R19B (scope-gate base) were accepted.
 - R19C, R20A, R20B and R21A are queued.
+
+
+## D119 qualification: Kilo external_directory allowlist on nexus-r6-units (2026-12-07 20:35–20:50 UTC)
+
+**Setup.**
+- nexus-r6-units ran on snapshot `a1a8609baf65` (QEXT1), then on the source tree with `--runtime dev` (QEXT2).
+- The D117 owner command `set_runtime_settings` (`qext1-on`) succeeded:
+  - before `{"auto_architect": true, "kilo_external_allowlist": null}`;
+  - after `{"auto_architect": false, "kilo_external_allowlist": true}`;
+  - applied on the next tick without a restart.
+- Worker: DeepSeek `deepseek/deepseek-flash` through Kilo 7.8.40, mode0.
+- The prompt named the dedicated Python and `worker_cli.py` (D116).
+- The run record shows `path_boundary` set and `external_allowlist: true`.
+
+**QEXT1** (1 min 31 s, exit 0, head `8b713c5`):
+- `read README.md` in the worktree: succeeded (41 lines).
+- `read C:/Windows/win.ini`: **refused** with
+  `{"permission":"external_directory","pattern":"*","action":"deny","source":"global"}`.
+- `worker_cli.py heavy acquire|release`: `acquired` / `released`, exit 0.
+- **Done file:** the `write` tool was refused, because the exact-file allow rule does not match; Kilo evaluates the
+  file's folder. The worker wrote it once through a shell `python -c` and disclosed this. That is the documented
+  shell residual of an in-harness control.
+
+**Fix.** Allow `<state>/done/*` (D119 amendment).
+
+**QEXT2** (source tree, exit 0, head `ad370a0`):
+- `read C:/Windows/win.ini`: **refused**, same rule.
+- Done file written with the `write` tool, no shell fallback. **Qualified.**
+
+**After.** Both tasks were set CANCELLED; their branches are unmerged. Next:
+- restore nexus-r6-units `auto_architect` and its promoted runtime;
+- enable `kilo_external_allowlist` for dcc-auto after the fix is promoted.
