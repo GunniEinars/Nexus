@@ -12,7 +12,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-import mutation_pilot as mp  # noqa: E402
+# A development tool, not runtime: runtime snapshots (dcc SNAPSHOT_PATHS) do not ship tools/, so promotion skips this.
+mp = pytest.importorskip("mutation_pilot", reason="tools/ is not part of a runtime snapshot")
 
 
 def _git(*args: str) -> str:
