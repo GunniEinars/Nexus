@@ -14,6 +14,7 @@ import type { Snapshot } from "../api/types";
 import type { Bridge } from "../api/bridge";
 import { Empty, Kbd, Mono, Unknown } from "../design/primitives";
 import { ServiceHealth } from "../health/ServiceHealth";
+import { PrincipalActivity } from "../settings/PrincipalActivity";
 import type { MotionPref, Shortcut, Theme } from "../shell/preferences";
 import "../shell/motion.css";
 import "./SettingsView.css";
@@ -278,6 +279,11 @@ export function SettingsView({
             <Row label="Advisor consultation" description="Second-opinion consultation for the principal."
                  value={<span>off — consultation not authorized by the owner (D14)</span>} kind="authorization" />
           </Group>
+          {/* R14F: the selected project's allowance, activation history and owner controls. Without a bridge or a
+              selected project there is no report to read, so the panel is not mounted. */}
+          {bridge && snapshot?.project_id && (
+            <PrincipalActivity bridge={bridge} projectId={snapshot.project_id} />
+          )}
         </Category>
 
         <Category id="workers">

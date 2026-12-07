@@ -33,6 +33,7 @@ import { ControlsScreen } from "./ControlsScreen";
 import { DiffScreen } from "./DiffScreen";
 import { GoalsScreen } from "./GoalsScreen";
 import { UsageScreen } from "./UsageScreen";
+import { ActivityScreen } from "./ActivityScreen";
 
 const APP_ROOT = "/app/";
 const PROJECT_ID = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -46,6 +47,7 @@ export type Route =
   | { name: "controls"; projectId: string }
   | { name: "goals"; projectId: string }
   | { name: "usage"; projectId: string }
+  | { name: "activity"; projectId: string }
   | { name: "diff"; projectId: string; taskId: string };
 
 /**
@@ -68,6 +70,7 @@ export function matchRoute(pathname: string): Route {
   if (rest.length === 3 && section === "controls") return { name: "controls", projectId };
   if (rest.length === 3 && section === "goals") return { name: "goals", projectId };
   if (rest.length === 3 && section === "usage") return { name: "usage", projectId };
+  if (rest.length === 3 && section === "activity") return { name: "activity", projectId };
   if (rest.length === 4 && section === "diff" && TASK_ID.test(rest[3])) {
     return { name: "diff", projectId, taskId: rest[3] };
   }
@@ -289,6 +292,16 @@ export function MobileApp({ client, store, initialSecret = null }: MobileAppProp
       case "usage":
         screen = (
           <UsageScreen
+            client={guarded}
+            projectId={route.projectId}
+            onBack={() => navigate(`/app/p/${route.projectId}`)}
+            onPairAgain={goPair}
+          />
+        );
+        break;
+      case "activity":
+        screen = (
+          <ActivityScreen
             client={guarded}
             projectId={route.projectId}
             onBack={() => navigate(`/app/p/${route.projectId}`)}
