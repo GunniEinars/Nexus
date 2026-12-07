@@ -467,6 +467,48 @@ export interface ServicesInfo {
   python: ServicePythonInfo;
 }
 
+// ---------------------------------------------------------------- conversation checkpoints (R14B, D90)
+/** How well a harness can anchor a checkpoint. An unknown future string is never treated as "supported". */
+export type CheckpointSupport = "supported" | "partial" | "unsupported";
+
+export interface CheckpointGit {
+  head: string | null;
+  branch: string | null;
+}
+
+/** Transcript metadata only: the panel never receives or renders transcript content. */
+export interface CheckpointTranscript {
+  support: CheckpointSupport | string | null;
+  kind: string | null;
+}
+
+/** One checkpoint row from `GET /v1/projects/{id}/checkpoints?task=<tid>`. Every string is untrusted text. */
+export interface CheckpointRecord {
+  checkpoint_id: string;
+  task_id: string | null;
+  harness: string;
+  session_id: string | null;
+  state: string;                 // valid | degraded | superseded | archived (unknown is rendered as text)
+  label: string | null;
+  created_utc: string;
+  git: CheckpointGit | null;
+  transcript: CheckpointTranscript | null;
+}
+
+/** The task's checkpoints (newest first as served) plus each harness's support level. */
+export interface CheckpointsInfo {
+  checkpoints: CheckpointRecord[];
+  support: Record<string, CheckpointSupport | string>;
+}
+
+/** The typed outcome of a create request. The bridge resolves with one of these and never throws; an older API
+ *  without the route is `unavailable`, and a `checkpoints.py` refusal keeps its stable code. */
+export type CheckpointCreateResult =
+  | { outcome: "created"; checkpoint_id: string }
+  | { outcome: "refused"; code: string; message: string }
+  | { outcome: "unavailable"; message: string }
+  | { outcome: "failed"; message: string };
+
 // ---- Execution profiles (D46, D50). Options are exact harness tokens from capability manifests.
 export interface ExecutionAppliedRecord {
   control: string;
