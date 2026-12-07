@@ -16,6 +16,7 @@ stable `error` plus an `error_id`, and the detail is logged server-side with tha
 
 Endpoints (JSON unless noted):
   GET /v1/health
+  GET /v1/services                   keeper health and the service interpreter (D99)
   GET /v1/projects
   GET /v1/projects/{id}/snapshot
   GET /v1/projects/{id}/events?after=SEQ&limit=N&task=ID&run=RUN_ID
@@ -576,6 +577,30 @@ class Backend:
         finally:
             db.close()
 
+    def services(self) -> dict:
+        """D99/R13D: what the keeper last observed (status.json) and the service interpreter (service.json). Read-only:
+        never starts, stops or restarts anything. Missing files are reported as unknown, never invented."""
+        kd = self.root / "keeper"
+
+        def read(p: Path):
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+        st = read(kd / "status.json") or {}
+        alive = False
+        try:
+            import orch
+            kp, ks = (kd / "keeper.pid").read_text().split()
+            alive = orch.alive(int(kp), None if ks == "None" else int(ks))
+        except (OSError, ValueError):
+            pass
+        svc = read(self.root / "service.json")
+        return {"keeper": {"enabled": (kd / "enabled").exists(), "running": alive, "utc": st.get("utc"),
+                           "services": st.get("services") or {}},
+                "python": {"path": (svc or {}).get("python") or sys.executable,
+                           "selected": "dedicated" if svc else "current"}}
+
     def host(self) -> dict:
         """D59: identity + the last `dcc host discover` profile (tools, runtimes, hardware). Never runs discovery."""
         import host
@@ -989,6 +1014,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "requests_served": served,
                                         "runtime": self.backend.api_runtime(),
                                         "host": {"host_id": ident.get("host_id"), "name": ident.get("name")}})
+            if parts == ["v1", "services"]:  # D99/R13D: keeper health and the service interpreter; read-only
+                return self._send(200, self.backend.services())
             if parts == ["v1", "projects"]:
                 return self._send(200, {"projects": self.backend.projects()})
             if parts == ["v1", "host"]:

@@ -971,3 +971,24 @@ def test_previews_start_failure_and_timeout_map_to_502_and_504(served, mode, exp
         assert record["url"] is None
     finally:
         _stop_handles(launcher)
+
+
+def test_services_endpoint_reports_keeper_and_interpreter_read_only(served):
+    """D99/R13D: keeper health and the service interpreter, as observed; unknown when nothing was recorded, and
+    reading changes nothing (no keeper is started, no file is created)."""
+    srv, _, state = served
+    root = state.parents[2]
+    code, body, _ = get(srv, "/v1/services")
+    assert code == 200 and body["keeper"] == {"enabled": False, "running": False, "utc": None, "services": {}}
+    assert body["python"]["selected"] == "current" and not (root / "keeper").exists()
+    (root / "keeper").mkdir()
+    (root / "keeper" / "enabled").write_text("x")
+    (root / "keeper" / "status.json").write_text(json.dumps(
+        {"utc": "2026-12-07T01:00:00+00:00", "services": {"supervisor:proj": "ok", "api": "blocked"}}))
+    (root / "service.json").write_text(json.dumps({"python": "C:/x/python.exe"}))
+    code, body, _ = get(srv, "/v1/services")
+    assert body["keeper"]["enabled"] and not body["keeper"]["running"]           # no live keeper pid
+    assert body["keeper"]["services"] == {"supervisor:proj": "ok", "api": "blocked"}
+    assert body["python"] == {"path": "C:/x/python.exe", "selected": "dedicated"}
+    code, _, _ = get(srv, "/v1/services", method="POST")
+    assert code in (404, 405)                                                     # read-only route

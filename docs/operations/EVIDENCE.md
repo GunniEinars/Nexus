@@ -1317,3 +1317,44 @@ their tests now passing, and the legitimate paths kept:
     product defect, and it is unrelated to D101 (the same test passed in the 1550-test gate).
   - **Fix:** a retrying `_read_tasks` helper in the test. It is classified and fixed, not "resolved by a passing
     rerun". Promotion is repeated after the fix.
+
+## CXQ1: one bounded real Codex run under MXC (D100), 2026-12-07 02:44–02:47 UTC
+
+- **Configuration** (dcc-auto owner config, under MXCOMNI/CONSOL):
+  - `codex_sandbox: "mxc"`, `agent_python: "3.14.10"`, `codex_command` = the verified 0.174.0 `codex.exe`;
+  - `codex_task_allowlist: ["CXQ1"]`;
+  - runtime `3bf6ffab409e`.
+- **Route.** The Codex gate passed on the ChatGPT route before the run. No API key was used and there was no paid
+  fallback.
+- **Run:** attempt 4, dispatched 02:44:50, finished 02:46:48 (about 2 minutes).
+  - Codex investigated the repository and wrote `tests/test_codex_argv_edges.py` and `reports/CXQ1.md` in the
+    worktree.
+  - It ran `python -m pytest -q tests/test_codex_argv_edges.py` inside MXC on the dedicated Python: **9 passed**,
+    exit 0.
+- **Self-reported blocker:** the done file says `BLOCKED`, `head` is empty. `git rev-parse` failed inside the sandbox
+  because the worktree's git metadata lies in `~/.dcc/work/dcc-auto/.git`, and the NEXUS profile read-denies
+  `~/.dcc`. As instructed, Codex did not commit and did not try to work around the denial.
+- **Events** (store, attempt 4): 53 structured events.
+  - 20 `tool.started` and 20 `tool.completed`, 3 `message.final`, `session.started` (Codex thread
+    `01a24e63-c6f1-7993-a061-a406f8ce5fcb`), `test.result`, `usage.observed`, `run.ended`.
+  - Usage: 482,914 input tokens (433,280 cached), 2,743 output and 276 reasoning, on the owner's ChatGPT plan.
+  - Provider attribution: `codex`. Model attribution: `default` only, because Codex's events do not name the model.
+  - 1 `provider.malformed` line.
+  - The task record did not store the thread id as its session (`session_id` empty), so resume is not yet wired.
+- **Principal review:**
+  - The tests are correct and specific: option order, invalid inputs, resume placement, case-insensitive credential
+    stripping. They pass independently (9 passed).
+  - Committed by the principal on the task branch (`901ab47`) and merged to canonical (`8386e2e`).
+- **Codex status levels after CXQ1** (D97):
+  - Installed: yes. Authenticated: yes (ChatGPT). Entitlement: route only.
+  - Execution compatible: **yes, under MXC**.
+  - Security-profile compatible: **yes for `codex-native-mxc` with the NEXUS deny profile**, with the limitations
+    listed in D100.
+  - Operationally qualified: **for bounded tasks where the principal commits.** Git does not work inside the
+    sandbox for dcc-auto worktrees.
+  - Blocked by host: no longer (MXC is available).
+- **Decision** (bounded, per CONSOL §2): Codex stays an **optional** harness for explicitly allow-listed
+  assignments, under MXC only.
+  - Not pursued now: git inside the sandbox (it would need a narrower deny rule than all of `~/.dcc`), model-name
+    attribution, and thread-id resume.
+  - CXQ1 is removed from the allowlist after this run, as with AGQ.
