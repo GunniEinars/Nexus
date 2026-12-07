@@ -1,6 +1,6 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
-import type { CheckpointCreateResult, CheckpointRecord, CheckpointsInfo, CommandKind, CommandReceipt, CommandRecord, ConversationPage,
+import type { ActivationInfo, CheckpointCreateResult, CheckpointRecord, CheckpointsInfo, CommandKind, CommandReceipt, CommandRecord, ConversationPage,
   DccEvent, EventContent, EventPage, ExecutionInfo, GoalsInfo, GoalTreeInfo, HostInfo, PendingDevice,
   PreviewControlResult, PreviewStatus, PreviewsInfo, ProjectSummary, RemoteConfirmResult, ServicesInfo, Snapshot,
   TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
@@ -58,6 +58,9 @@ export interface Bridge {
   /** R13D: keeper health and the service interpreter (`GET /v1/services`). Read-only. An older API without the
    *  route resolves to null so the panel can say the data is not available. */
   services(): Promise<ServicesInfo | null>;
+  /** R14F: the principal activation allowance report (`GET /v1/projects/{id}/activations`, D106). Read-only and
+   *  content-free. An older API without the route resolves to null so the panel can say it is not available. */
+  activations(projectId: string): Promise<ActivationInfo | null>;
   /** R14B: this task's checkpoints and each harness's support level (`GET /v1/projects/{id}/checkpoints?task=`).
    *  Read-only. An older API without the route resolves to null so the panel can say checkpoints are not available. */
   checkpoints(projectId: string, taskId: string): Promise<CheckpointsInfo | null>;
@@ -265,6 +268,11 @@ export class TauriBridge implements Bridge {
     return this.getOrNull<ServicesInfo>("/v1/services");
   }
 
+  /** R14F: the principal activation report. An older API without the route answers 404, mapped to null. */
+  activations(projectId: string): Promise<ActivationInfo | null> {
+    return this.getOrNull<ActivationInfo>(`/v1/projects/${assertProjectId(projectId)}/activations`);
+  }
+
   /** R14B: the task's checkpoints. An older API without the route answers 404, which `getOrNull` maps to null. */
   async checkpoints(projectId: string, taskId: string): Promise<CheckpointsInfo | null> {
     if (!TASK_ID_RE.test(taskId)) throw new Error(`invalid task id: ${taskId}`);
@@ -450,7 +458,9 @@ export class FakeBridge implements Bridge {
                              /** R13D: the `GET /v1/services` payload; null/absent = old API without the route. */
                              servicesInfo?: ServicesInfo | null;
                              /** R14B: checkpoint payloads keyed "<project>:<task>"; null/absent = old API. */
-                             checkpointsInfo?: Record<string, CheckpointsInfo | null> }) {
+                             checkpointsInfo?: Record<string, CheckpointsInfo | null>;
+                             /** R14F: activation reports keyed by project id; null/absent = old API without the route. */
+                             activationsInfo?: Record<string, ActivationInfo | null> }) {
     this.pendingDevices = (data.remotePending ?? []).map((d) => ({ ...d }));
   }
 
@@ -526,6 +536,10 @@ export class FakeBridge implements Bridge {
   /** R13D: an old API without the route is seeded as null (the view's "not available" state). */
   async services(): Promise<ServicesInfo | null> {
     return this.data.servicesInfo ?? null;
+  }
+  /** R14F: an old API without the route is seeded as null (the panel's "not available" state). */
+  async activations(projectId: string): Promise<ActivationInfo | null> {
+    return this.data.activationsInfo?.[projectId] ?? null;
   }
   /** R14B: every create attempt, in order; tests assert the exact task and label. */
   checkpointCalls: { projectId: string; taskId: string; label: string }[] = [];
