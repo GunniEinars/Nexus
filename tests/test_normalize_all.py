@@ -30,7 +30,7 @@ def run_fixture(path: Path):
 def test_registry_covers_every_fixture_provider():
     assert FILES, "no provider fixtures found"
     assert {provider_of(p) for p in FILES} <= set(normalize.NORMALIZERS)
-    assert set(normalize.NORMALIZERS) == {"kilo", "claude", "agy", "codex"}  # D92: agy and codex registered
+    assert set(normalize.NORMALIZERS) == {"kilo", "claude", "agy", "codex", "acp"}  # D92; acp D95 §5
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)

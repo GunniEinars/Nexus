@@ -10,6 +10,7 @@ import re
 from typing import Callable
 
 import contracts
+import normalize_acp  # noqa: E402 - D95 §5 (R11B)
 import normalize_agy  # noqa: E402
 import normalize_claude
 import normalize_codex  # noqa: E402
@@ -40,13 +41,14 @@ def _tokens_only(fn: Normalizer) -> Normalizer:
 
 
 #: Bump when a provider's mapping changes; `dcc store reprocess` re-derives older events (D39).
-NORMALIZER_VERSION: dict[str, int] = {"kilo": 2, "claude": 3, "agy": 3, "codex": 1}
+NORMALIZER_VERSION: dict[str, int] = {"kilo": 2, "claude": 3, "agy": 3, "codex": 1, "acp": 1}
 
 NORMALIZERS: dict[str, Normalizer] = {
     "kilo": _tokens_only(normalize_kilo.normalize),
     "claude": _tokens_only(normalize_claude.normalize),
     "agy": _tokens_only(normalize_agy.normalize),  # D92 (AUTH8)
     "codex": _tokens_only(normalize_codex.normalize),  # D92: registered; dispatch waits for the owner's login
+    "acp": normalize_acp.normalize,  # D95 §5: re-binds {"nexus_acp": event} lines (already contract envelopes)
 }
 
 

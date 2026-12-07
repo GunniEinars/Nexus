@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -89,11 +88,12 @@ def _make_link(link: Path, target: Path) -> str:
         return "symlink"
     except (OSError, NotImplementedError) as exc:
         if os.name == "nt":
-            created = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
-                                     capture_output=True, text=True)
-            if created.returncode == 0:
+            try:  # stdlib junction: needs no privilege and no shell (%ComSpec% may be unset)
+                import _winapi
+                _winapi.CreateJunction(str(target), str(link))
                 return "junction"
-            pytest.skip(f"OS refused both a symlink ({exc}) and a junction ({created.stderr.strip()})")
+            except OSError as jexc:
+                pytest.skip(f"OS refused both a symlink ({exc}) and a junction ({jexc})")
         pytest.skip(f"OS refused a directory symlink: {exc}")
 
 
