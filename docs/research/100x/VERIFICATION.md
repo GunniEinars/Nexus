@@ -426,6 +426,7 @@ NEXUS already has the stronger **semantic** gate: a goal cannot complete on a wo
 |---|---|---|---|
 | Requirements decomposition with proof per ask | **Partial** | Missions, goals, tasks with scopes and dependencies; principal decomposition | No asks ledger with one proof pointer per ask; no requirement-to-evidence table |
 | Measurable acceptance criteria | **Partial** | Goal criteria kinds and ACCEPTANCE_MATRIX levels | No schema for “how each claim is checked”; done file is a claim |
+| Evidence-gated completion (supervisor facts, not worker claims) | **Already implemented** | D53 goal gate; worker handback is a claim (`orch.py:2331–2385`) | The evidence identity and scope, not the gate itself |
 | Verification ledger | **Improvement to an existing component** | Goal criteria, evidence gate, EVIDENCE.md | No machine ledger of identity/state per requirement |
 | Source-hash invalidation | **Partial** | Artifact exact hash; runtime manifest; verify_command base head; task ancestry | Hashes are not general; verify_command is head-coarse; no per-requirement source set |
 | Dependency-aware impact analysis | **Missing and valuable** | None; 100x also lacks it | Requirement → files/config/runtime edge index and conservative closure |
@@ -810,7 +811,8 @@ Start narrow, where a surviving mutant would be a real defect:
 | `commands.execute` (`set_task_state` while RUNNING, `emergency_stop`) | Owner authority and stop semantics | `tests/test_authority_commands.py`, `tests/test_security_d72.py` |
 | `safeint.inspect` (symlink, gitlink, `.git*`, `..`, write scope) | Trust-boundary bypass | `tests/test_safeint.py` |
 | `scope.py` overlap | Concurrent write-scope violation | `tests/test_scope.py` |
-| `authroute.py` / `localroute.py` | Paid fallback or unauthorized provider | `tests/test_authroute.py`, `tests/test_localroute.py` |
+| `authroute.py` / `localroute.py` | Paid fallback, unauthorized provider, or local inference despite the host policy | `tests/test_authroute.py`, `tests/test_localroute.py` |
+| `orch` agy quota reserve (D94) | Dispatch when the included weekly quota would fall below the reserve | `tests/test_agy_dispatch.py` |
 | `ownedjob.py` cancellation | Terminating the wrong process | cancellation tests; crash injection |
 | `orch._verification` / `runverify` (exit 0, head unchanged, timeout, cancel) | False satisfied criterion | `tests/test_goals.py` verification nodes |
 | `_artifact_present` (`removeprefix`, base path) | Wrong artifact path or hash | goal/artifact tests |
