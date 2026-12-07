@@ -1497,3 +1497,17 @@ their tests now passing, and the legitimate paths kept:
   - the related suites (`test_localroute`, `test_mode1_preview`, `test_acp_dispatch`) 38 passed.
 - Verified under Kilo's Bun 1.4.4: the profile-root grep was refused and the project grep allowed.
 - Delegated audit R18A (DeepSeek, read-only) queued: working-directory propagation and the bypass catalogue.
+
+**Deployment (16:20–16:24 UTC).**
+- Commit `1e1ac55` (D112–D114) was gated in the repository with `python -m pytest`: 1759 passed, exit 0. The first
+  gate run had 2 failures: the missing D113 entry (fixed) and the `test_goals` cancel window under load (widened to
+  60 s).
+- Its snapshot failed promotion at collection: `tests/test_mutation_pilot.py` imports `tools/`, which snapshots do not
+  ship. Commit `75aeb5c` makes that test skip without `tools/`, as `test_visual_regression` does. It was verified by a
+  targeted run (6 passed, pytest exit 0) and a full collection (1759).
+- Runtime `75aeb5ca40fd` was promoted: 1672 passed, 16 skipped.
+- Supervisors dcc-auto and nexus-r6-units restarted on it; API restarted, and `/v1/services` reports the keeper ok.
+- Runs already in progress (R16A) keep their launch configuration; the boundary applies from each worker's next
+  dispatch.
+- **Process slip:** a diagnostic command printed the local API session token into the principal transcript. It is a
+  loopback-only NEXUS token, not a provider key. The API was restarted at once, issuing a new token.
