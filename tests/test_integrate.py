@@ -44,6 +44,46 @@ def _head(repo):
     return git("rev-parse", "HEAD", cwd=repo).strip()
 
 
+def _base_with_merged_task(tmp_path):
+    """A project base that already contains T1's merge, with the target cloned before that merge (R19B)."""
+    project = _repo(tmp_path / "project")
+    target = tmp_path / "target"
+    subprocess.run(["git", "clone", "-q", str(project), str(target)], check=True)   # the target lags the project base
+    git("checkout", "-q", "-b", "t1-branch", cwd=project)
+    (project / "src" / "other.py").write_text("task one\n")
+    git("add", "-A", cwd=project)
+    git(*GIT_ID, "commit", "-q", "-m", "task 1", cwd=project)
+    git("checkout", "-q", "main", cwd=project)
+    git(*GIT_ID, "merge", "--no-ff", "-q", "-m", "merge task 1", "t1-branch", cwd=project)
+    git("checkout", "-q", "-b", "t2-branch", cwd=project)                          # branched after task 1 merged
+    (project / "src" / "feature.py").write_text("task two\n")
+    git("add", "-A", cwd=project)
+    git(*GIT_ID, "commit", "-q", "-m", "task 2", cwd=project)
+    git("checkout", "-q", "main", cwd=project)
+    git("checkout", "-q", "-b", "t3-branch", cwd=project)                          # touches a file outside its scope
+    (project / "src" / "app.py").write_text("x = 2\n")
+    git("add", "-A", cwd=project)
+    git(*GIT_ID, "commit", "-q", "-m", "task 3", cwd=project)
+    git("checkout", "-q", "main", cwd=project)
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text(json.dumps({
+        "T1": {"state": "MERGED", "branch": "t1-branch", "base": "main", "write_scope": ["src/other.py"]},
+        "T2": {"state": "WORKER_DONE", "branch": "t2-branch", "base": "main", "write_scope": ["src/feature.py"]},
+        "T3": {"state": "WORKER_DONE", "branch": "t3-branch", "base": "main", "write_scope": ["src/feature.py"]},
+    }))
+    return tasks, project, target
+
+
+def test_a_branch_cut_after_another_task_merged_is_charged_only_with_its_own_files(tmp_path):
+    tasks, project, target = _base_with_merged_task(tmp_path)
+    out = ig.integrate(tasks, project, target, "T2")       # the target still lacks T1's merge; the old comparison
+    assert out["merged"] and out["files"] == 1             # from target HEAD would charge T1's src/other.py to T2
+    assert (target / "src" / "feature.py").read_text() == "task two\n"
+    with pytest.raises(ig.Refused) as refused:
+        ig.integrate(tasks, project, target, "T3")
+    assert "src/app.py" in str(refused.value) and "src/other.py" not in str(refused.value)
+
+
 def test_out_of_scope_change_is_refused_before_any_merge(tmp_path):
     tasks, project, target = _setup(tmp_path, {"src/feature.py": "ok\n", "README.md": "changed\n"})
     before = _head(target)
