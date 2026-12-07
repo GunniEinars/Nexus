@@ -1,6 +1,7 @@
-// Refreshed native gallery (R9A, AUTH8 §8): screenshots every main NEXUS desktop section and the new
-// qualification screens in the REAL build. Read-only: it switches views, opens one owner terminal, types a
-// marker, closes that terminal, and submits nothing.
+// Refreshed native gallery (R9A, AUTH8 §8; R14D adds the service health panel, the Codex card and the optional
+// Checkpoints panel): screenshots every main NEXUS desktop section and the new qualification screens in the REAL
+// build. Read-only: it switches views, opens one owner terminal, types a marker, closes that terminal, and submits
+// nothing. It never starts or stops a service, preview or task.
 //
 // Usage: node gallery_drive.mjs <cdp-port> <dir> [tag]
 //
@@ -20,7 +21,10 @@
 //   views/PlanView.tsx (.plan-graph-card, .plan-canvas/.plan-grid, .empty-title),
 //   goals/GoalForm.tsx (form.gf, .gf-limits, input[aria-label=<LIMIT_LABELS>]),
 //   views/PrincipalWorkspace.tsx (aria-label "Send as"), views/RunInspector.tsx (ul[aria-label='Runs'],
-//   dl.ri-facts, role=tab data-tab='files'), review/FileBrowser.tsx (.fb-listing, .fb-status, .fb-entries).
+//   dl.ri-facts, role=tab data-tab='files'), review/FileBrowser.tsx (.fb-listing, .fb-status, .fb-entries),
+//   health/ServiceHealth.tsx (section.panel "Service health", dl[aria-label='Keeper state'],
+//   table[aria-label='Keeper services']), views/ConnectionsView.tsx (section[data-harness-detail='codex'],
+//   tr[data-level] with .state-chip), and the R14B Checkpoints panel when the Runs view mounts one.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -338,6 +342,77 @@ function pageFilesState() {
   };
 }
 
+// Service health (health/ServiceHealth.tsx): read-only keeper state, or the old-API "not available" line.
+function pageServiceHealth() {
+  const panel = [...document.querySelectorAll("section.panel")]
+    .find((node) => (node.querySelector(".panel-title")?.textContent || "").trim() === "Service health");
+  if (!panel) return { present: false };
+  const text = (panel.querySelector(".panel-body")?.textContent || "").trim();
+  const services = [...panel.querySelectorAll("table[aria-label='Keeper services'] tbody tr")]
+    .filter((tr) => !!tr.querySelector(".state-chip"))
+    .map((tr) => ({
+      name: (tr.querySelector("td:first-child")?.textContent || "").trim(),
+      status: (tr.querySelector(".state-chip")?.textContent || "").trim(),
+    }));
+  return {
+    present: true,
+    loading: /^loading service health/i.test(text),
+    unavailable: /service health not available/i.test(text),
+    keeper: !!panel.querySelector("dl[aria-label='Keeper state']"),
+    services,
+  };
+}
+
+function pageScrollServiceHealth() {
+  const panel = [...document.querySelectorAll("section.panel")]
+    .find((node) => (node.querySelector(".panel-title")?.textContent || "").trim() === "Service health");
+  if (!panel) return false;
+  panel.scrollIntoView({ block: "center" });
+  return true;
+}
+
+// Codex card (views/ConnectionsView.tsx): the measured detail block and its seven status levels.
+function pageCodexCard() {
+  const card = document.querySelector("section[data-harness-detail='codex']");
+  if (!card) return { present: false };
+  const levels = [...card.querySelectorAll("tr[data-level]")].map((tr) => ({
+    key: tr.getAttribute("data-level"),
+    label: (tr.querySelector("th")?.textContent || "").trim(),
+    state: (tr.querySelector(".state-chip")?.textContent || "").trim(),
+    detail: (tr.querySelector(".cv-level-detail")?.textContent || "").trim(),
+  }));
+  return {
+    present: true,
+    heading: (card.querySelector(".cv-detail-name")?.textContent || "").trim(),
+    levels,
+  };
+}
+
+// Checkpoints panel (R14B): optional; the driver screenshots it when the Runs view mounts one.
+function pageCheckpointsPanel() {
+  const all = [...document.querySelectorAll("section[aria-label='Checkpoints'], .checkpoints-panel")];
+  const panel = all.find(Boolean) || [...document.querySelectorAll("section.panel")]
+    .find((node) => (node.querySelector(".panel-title")?.textContent || "").trim() === "Checkpoints");
+  if (!panel) return { present: false };
+  const text = (panel.textContent || "").replace(/\s+/g, " ").trim();
+  return {
+    present: true,
+    loading: /loading/i.test(text),
+    unavailable: /checkpoints not available/i.test(text),
+    rows: panel.querySelectorAll("tbody tr, ul > li").length,
+    text: text.slice(0, 240),
+  };
+}
+
+function pageScrollCheckpoints() {
+  const panel = [...document.querySelectorAll("section[aria-label='Checkpoints'], .checkpoints-panel")]
+    .find(Boolean) || [...document.querySelectorAll("section.panel")]
+    .find((node) => (node.querySelector(".panel-title")?.textContent || "").trim() === "Checkpoints");
+  if (!panel) return false;
+  panel.scrollIntoView({ block: "center" });
+  return true;
+}
+
 // ------------------------------------------------------------------ terminal typing
 const terminalFocus = () => evaluate(() => {
   const area = [...document.querySelectorAll(".xterm-helper-textarea")]
@@ -371,6 +446,7 @@ const REQUIRED_SHOTS = [
   "principal-chat", "principal-plan", "principal-goal",
   "terminal-empty", "terminal-owner", "terminal-closed", "usage", "connections-harnesses",
   "team-builder-harness", "plan-graph", "principal-goal-form", "review-files",
+  "settings-service-health", "connections-codex",
 ];
 const OWNER_OUTPUT = ["NEXUS", "GALLERY"].join("-");
 
@@ -428,6 +504,26 @@ if (ws && checks.every((check) => check.ok)) {
       record(`section ${name}`, ready.ok, ready.ok ? `active nav ${active}` : `${marker} did not render`);
       await shot(name);
     }
+
+    // 1b) R14D: Settings -> Runtime & resources, service health panel with its content (never a fixed sleep).
+    const runtimeCategory = await click("button.set-nav-item", "Runtime & resources");
+    record("settings runtime & resources", runtimeCategory.ok,
+      runtimeCategory.ok ? "category opened" : runtimeCategory.why);
+    const health = await waitFor(pageServiceHealth, [],
+      (state) => (state && state.present && !state.loading && (state.keeper || state.unavailable) ? state : null),
+      30000, "service health panel");
+    if (health.ok) {
+      const state = health.value;
+      const detail = state.keeper
+        ? `keeper state rendered; ${state.services.length} service(s)${state.services.length
+          ? `: ${state.services.map((service) => `${service.name} ${service.status}`).join(", ")}` : ""}`
+        : "the API has no /v1/services route: the panel reports service health not available";
+      record("settings service health", true, detail);
+      await evaluate(pageScrollServiceHealth);
+    } else {
+      record("settings service health", false, "the Service health panel did not render its content");
+    }
+    await shot("settings-service-health");
 
     // 2) Principal modes, then the Goal form with its limit inputs visible.
     const principal = await evaluate(pageNav, "Principal");
@@ -531,6 +627,24 @@ if (ws && checks.every((check) => check.ok)) {
     }
     await shot("connections-harnesses");
 
+    // 5b) R14D: the Codex card with its status levels (read-only; the card never installs or signs in).
+    const codex = await waitFor(pageCodexCard, [],
+      (value) => (value && value.present ? value : null), 30000, "codex card");
+    if (codex.ok) {
+      await evaluate(pageScrollCenter, "section[data-harness-detail='codex']");
+      const levels = await waitFor(pageCodexCard, [],
+        (value) => (value && value.present && value.levels.length > 0 ? value : null), 15000, "codex status levels");
+      if (levels.ok) {
+        record("codex card status levels", true,
+          `${levels.value.levels.length} level(s): ${levels.value.levels.map((level) => `${level.label}=${level.state}`).join(", ")}`);
+      } else {
+        record("codex card status levels", false, "the Codex card rendered no status levels");
+      }
+    } else {
+      record("codex card status levels", false, "the Codex card did not render (has host discovery run?)");
+    }
+    await shot("connections-codex");
+
     // 6) Team Builder scrolled to the harness selector (never submitted).
     const tbNav = await evaluate(pageNav, "Team Builder");
     const harnessSelector = await waitFor(pageTeamHarness, [],
@@ -572,9 +686,11 @@ if (ws && checks.every((check) => check.ok)) {
       (value) => (Array.isArray(value) ? value : null), 30000, "run list");
     if (!runsNav || !runList.ok) {
       record("review files", false, "the Runs & review list did not render");
+      record("review checkpoints", false, "the Runs & review list did not render, so no task could be inspected");
       await shot("review-files");
     } else if (runList.value.length === 0) {
       record("review files", true, "no runs recorded; no run with a task id");
+      record("review checkpoints", true, "no runs recorded; no task to inspect");
       await shot("review-files");
     } else {
       let chosen = null;
@@ -591,6 +707,7 @@ if (ws && checks.every((check) => check.ok)) {
       }
       if (!chosen) {
         record("review files", true, "no run with a task id; nothing to open");
+        record("review checkpoints", true, "no run with a task id; no checkpoints to show");
         await shot("review-files");
       } else {
         const opened = await evaluate(pageOpenFilesTab);
@@ -609,6 +726,24 @@ if (ws && checks.every((check) => check.ok)) {
           record("review files", ok, `run ${chosen.runId} task ${chosen.task}: ${detail}`);
         }
         await shot("review-files");
+
+        // 8b) R14D: the Checkpoints panel of the same task when this build mounts one. It is optional: an API
+        // without the route, or a Runs view without the panel, is reported and not treated as a driver failure.
+        const checkpointTab = await click("button[role='tab']", "Checkpoints");
+        const checkpoints = await waitFor(pageCheckpointsPanel, [],
+          (value) => (value && value.present && !value.loading ? value : null),
+          checkpointTab.ok ? 15000 : 3000, "checkpoints panel");
+        if (checkpoints.ok) {
+          const state = checkpoints.value;
+          const detail = state.unavailable
+            ? "the panel reports checkpoints not available"
+            : state.rows > 0 ? `${state.rows} checkpoint row(s)` : `rendered: ${state.text}`;
+          record("review checkpoints", true, `run ${chosen.runId} task ${chosen.task}: ${detail}`);
+          await evaluate(pageScrollCheckpoints);
+          await shot("review-checkpoints");
+        } else {
+          record("review checkpoints", true, "no Checkpoints panel in this build (optional)");
+        }
       }
     }
   } catch (err) {
