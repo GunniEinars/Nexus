@@ -58,7 +58,7 @@ def build(ns: argparse.Namespace) -> dict:
     values = {
         "ID": tid, "ID_LOWER": tid.lower(), "WORKTREE": worktree.as_posix(), "BRANCH": ns.branch, "BASE": base,
         "PHASE": ns.phase, "CDP_PORT": str(ns.cdp_port or ""), "STATE_DIR": orch.STATE.as_posix(),
-        "DONE_FILE": (orch.DONE / f"{tid}.json").as_posix(), "ORCH": (here / "orch.py").as_posix(),
+        "DONE_FILE": (orch.DONE / f"{tid}.json").as_posix(), "ORCH": (here / "worker_cli.py").as_posix(),  # D116
         "NATIVE": (here / "native.py").as_posix(), "PYTHON": Path(S.python).as_posix(),
         "MAIN_CHECKOUT": S.main_checkout.as_posix(), "GUARD": S.privacy_guard_script.as_posix(),
         "NATIVE_ROOT": S.native_instances_root.as_posix(),

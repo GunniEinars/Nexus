@@ -1,0 +1,135 @@
+"""Owner-adjustable runtime settings (D117, owner mandate SETUI, permanent).
+
+One registry describes every project runtime setting the owner may change from the desktop or mobile app: its type,
+bounds, group and meaning. The owner command `set_runtime_settings` (commands.py, owner-only) validates against it and
+the supervisor writes the values to `<state>/config.json`, which orch.config() re-reads every tick, so a change applies
+without a restart. Every change is audited through the durable command store and a `runtime_settings_changed` event
+with the previous and new values. `GET /v1/projects/{id}/settings` returns the registry with the effective values, so
+the apps render the controls from data instead of hard-coding them.
+
+Owner-authority keys (provider permissions, security profile, Codex/agy allow-lists) are deliberately NOT here: they
+stay in the installation file and are changed through their own audited flows (D72).
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+try:
+    from adcc_settings import DEFAULT_RUNTIME
+except ImportError:  # pragma: no cover - defensive: the registry still validates without defaults
+    DEFAULT_RUNTIME = {}
+
+HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}:\d{1,5}$")
+
+#: key -> spec. type: int | float | bool | int_list | host_map. Bounds are inclusive.
+REGISTRY: dict[str, dict] = {
+    # Recovery: failures, retries, timeouts and stalls (SETTINGS_AUDIT #8)
+    "max_auto_retries": {"group": "recovery", "type": "int", "min": 0, "max": 10,
+                         "label": "Automatic retries after a fast failure"},
+    "fast_fail_seconds": {"group": "recovery", "type": "int", "min": 10, "max": 3600,
+                          "label": "A worker exiting with an error sooner than this counts as a fast failure (s)"},
+    "retry_backoff_seconds": {"group": "recovery", "type": "int_list", "min": 10, "max": 86400, "max_len": 10,
+                              "label": "Wait before each automatic retry (s)"},
+    "network_wait_max_seconds": {"group": "recovery", "type": "int", "min": 60, "max": 86400,
+                                 "label": "Longest wait for the network before a task fails (s)"},
+    "network_probe_hosts": {"group": "recovery", "type": "host_map", "max_len": 12,
+                            "label": "Host probed per provider when a worker fails fast (host:port)"},
+    "task_timeout_seconds": {"group": "recovery", "type": "int", "min": 0, "max": 172800,
+                             "label": "Wall-clock limit per worker run (s; 0 = none)"},
+    "stall_seconds": {"group": "recovery", "type": "int", "min": 0, "max": 86400,
+                      "label": "A run with no log growth and little CPU for this long is stalled (s; 0 = off)"},
+    "stall_cpu_seconds": {"group": "recovery", "type": "float", "min": 0, "max": 3600,
+                          "label": "CPU seconds below which a silent run counts as stalled"},
+    "lease_stale_seconds": {"group": "recovery", "type": "int", "min": 300, "max": 86400,
+                            "label": "A principal lease without a heartbeat for this long is stale (s)"},
+    "worker_overrun_hours": {"group": "recovery", "type": "int", "min": 1, "max": 72,
+                             "label": "Report a worker still running after this many hours"},
+    "principal_breaker_repeats": {"group": "recovery", "type": "int", "min": 2, "max": 20,
+                                  "label": "Principal activations on an unchanged event set before the breaker opens"},
+    "housekeeping_every_ticks": {"group": "recovery", "type": "int", "min": 1, "max": 1000,
+                                 "label": "Housekeeping runs every N supervisor ticks"},
+    # Autonomy (SETTINGS_AUDIT #9)
+    "auto_architect": {"group": "autonomy", "type": "bool",
+                       "label": "Wake the principal automatically when events wait"},
+    "goal_continuation": {"group": "autonomy", "type": "bool",
+                          "label": "Wake the principal for active goals with unmet criteria"},
+    "goal_continue_cooldown_s": {"group": "autonomy", "type": "int", "min": 0, "max": 86400,
+                                 "label": "Minimum time between continuations of one goal (s)"},
+    "goal_max_continuations": {"group": "autonomy", "type": "int", "min": 0, "max": 100,
+                               "label": "Default continuation limit per goal"},
+    "goal_no_progress_limit": {"group": "autonomy", "type": "int", "min": 1, "max": 50,
+                               "label": "Continuations without measurable progress before a goal is blocked"},
+    "enforce_write_scopes": {"group": "autonomy", "type": "bool",
+                             "label": "Serialize tasks whose write scopes overlap"},
+    # Resources (SETTINGS_AUDIT #6 and the local route)
+    "local_min_free_ram_gb": {"group": "resources", "type": "int", "min": 0, "max": 512,
+                              "label": "Do not start a local-model worker below this much free RAM (GB)"},
+    "visual_max_mb": {"group": "resources", "type": "int", "min": 64, "max": 65536,
+                      "label": "Refuse new visual captures above this much stored capture data (MB)"},
+}
+
+
+def _check(key: str, value, spec: dict) -> str | None:
+    t = spec["type"]
+    if t == "bool":
+        return None if isinstance(value, bool) else f"{key} must be true or false"
+    if t in ("int", "float"):
+        ok_type = (isinstance(value, int) or (t == "float" and isinstance(value, float))) and not isinstance(value, bool)
+        if not ok_type or not spec["min"] <= value <= spec["max"]:
+            return f"{key} must be a {'whole ' if t == 'int' else ''}number from {spec['min']} to {spec['max']}"
+        return None
+    if t == "int_list":
+        if not isinstance(value, list) or not 1 <= len(value) <= spec["max_len"] or not all(
+                isinstance(v, int) and not isinstance(v, bool) and spec["min"] <= v <= spec["max"] for v in value):
+            return f"{key} must be 1..{spec['max_len']} whole numbers from {spec['min']} to {spec['max']}"
+        return None
+    if t == "host_map":
+        if not isinstance(value, dict) or not 1 <= len(value) <= spec["max_len"] or not all(
+                isinstance(k, str) and re.fullmatch(r"[a-z0-9_-]{1,32}", k) and isinstance(v, str) and HOST_RE.match(v)
+                for k, v in value.items()):
+            return f"{key} must map provider names to host:port"
+        return None
+    return f"{key}: unsupported type"
+
+
+def validate(settings) -> list[str]:
+    if not isinstance(settings, dict) or not settings:
+        return ["settings must be a non-empty object of setting -> value"]
+    if len(settings) > len(REGISTRY):
+        return ["too many settings in one command"]
+    errs = []
+    for k, v in settings.items():
+        spec = REGISTRY.get(k)
+        if spec is None:
+            errs.append(f"{k!r} is not an owner-adjustable runtime setting")
+            continue
+        why = _check(k, v, spec)
+        if why:
+            errs.append(why)
+    return errs
+
+
+def effective(cfg: dict) -> dict:
+    """The registry with each setting's effective value and default (for the API and the apps)."""
+    out = []
+    for k, spec in REGISTRY.items():
+        out.append({"key": k, **spec, "value": cfg.get(k, DEFAULT_RUNTIME.get(k)), "default": DEFAULT_RUNTIME.get(k)})
+    return {"settings": out, "groups": ["recovery", "autonomy", "resources"], "applies": "next supervisor tick"}
+
+
+def apply(config_file: Path, settings: dict, current: dict | None = None) -> tuple[dict, dict]:
+    """Merge validated settings into <state>/config.json atomically; returns (before, after) for the changed keys.
+    `current` is the effective configuration before the change (for the audit record)."""
+    import os
+    data = {}
+    if config_file.exists():
+        data = json.loads(config_file.read_text(encoding="utf-8"))
+    eff = current if current is not None else {**DEFAULT_RUNTIME, **data}
+    before = {k: eff.get(k) for k in settings}
+    data.update(settings)
+    tmp = config_file.with_suffix(f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, config_file)
+    return before, dict(settings)

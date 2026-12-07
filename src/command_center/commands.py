@@ -8,6 +8,7 @@ re-executed silently. Accepted is not executed: clients must show the difference
 """
 from __future__ import annotations
 
+import json
 import re
 
 TASK_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -36,6 +37,12 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "checkpoint_create": {"task": (str, True), "label": (str, False)},
     "set_activation_allowance": {"daily": (int, False), "today": (int, False), "paused": (bool, False),
                                  "reason": (str, False)},
+    # D117 (SETUI): owner-adjustable runtime settings from runtime_settings.REGISTRY; applied on the next tick
+    "set_runtime_settings": {"settings": (dict, True), "reason": (str, False)},
+    # D113 (BILLMODES): a provider's usage policy (mode, billing mechanism, models, limits, pricing, budgets) in
+    # <data root>/providers.json. Owner-only and desktop-only (not in any gateway tier): enabling paid inference is the
+    # owner's financial decision (D14); principals and workers are refused.
+    "set_provider_policy": {"provider": (str, True), "entry": (dict, True), "reason": (str, False)},
     # D53 goals (G1). Completion is never a command: the supervisor's evidence gate decides it.
     "goal_create": {"goal_id": (str, True), "title": (str, True), "outcome": (str, True), "level": (str, True),
                     "parent": (str, False), "priority": (int, False), "criteria": (list, True),
@@ -82,6 +89,7 @@ def _validate_annotations(anns) -> list[str]:
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
 OWNER_ONLY = frozenset({"approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
+                        "set_runtime_settings", "set_provider_policy",
                         "set_execution",
                         "goal_review", "goal_edit",
                         "goal_cancel", "new_principal_session"})
@@ -170,6 +178,18 @@ def validate(kind: str, args: dict) -> list[str]:
         for k in ("daily", "today"):
             if k in args and (isinstance(args[k], bool) or not 1 <= args[k] <= 500):
                 errs.append(f"{k} must be 1..500 activations")
+    if kind == "set_runtime_settings":
+        import runtime_settings
+        errs.extend(runtime_settings.validate(args["settings"]))
+    if kind == "set_provider_policy":
+        import provider_policy
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", args["provider"]):
+            errs.append("provider must be a provider id")
+        entry = args["entry"]
+        errs.extend(provider_policy.validate(entry))
+        flat = json.dumps(entry).lower()
+        if re.search(r'"(api_?key|key|token|secret|password|authorization)"\s*:', flat):
+            errs.append("a provider policy never carries credentials (store keys with `dcc credentials set`)")
     if kind == "set_capacity":
         if not args:
             errs.append("set max_workers and/or local_max_workers")
@@ -313,6 +333,32 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         return orch.execute_team_command(cmd)
     if kind == "set_activation_allowance":
         return orch.execute_allowance_command(cmd)
+    if kind == "set_provider_policy":  # D113: global <data root>/providers.json, audited per project command
+        import provider_policy
+        root = orch._data_root()
+        if root is None:
+            return "rejected", {"error": "no NEXUS data root in this supervisor's environment"}
+        data = provider_policy.load(root)
+        provs = data.setdefault("providers", {})
+        before = provs.get(a["provider"])
+        provs[a["provider"]] = {**a["entry"], "changed_by": cmd.get("issued_by") or "owner",
+                                "changed_utc": orch.now(), "change_reason": (a.get("reason") or "")[:300]}
+        provider_policy.save(root, data)
+        orch.emit("provider_policy_changed", "OWNER", provider=a["provider"],
+                  before=provider_policy.effective_mode(before), after=provider_policy.effective_mode(provs[a["provider"]]),
+                  mechanism=a["entry"].get("mechanism"), by=cmd.get("issued_by"))
+        return "succeeded", {"provider": a["provider"], "before": provider_policy.effective_mode(before),
+                             "after": provider_policy.effective_mode(provs[a["provider"]]),
+                             "note": "budgets are estimates; provider billing is authoritative"}
+    if kind == "set_runtime_settings":  # D117: re-validated at execution; config.json is re-read every tick
+        import runtime_settings
+        errs = runtime_settings.validate(a["settings"])
+        if errs:
+            return "rejected", {"error": "; ".join(errs)}
+        before, after = runtime_settings.apply(orch.CONFIG, a["settings"], orch.config())
+        orch.emit("runtime_settings_changed", "OWNER", keys=",".join(sorted(after))[:400],
+                  by=cmd.get("issued_by"), reason=(a.get("reason") or "")[:300])
+        return "succeeded", {"before": before, "after": after, "applies": "next supervisor tick (no restart)"}
     if kind == "checkpoint_create":
         return orch.execute_checkpoint_command(cmd, tasks)
     if kind.startswith("goal_"):

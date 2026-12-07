@@ -2456,8 +2456,9 @@ def cancel_verifications(goal: dict, reason: str) -> list[str]:
 
 
 # ---------------------------------------------------------------- D115 merge gates (supervisor-owned, SD43)
-# A principal must not run a long test suite in the background of its own activation: the activation's job ends and
-# takes it along (2026-12-07: R16A's merge gate died at 16 % and dcc-auto stayed paused). `ORCH gate --task <ID>` asks
+# A principal should not run a long test suite inside its own activation: it holds the lease, keeps a costly session
+# alive, and dies with the activation (2026-12-07: R16A's merge gate died at 16 % in an owner reboot and dcc-auto
+# stayed paused; a supervisor-owned request survives as a record and reports `runner lost`). `ORCH gate --task <ID>` asks
 # the supervisor to run the project's merge gate through the verification runner instead (detached, owned job,
 # bounded, cancellable, at Low in a fresh clone under restricted-workers). The result is bound to the candidate:
 # the base head and the integration checkout's tracked-file state are recorded before and after, and any change
@@ -2480,8 +2481,10 @@ def gate_env() -> dict:
     """The gate's environment: hermetic against live NEXUS state (D110) and with the service interpreter's test
     site, so the suite runs on the same runtime as the supervisor."""
     env = child_env()
-    for k in ("ADCC_ROLE", "ADCC_TASK_ID", "DCC_DATA_ROOT", "ADCC_DATA_ROOT"):
-        env.pop(k, None)
+    for k in ("ADCC_ROLE", "ADCC_TASK_ID", "DCC_DATA_ROOT", "ADCC_DATA_ROOT", "DCC_PROJECT_ID", "DCC_RUNTIME",
+              "ADCC_CONFIG", "ADCC_SLOT", "ADCC_ATTEMPT", "ADCC_DONE_FILE", "ADCC_STATE_DIR", "ADCC_BROKER_PIPE",
+              "ADCC_BROKER_CLIENT", "ADCC_PRIVACY_CONFIG", "KILO_CONFIG"):
+        env.pop(k, None)  # a collected test module must never resolve the live installation (D110)
     site = Path(PY).parent.parent / f"{Path(PY).parent.name}-test"
     if site.is_dir():
         env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")

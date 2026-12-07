@@ -621,6 +621,30 @@ class Backend:
         import allowance
         return allowance.report(pdir / "state", allowance.project_config(pdir))
 
+    def settings(self, pid: str) -> dict | None:
+        """D117 (SETUI): the owner-adjustable runtime settings with their effective values (read-only)."""
+        pdir = self.root / "projects" / pid
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", pid) or not (pdir / "command_center.json").is_file():
+            return None
+        import allowance
+        import runtime_settings
+        return runtime_settings.effective(allowance.project_config(pdir))
+
+    def providers(self) -> dict:
+        """D113 (BILLMODES): every provider's usage policy with its effective mode and validation (read-only; the
+        policy file holds credential names only, never keys)."""
+        import provider_policy
+        data = provider_policy.load(self.root)
+        out = []
+        for pid, e in sorted((data.get("providers") or {}).items()):
+            if isinstance(e, dict):
+                out.append({"provider": pid, "mode": provider_policy.effective_mode(e), "configured_mode": e.get("mode"),
+                            "mechanism": e.get("mechanism"), "budgets": e.get("budgets") or {},
+                            "models": sorted((e.get("models") or {}).keys()), "problems": provider_policy.validate(e),
+                            "changed_utc": e.get("changed_utc")})
+        return {"providers": out, "legacy": "providers without an entry keep their existing behaviour",
+                "modes": list(provider_policy.MODES), "mechanisms": list(provider_policy.MECHANISMS)}
+
     def services(self) -> dict:
         """D99/R13D: what the keeper last observed (status.json) and the service interpreter (service.json). Read-only:
         never starts, stops or restarts anything. Missing files are reported as unknown, never invented."""
@@ -1083,6 +1107,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "host": {"host_id": ident.get("host_id"), "name": ident.get("name")}})
             if parts == ["v1", "services"]:  # D99/R13D: keeper health and the service interpreter; read-only
                 return self._send(200, self.backend.services())
+            if parts == ["v1", "providers"]:  # D113: provider usage policies (read-only)
+                return self._send(200, self.backend.providers())
             if parts == ["v1", "projects"]:
                 return self._send(200, {"projects": self.backend.projects()})
             if parts == ["v1", "host"]:
@@ -1112,6 +1138,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, out) if out is not None else self._send(404, {"error": "no such project"})
                 if rest == ["activations"]:  # D106: allowance, consumption, reset, history (read-only)
                     out = self.backend.activations(pid)
+                    return self._send(200, out) if out is not None else self._send(404, {"error": "no such project"})
+                if rest == ["settings"]:  # D117: owner-adjustable runtime settings and effective values
+                    out = self.backend.settings(pid)
                     return self._send(200, out) if out is not None else self._send(404, {"error": "no such project"})
                 if rest == ["snapshot"]:
                     return self._send(200, self.backend.snapshot(pid))
