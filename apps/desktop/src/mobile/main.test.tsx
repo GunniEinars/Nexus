@@ -2,7 +2,9 @@
 // exported matcher and `MobileApp` can be exercised with controlled history and a fake client/store.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExecutionInfo, ExecutionRole, ProjectSummary, Snapshot, TaskDiff } from "../api/types";
+import type {
+  ExecutionInfo, ExecutionRole, ProjectSummary, ProvidersInfo, RuntimeSettingsInfo, Snapshot, TaskDiff,
+} from "../api/types";
 import { MobileError } from "./client";
 import type { MobileClientLike } from "./shared";
 import type { Credential, CredentialStore } from "./storage";
@@ -71,6 +73,25 @@ const diff: TaskDiff = {
   trust: "untrusted",
 };
 
+const settings: RuntimeSettingsInfo = {
+  settings: [{
+    key: "max_auto_retries", group: "recovery", type: "int", min: 0, max: 10,
+    label: "Automatic retries after a fast failure", value: 3, default: 3,
+  }],
+  groups: ["recovery"],
+  applies: "next supervisor tick",
+};
+
+const providers: ProvidersInfo = {
+  providers: [{
+    provider: "groq", mode: "free_only", configured_mode: "free_only", mechanism: "free_tier",
+    budgets: {}, models: [], problems: [],
+  }],
+  legacy: "providers without an entry keep their existing behaviour",
+  modes: ["disabled", "free_only", "paid_uncapped", "paid_capped", "legacy"],
+  mechanisms: ["free_tier", "prepaid", "pay_as_you_go", "subscription", "local"],
+};
+
 const credential: Credential = { deviceId: "dev1", hostId: "h-0123456789abcdef0123", key: {} as CryptoKey,
                                  projects: ["alpha"], status: "active" };
 
@@ -125,6 +146,8 @@ describe("matchRoute", () => {
     expect(matchRoute("/app/p/alpha")).toEqual({ name: "home", projectId: "alpha" });
     expect(matchRoute("/app/p/alpha/chat")).toEqual({ name: "chat", projectId: "alpha" });
     expect(matchRoute("/app/p/alpha/controls")).toEqual({ name: "controls", projectId: "alpha" });
+    expect(matchRoute("/app/p/alpha/operations")).toEqual({ name: "operations", projectId: "alpha" });
+    expect(matchRoute("/app/p/alpha/policies")).toEqual({ name: "policies", projectId: "alpha" });
     expect(matchRoute("/app/p/alpha/diff/T-1_a.b")).toEqual({ name: "diff", projectId: "alpha", taskId: "T-1_a.b" });
     // The shortest allowed project id (first character + one more).
     expect(matchRoute("/app/p/ab")).toEqual({ name: "home", projectId: "ab" });
@@ -245,6 +268,32 @@ describe("MobileApp", () => {
     window.dispatchEvent(new PopStateEvent("popstate"));
     expect(await screen.findByText("Branch")).toBeTruthy();
     expect(window.location.pathname).toBe("/app/p/alpha/diff/T1");
+  });
+
+  it("renders the owner settings routes with the gateway reports", async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path === "/r/v1/projects/alpha/settings") return settings;
+      if (path === "/r/v1/providers") return providers;
+      throw new Error(`unexpected path ${path}`);
+    });
+    const client: MobileClientLike = {
+      pair: vi.fn(),
+      get: get as unknown as MobileClientLike["get"],
+      command: vi.fn(),
+      checkConfirmed: vi.fn(),
+    };
+
+    window.history.replaceState(null, "", "/app/p/alpha/operations");
+    render(<MobileApp client={client} store={storeWith(credential)} />);
+    expect(await screen.findByText("Automatic retries after a fast failure")).toBeTruthy();
+    expect(window.location.pathname).toBe("/app/p/alpha/operations");
+
+    cleanup();
+    window.history.replaceState(null, "", "/app/p/alpha/policies");
+    render(<MobileApp client={client} store={storeWith(credential)} />);
+    expect(await screen.findByRole("heading", { name: "Usage policy" })).toBeTruthy();
+    expect(await screen.findByText("groq")).toBeTruthy();
+    expect(window.location.pathname).toBe("/app/p/alpha/policies");
   });
 
   it("shows the persisted re-pair notice on a project route", async () => {
