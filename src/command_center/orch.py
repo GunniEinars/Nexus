@@ -113,6 +113,7 @@ OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_provider
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
                                   "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python",
                                   "agy_command", "agy_mode", "agy_task_allowlist", "agy_min_remaining_pct",
+                                  "agy_mode0_allowed",
                                   "codex_command", "codex_task_allowlist", "codex_sandbox"})
 
 
@@ -1708,6 +1709,12 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     if harness == "agy":  # D92: entitlement and personal route, every attempt; stops at quota exhaustion
         if tid not in (cfg.get("agy_task_allowlist") or []):  # D94: the owner authorizes agy per assignment
             raise RuntimeError(f"agy: not_authorized_for_task ({tid} is not in agy_task_allowlist); not dispatched")
+        if security_profile(cfg) != RESTRICTED_WORKERS and cfg.get("agy_mode0_allowed") is not True:
+            # D122 (PERMIT, R18A R5): Antigravity has no NEXUS filesystem boundary at Medium (no path-boundary plugin,
+            # no ACP policy, no sandbox). It runs only under restricted-workers unless the owner sets the
+            # owner-authority key `agy_mode0_allowed: true` in the installation file.
+            raise RuntimeError("agy: agy_requires_restricted_workers (no filesystem boundary at Medium; the owner may "
+                               "set agy_mode0_allowed in the installation file); not dispatched")
         task["agy_gate"] = agy_gate(cfg, tid)
     if harness == "codex":  # D96: owner authorizes Codex per assignment; ChatGPT route checked every attempt
         if tid not in (cfg.get("codex_task_allowlist") or []):

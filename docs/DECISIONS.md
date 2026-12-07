@@ -2830,3 +2830,45 @@ stays in force: no billed routes without authorization (D14), security profiles,
 - resume refused without an instruction (`prompt_required`) and after the worktree moved (`worktree_moved`);
 - restore refused without the discard acknowledgement, with nothing changed;
 - restore with the acknowledgement resetting to the anchor, with the dirty state recoverable from the rescue ref.
+
+
+## D122 — Owner decisions carried out under PERMIT: logon start, owner-wide Kilo boundary, Antigravity confinement
+
+**Owner mandate PERMIT (2026-12-07 22:33Z):** permission for everything the principal can do on the "Waiting on you"
+list.
+
+**Carried out.**
+1. **NEXUS starts at Windows sign-in.**
+   - A per-user Startup-folder shortcut, `NEXUS keeper.lnk`, runs `pythonw.exe ~/.dcc/bin/dcc.py keeper run`. It is
+     windowless (SILENT), and the keeper refuses a second instance (tested against the running keeper:
+     "keeper already running", exit 0).
+   - The keeper restarts every supervisor that was running without a stop request, and the API while its keep
+     marker exists (D99).
+   - No administrator rights, no registry, no scheduled task, no service. Removal: delete the shortcut.
+   - Not yet observed across a real reboot; verified at the next owner sign-in.
+2. **The owner's own Kilo sessions** (Trae, the Kilo extension):
+   - `~/.config/kilo/plugin/nexus-path-boundary.js` is installed: a copy of the qualified NEXUS plugin, loaded first
+     (`kilo debug config`). Under Kilo's Bun it refused a profile-root grep and allowed a project grep.
+   - The global `~/.config/kilo/kilo.jsonc` `external_directory` changed from `allow` to `ask` (backup
+     `kilo.jsonc.bak-20261207-permit`). Interactive sessions now ask before leaving their project.
+   - Running Trae Kilo servers apply both after a Trae restart. The global copy does not update itself; the
+     principal refreshes it when the plugin changes.
+   - Because headless workers cannot answer `ask`, `kilo_external_allowlist` (D119) was first enabled for every
+     NEXUS project:
+     - dcc-auto and nexus-r6-units through the owner command;
+     - the idle dcc, toy-calc and nexus-m1-qual through their state config (backups kept), effective when they next
+       run on a current runtime.
+3. **The Formatting guard's interpreter** needed no change. The Formatting project had already reworked its guard
+   at 17:18 for the incident: an absolute `.venv-ocr` interpreter first (present), search and list tools always
+   checked, and broad roots refused in JavaScript.
+4. **Antigravity is confined.** An authorized agy task is refused at Medium (`agy_requires_restricted_workers`).
+   It runs only under restricted-workers, unless the owner sets the new owner-authority key `agy_mode0_allowed: true`
+   in the installation file (R18A R5, option B). Codex stays MXC-only (D100).
+
+**Still the owner's.**
+- **Groq:** no key is stored (`dcc credentials status`: none). The owner enters it with `dcc credentials set groq`.
+  The first bounded free request follows, with the D113 free-only policy.
+- **Visual sign-off:** after R21A.
+
+**Tests:** `tests/test_agy_dispatch.py` (11), including the Medium refusal, and the existing dispatch tests with the
+explicit opt-in.
