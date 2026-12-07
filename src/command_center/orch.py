@@ -94,7 +94,7 @@ SCOPE_HOLDING = {"RUNNING", "CONTINUE", "RETRY_WAIT", "WORKER_DONE", "WORKER_STO
 # Events that wake the architect (others are informational only).
 TRIGGER_KINDS = {"worker_done", "worker_stopped", "worker_failed", "dispatch_failed", "supervisor_error",
                  "worker_overrun", "owner_instruction", "auth_route_mismatch", "task_cancelled",
-                 "goal_continue"}  # D53 G3  # orphan_detected is informational: the janitor already avoids the dir
+                 "goal_continue", "gate_finished"}  # D53 G3; D115  # orphan_detected is informational
 
 
 def now() -> str:
@@ -1210,8 +1210,19 @@ def ack(ids: list[str]) -> None:
 
 # ---------------------------------------------------------------- locks: architect lease + lane locks
 def lease_read() -> dict | None:
+    """The lease, tolerating a concurrent atomic replace: on Windows a reader that opens the file while it is being
+    replaced gets a sharing violation, and an older writer could leave it briefly empty (D115; dcc-auto gate flake)."""
     _need()
-    return json.loads(LEASE.read_text(encoding="utf-8")) if LEASE.exists() else None
+    for i in range(40):
+        if not LEASE.exists():
+            return None
+        try:
+            return json.loads(LEASE.read_text(encoding="utf-8"))
+        except (PermissionError, ValueError):
+            if i == 39:
+                raise
+            time.sleep(0.05)
+    return None
 
 
 def lease_free(cfg: dict) -> bool:
@@ -1231,8 +1242,8 @@ def lease_acquire(holder: str, pid: int, mode: str) -> None:
     cur = lease_read()
     if cur and cur.get("holder") != holder and not lease_free(cfg):
         raise SystemExit(f"lease held by {cur.get('holder')} (pid {cur.get('pid')}); refusing")
-    LEASE.write_text(json.dumps({"holder": holder, "pid": pid, "pid_start": proc_start(pid), "mode": mode,
-                                 "acquired": now(), "heartbeat_epoch": time.time()}, indent=2), encoding="utf-8")
+    write_json_atomic(LEASE, {"holder": holder, "pid": pid, "pid_start": proc_start(pid), "mode": mode,
+                              "acquired": now(), "heartbeat_epoch": time.time()})
 
 
 def _ticket(package: str) -> str:
@@ -2444,6 +2455,127 @@ def cancel_verifications(goal: dict, reason: str) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------- D115 merge gates (supervisor-owned, SD43)
+# A principal must not run a long test suite in the background of its own activation: the activation's job ends and
+# takes it along (2026-12-07: R16A's merge gate died at 16 % and dcc-auto stayed paused). `ORCH gate --task <ID>` asks
+# the supervisor to run the project's merge gate through the verification runner instead (detached, owned job,
+# bounded, cancellable, at Low in a fresh clone under restricted-workers). The result is bound to the candidate:
+# the base head and the integration checkout's tracked-file state are recorded before and after, and any change
+# during the run invalidates it. A `gate_finished` event (a principal trigger) carries the verdict.
+GATE_PREFIX = "GATE-"
+GATE_NAME = "merge_gate"
+
+
+def gate_spec(cfg: dict) -> tuple[dict | None, str | None]:
+    """The owner's `merge_gate` (argv, timeout_s, max_output_kb), else the project's pytest suite on the service
+    interpreter. Never from the principal's request."""
+    spec = cfg.get(GATE_NAME)
+    if spec is None:
+        return {"argv": [PY, "-m", "pytest", "-q", "-p", "no:cacheprovider"], "timeout_s": 5400,
+                "max_output_kb": 64}, None
+    return verification_spec(GATE_NAME, {"goal_verifications": {GATE_NAME: spec}})
+
+
+def gate_env() -> dict:
+    """The gate's environment: hermetic against live NEXUS state (D110) and with the service interpreter's test
+    site, so the suite runs on the same runtime as the supervisor."""
+    env = child_env()
+    for k in ("ADCC_ROLE", "ADCC_TASK_ID", "DCC_DATA_ROOT", "ADCC_DATA_ROOT"):
+        env.pop(k, None)
+    site = Path(PY).parent.parent / f"{Path(PY).parent.name}-test"
+    if site.is_dir():
+        env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+    return env
+
+
+def _tree_state() -> str:
+    """'clean', or a short hash of the tracked-file changes in the integration checkout."""
+    r = subprocess.run(["git", "-C", str(S.main_checkout), "status", "--porcelain", "--untracked-files=no"],
+                       capture_output=True, text=True, creationflags=0x08000000)
+    if r.returncode != 0:
+        return "unknown"
+    import hashlib
+    return "clean" if not r.stdout.strip() else "dirty:" + hashlib.sha256(r.stdout.encode()).hexdigest()[:12]
+
+
+def request_gate(task: str, note: str = "") -> str:
+    """Record a merge-gate request for the current base head (the supervisor starts it on its next tick)."""
+    head = _base_head()
+    if not head:
+        raise RuntimeError("no base head to gate")
+    gid = f"{GATE_PREFIX}{head[:12]}"
+    (_vdir() / f"{gid}.json").unlink(missing_ok=True)  # a new request always produces a fresh run
+    write_json_atomic(_vdir() / f"{gid}.request", {"gate": gid, "task": task, "note": note[:300], "head": head,
+                                                   "requested": now()})
+    return gid
+
+
+def _gate_verdict(rec: dict) -> tuple[str, str]:
+    if rec.get("ended_by"):
+        return "failed", str(rec["ended_by"])[:200]
+    if rec.get("head_after") != rec.get("head_before"):
+        return "invalidated", "the base head moved during the run; the result is not attributable to the candidate"
+    if rec.get("tree_before") != "clean" or rec.get("tree_after") != "clean":
+        return "invalidated", (f"the integration checkout had uncommitted tracked changes "
+                               f"(before {rec.get('tree_before')}, after {rec.get('tree_after')}); commit, then gate")
+    if rec.get("exit_code") != 0:
+        return "failed", f"exit code {rec.get('exit_code')}"
+    return "passed", "exit 0 on the recorded head with a clean checkout"
+
+
+def merge_gates(cfg: dict) -> None:
+    """Start requested gates (one verification at a time per project) and report finished ones exactly once."""
+    for req in sorted(_vdir().glob(f"{GATE_PREFIX}*.request")):
+        try:
+            r = json.loads(req.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        gid, task = req.stem, r.get("task") or "GATE"
+        rec_file = _vdir() / f"{gid}.json"
+        rec = read_done_file(rec_file)
+        if rec is NOT_YET:
+            continue
+        if rec and rec.get("state") == "running":
+            if alive(rec.get("runner_pid", 0), rec.get("runner_start")):
+                continue
+            rec = {**rec, "state": "done", "exit_code": None, "ended_by": "runner lost"}
+            write_json_atomic(rec_file, rec)
+        if rec and rec.get("state") == "done":
+            verdict, why = _gate_verdict(rec)
+            tail = (rec.get("output_tail") or "").strip().splitlines()
+            emit("gate_finished", task, once=(re.sub(r"\D", "", str(rec.get("started", "")))[:14] or "0", gid),
+                 gate=gid, verdict=verdict, reason=why, exit_code=rec.get("exit_code"),
+                 head_before=rec.get("head_before"), head_after=rec.get("head_after"),
+                 tree_before=rec.get("tree_before"), tree_after=rec.get("tree_after"),
+                 duration_s=rec.get("duration_s"), summary=(tail[-1][:300] if tail else None), note=r.get("note"))
+            req.unlink(missing_ok=True)
+            continue
+        busy = False
+        for other in _vdir().glob("*.json"):
+            try:
+                o = json.loads(other.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if o.get("state") == "running" and alive(o.get("runner_pid", 0), o.get("runner_start")):
+                busy = True
+                break
+        if busy:
+            return
+        head = _base_head()
+        if head != r.get("head"):
+            emit("gate_finished", task, gate=gid, verdict="invalidated",
+                 reason="the base head moved before the gate started; request a gate for the new head",
+                 head_before=r.get("head"), head_after=head, note=r.get("note"))
+            req.unlink(missing_ok=True)
+            continue
+        p = spawn_detached([PY, str(Path(__file__)), "_runverify", gid, GATE_NAME], S.main_checkout)
+        write_json_atomic(rec_file, {"state": "running", "name": GATE_NAME, "criterion": gid, "task": task,
+                                     "head_before": head, "tree_before": _tree_state(), "started": now(),
+                                     "runner_pid": p.pid, "runner_start": proc_start(p.pid)})
+        emit("gate_started", task, gate=gid, head=head)
+        return
+
+
 def runverify(cid: str, name: str) -> None:
     """Detached runner: one allow-listed verification in an owned Job Object, bounded by its timeout, cancellable
     through <state>/verify/CANCEL-<criterion>. Writes the result record; never decides the criterion itself."""
@@ -2451,7 +2583,8 @@ def runverify(cid: str, name: str) -> None:
     cfg = config()
     rec_file = _vdir() / f"{cid}.json"
     rec = json.loads(rec_file.read_text(encoding="utf-8")) if rec_file.exists() else {"criterion": cid, "name": name}
-    spec, why = verification_spec(name, cfg)
+    gate = cid.startswith(GATE_PREFIX)
+    spec, why = gate_spec(cfg) if gate else verification_spec(name, cfg)
     start = time.time()
     if spec is None:
         write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": None, "ended_by": why})
@@ -2477,7 +2610,7 @@ def runverify(cid: str, name: str) -> None:
                 rec["executed_at"] = {"integrity": "Low", "commit": head}
             else:
                 proc = job.spawn(spec["argv"], cwd=str(S.main_checkout), stdout=out, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, env=child_env())
+                                 stdin=subprocess.DEVNULL, env=gate_env() if gate else child_env())
         except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError) as exc:
             write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": None, "ended_by": f"could not start: {exc}"})
             job.close()
@@ -2504,6 +2637,8 @@ def runverify(cid: str, name: str) -> None:
     flag.unlink(missing_ok=True)
     data = out_file.read_bytes()
     cap = spec["max_output_kb"] * 1024
+    if gate:
+        rec["tree_after"] = _tree_state()
     write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": code, "ended_by": ended_by,
                                  "duration_s": round(time.time() - start, 1), "head_after": _base_head(),
                                  "output_tail": data[-cap:].decode("utf-8", "replace")[-4000:], "trust": "untrusted"})
@@ -2594,6 +2729,10 @@ def tick(cfg: dict) -> None:
                 if sqlite_authority():
                     raise
                 _store_failure(exc)
+        try:
+            merge_gates(cfg)  # D115
+        except Exception as exc:  # noqa: BLE001 - a gate problem never stops scheduling; it is reported
+            emit("supervisor_error", "GATE", error=f"merge gate: {type(exc).__name__}: {exc}"[:300])
         running = 0
         for tid, t in tasks.items():
             if t.get("state") != "RUNNING":
@@ -3347,7 +3486,7 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
     if sid:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
         cfg["architect_session"] = sid
-        CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        write_json_atomic(CONFIG, cfg)  # R16A: a reader must never see an empty config.json (test_goals flake)
     if S.event_store:
         _live_ingest(Path(out))  # final flush of the stream into the store
         # D44: the principal activation's run ends at the process exit the supervisor measured (as for workers);
@@ -3640,6 +3779,9 @@ def main(argv: list[str] | None = None) -> None:
     r = sub.add_parser("_runworker"); r.add_argument("rest", nargs=5)
     ra = sub.add_parser("_runarchitect"); ra.add_argument("out"); ra.add_argument("args_json")
     rv = sub.add_parser("_runverify"); rv.add_argument("criterion"); rv.add_argument("name")
+    gt = sub.add_parser("gate", help="D115: run the merge gate on the current base head (supervisor-owned; a "
+                                     "gate_finished event reports the verdict)")
+    gt.add_argument("--task", default="GATE"); gt.add_argument("--note", default="")
     ra.add_argument("prompt_file")
     ns = ap.parse_args(argv)
     if ns.cmd in ("set", "add", "new", "mission"):
@@ -3713,7 +3855,7 @@ def main(argv: list[str] | None = None) -> None:
             if not ls or ls.get("holder") != ns.holder:
                 raise SystemExit("not the lease holder")
             ls["heartbeat_epoch"] = time.time()
-            LEASE.write_text(json.dumps(ls, indent=2), encoding="utf-8")
+            write_json_atomic(LEASE, ls)
         elif ns.op == "release":
             ls = lease_read()
             if ls and ls.get("holder") == ns.holder:
@@ -3748,6 +3890,10 @@ def main(argv: list[str] | None = None) -> None:
         runarchitect(ns.out, ns.args_json, ns.prompt_file)
     elif ns.cmd == "_runverify":
         runverify(ns.criterion, ns.name)
+    elif ns.cmd == "gate":
+        gid = request_gate(ns.task, ns.note)
+        print(f"gate {gid} requested for {ns.task}; the supervisor starts it on its next tick and reports "
+              f"gate_finished (you may end this activation)")
 
 
 if __name__ == "__main__":

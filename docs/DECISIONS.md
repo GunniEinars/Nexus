@@ -2577,3 +2577,49 @@ no matched lines or file contents reached the provider. The hydration was local 
   - owner-authorized and unauthorizable allow entries;
   - wiring for all four config paths.
 - `tests/test_privacy.py`: recursive-search refusals and legitimate project searches.
+
+
+## D115 — Principal-led delivery (LEAD) and the supervisor-owned merge gate (SD43)
+
+**Owner mandate LEAD (2026-12-07 18:30Z).** The principal takes charge as lead engineer and architect and drives
+NEXUS to an end-to-end build, through NEXUS missions and DeepSeek workers wherever possible. Every earlier constraint
+stays in force: no billed routes without authorization (D14), security profiles, no push, and owner-only decisions.
+
+**Defect found on taking charge.**
+- dcc-auto had been paused since 16:53 UTC. Its principal merged R16A into main (`d6db904`) and paused dispatch, as
+  D5 requires. It then started the full suite in the background of its own activation and ended the activation.
+- The suite died at 16 % with the activation's job, and no event woke the principal again, so the project stayed
+  paused.
+- The "re-run the tests on the merged result" step had no owner other than a principal whose activation can end at
+  any time.
+
+**Decision: the supervisor owns the merge gate.**
+- **Request.** `ORCH gate --task <ID> [--note]` records a request for the current base head under `<state>/verify/`
+  and returns at once.
+- **Run.** On its next tick the supervisor runs the gate through the existing verification runner, which has a
+  detached owned job, a timeout and a CANCEL flag, and runs at Low in a fresh clone under restricted-workers. One
+  verification runs at a time per project.
+- **What it runs.** The owner's `merge_gate` (`argv`, `timeout_s`), validated like `goal_verifications`; otherwise
+  `<service python> -m pytest -q -p no:cacheprovider` with a 90-minute bound. The principal's request never supplies
+  the command.
+- **Environment.** Hermetic: `DCC_DATA_ROOT`, `ADCC_ROLE` and `ADCC_TASK_ID` are removed (D110), and the service
+  interpreter's test site is added.
+- **Binding to the candidate (SD43).** The base head and the integration checkout's tracked-file state are recorded
+  when the gate starts and when it ends. The verdict is:
+  - `passed` only when the exit code is 0, the head is unchanged and the checkout is clean both times;
+  - `invalidated` when the head moved (before or during the run) or there were uncommitted tracked changes;
+  - `failed` otherwise.
+- **Reporting.** `gate_finished` is emitted exactly once, carrying verdict, reason, exit code, heads, tree states,
+  duration and the suite's last line. It is a principal trigger (`TRIGGER_KINDS`), so the principal wakes even
+  while dispatch is paused, sets MERGED or reverts, and resumes.
+- **Prompt.** The principal prompt (template and the dcc-auto rendering) now says: commit the merge, run
+  `ORCH gate`, end the activation, and never background a long suite.
+- **Also (R16A finding):** the principal's session-id write to `<state>/config.json` is now atomic. A concurrent
+  reader saw an empty file, which caused the `test_goals` flake.
+
+**Tests:** `tests/test_merge_gate.py` (4):
+- a passing gate requested by a process that exits at once, bound to the head with a clean tree, reported exactly
+  once and triggering the principal;
+- a failing suite;
+- uncommitted changes, and a head moved before the start, each invalidating the gate;
+- a hermetic environment, and a command that never comes from the request.

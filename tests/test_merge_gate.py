@@ -1,0 +1,78 @@
+"""D115 (SD43): the merge gate runs supervisor-owned, outlives the requester, is bound to the candidate (base head and
+a clean integration checkout before and after) and reports exactly once through a principal-triggering event."""
+from __future__ import annotations
+
+import sys
+
+import orch
+from conftest import git
+
+
+def gate_env(make_env, code=0, sleep=0.0):
+    script = f"import time,sys; time.sleep({sleep}); print('1 passed' if {code} == 0 else '1 failed'); sys.exit({code})"
+    return make_env(runtime={"merge_gate": {"argv": [sys.executable, "-c", script], "timeout_s": 60}})
+
+
+def finished(e, timeout=40.0):
+    e.drive(lambda: bool(e.events("gate_finished")), timeout=timeout)
+    evs = e.events("gate_finished")
+    assert len(evs) == 1, evs
+    return evs[0]
+
+
+def test_a_passing_gate_is_bound_to_the_head_and_wakes_the_principal(make_env):
+    e = gate_env(make_env, sleep=0.5)
+    r = e.cli("gate", "--task", "T1", "--note", "merge of t1")          # the requester exits at once
+    assert r.returncode == 0 and "requested" in r.stdout
+    ev = finished(e)
+    head = git("rev-parse", "main", cwd=e.repo).strip()
+    assert ev["verdict"] == "passed" and ev["task"] == "T1" and ev["exit_code"] == 0
+    assert ev["head_before"] == ev["head_after"] == head and ev["tree_before"] == ev["tree_after"] == "clean"
+    assert ev["summary"] == "1 passed" and ev["note"] == "merge of t1"
+    assert "gate_finished" in orch.TRIGGER_KINDS and e.events("gate_started")
+    for _ in range(3):                                                   # exactly once
+        orch.tick(orch.config())
+    assert len(e.events("gate_finished")) == 1
+    e.wait_runners_gone()
+
+
+def test_a_failing_suite_fails_the_gate(make_env):
+    e = gate_env(make_env, code=1)
+    orch.request_gate("T2")
+    ev = finished(e)
+    assert ev["verdict"] == "failed" and ev["exit_code"] == 1 and ev["summary"] == "1 failed"
+    e.wait_runners_gone()
+
+
+def test_uncommitted_changes_or_a_moved_head_invalidate_the_gate(make_env):
+    e = gate_env(make_env)
+    readme = next(p for p in e.repo.iterdir() if p.is_file() and not p.name.startswith("."))
+    readme.write_text(readme.read_text(encoding="utf-8") + "\nuncommitted\n", encoding="utf-8")
+    orch.request_gate("T3")
+    ev = finished(e)
+    assert ev["verdict"] == "invalidated" and "uncommitted" in ev["reason"]
+    git("checkout", "--", readme.name, cwd=e.repo)
+    e.wait_runners_gone()
+
+    e2 = e
+    for p in (e2.state / "verify").glob("*"):
+        p.unlink()
+    for p in (e2.state / "events").glob("*gate_finished*"):
+        p.unlink()
+    orch.request_gate("T4")
+    (e2.repo / "moved.txt").write_text("x", encoding="utf-8")
+    git("add", "moved.txt", cwd=e2.repo)
+    git("commit", "-q", "-m", "moved", cwd=e2.repo)                       # the base moves before the gate starts
+    ev = finished(e2)
+    assert ev["verdict"] == "invalidated" and "moved" in ev["reason"]
+
+
+def test_the_gate_environment_is_hermetic_and_never_from_the_request(make_env, monkeypatch):
+    make_env()
+    monkeypatch.setenv("DCC_DATA_ROOT", "C:/live/data")
+    monkeypatch.setenv("ADCC_ROLE", "principal")
+    env = orch.gate_env()
+    assert "DCC_DATA_ROOT" not in env and "ADCC_ROLE" not in env
+    spec, why = orch.gate_spec({})
+    assert why is None and spec["argv"][:3] == [orch.PY, "-m", "pytest"]
+    assert orch.gate_spec({"merge_gate": {"argv": "rm -rf /"}})[0] is None        # no shell strings
