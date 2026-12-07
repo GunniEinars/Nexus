@@ -188,6 +188,8 @@ Mandatory product acceptance gates (SEC §13). No production-readiness claim whi
 | SD47 | Principal-led end-to-end delivery (LEAD): a live, prioritized build plan driven through NEXUS missions and DeepSeek workers, principal review and integration, evidence for every result | Active |
 | SD48 | In-app credential entry and storage for every service key NEXUS uses (owner-only, never in commands/logs/events, DPAPI store) (APPCTL) | Active |
 | SD49 | In-app service lifecycle on any installation: keeper, API, supervisors, start at sign-in — start/stop/status/enable from Settings, paths derived from the installation (APPCTL) | Active |
+| SD50 | Self-sufficient first run on any computer: guided setup (runtime, data root, tools discovery and linking, keys, projects, services, sign-in start) with no terminal and no machine-specific paths (PORTABLE) | Active |
+| SD51 | Phone pairing and sync with the desktop as a user flow: install, pair, sync, with a network path the user chooses (PORTABLE; R3–R5) | Active |
 | RX5 (tracked separately) | Groq direct connection and OmniRoute gateway trial (GROQ §10-§17) | Preparing |
 | RX4 (research, tracked separately) | OmniRoute controlled trial preparation: release verification, STRICT_ZERO_COST boundaries, OpenRouter and Groq eligibility, configuration and bounded qualification proposal (MORN §14–§18) | Pending |
 | RX1 (research, tracked separately) | OmniRoute upstream, free providers and integration architecture (CONSOL §8–§16, assignments A–C) | Running: R12A |

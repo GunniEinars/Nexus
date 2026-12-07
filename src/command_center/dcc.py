@@ -591,7 +591,14 @@ def autostart(state: str) -> dict:
             raise SystemExit(f"could not create the sign-in shortcut: {r.stderr.strip()[-300:]}")
         keeper_ensure()
     elif state == "off":
-        lnk.unlink(missing_ok=True)
+        for i in range(40):  # a fresh shortcut is briefly held by Explorer or the virus scanner (sharing violation)
+            try:
+                lnk.unlink(missing_ok=True)
+                break
+            except PermissionError:
+                if i == 39:
+                    raise
+                time.sleep(0.25)
     return {"autostart": lnk.is_file(), "shortcut": str(lnk), "program": prog, "arguments": args,
             "keeper_enabled": (keeper_dir() / "enabled").exists(), "keeper_running": keeper_alive()}
 
