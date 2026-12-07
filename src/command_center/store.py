@@ -16,7 +16,7 @@ from pathlib import Path
 
 import contracts
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5  # D107: v5 adds conversation checkpoints (checkpoints.SCHEMA_V5_DDL)
 COMMAND_STATES = ("accepted", "executing", "succeeded", "failed", "rejected")
 #: D53 goals. Levels are ordered (a child sits strictly below its parent). Completion is set by the supervisor's
 #: evidence gate only; owners may pause, resume, cancel and reopen.
@@ -30,7 +30,7 @@ GOAL_TRANSITIONS = {"active": ("paused", "blocked", "complete", "cancelled"),
 CRITERION_KINDS = ("task_merged", "verify_command", "artifact", "owner_review")
 CRITERION_STATES = ("pending", "satisfied", "failed", "stale")
 
-MIGRATIONS: dict[int, str] = {
+MIGRATIONS: dict[int, str] = {  # v5 is appended below from checkpoints.py
     1: """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE events (
@@ -132,6 +132,10 @@ COLUMNS = ("event_id", "idempotency_key", "schema_version", "kind", "observed_at
 #: D49: who issued an owner command. `device:<id>` is reserved for the remote gateway (NEXUS Mobile), which sets
 #: it server-side from the authenticated device; no client chooses its own issuer.
 ISSUER_RE = re.compile(r"desktop|cli|principal|worker|device:[a-z0-9][a-z0-9-]{3,63}")  # D72: agent issuers
+
+import checkpoints as _ckpt  # noqa: E402 - D107: the v5 DDL lives with the module that owns it
+MIGRATIONS[5] = _ckpt.SCHEMA_V5_DDL + _ckpt.IDEMPOTENCY_DDL
+
 
 class StoreError(RuntimeError):
     pass

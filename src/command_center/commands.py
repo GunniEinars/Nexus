@@ -32,6 +32,8 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # D106 (ACT100/SETUI): the principal's daily activation allowance. `daily` = the project's permanent default;
     # `today` = a temporary limit for the current local date only (it expires by itself); `paused` stops autonomous
     # principal activations until resumed (owner messages still reach the principal through the inbox).
+    # D107: an anchor checkpoint of a task's conversation and worktree (metadata only; restore/fork not yet offered)
+    "checkpoint_create": {"task": (str, True), "label": (str, False)},
     "set_activation_allowance": {"daily": (int, False), "today": (int, False), "paused": (bool, False),
                                  "reason": (str, False)},
     # D53 goals (G1). Completion is never a command: the supervisor's evidence gate decides it.
@@ -79,7 +81,8 @@ def _validate_annotations(anns) -> list[str]:
 
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
-OWNER_ONLY = frozenset({"approve", "set_model", "set_capacity", "set_activation_allowance", "set_execution",
+OWNER_ONLY = frozenset({"approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
+                        "set_execution",
                         "goal_review", "goal_edit",
                         "goal_cancel", "new_principal_session"})
 LIMIT_KEYS = {"max_continuations", "max_activations", "max_worker_runs", "max_tokens", "max_wall_hours", "deadline_utc",
@@ -310,6 +313,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         return orch.execute_team_command(cmd)
     if kind == "set_activation_allowance":
         return orch.execute_allowance_command(cmd)
+    if kind == "checkpoint_create":
+        return orch.execute_checkpoint_command(cmd, tasks)
     if kind.startswith("goal_"):
         return orch.execute_goal_command(cmd)
     if kind.startswith("visual_"):

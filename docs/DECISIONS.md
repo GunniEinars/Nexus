@@ -2315,3 +2315,27 @@ The former strict-xfail tests in `tests/test_state_invariants.py` now pass; they
   still write `<state>/config.json` directly (N1).
 - **Still to build:** desktop and mobile controls (Settings → Principal activity), and the SETUI audit of all
   operational settings.
+
+## D107 — Conversation checkpoints wired to store, supervisor and API (MORN §22)
+
+- **Store v5** adds `checkpoints.SCHEMA_V5_DDL` and the D35 idempotency table. A backup is taken before the
+  migration. A runtime older than v5 refuses to open a v5 database (disclosed: rolling back past D107 needs the
+  backup).
+- **Owner command `checkpoint_create {task, label?}`.** It is owner-only and executed by the supervisor. The anchor
+  records:
+  - the task's recorded provider session;
+  - its worktree HEAD (the worktree must be clean);
+  - the event high-water mark;
+  - the transcript locator from `transcripts.locate` (R13A), which is only `stat`ed, never read. For Kilo,
+    `kilo.db` in its store folder.
+
+  Refusals carry the `checkpoints` codes: `dirty_worktree`, `transcript_unavailable`, `run_active`, and
+  `harness_unsupported` for harnesses other than Kilo and Claude Code. Restore and fork are not offered yet.
+- **API.**
+  - `GET /v1/projects/{id}/checkpoints[?task=]` lists metadata, plus per-harness support: Kilo partial, Claude Code
+    supported, the others unsupported.
+  - `POST /v1/projects/{id}/checkpoints {task, label}` goes through the same owner-command path (rate limit,
+    validation, inbox, audit). It waits up to 15 s and returns the checkpoint id or the refusal code, or `202 queued`
+    when no supervisor runs.
+- **Tests** (`tests/test_checkpoint_wiring.py`): the migration; creation with a fake home; each refusal with its
+  code and nothing created; the API list and queued creation.

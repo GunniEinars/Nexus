@@ -577,6 +577,42 @@ class Backend:
         finally:
             db.close()
 
+    #: D107: what each NEXUS worker harness supports for checkpoints (transcripts.locate support levels).
+    CHECKPOINT_SUPPORT = {"kilo": "partial", "claude-code": "supported", "codex": "unsupported",
+                          "antigravity": "unsupported", "acp": "unsupported", "pi": "unsupported"}
+
+    def checkpoints(self, pid: str, task: str | None) -> dict | None:
+        pdir = self.root / "projects" / pid
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", pid) or not (pdir / "command_center.json").is_file():
+            return None
+        if task is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", task):
+            return {"checkpoints": [], "support": self.CHECKPOINT_SUPPORT, "error": "bad task id"}
+        db = self._db(pid)
+        rows = []
+        try:
+            return self._checkpoint_rows(db, pid, task, rows)
+        finally:
+            if db is not None:
+                db.close()
+
+    def _checkpoint_rows(self, db, pid: str, task: str | None, rows: list) -> dict:
+        if db is not None and db.execute("SELECT 1 FROM sqlite_master WHERE name='checkpoints'").fetchone():
+            sql = ("SELECT checkpoint_id, task_id, harness, session_id, state, label, created_utc, git_json, "
+                   "transcript_json FROM checkpoints WHERE project_id=?")
+            args = [pid]
+            if task:
+                sql += " AND task_id=?"
+                args.append(task)
+            for r in db.execute(sql + " ORDER BY created_utc DESC, rowid DESC LIMIT 200", args).fetchall():
+                d = dict(r)
+                g = json.loads(d.pop("git_json") or "{}")
+                tr = json.loads(d.pop("transcript_json") or "{}")
+                d["git"] = {"head": g.get("head"), "branch": g.get("branch")}
+                d["transcript"] = {"kind": (tr.get("locator") or {}).get("kind"),
+                                   "support": self.CHECKPOINT_SUPPORT.get(d.get("harness"), "unsupported")}
+                rows.append(d)
+        return {"checkpoints": rows, "support": self.CHECKPOINT_SUPPORT}
+
     def activations(self, pid: str) -> dict | None:
         """D106: the project's principal activation report (read-only; files only, no orch reconfiguration)."""
         pdir = self.root / "projects" / pid
@@ -880,8 +916,9 @@ class Handler(BaseHTTPRequestHandler):
         if (len(parts) == 7 and parts[:2] == ["v1", "projects"] and parts[3] == "tasks"
                 and parts[5] == "previews"):
             return self._preview_write(parts, "start")
-        if not (len(parts) == 4 and parts[:2] == ["v1", "projects"] and parts[3] == "commands"):
-            return self._send(405, {"error": "only POST /v1/projects/{id}/commands, "
+        ckpt = len(parts) == 4 and parts[:2] == ["v1", "projects"] and parts[3] == "checkpoints"  # D107
+        if not (len(parts) == 4 and parts[:2] == ["v1", "projects"] and parts[3] == "commands") and not ckpt:
+            return self._send(405, {"error": "only POST /v1/projects/{id}/commands, /v1/projects/{id}/checkpoints, "
                                              "/v1/projects/{id}/tasks/{task}/previews/{name} and "
                                              "/v1/remote/confirm are writable"})
         # G10a: per-client-address limit, applied only after authentication so a missing/invalid token
@@ -900,10 +937,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, UnicodeDecodeError):
             return self._send(400, {"error": "invalid JSON"})
+        if ckpt:  # D107: the same owner-command path (rate limit, validation, inbox, audit), then a short wait
+            import secrets
+            body = {"command_id": f"ckpt-{secrets.token_hex(8)}", "kind": "checkpoint_create",
+                    "args": {k: body[k] for k in ("task", "label") if k in body}}
         with self.server.lock:
             self.server.served["v1/projects/{id}/commands POST"] = self.server.served.get("v1/projects/{id}/commands POST", 0) + 1
         try:
             code, out = self.backend.submit(parts[2], body)
+            if ckpt and code == 202:
+                return self._checkpoint_result(parts[2], body["command_id"])
         except KeyError:
             return self._send(404, {"error": "unknown project"})
         except LookupError as exc:  # e.g. the project has no event store yet
@@ -1002,6 +1045,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._preview_write(parts, "stop")
         return self._send(405, {"error": "method not allowed"})
 
+    def _checkpoint_result(self, pid: str, cid: str):
+        """D107: wait up to 15 s for the supervisor to execute checkpoint_create; the checkpoint id, the refusal code,
+        or 202 with the command id when it is still queued (no supervisor running)."""
+        import time as _t
+        end = _t.time() + 15
+        while _t.time() < end:
+            rec = self.backend.commands(pid, cid, 1)
+            if rec and rec.get("state") in ("succeeded", "rejected", "failed"):
+                res = rec.get("result") or {}
+                if rec["state"] == "succeeded":
+                    return self._send(200, {"checkpoint_id": res.get("checkpoint_id"), "command_id": cid})
+                return self._send(409, {"error": res.get("error") or rec["state"], "code": res.get("code"),
+                                        "command_id": cid})
+            _t.sleep(0.3)
+        return self._send(202, {"command_id": cid, "state": "queued"})
+
     def do_GET(self):
         if not self._guard():
             return
@@ -1048,6 +1107,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(400, {"error": "bad task id"})
                     out = (self.backend.task_diff if rest[2] == "diff" else self.backend.task_spec)(pid, rest[1])
                     return self._send(200, out) if out else self._send(404, {"error": "no such task or no data"})
+                if rest == ["checkpoints"]:  # D107: anchor checkpoints of the project (metadata only)
+                    out = self.backend.checkpoints(pid, q.get("task"))
+                    return self._send(200, out) if out is not None else self._send(404, {"error": "no such project"})
                 if rest == ["activations"]:  # D106: allowance, consumption, reset, history (read-only)
                     out = self.backend.activations(pid)
                     return self._send(200, out) if out is not None else self._send(404, {"error": "no such project"})

@@ -2941,6 +2941,65 @@ def execute_allowance_command(cmd: dict) -> tuple[str, dict]:
     return "succeeded", {"before": before, "after": after, "paused": bool(data.get("principal_paused"))}
 
 
+#: D107: NEXUS worker providers -> checkpoint harness ids (checkpoints.HARNESSES); others are unsupported.
+CHECKPOINT_HARNESS = {"kilo": "kilo", "claude": "claude-code"}
+
+
+def execute_checkpoint_command(cmd: dict, tasks: dict) -> tuple[str, dict]:
+    """D107: create an anchor checkpoint for a task: its recorded provider session, its worktree HEAD (clean
+    worktree required) and the transcript locator from `transcripts.locate` (never read; `os.stat` only). Refusals
+    carry the stable `checkpoints` code."""
+    import checkpoints
+    import transcripts
+    a = cmd["args"]
+    t = tasks.get(a["task"])
+    if t is None:
+        return "rejected", {"error": "unknown task", "code": checkpoints.CHECKPOINT_NOT_FOUND}
+    if t.get("state") == "RUNNING":
+        return "rejected", {"error": "the task is running", "code": checkpoints.RUN_ACTIVE}
+    harness = CHECKPOINT_HARNESS.get(worker_provider(t))
+    if harness is None:
+        return "rejected", {"error": f"checkpoints are not supported for {worker_provider(t)}",
+                            "code": "harness_unsupported"}
+    sid = t.get("session_id")
+    if not sid:
+        return "rejected", {"error": "no provider session recorded for this task",
+                            "code": checkpoints.TRANSCRIPT_UNAVAILABLE}
+    try:
+        loc = transcripts.locate(harness, sid, cwd=t.get("worktree"))
+    except checkpoints.CheckpointRefused as exc:
+        return "rejected", {"error": exc.args[-1] if exc.args else str(exc), "code": exc.code}
+    if loc["support"] == "unsupported" or not loc["locator"]:
+        return "rejected", {"error": loc["reason"], "code": checkpoints.TRANSCRIPT_UNAVAILABLE}
+    if loc["kind"] == "sqlite" and Path(loc["locator"]).is_dir():  # Kilo: the store folder; its database file is
+        db = Path(loc["locator"]) / "kilo.db"                       # kilo.db on this layout (stat only, never opened)
+        if not db.is_file():
+            return "rejected", {"error": "Kilo session database not found in its store folder",
+                                "code": checkpoints.TRANSCRIPT_UNAVAILABLE}
+        loc = {**loc, "locator": str(db)}
+
+    def git(argv, cwd):
+        r = subprocess.run(["git", "-C", str(cwd), *argv], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", creationflags=CREATE_NO_WINDOW)
+        if r.returncode != 0:
+            raise checkpoints.CheckpointRefused(checkpoints.WORKTREE_CHANGED, r.stderr.strip()[:200])
+        return r.stdout
+    s = event_store()
+    seq = s.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
+    try:
+        rec = checkpoints.create_anchor(
+            s.db, command_id=cmd["command_id"], project=project_id(), task=a["task"], harness=harness,
+            provider_session_id=sid, repo_path=t["worktree"], last_event_seq=int(seq),
+            transcript_path=loc["locator"], label=a.get("label"), git=git, attempt=t.get("attempts") or None,
+            run_id=f"{a['task']}-{t.get('attempts') or 1}", created_by=cmd.get("issued_by") or "cli",
+            reason="owner checkpoint")
+    except checkpoints.CheckpointRefused as exc:
+        return "rejected", {"error": str(exc)[:300], "code": exc.code}
+    history(t, f"checkpoint {rec['checkpoint_id']} created ({loc['support']} transcript support)")
+    emit("checkpoint_created", a["task"], checkpoint_id=rec["checkpoint_id"], support=loc["support"])
+    return "succeeded", {"checkpoint_id": rec["checkpoint_id"], "support": loc["support"]}
+
+
 def principal_breaker(cfg: dict, acts: list[dict], real: list[dict]) -> bool:
     """D105 (MORN §12): the last `principal_breaker_repeats` activations were given exactly the pending events that
     are pending now, so nothing was processed (2026-12-07: 40 activations on a broken interpreter). Open the breaker:
