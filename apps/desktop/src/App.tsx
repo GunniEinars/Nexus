@@ -301,7 +301,7 @@ export function App({ bridge }: { bridge: Bridge }) {
           )}
           {section === "settings" && (
             <SettingsView theme={theme} onTheme={setTheme} motion={motion} onMotion={setMotion}
-                          snapshot={selected ? snap : null} shortcuts={SHORTCUTS} bridge={bridge} />
+                          snapshot={selected ? snap : null} shortcuts={SHORTCUTS} />
           )}
           {section === "projects" && projects && (
             <ProjectsView projects={projects} selected={selected} bridge={bridge} defaults={snap?.configured ?? null} onOpen={(id) => { openProject(id); setSection("mission"); }} />

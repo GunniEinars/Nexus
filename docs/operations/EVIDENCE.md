@@ -1358,3 +1358,10 @@ their tests now passing, and the legitimate paths kept:
   - Not pursued now: git inside the sandbox (it would need a narrower deny rule than all of `~/.dcc`), model-name
     attribution, and thread-id resume.
   - CXQ1 is removed from the allowlist after this run, as with AGQ.
+- **Process error by the principal engineer, corrected (03:12).** R13D changed `apps/desktop/src/App.tsx` (one prop
+  pass-through), which was outside its write scope. The supervisor correctly flagged a scope violation, which
+  needs the owner's acceptance (D72). The principal engineer merged the branch into canonical before checking that
+  flag. `orch set R13D MERGED` was then refused for the same reason.
+  - **Correction:** the `App.tsx` line was reverted in canonical (tsc exit 0, vitest exit 0). `ServiceHealth` and
+    the `/v1/services` route stay; the panel is simply not mounted until the owner decides `approve scope:R13D`.
+  - R13D stays WORKER_DONE.
