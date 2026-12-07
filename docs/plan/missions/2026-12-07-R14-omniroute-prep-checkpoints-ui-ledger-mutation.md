@@ -1,6 +1,6 @@
 Delegated mission R14 (principal-authored by the NEXUS principal engineer; this is NOT an owner mandate — it executes owner mandate MORN §14–§20, §22, §24): OmniRoute trial preparation, the checkpoints panel, evidence ledger slice 2, the refreshed gallery driver, and a mutation-testing pilot.
 
-Tracked by goal **G-R14-morning** (level mission, mandate MORN). Its criteria are the merges of R14A–R14E. **These task ids were verified unused in this project before the goal was created.**
+Tracked by goal **G-R14-morning** (level mission, mandate MORN). Its criteria are the merges of R14A–R14F. **These task ids were verified unused in this project before the goal was created.**
 
 The rules of mission R4 apply:
 - AGENTS.md and the protected files;
@@ -23,6 +23,7 @@ Tests: `python -m pytest` (the dedicated Python is first on PATH, D104); for des
 | **R14C** | Evidence ledger, slice 2 | `src/command_center/evidence_ledger.py`, `tests/test_evidence_ledger.py`, `config/evidence_dependencies.json` | — |
 | **R14D** | Gallery driver refresh (health panel, recovery states) | `docs/operations/probes/gallery_drive.mjs`, `tests/test_drivers_syntax.py` | — |
 | **R14E** | Mutation-testing pilot on isolated copies | new `tools/mutation_pilot.py`, new `tests/test_mutation_pilot.py` | — |
+| **R14F** | Principal activity controls (desktop and mobile) and the SETUI settings audit | new `apps/desktop/src/settings/PrincipalActivity.tsx` with its test; `apps/desktop/src/views/SettingsView.tsx` (mount only); `apps/desktop/src/api/bridge.ts`, `apps/desktop/src/api/types.ts`; new `apps/desktop/src/mobile/ActivityScreen.tsx` with its test, `apps/desktop/src/mobile/main.tsx` (registration only); new `docs/product/SETTINGS_AUDIT.md` | R14B (bridge.ts/types.ts) |
 
 ## R14A — OmniRoute trial preparation
 
@@ -154,6 +155,53 @@ Bound it to about 40 mutants and 10 minutes. `tests/test_mutation_pilot.py` chec
 is unchanged after a run, verified with git status), that a known-killed mutant is reported killed, and that the
 runner refuses a target path outside the temporary copy. Put the kill rates and surviving mutants in the report;
 do not "fix" tests.
+
+## R14F — principal activity controls and the SETUI audit
+
+The routes exist (D106):
+- `GET /v1/projects/{id}/activations` returns
+  `{allowance: {date, limit, default, temporary, reason}, consumed, remaining, reset, timezone, utc_offset, paused, breaker_open, network_wait, history: [{time, events, reasons}]}`.
+- The owner command `set_activation_allowance` takes `{daily?, today?, paused?, reason?}` (1..500), submitted through
+  the existing project command path, as other owner commands are.
+
+**Desktop.** Add Settings → **Principal activity** for the selected project:
+- the allowance and whether it is temporary for today, consumed and remaining, and the reset time with its
+  timezone;
+- the breaker and network-wait states, explained in plain words;
+- the activation history with its reasons;
+- controls for "Allow N more today" (sets `today`), the permanent daily default (`daily`), and "Pause principal" /
+  "Resume principal" (`paused`). The controls confirm before submitting and show the command's result.
+
+**Mobile.** Add a read-only **Activity** screen (allowance, consumed, remaining, paused, breaker). Its Pause/Resume
+button is enabled only when the remote API reports that the command is allowed. Otherwise it explains that pausing
+needs the desktop. The principal engineer adds the gateway tier.
+
+**Audit.** In `docs/product/SETTINGS_AUDIT.md`, take every operational setting named in owner mandate SETUI:
+- activation limits;
+- worker concurrency;
+- model selection;
+- reasoning levels;
+- provider permissions;
+- quota reserves;
+- execution profiles;
+- retry and recovery policies;
+- autonomous engineering permissions.
+
+For each, record:
+- where it lives (config key, file, owner-authority or not, per-project or global);
+- whether the desktop and the mobile app show it and can change it, and through which command;
+- whether a change applies without a restart.
+
+Read `adcc_settings.py`, `orch.OWNER_AUTHORITY_KEYS`, `commands.KINDS`, `SettingsView.tsx`, `ProjectsView.tsx` and
+`TeamBuilder.tsx`. Classify each as **available**, **view-only**, **file-only** or **missing**, and propose the
+smallest command and UI addition for each gap, without duplicating existing controls. Write no code for the gaps:
+the principal engineer adds the commands for protected settings.
+
+Tests (vitest, FakeBridge):
+- the panel renders every state;
+- each control submits exactly one command with the right arguments after confirmation;
+- an old API without the route shows "not available";
+- mobile renders read-only, and the button is disabled when it is not allowed.
 
 ## Stop conditions
 

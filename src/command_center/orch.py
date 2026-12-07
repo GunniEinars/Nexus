@@ -2838,7 +2838,9 @@ def maybe_activate_architect(cfg: dict) -> None:
     log = STATE / "architect-activations.json"
     acts = json.loads(log.read_text(encoding="utf-8")) if log.exists() else []
     today = datetime.now().strftime("%Y-%m-%d")
-    if sum(1 for a in acts if a["time"].startswith(today)) >= cfg["architect_max_activations_per_day"]:
+    if cfg.get("principal_paused"):  # D106: the owner paused autonomous principal activations
+        return
+    if sum(1 for a in acts if a["time"].startswith(today)) >= activation_allowance(cfg)["limit"]:
         return
     if principal_breaker(cfg, acts, real):
         return
@@ -2907,6 +2909,36 @@ def maybe_activate_architect(cfg: dict) -> None:
     lease_acquire(f"headless-runner-{p.pid}", p.pid, "headless")
     acts.append({"time": datetime.now().isoformat(timespec="seconds"), "runner_pid": p.pid, "events": [e["id"] for e in real]})
     log.write_text(json.dumps(acts, indent=2), encoding="utf-8")
+
+
+def activation_allowance(cfg: dict, now_local: datetime | None = None) -> dict:
+    """D106: the principal's allowance for the current local date (allowance.effective): a temporary limit applies on
+    its own date only and expires by itself; otherwise the permanent default."""
+    import allowance
+    return allowance.effective(cfg, now_local)
+
+
+def execute_allowance_command(cmd: dict) -> tuple[str, dict]:
+    """D106: owner-only (commands.OWNER_ONLY). Persisted in <state>/config.json, re-read every tick: no restart.
+    Audited through the command store like every owner command."""
+    a = cmd["args"]
+    data = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+    before = activation_allowance(config())
+    if "daily" in a:
+        data["architect_max_activations_per_day"] = a["daily"]
+    if "today" in a:
+        data["principal_allowance_today"] = {"date": datetime.now().strftime("%Y-%m-%d"), "limit": a["today"],
+                                             "by": cmd.get("issued_by"), "reason": (a.get("reason") or "")[:300]}
+    if "paused" in a:
+        data["principal_paused"] = bool(a["paused"])
+    data.pop("_act100", None)
+    tmp = CONFIG.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, CONFIG)
+    after = activation_allowance(config())
+    emit("activation_allowance_changed", "ARCHITECT", before=before["limit"], after=after["limit"],
+         temporary=after["temporary"], paused=bool(data.get("principal_paused")))
+    return "succeeded", {"before": before, "after": after, "paused": bool(data.get("principal_paused"))}
 
 
 def principal_breaker(cfg: dict, acts: list[dict], real: list[dict]) -> bool:

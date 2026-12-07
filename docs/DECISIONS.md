@@ -2288,3 +2288,30 @@ The former strict-xfail tests in `tests/test_state_invariants.py` now pass; they
   - the normal path when the host is reachable;
   - the bound;
   - the breaker opening, staying open with one event, and closing on a new event.
+
+## D106 — Owner-controlled principal activation allowance (ACT100, SETUI)
+
+- **Command.** The owner-only command `set_activation_allowance` (`daily`, `today`, `paused`, `reason`):
+  - `daily` is the project's permanent default, 1–500;
+  - `today` is a temporary limit bound to the current local date (`principal_allowance_today`), which expires by
+    itself and never carries into the next day;
+  - `paused` stops autonomous principal activations;
+  - it is validated, persisted in `<state>/config.json` and re-read every tick, so no restart is needed;
+  - it is audited in the command store, emits `activation_allowance_changed`, and is refused from a principal or a
+    worker.
+- **Supervisor.** It uses the effective allowance (`allowance.effective`) and skips activation while paused. The
+  breaker (D105) and network deferral are unchanged.
+- **Read-only view.** `GET /v1/projects/{id}/activations` (`allowance.report`) returns:
+  - the allowance (limit, default, whether temporary, reason), consumed and remaining;
+  - the reset (local midnight), timezone and UTC offset;
+  - pause, breaker and network-wait flags;
+  - the last 50 activations with their trigger event kinds.
+
+  It is content-free and needs no orch reconfiguration in the API process.
+- **ACT100 applied.** On 2026-12-07 at 08:05 the running supervisor took a state override of 100 without a restart.
+  The deploy replaces it with the dated form (`today=100`, reason ACT100), which expires at 00:00 local time (UTC,
+  Greenwich Standard Time, no daylight saving). The permanent default stays 40.
+- **Disclosed.** `architect_max_activations_per_day` is not an owner-authority key. A cooperative principal could
+  still write `<state>/config.json` directly (N1).
+- **Still to build:** desktop and mobile controls (Settings → Principal activity), and the SETUI audit of all
+  operational settings.

@@ -577,6 +577,14 @@ class Backend:
         finally:
             db.close()
 
+    def activations(self, pid: str) -> dict | None:
+        """D106: the project's principal activation report (read-only; files only, no orch reconfiguration)."""
+        pdir = self.root / "projects" / pid
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", pid) or not (pdir / "command_center.json").is_file():
+            return None
+        import allowance
+        return allowance.report(pdir / "state", allowance.project_config(pdir))
+
     def services(self) -> dict:
         """D99/R13D: what the keeper last observed (status.json) and the service interpreter (service.json). Read-only:
         never starts, stops or restarts anything. Missing files are reported as unknown, never invented."""
@@ -1040,6 +1048,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(400, {"error": "bad task id"})
                     out = (self.backend.task_diff if rest[2] == "diff" else self.backend.task_spec)(pid, rest[1])
                     return self._send(200, out) if out else self._send(404, {"error": "no such task or no data"})
+                if rest == ["activations"]:  # D106: allowance, consumption, reset, history (read-only)
+                    out = self.backend.activations(pid)
+                    return self._send(200, out) if out is not None else self._send(404, {"error": "no such project"})
                 if rest == ["snapshot"]:
                     return self._send(200, self.backend.snapshot(pid))
                 if rest == ["execution"]:

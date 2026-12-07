@@ -29,6 +29,11 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # D62 Team Builder: a role's model (authorized routes only) and the team's capacity
     "set_model": {"role": (str, True), "model": (str, True)},
     "set_capacity": {"max_workers": (int, False), "local_max_workers": (int, False)},
+    # D106 (ACT100/SETUI): the principal's daily activation allowance. `daily` = the project's permanent default;
+    # `today` = a temporary limit for the current local date only (it expires by itself); `paused` stops autonomous
+    # principal activations until resumed (owner messages still reach the principal through the inbox).
+    "set_activation_allowance": {"daily": (int, False), "today": (int, False), "paused": (bool, False),
+                                 "reason": (str, False)},
     # D53 goals (G1). Completion is never a command: the supervisor's evidence gate decides it.
     "goal_create": {"goal_id": (str, True), "title": (str, True), "outcome": (str, True), "level": (str, True),
                     "parent": (str, False), "priority": (int, False), "criteria": (list, True),
@@ -74,7 +79,8 @@ def _validate_annotations(anns) -> list[str]:
 
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
-OWNER_ONLY = frozenset({"approve", "set_model", "set_capacity", "set_execution", "goal_review", "goal_edit",
+OWNER_ONLY = frozenset({"approve", "set_model", "set_capacity", "set_activation_allowance", "set_execution",
+                        "goal_review", "goal_edit",
                         "goal_cancel", "new_principal_session"})
 LIMIT_KEYS = {"max_continuations", "max_activations", "max_worker_runs", "max_tokens", "max_wall_hours", "deadline_utc",
               "max_correction_cycles"}
@@ -155,6 +161,12 @@ def validate(kind: str, args: dict) -> list[str]:
             errs.append("role must be 'principal' or 'worker'")
         if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", args["model"]):
             errs.append("model must be a provider model id")
+    if kind == "set_activation_allowance":
+        if not {"daily", "today", "paused"} & set(args):
+            errs.append("set daily, today and/or paused")
+        for k in ("daily", "today"):
+            if k in args and (isinstance(args[k], bool) or not 1 <= args[k] <= 500):
+                errs.append(f"{k} must be 1..500 activations")
     if kind == "set_capacity":
         if not args:
             errs.append("set max_workers and/or local_max_workers")
@@ -296,6 +308,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
                              "previous": previous or "model default", "applies": applies}
     if kind in ("set_model", "set_capacity"):
         return orch.execute_team_command(cmd)
+    if kind == "set_activation_allowance":
+        return orch.execute_allowance_command(cmd)
     if kind.startswith("goal_"):
         return orch.execute_goal_command(cmd)
     if kind.startswith("visual_"):
