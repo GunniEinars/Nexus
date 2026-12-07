@@ -54,29 +54,11 @@ _CREDENTIAL_PREFIXES = ("AWS_CONTAINER_CREDENTIALS_",)
 #: Names that the autouse fixture creates for every test, so the audit test can name them without guessing.
 TEMP_HOME_SUFFIXES = ("", "AppData", "AppData/Local", "AppData/Roaming")
 
-#: Existing host-dependent tests that legitimately need the owner's home. They cannot carry the marker themselves:
-#: R16A's write scope covers new ``tests/test_isolation_audit.py``, ``tests/conftest.py`` and the new audit document,
-#: not the pre-existing test modules. The opt-out is therefore declared here, by full node id, with its reason, and
-#: the audit document records it. Remove an entry when its test carries ``@pytest.mark.real_home`` itself.
-REAL_HOME_NODE_IDS = {
-    "tests/test_mode1_preview.py::test_adopted_runtime_is_what_low_agents_run_and_rollback_restores":
-        "asserts the owner's provisioned ~/.nexus-tools/python/3.14.10 runtime and its test site (D83); the test "
-        "is skipif-guarded by the same host condition",
-}
-
-
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "real_home(reason): run this test against the real user home instead of the per-test temporary home; "
         "a non-empty reason string is required")
-
-
-def pytest_collection_modifyitems(config, items):
-    for item in items:
-        reason = REAL_HOME_NODE_IDS.get(item.nodeid.replace("\\", "/"))
-        if reason:
-            item.add_marker(pytest.mark.real_home(reason))
 
 
 def _real_home_marker_reason(request) -> str | None:

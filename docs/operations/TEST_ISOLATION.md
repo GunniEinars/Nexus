@@ -44,11 +44,12 @@ def test_...():
 The marker is registered in `tests/conftest.py`. A missing/empty reason fails the test. Credentials and supervisor
 variables are still removed on the opt-out path.
 
-One pre-existing test needs the opt-out but is outside R16A's write scope (`tests/test_mode1_preview.py` is not in
-the row's write scope), so the opt-out is declared centrally in `REAL_HOME_NODE_IDS` with its reason. It is
-`tests/test_mode1_preview.py::test_adopted_runtime_is_what_low_agents_run_and_rollback_restores`, which asserts the
-owner's provisioned dedicated runtime (D83) and already carries a `skipif` for hosts where it is absent. The entry
-should be deleted once that test carries the marker itself.
+The one host-dependent test that needs the opt-out now carries the marker itself:
+`tests/test_mode1_preview.py::test_adopted_runtime_is_what_low_agents_run_and_rollback_restores` asserts the owner's
+provisioned dedicated runtime (D83) and skips itself when that runtime is absent. R19C moved the runtime path from an
+import-time `Path.home()` into the test body, so the module import no longer touches the real home and the opt-out is
+declared where it is used. The central `REAL_HOME_NODE_IDS` registry in `tests/conftest.py` was removed once it became
+empty; the marker mechanism is unchanged.
 
 ## Audit: every path found
 
@@ -75,7 +76,7 @@ closes it).
 | Live worktrees | `main_checkout`, `worktree_parent`, tasks | isolated | Tests build synthetic repositories under `tmp_path`; no default derives from the ambient environment. |
 | Real `kilo`, `claude`, `codex`, `agy` executables | inherited `PATH`, `host` discovery | exposed | The suite points worker/architect commands at `tests/stubs/*` and `auto_architect` is false; the audit found no test that invokes the real binaries. `PATH` is not scrubbed because git and the interpreter must remain available. |
 | Real dedicated interpreter (`~/.nexus-tools/python/3.14.10/python.exe`) | `sys.executable` | exposed, read-only | Tests legitimately spawn the running interpreter. It is executable tooling, not mutable NEXUS state. |
-| `tests/test_mode1_preview.py:227` `RUNTIME = Path.home() / ".nexus-tools" / …` | module import time (skipif) | exposed | Evaluated before any fixture runs, so it reads the real home's existence. Read-only; the test itself is the reasoned opt-out. A follow-up should compute it inside the test or give the test its own fixture (outside R16A's write scope). |
+| `tests/test_mode1_preview.py` `test_adopted_runtime_is_what_low_agents_run_and_rollback_restores` | `Path.home()` in the test body | isolated by fixture, except one reasoned opt-out | R19C: the runtime path is computed after fixtures run and the test carries `@pytest.mark.real_home` itself, so nothing reads the real home at import. |
 | `privacy/kilo_session_purge.py` default session-store path | `Path.home()/".local/share/kilo"` DB | isolated | No test imports or runs the purge tool; agents never run it with `--apply` (AGENTS). |
 | Privacy guard user folders (`~/Documents`, `~/Desktop`, `~/Downloads`) | `privacy_rules._user_roots` | isolated by fixture | Resolved from the disposable home; the guard's refusal rules still apply to it. |
 
@@ -98,8 +99,8 @@ closes it).
 - The real slots hash is a snapshot comparison. A live supervisor or worker that legitimately acquires/releases a
   slot during the few milliseconds between the two hashes would change the listing. The suite runs without live
   dispatches, so this is an external race, not test interference.
-- The `real_home` opt-out gives one test read access to the owner's profile by design; it must stay limited to the
-  D83 runtime assertion.
+- The `real_home` opt-out gives the marked tests read access to the owner's profile by design; it must stay limited to
+  the D83 runtime assertion and the R16A negative control.
 - `PATH` is inherited. The suite is stub-driven, but a new test could invoke a real harness binary; that is a review
   obligation, not something this fixture can enforce without breaking git/interpreter discovery.
 - No production change was needed for this audit. The audit found one pre-existing, unrelated intermittent failure

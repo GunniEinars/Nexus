@@ -223,15 +223,15 @@ def test_principal_sandbox_runs_task_code_at_low(make_env, tmp_path):
     assert "[sandbox] commit" in r.stdout
 
 
-
-RUNTIME = Path.home() / ".nexus-tools" / "python" / "3.14.10"
-
-
-@pytest.mark.skipif(not (RUNTIME / "nexus-agent-python.json").is_file(), reason="dedicated runtime not provisioned on this host")
+@pytest.mark.real_home("asserts the owner's provisioned ~/.nexus-tools/python/3.14.10 runtime and its test site (D83)")
 def test_adopted_runtime_is_what_low_agents_run_and_rollback_restores(make_env, tmp_path):
     """D83: with `agent_python` set, a Low agent's `python` is the dedicated runtime (not packaged, so its children stay
     in the job) with the hash-pinned test site; unsetting it (rollback) restores the previous interpreter."""
     import lowil
+    # R19C: resolved after fixtures, not at import time, so only this reasoned opt-out test reads the real home.
+    runtime = Path.home() / ".nexus-tools" / "python" / "3.14.10"
+    if not (runtime / "nexus-agent-python.json").is_file():
+        pytest.skip("dedicated runtime not provisioned on this host")
     for adopted in (True, False):
         rt = {"agent_python": "3.14.10"} if adopted else {}
         make_env(runtime={"security_profile": "restricted-workers", "agents_root": str(tmp_path / "agents"),
