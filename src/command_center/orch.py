@@ -1686,6 +1686,16 @@ def acquire_global_slot(tag: str) -> Path | None:
     return None
 
 
+def emit_dispatched(tid: str, task: dict) -> None:
+    """D120 (A08): `dispatched` is exactly-once per attempt. Its id derives from the dispatch intent persisted before
+    the spawn (attempt and started_epoch), so the normal path and every crash-recovery path that finds the runner
+    started emit the same event once (a hard kill between the spawn and the emit lost it: crash-injection C5)."""
+    attempt = int(task.get("attempts") or 0)
+    stamp = datetime.fromtimestamp(float(task.get("started_epoch") or time.time())).strftime("%Y%m%dT%H%M%S")
+    emit("dispatched", tid, once=(stamp, f"a{attempt}"),  # same id format and ordering as other events
+         attempt=attempt, worktree=task.get("worktree"))
+
+
 def launch(task: dict, cfg: dict, persist=None) -> None:
     tid = task["id"]
     attempt = task.get("attempts", 0) + 1
@@ -1757,7 +1767,7 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     task.pop("dispatch_pending", None)
     task.pop("continue_prompt_file", None)
     history(task, f"dispatched attempt {attempt} runner pid {p.pid}")
-    emit("dispatched", tid, attempt=attempt, worktree=task["worktree"])
+    emit_dispatched(tid, task)
     if S.event_store:
         model = task.get("model", cfg["model"])
         record(lambda: [_ev("task.dispatched", {"attempt": attempt, "branch": task.get("branch"),
@@ -1903,8 +1913,16 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                 env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"
         elif harness is None and not ad and worker_provider(task) == "kilo":
             import path_boundary  # D114: mode0 cloud workers get the filesystem boundary through a per-run overlay
-            env["KILO_CONFIG"] = str(path_boundary.write_overlay(Path(run_rec).with_suffix(".kilo-boundary.json")))
+            ext = None
+            if cfg.get("kilo_external_allowlist"):  # D119 (R18A R2): owner opt-in after a live qualification
+                ext = path_boundary.external_allowlist(
+                    DONE / f"{tid}.json", [HEAVY, NATIVE_LOCK], Path(__file__).resolve().parent,
+                    Path(S.privacy_guard_script).parent if S.privacy_guard_script else None,
+                    Path(PY).resolve().parent, env.get("TEMP"))
+            env["KILO_CONFIG"] = str(path_boundary.write_overlay_with(Path(run_rec).with_suffix(".kilo-boundary.json"),
+                                                                      ext))
             rec["path_boundary"] = path_boundary.plugin_url()
+            rec["external_allowlist"] = bool(ext)
         if harness == "agy":
             import agy_adapter
             env = agy_adapter.child_env(env)  # no Gemini key, no ADC, no Cloud project; auto-update off
@@ -2789,6 +2807,7 @@ def tick(cfg: dict) -> None:
                     t.update(runner_pid=int(rec0["pid"]), runner_start=rec0.get("pid_start"))
                     t.pop("dispatch_pending", None)
                     history(t, f"runner pid {rec0['pid']} adopted after a supervisor restart")
+                    emit_dispatched(tid, t)  # D120: the runner started, so the dispatch happened (exactly once)
                     emit("runner_adopted", tid, attempt=t.get("attempts"), runner_pid=rec0["pid"])
                     running += 1
                     continue
@@ -2803,6 +2822,7 @@ def tick(cfg: dict) -> None:
                     emit("dispatch_requeued", tid)
                     continue
                 t.pop("dispatch_pending", None)  # a record exists but the runner is gone: finish it normally
+                emit_dispatched(tid, t)  # D120: it did start (its record exists)
             rec = json.loads(Path(t["run_record"]).read_text(encoding="utf-8")) if Path(t["run_record"]).exists() else {}
             wpid = rec.get("worker_pid")
             if wpid and rec.get("exit_code") is None and alive(int(wpid), rec.get("worker_start")):

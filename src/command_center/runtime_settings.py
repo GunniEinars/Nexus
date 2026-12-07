@@ -63,6 +63,9 @@ REGISTRY: dict[str, dict] = {
                                "label": "Continuations without measurable progress before a goal is blocked"},
     "enforce_write_scopes": {"group": "autonomy", "type": "bool",
                              "label": "Serialize tasks whose write scopes overlap"},
+    # Security (D119): Kilo's external_directory as a per-run allowlist (R18A R2); off until qualified per project
+    "kilo_external_allowlist": {"group": "security", "type": "bool",
+                                "label": "Deny Kilo workers every path outside the worktree except NEXUS's own"},
     # Resources (SETTINGS_AUDIT #6 and the local route)
     "local_min_free_ram_gb": {"group": "resources", "type": "int", "min": 0, "max": 512,
                               "label": "Do not start a local-model worker below this much free RAM (GB)"},
@@ -116,7 +119,8 @@ def effective(cfg: dict) -> dict:
     out = []
     for k, spec in REGISTRY.items():
         out.append({"key": k, **spec, "value": cfg.get(k, DEFAULT_RUNTIME.get(k)), "default": DEFAULT_RUNTIME.get(k)})
-    return {"settings": out, "groups": ["recovery", "autonomy", "resources"], "applies": "next supervisor tick"}
+    return {"settings": out, "groups": ["recovery", "autonomy", "security", "resources"],
+            "applies": "next supervisor tick"}
 
 
 def apply(config_file: Path, settings: dict, current: dict | None = None) -> tuple[dict, dict]:

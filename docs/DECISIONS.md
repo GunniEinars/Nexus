@@ -2737,3 +2737,44 @@ stays in force: no billed routes without authorization (D14), security profiles,
 2. R3: plugin hardening for non-protected external paths and environment-variable reads in non-recursive commands.
 3. R5: an agy boundary, or agy confined to restricted-workers (an owner decision).
 4. R6: narrower principal `--add-dir`.
+
+
+## D119 — Kilo `external_directory` as a per-run allowlist, owner opt-in after a live qualification (R18A R2)
+
+**Decision.**
+- `path_boundary.external_allowlist` builds the per-run rule set. Everything is denied (`"*": "deny"`) except:
+  - the task's done file;
+  - the heavy and native lane locks and their queue folders;
+  - the NEXUS module folder (`worker_cli.py`, `native.py`);
+  - the privacy guard folder;
+  - the dedicated Python;
+  - `%TEMP%`.
+- The mode0 overlay carries it under `permission.external_directory` when the project's owner setting
+  `kilo_external_allowlist` is on (registry group `security`, D117). It is off by default.
+- Run records carry `external_allowlist: true|false`.
+- Verified with `kilo debug config` 7.8.40: the overlay's rules replace the owner's global `allow` for that run.
+- **Not yet verified:** live matching on Windows paths, and how a denial surfaces in `kilo run`. These are the
+  qualification QEXT1 on nexus-r6-units, with the principal paused for that project. The setting is turned on
+  elsewhere only after QEXT1 passes.
+- The path-boundary plugin stays the independent second control. ACP keeps `deny`, and restricted workers keep
+  their own config.
+
+**Tests:** `tests/test_path_boundary.py`:
+- deny by default, with exactly NEXUS's paths allowed;
+- the overlay carries the rules;
+- with the setting off, the overlay has no permission block.
+
+## D120 — `dispatched` is exactly-once and survives a supervisor kill mid-dispatch (A08)
+
+**Finding (gate run of D119, crash-injection test).**
+- After six hard kills, task C5 had `attempts = 1` but no `dispatched` event.
+- A kill between the runner spawn and the emit was recovered as "runner adopted", which emits only
+  `runner_adopted`, so the dispatch record was lost.
+
+**Decision.**
+- `emit_dispatched` derives the event id from the dispatch intent persisted before the spawn (attempt and
+  `started_epoch`, in the normal event-id time format, so ordering is unchanged) with `once=`.
+- It is called on the normal path and on both recovery paths where the runner did start (adopted, or record present).
+- A dispatch that never started is still requeued without an event.
+
+**Tests:** the crash-injection test passed 5 of 5 repeated runs after the fix; state invariants pass.

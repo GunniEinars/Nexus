@@ -156,3 +156,24 @@ def test_every_nexus_kilo_worker_config_carries_the_boundary(tmp_path):
     overlay = json.loads(path_boundary.write_overlay(tmp_path / "o.json").read_text(encoding="utf-8"))
     assert overlay["plugin"] == [url] and set(overlay) == {"$schema", "plugin"}         # mode0: adds only the plugin
     assert path_boundary.with_boundary({"plugin": [url, "x"]})["plugin"] == [url, "x"]  # never duplicated
+
+
+def test_external_allowlist_denies_everything_but_nexus_paths(tmp_path):
+    """D119 (R18A R2): the per-run external_directory rules: deny by default; allow the done file, the lane locks and
+    their queues, the NEXUS module folder, the privacy guard, the dedicated Python and temp (the legitimate paths)."""
+    import path_boundary
+    locks = tmp_path / "locks"
+    rules = path_boundary.external_allowlist(tmp_path / "state" / "done" / "T1.json",
+                                             [locks / "HEAVY.lock", locks / "NATIVE.lock"], tmp_path / "src",
+                                             tmp_path / "privacy", tmp_path / "py", str(tmp_path / "tmp"))
+    p = lambda x: (tmp_path / x).as_posix()
+    assert rules["*"] == "deny"
+    for allowed in (p("state/done/T1.json"), p("locks/HEAVY.lock"), p("locks/HEAVY.queue") + "/*",
+                    p("locks/NATIVE.queue") + "/*", p("src") + "/*", p("privacy") + "/*", p("py") + "/*",
+                    p("tmp") + "/*"):
+        assert rules.get(allowed) == "allow", allowed
+    assert all(v == "allow" for k, v in rules.items() if k != "*")
+    out = json.loads(path_boundary.write_overlay_with(tmp_path / "o.json", rules).read_text(encoding="utf-8"))
+    assert out["permission"]["external_directory"] == rules and out["plugin"] == [path_boundary.plugin_url()]
+    off = json.loads(path_boundary.write_overlay_with(tmp_path / "o2.json", None).read_text(encoding="utf-8"))
+    assert "permission" not in off                                       # default: the owner's setting is unchanged
