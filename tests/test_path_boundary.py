@@ -168,7 +168,7 @@ def test_external_allowlist_denies_everything_but_nexus_paths(tmp_path):
                                              tmp_path / "privacy", tmp_path / "py", str(tmp_path / "tmp"))
     p = lambda x: (tmp_path / x).as_posix()
     assert rules["*"] == "deny"
-    for allowed in (p("state/done/T1.json"), p("locks/HEAVY.lock"), p("locks/HEAVY.queue") + "/*",
+    for allowed in (p("state/done/T1.json"), p("state/done") + "/*", p("locks/HEAVY.lock"), p("locks/HEAVY.queue") + "/*",
                     p("locks/NATIVE.queue") + "/*", p("src") + "/*", p("privacy") + "/*", p("py") + "/*",
                     p("tmp") + "/*"):
         assert rules.get(allowed) == "allow", allowed

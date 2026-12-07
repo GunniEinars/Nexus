@@ -2753,9 +2753,20 @@ stays in force: no billed routes without authorization (D14), security profiles,
   `kilo_external_allowlist` is on (registry group `security`, D117). It is off by default.
 - Run records carry `external_allowlist: true|false`.
 - Verified with `kilo debug config` 7.8.40: the overlay's rules replace the owner's global `allow` for that run.
-- **Not yet verified:** live matching on Windows paths, and how a denial surfaces in `kilo run`. These are the
-  qualification QEXT1 on nexus-r6-units, with the principal paused for that project. The setting is turned on
-  elsewhere only after QEXT1 passes.
+- **Live qualification** on nexus-r6-units, DeepSeek mode0 Kilo, with the principal's auto-activation off through
+  D117 for the run:
+  - **QEXT1** (`a1a8609`):
+    - a worktree read succeeded;
+    - `read C:/Windows/win.ini` was **refused** (`{"permission":"external_directory","pattern":"*","action":"deny"}`);
+    - heavy acquire and release through `worker_cli` returned exit 0;
+    - **defect:** the exact-file rule for the done file did not match, because Kilo evaluates the file's folder, and
+      the `write` tool was denied. The worker wrote the done file through a shell `python -c` and disclosed it, which
+      demonstrates the known shell residual.
+  - **Fix:** the done folder's glob (`<state>/done/*`) is allowed. That folder holds only done files, and the
+    supervisor accepts one only for the task and attempt it dispatched.
+  - **QEXT2** (source tree, `--runtime dev`): the external read was refused, and the done file was written with the
+    `write` tool. **Qualified.**
+  - Both qualification tasks were cancelled; their branches are unmerged and their evidence is in EVIDENCE.md.
 - The path-boundary plugin stays the independent second control. ACP keeps `deny`, and restricted workers keep
   their own config.
 

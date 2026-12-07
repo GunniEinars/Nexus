@@ -47,7 +47,10 @@ def external_allowlist(done_file: Path, lock_files: list[Path], module_dir: Path
     the NEXUS entry points it runs, the privacy guard, the dedicated Python and temp). Enabled per project by the
     owner setting `kilo_external_allowlist` after a live qualification; the path-boundary plugin stays the second,
     independent control."""
-    rules = {"*": "deny", _pat(done_file): "allow"}
+    # Kilo matches external_directory against the FOLDER of a file (QEXT1, 2026-12-07: an exact-file rule for the done
+    # file did not match and the write tool was denied), so the done file needs its folder's glob. That folder holds
+    # only done files; the supervisor accepts a done file only for the task and attempt it dispatched.
+    rules = {"*": "deny", _pat(done_file): "allow", _pat(Path(done_file).parent) + "/*": "allow"}
     for f in lock_files:
         rules[_pat(f)] = "allow"
         rules[_pat(Path(f).parent / (Path(f).stem + ".queue")) + "/*"] = "allow"  # orch.heavy_* queue folder
