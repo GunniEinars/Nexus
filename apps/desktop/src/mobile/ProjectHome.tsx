@@ -285,6 +285,22 @@ export function ProjectHome({ client, projectId, projectName, onNavigate, onPair
               <ChevronRight size={18} aria-hidden />
             </a>
 
+            <a className="mt-card mt-goal-card mt-touch" href={`/app/p/${encodeURIComponent(projectId)}/operations`}>
+              <span className="mt-row-main">
+                <span className="mt-card-title">Operations</span>{" "}
+                <span className="mt-row-sub">Runtime settings (read-only on this phone)</span>
+              </span>
+              <ChevronRight size={18} aria-hidden />
+            </a>
+
+            <a className="mt-card mt-goal-card mt-touch" href={`/app/p/${encodeURIComponent(projectId)}/policies`}>
+              <span className="mt-row-main">
+                <span className="mt-card-title">Provider usage</span>{" "}
+                <span className="mt-row-sub">Usage policies (change on the desktop)</span>
+              </span>
+              <ChevronRight size={18} aria-hidden />
+            </a>
+
             <section className="mt-card" aria-label="Workers now">
               <div className="mt-card-head">
                 <h2 className="mt-card-title"><Users size={16} aria-hidden /> Workers now</h2>

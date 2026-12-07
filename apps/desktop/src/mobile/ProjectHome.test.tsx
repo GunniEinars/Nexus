@@ -181,7 +181,7 @@ describe("ProjectHome", () => {
     await screen.findByText("Recent integrations");
 
     const href = `/app/p/${encodeURIComponent("p / 1")}/goals`;
-    expect(container.querySelectorAll("a")).toHaveLength(2);
+    expect(container.querySelectorAll("a")).toHaveLength(4);
 
     const link = screen.getByRole("link", { name: /Goals/ });
     expect(link.getAttribute("href")).toBe(href);
@@ -209,9 +209,9 @@ describe("ProjectHome", () => {
     await screen.findByText("Recent integrations");
 
     const href = `/app/p/${encodeURIComponent("p / 1")}/usage`;
-    expect(container.querySelectorAll("a")).toHaveLength(2);
+    expect(container.querySelectorAll("a")).toHaveLength(4);
 
-    const link = screen.getByRole("link", { name: /Usage/ });
+    const link = screen.getByRole("link", { name: "Usage Today's tokens and reported cost" });
     expect(link.getAttribute("href")).toBe(href);
     expect(link.className).toContain("mt-card");
     expect(link.className).toContain("mt-goal-card");
@@ -276,6 +276,17 @@ describe("ProjectHome", () => {
     const button = await screen.findByRole("button", { name: "Emergency stop" });
     expect(button.className).toContain("mt-touch");
     expect(container.querySelector(".mt-touch")).toBeTruthy();
+  });
+
+  it("links to the mobile owner settings screens", async () => {
+    const { client } = setup();
+    render(<ProjectHome client={client} projectId="p1" projectName="Project One" />);
+    await screen.findByText("Recent integrations");
+
+    const operations = screen.getByRole("link", { name: /Operations/ });
+    expect(operations.getAttribute("href")).toBe("/app/p/p1/operations");
+    const policies = screen.getByRole("link", { name: /Provider usage/ });
+    expect(policies.getAttribute("href")).toBe("/app/p/p1/policies");
   });
 
   it("shows the revoked re-pair state on a non-pending 401", async () => {

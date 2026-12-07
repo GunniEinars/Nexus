@@ -13,6 +13,8 @@
 //   /app/p/:id/controls    owner controls
 //   /app/p/:id/goals       goal inspection and pause/resume/review
 //   /app/p/:id/usage       today's usage summary and recent runs
+//   /app/p/:id/operations  owner runtime settings (read-only at the phone's tier)
+//   /app/p/:id/policies    provider usage policies (read-only; changed on the desktop)
 //   /app/p/:id/diff/:task  read-only task diff
 // Anything else, and any invalid id, resolves to /app/. Project and task ids are untrusted strings from the URL and
 // are only accepted when they match the gateway's own id shapes.
@@ -35,6 +37,8 @@ import { DiffScreen } from "./DiffScreen";
 import { GoalsScreen } from "./GoalsScreen";
 import { UsageScreen } from "./UsageScreen";
 import { ActivityScreen } from "./ActivityScreen";
+import { OperationsScreen } from "./OperationsScreen";
+import { ProviderPolicyScreen } from "./ProviderPolicyScreen";
 
 const APP_ROOT = "/app/";
 const PROJECT_ID = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -50,6 +54,8 @@ export type Route =
   | { name: "goals"; projectId: string }
   | { name: "usage"; projectId: string }
   | { name: "activity"; projectId: string }
+  | { name: "operations"; projectId: string }
+  | { name: "policies"; projectId: string }
   | { name: "diff"; projectId: string; taskId: string };
 
 /**
@@ -74,6 +80,8 @@ export function matchRoute(pathname: string): Route {
   if (rest.length === 3 && section === "goals") return { name: "goals", projectId };
   if (rest.length === 3 && section === "usage") return { name: "usage", projectId };
   if (rest.length === 3 && section === "activity") return { name: "activity", projectId };
+  if (rest.length === 3 && section === "operations") return { name: "operations", projectId };
+  if (rest.length === 3 && section === "policies") return { name: "policies", projectId };
   if (rest.length === 4 && section === "diff" && TASK_ID.test(rest[3])) {
     return { name: "diff", projectId, taskId: rest[3] };
   }
@@ -317,6 +325,25 @@ export function MobileApp({ client, store, initialSecret = null }: MobileAppProp
           <ActivityScreen
             client={guarded}
             projectId={route.projectId}
+            onBack={() => navigate(`/app/p/${route.projectId}`)}
+            onPairAgain={goPair}
+          />
+        );
+        break;
+      case "operations":
+        screen = (
+          <OperationsScreen
+            client={guarded}
+            projectId={route.projectId}
+            onBack={() => navigate(`/app/p/${route.projectId}`)}
+            onPairAgain={goPair}
+          />
+        );
+        break;
+      case "policies":
+        screen = (
+          <ProviderPolicyScreen
+            client={guarded}
             onBack={() => navigate(`/app/p/${route.projectId}`)}
             onPairAgain={goPair}
           />
