@@ -1437,3 +1437,8 @@ their tests now passing, and the legitimate paths kept:
   (`Path.home()` for `~/.nexus-tools`). It therefore refuses `orch.py heavy acquire`, although that path enumerates
   nothing. This is a guard false positive, and changing the guard is the owner's decision. The recommendation is to
   require the marker and the home target in the same statement.
+- **Process slip by the principal engineer (13:40).** The R14E merge into canonical (`6c24f24`) was committed by
+  `git merge` before its gate ran, because `--no-commit` was omitted. The gate ran right after: **1728 passed**,
+  exit 0. From now on, merges into canonical use `--no-commit` and are committed only after the gate.
+- **R14E mutation pilot** (isolated copies, never the promoted runtime): **16 of 16 mutants killed** (7 in
+  `integrate.check`, 9 in `orch.principal_breaker`), on two sweeps, with no survivors.
