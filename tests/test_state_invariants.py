@@ -285,12 +285,6 @@ def test_no_dispatch_between_emergency_stop_and_resume(make_env):
     assert len(e.events("dispatched", "W1")) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="commands.execute('resume') removes PAUSE/DRAIN but not STOP; emergency_stop writes STOP, so the "
-           "owner resume command cannot restart the daemon and a later supervisor exits before executing it "
-           "(the CLI 'orch resume' does clear STOP). See reports/R13C.md.",
-)
 def test_owner_resume_command_clears_stop_after_emergency_stop(make_env):
     """R13C finding: the owner resume command must clear the STOP that emergency_stop wrote.
 
@@ -308,18 +302,12 @@ def test_owner_resume_command_clears_stop_after_emergency_stop(make_env):
         "the owner resume command left STOP: the next supervisor will exit before it can execute the resume")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="orch.tick() decodes the worker's done file with json.loads() and no retry/atomic read; a worker "
-           "between open(w) and the end of json.dump leaves a partial file and crashes the tick with "
-           "JSONDecodeError instead of handling the completion conservatively. See reports/R13C.md.",
-)
 def test_tick_tolerates_a_partially_written_done_file(make_env):
     """A worker writes its done file non-atomically; a tick that sees the file mid-write must not crash.
 
     The supervisor already treats a missing done file as "not finished".  This reproduces the partial-file
     window deterministically: a RUNNING task whose runner is gone (policy: process the completion) with an
-    empty done file.  ``orch.tick`` currently raises ``json.decoder.JSONDecodeError``.
+    empty done file.  Fixed in D103: ``orch.read_done_file`` (the strict xfail marker was removed with the fix).
     """
     e = make_env(extra=SQLITE)
     e.add(e.task("D1", "done", state="HOLD"))

@@ -37,6 +37,13 @@ DEFAULT_RUNTIME = {
     "tick_seconds": 30,
     "fast_fail_seconds": 120,                # exit sooner than this with an error -> bounded auto-retry
     "max_auto_retries": 3,
+    # D105 (MORN §3-§5, §12): network-aware failures and the principal circuit breaker. A fast worker failure probes
+    # its provider's host once (TCP; through HTTPS_PROXY when set); unreachable -> RETRY_WAIT "network" with backoff,
+    # not counted as a retry, bounded by network_wait_max_seconds. No continuous connectivity checks.
+    "network_probe_hosts": {"deepseek": "api.deepseek.com:443", "anthropic": "api.anthropic.com:443",
+                            "codex": "chatgpt.com:443", "openrouter": "openrouter.ai:443"},
+    "network_wait_max_seconds": 7200,
+    "principal_breaker_repeats": 3,          # activations on an unchanged pending-event set before the breaker opens
     "retry_backoff_seconds": [120, 600, 1800],
     "auto_architect": False,                 # spawn a headless architect when events wait and the lease is free
     "architect_model": "<architect-model-id>",

@@ -2217,3 +2217,74 @@ default team.
 - **Live remediation.** The two orphaned trees (R13A pid 58784, R13C pid 114732; 14 processes in total) were ended
   by the principal engineer after their worktrees were confirmed from their command lines. The owner's Trae Kilo
   process was not touched.
+
+## D102 — The scope gate runs before integration (MORN §6)
+
+- **Cause.** On 2026-12-07 the principal integrated R13D into canonical with a plain `git merge`. The supervisor's
+  D72 gate (an unaccepted scope violation refuses `set MERGED`) only guards the task state, not that merge.
+- **Fix.** `integrate.py` and `dcc integrate <project> <task> [--into] [--dry-run]` are now the normal path for
+  task branches. Before any merge they check that:
+  - the task is done (WORKER_DONE, ACCEPTED or MERGED);
+  - every file changed relative to the target HEAD, recomputed from git, is inside `write_scope`, or is
+    `reports/<task>.md`, or is a file the owner accepted with `approve scope:<task>`;
+  - the target has no uncommitted changes to the touched files.
+
+  Otherwise nothing is fetched into HEAD. Tests (`tests/test_integrate.py`) cover:
+  - refusal before any merge, with HEAD unchanged;
+  - a recorded but unaccepted violation, and an accepted violation that does not cover a new file, both refused;
+  - an accepted violation merging;
+  - in-scope work merging;
+  - unfinished tasks and uncommitted target changes refused.
+- **Applied.** R13A and R13C were integrated through it.
+- **R13D.** The owner approved the one-line `App.tsx` change (MORN §6), executed as
+  `approve scope:R13D` (owner channel). The line was re-applied, and the exact diff is the prop `bridge={bridge}`.
+- **Boundary, disclosed.** The principal can still run git by hand. The gate removes the gap from the normal path;
+  it does not make the principal an enforced boundary (N1).
+
+## D103 — R13C defects fixed
+
+1. The owner `resume` command now clears `STOP`, as the CLI `orch resume` does. Emergency stop authority is
+   unchanged: the keeper never restarts a supervisor while `STOP` exists, and a resume needs a running supervisor or
+   an owner start.
+2. `orch.read_done_file` tolerates a partly written done file. A fresh unreadable file is retried on a later tick.
+   One that is still malformed after 10 s finishes the attempt as "no done file". Before this, one bad file aborted
+   every tick.
+
+The former strict-xfail tests in `tests/test_state_invariants.py` now pass; they failed on the previous code.
+
+## D104 — Workers of NEXUS's own project use the dedicated Python (MORN §9)
+
+- A project with `agent_python` (D83) gives every worker that runtime first on PATH, plus its test site
+  (`PYTHONPATH`, no user site, no bytecode). Codex under MXC is no longer a special case.
+- The run record names the worker interpreter (`worker_python`).
+- Projects without `agent_python` keep their own interpreter setup unchanged.
+- dcc-auto (NEXUS itself) adopts 3.14.10. The full suite passes on it.
+
+## D105 — Network-aware failures and the principal circuit breaker (MORN §3–§5, §12)
+
+- **The overnight event.** The machine was in Modern Standby from 03:26 to 06:57 UTC and from 07:03 to 07:32. Every
+  service kept its pid, and the keeper made no restarts. No worker was running, so task recovery under network loss
+  was not exercised by it. Qualification uses simulated outages instead; no workstation setting is touched.
+- **Workers.** After a fast worker failure, the supervisor makes **one** TCP probe of the provider's host (through
+  `HTTPS_PROXY` when one is set). The hosts are in `network_probe_hosts`: deepseek, anthropic, codex, openrouter.
+  - **Unreachable:** the task goes to `RETRY_WAIT` with `retry_reason: network`. Backoff is 60 s doubling up to
+    10 min, the wait does not consume `max_auto_retries`, and the worktree and session are kept.
+  - **Before redispatch,** the host is probed again. While it is still unreachable, the task keeps waiting.
+  - **Bound:** `network_wait_max_seconds` (2 h) caps a false negative, for example an undeclared proxy. After it,
+    the normal failure path applies.
+  - **Never:** a change of provider or model, or a paid or local fallback.
+- **Principal.**
+  - While any task waits for the network, the supervisor probes the principal's host before activating. If it is
+    unreachable, the activation is deferred without being counted (`PRINCIPAL_NETWORK_WAIT`, one event).
+  - **Circuit breaker:** when the last `principal_breaker_repeats` (3) activations were given exactly the
+    currently pending events, nothing was processed. The breaker opens (`PRINCIPAL_BREAKER`, one event) and stays
+    open until the pending set changes.
+  - The owner's daily cap (40) is unchanged. On 2026-12-07 this would have stopped the waste after 3 activations
+    instead of 40.
+- **No continuous checks.** Probes happen only after a failure, or while something already waits for the network.
+- **Tests** (`tests/test_network_resilience.py`):
+  - offline wait, not counted, and no redispatch while still offline;
+  - resume once reachable;
+  - the normal path when the host is reachable;
+  - the bound;
+  - the breaker opening, staying open with one event, and closing on a new event.

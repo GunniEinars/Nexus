@@ -19,7 +19,8 @@ prompt = sys.stdin.read() if "-" in args else ""
 rec = os.environ.get("STUB_CODEX_RECORD")
 if rec:
     with open(rec, "w", encoding="utf-8") as f:
-        json.dump({"argv": args, "env": sorted(os.environ), "prompt": prompt, "cwd": os.getcwd()}, f)
+        json.dump({"argv": args, "env": sorted(os.environ), "prompt": prompt, "cwd": os.getcwd(),
+                   "path0": os.environ.get("PATH", "").split(os.pathsep)[0]}, f)
 cwd = args[args.index("--cd") + 1] if "--cd" in args else os.getcwd()
 for ev in ({"type": "thread.started", "thread_id": "thread-stub-1"}, {"type": "turn.started"},
            {"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": "done"}},

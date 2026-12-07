@@ -870,6 +870,10 @@ def main(argv: list[str] | None = None) -> int:
     kpx = sub.add_parser("keeper", help="D99: health monitoring and bounded automatic recovery").add_subparsers(dest="op", required=True)
     kr = kpx.add_parser("run"); kr.add_argument("--once", action="store_true")
     kpx.add_parser("enable"); kpx.add_parser("disable"); kpx.add_parser("status")
+    ig = sub.add_parser("integrate", help="D102: merge a task branch into a target repository through the scope gate")
+    ig.add_argument("project"); ig.add_argument("task")
+    ig.add_argument("--into", help="target repository (default: the project repository's origin)")
+    ig.add_argument("--dry-run", action="store_true")
     th = sub.add_parser("terminal-host", help="D90: Low task-sandbox shell inside the desktop's pseudo console")
     th.add_argument("project"); th.add_argument("task")
     ns = ap.parse_args(argv)
@@ -1052,6 +1056,21 @@ def main(argv: list[str] | None = None) -> int:
         else:
             st = read_json(kd / "status.json") if (kd / "status.json").is_file() else {}
             print(json.dumps({"enabled": (kd / "enabled").exists(), "running": keeper_alive(), **st}, indent=2))
+    elif ns.cmd == "integrate":
+        sys.path.insert(0, str(HERE))
+        import integrate as ig_mod
+        refuse_inside_worker("integrate a task")
+        proj = load_project(ns.project)
+        cfg = read_json(project_dir(ns.project) / "command_center.json")
+        repo = Path(cfg.get("repo") or proj.get("repo"))
+        into = Path(ns.into) if ns.into else Path(git("remote", "get-url", "origin", cwd=repo))
+        try:
+            out = ig_mod.integrate(project_dir(ns.project) / "state" / "tasks.json", repo, into, ns.task,
+                                   dry_run=ns.dry_run)
+        except ig_mod.Refused as exc:
+            print(f"refused: {exc}")
+            return 5
+        print(json.dumps(out, indent=2))
     elif ns.cmd == "orch":
         args = ns.args[1:] if ns.args[:1] == ["--"] else ns.args
         return run_orch(ns.id, args)

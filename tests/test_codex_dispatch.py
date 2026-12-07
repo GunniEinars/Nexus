@@ -129,3 +129,26 @@ def test_unknown_codex_sandbox_value_is_refused_before_codex_runs(make_env, tmp_
     e.add(codex_task(e, "CX1"))
     e.drive(lambda: e.state_of("CX1") in ("DISPATCH_FAILED", "WORKER_FAILED"), timeout=60)
     assert not rec.exists()
+
+
+@pytest.mark.parametrize("adopted", [True, False])
+def test_workers_of_a_project_that_adopted_the_dedicated_python_find_it_first(make_env, tmp_path, monkeypatch, adopted):
+    """D104 (MORN §9): with `agent_python` set, every worker (not only Codex under MXC) gets the adopted runtime first
+    on PATH and its test site; a project without it keeps its own interpreter setup unchanged."""
+    rt = tmp_path / f"rt-{adopted}"
+    rt.mkdir()
+    (rt / "nexus-agent-python.json").write_text("{}", encoding="utf-8")
+    runtime = {"allowed_worker_providers": ["stub", "codex"], "codex_command": CODEX,
+               "worker_env_allow": ["STUB_CODEX_RECORD"], "codex_task_allowlist": ["CX1"]}
+    if adopted:
+        runtime["agent_python"] = str(rt)
+    e = make_env(runtime=runtime, extra=SQLITE, sub=f"p{adopted}")
+    rec = tmp_path / f"codex-record-p{adopted}.json"
+    monkeypatch.setenv("STUB_CODEX_RECORD", str(rec))
+    e.add(codex_task(e, "CX1"))
+    e.drive(lambda: e.state_of("CX1") == "WORKER_DONE", timeout=60)
+    r = json.loads(rec.read_text(encoding="utf-8"))
+    if adopted:
+        assert Path(r["path0"]) == rt and "PYTHONNOUSERSITE" in r["env"]
+    else:
+        assert Path(r["path0"]) != rt

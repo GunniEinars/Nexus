@@ -215,9 +215,10 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         if kind == "drain":
             (state_dir / "DRAIN").write_text(orch.now())
         return "succeeded", {"dispatch": "paused", "still_running": running}
-    if kind == "resume":
+    if kind == "resume":  # R13C defect 1 (D103): the same effect as `orch resume`, which also clears STOP
         (state_dir / "PAUSE").unlink(missing_ok=True)
         (state_dir / "DRAIN").unlink(missing_ok=True)
+        (state_dir / "STOP").unlink(missing_ok=True)
         return "succeeded", {"dispatch": "resumed"}
     if kind == "stop":
         (state_dir / "PAUSE").write_text(orch.now())

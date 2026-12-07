@@ -1459,6 +1459,56 @@ def scope_violations(task: dict) -> list[str]:
     return out
 
 
+def reachable(hostport: str, timeout: float = 3.0) -> bool:
+    """D105: one TCP connect to `host:port` (or to the HTTPS proxy when one is configured). Called only after a
+    failure or while something already waits for the network, never on a schedule of its own."""
+    import socket
+    from urllib.parse import urlparse
+    host, _, port = hostport.rpartition(":")
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if proxy:
+        u = urlparse(proxy if "://" in proxy else "http://" + proxy)
+        host, port = u.hostname or host, str(u.port or 8080)
+    try:
+        socket.create_connection((host, int(port)), timeout=timeout).close()
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def probe_host_for(task: dict, cfg: dict) -> str | None:
+    """The host a worker's provider is reached at (D105), or None when NEXUS has none for it (then the old
+    behaviour applies unchanged)."""
+    hosts = cfg.get("network_probe_hosts") or {}
+    if task.get("harness") == "codex":
+        return hosts.get("codex")
+    if task.get("harness"):
+        return None
+    model = str(task.get("model") or cfg.get("model") or "")
+    return hosts.get(model.split("/", 1)[0]) if "/" in model else None
+
+
+NOT_YET = object()
+
+
+def read_done_file(path: Path):
+    """D103 (R13C defect 2): a worker's done file, tolerant of a partial write. Returns the parsed object, None when
+    absent or permanently malformed (older than 10 s: the attempt finishes without a done file and history says so),
+    or NOT_YET while a fresh file is still unreadable. Never raises, so one bad file cannot abort every tick."""
+    try:
+        if not path.exists():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        try:
+            if time.time() - path.stat().st_mtime < 10:
+                return NOT_YET
+        except OSError:
+            return NOT_YET
+        return None
+
+
 def terminate_orphan_worker(pid: int, start) -> bool:
     """D101: end the process tree of a worker whose runner died, after re-checking its identity (pid + creation time),
     so a reused pid is never touched. Returns whether the worker is gone afterwards."""
@@ -1783,6 +1833,13 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
     with open(log, "w", encoding="utf-8") as out:
         env, dropped_env = worker_env(child_env(), task.get("model", cfg["model"]), cfg)  # D72 (G4)
         env["PATH"] = os.pathsep.join(S.extra_path + [env.get("PATH", "")])
+        if cfg.get("agent_python"):  # D104: a project that adopted the dedicated Python (D83) gives it to every worker
+            import agentpython      # first on PATH, with its test site; other projects keep their own interpreter
+            rt = agentpython.current(cfg)
+            if rt is not None:
+                env["PATH"] = os.pathsep.join([str(rt), env["PATH"]])
+                env.update(agentpython.runtime_env(cfg))
+                rec["worker_python"] = str(rt / "python.exe")
         rec["env_dropped_names"] = dropped_env
         if S.set_cargo_target_dir:
             env["CARGO_TARGET_DIR"] = cargo_target_dir()
@@ -1796,12 +1853,6 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if harness == "codex":
             import codex_adapter
             env = codex_adapter.child_env(env)  # no OPENAI_API_KEY / CODEX_API_KEY / OPENAI_BASE_URL
-            if cfg.get("codex_sandbox") == "mxc":  # D100: commands in MXC use the adopted dedicated Python (D83)
-                import agentpython
-                rt = agentpython.current(cfg)
-                if rt is not None:
-                    env["PATH"] = os.pathsep.join([str(rt), env.get("PATH", "")])
-                    env.update(agentpython.runtime_env(cfg))
         if S.export_task_env and ad:  # Low agents get no path into the supervisor's state
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_DONE_FILE=str(ad / "done.json"))
         elif S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
@@ -2506,7 +2557,10 @@ def tick(cfg: dict) -> None:
                     write_json_atomic(done_file, done)
                     m1_problems = agent_integrate(t)
             else:
-                done = json.loads(done_file.read_text(encoding="utf-8")) if done_file.exists() else None
+                done = read_done_file(done_file)
+                if done is NOT_YET:  # R13C defect 2: being written; finish the attempt on a later tick
+                    running += 1
+                    continue
             dur = rec.get("end_epoch", time.time()) - t.get("started_epoch", time.time())
             info = dict(exit_code=rec.get("exit_code"), duration_s=round(dur), head=branch_head(t),
                         dirty_files=dirty(t), session_id=t.get("session_id"),
@@ -2543,6 +2597,17 @@ def tick(cfg: dict) -> None:
                     emit("scope_violation", tid, once=once_key, files=",".join(viol[:50]), count=len(viol))
                 record_test_receipts(tid, t, done, cfg)
             elif rec.get("exit_code") not in (0, None) and dur < cfg["fast_fail_seconds"] \
+                    and (host := probe_host_for(t, cfg)) and not reachable(host) \
+                    and time.time() - float(t.get("network_wait_since") or time.time()) < cfg["network_wait_max_seconds"]:
+                # D105: a temporary loss of connectivity is not an engineering failure. Wait with backoff, keep the
+                # worktree and session, never count it as a retry and never switch provider.
+                n = int(t.get("network_waits", 0))
+                t.update(state="RETRY_WAIT", retry_reason="network", network_waits=n + 1,
+                         network_wait_since=t.get("network_wait_since") or time.time(),
+                         retry_at=time.time() + min(600, 60 * 2 ** min(n, 4)))
+                history(t, f"provider host unreachable ({host}); waiting for the network (not counted as a retry)")
+                emit("worker_network_wait", tid, once=once_key, host=host, waits=n + 1, **info)
+            elif rec.get("exit_code") not in (0, None) and dur < cfg["fast_fail_seconds"] \
                     and t.get("auto_retries", 0) < cfg["max_auto_retries"]:
                 n = t.get("auto_retries", 0)
                 t["auto_retries"] = n + 1
@@ -2555,6 +2620,17 @@ def tick(cfg: dict) -> None:
                 history(t, f"worker exited without done file ({t['state']}, exit {rec.get('exit_code')})")
                 emit("worker_stopped" if rec.get("exit_code") == 0 else "worker_failed", tid, once=once_key, **info)
         for tid, t in tasks.items():
+            if t.get("state") == "RETRY_WAIT" and time.time() >= t.get("retry_at", 0) \
+                    and t.get("retry_reason") == "network":  # D105: dispatch only once the host answers again
+                host = probe_host_for(t, cfg)
+                if host and not reachable(host) and \
+                        time.time() - float(t.get("network_wait_since") or 0) < cfg["network_wait_max_seconds"]:
+                    n = int(t.get("network_waits", 0))
+                    t.update(network_waits=n + 1, retry_at=time.time() + min(600, 60 * 2 ** min(n, 4)))
+                    continue
+                t.pop("retry_reason", None)
+                t.pop("network_wait_since", None)
+                history(t, "network reachable again; resuming the attempt")
             if t.get("state") == "RETRY_WAIT" and time.time() >= t.get("retry_at", 0):
                 t["state"] = "CONTINUE"
                 t.setdefault("continue_prompt_file", t["prompt_file"])
@@ -2764,6 +2840,16 @@ def maybe_activate_architect(cfg: dict) -> None:
     today = datetime.now().strftime("%Y-%m-%d")
     if sum(1 for a in acts if a["time"].startswith(today)) >= cfg["architect_max_activations_per_day"]:
         return
+    if principal_breaker(cfg, acts, real):
+        return
+    if any(t.get("retry_reason") == "network" for t in load_tasks().values()):  # D105: only while something waits
+        host = (cfg.get("network_probe_hosts") or {}).get("anthropic")
+        if host and not reachable(host):
+            if not (STATE / "PRINCIPAL_NETWORK_WAIT").exists():
+                (STATE / "PRINCIPAL_NETWORK_WAIT").write_text(now() + " " + host, encoding="utf-8")
+                emit("principal_network_wait", "ARCHITECT", host=host)
+            return  # not an activation: nothing is counted while the principal's route is unreachable
+    (STATE / "PRINCIPAL_NETWORK_WAIT").unlink(missing_ok=True)
     if str(cfg["architect_model"]).startswith("<"):
         raise RuntimeError("architect model is a placeholder; set runtime.architect_model in the configuration")
     why = principal_route_refusal(cfg)
@@ -2821,6 +2907,26 @@ def maybe_activate_architect(cfg: dict) -> None:
     lease_acquire(f"headless-runner-{p.pid}", p.pid, "headless")
     acts.append({"time": datetime.now().isoformat(timespec="seconds"), "runner_pid": p.pid, "events": [e["id"] for e in real]})
     log.write_text(json.dumps(acts, indent=2), encoding="utf-8")
+
+
+def principal_breaker(cfg: dict, acts: list[dict], real: list[dict]) -> bool:
+    """D105 (MORN §12): the last `principal_breaker_repeats` activations were given exactly the pending events that
+    are pending now, so nothing was processed (2026-12-07: 40 activations on a broken interpreter). Open the breaker:
+    no further activation until the pending set changes (a new event, or the owner acknowledges/removes the file).
+    The owner's daily cap is unchanged; this only stops a repeating cause from consuming it."""
+    n = int(cfg.get("principal_breaker_repeats") or 0)
+    brk = STATE / "PRINCIPAL_BREAKER"
+    ids = sorted(e["id"] for e in real)
+    last = [sorted(a.get("events") or []) for a in acts[-n:]] if n > 0 else []
+    if n > 0 and len(last) == n and all(x == ids for x in last):
+        if not brk.exists():
+            brk.write_text(json.dumps({"opened": now(), "repeats": n, "events": ids[:50]}), encoding="utf-8")
+            emit("principal_breaker_open", "ARCHITECT", repeats=n, events=len(ids))
+        return True
+    if brk.exists():
+        brk.unlink(missing_ok=True)
+        emit("principal_breaker_closed", "ARCHITECT", reason="pending events changed")
+    return False
 
 
 def stream_session_id(path: str | Path) -> str | None:
