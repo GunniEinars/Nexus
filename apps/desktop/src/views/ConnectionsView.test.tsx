@@ -970,13 +970,19 @@ describe("ConnectionsView harness status levels (R11D/D97)", () => {
     expect(within(codex).queryByText(/^ready$/i)).toBeNull();
   });
 
-  it("renders exactly as before when levels are absent", async () => {
+  it("renders an explicit unknown level row when levels are absent (R21A)", async () => {
     render(<ConnectionsView bridge={makeBridge(hostInfo(levelsProfile(false)))} />);
 
     const card = await screen.findByRole("region", { name: "Harness detail" });
     const codex = within(card).getByRole("region", { name: "Codex" });
-    expect(within(codex).queryByText("Status levels")).toBeNull();
-    expect(codex.querySelector("[data-level]")).toBeNull();
+    expect(within(codex).getByRole("heading", { name: "Status levels" })).toBeTruthy();
+
+    // R21A: an absent level list is an explicit unknown row, never an empty table.
+    const rows = Array.from(codex.querySelectorAll<HTMLElement>("[data-level]"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].getAttribute("data-level")).toBe("unknown");
+    expect(rows[0].querySelector(".state-chip")?.textContent).toBe("unknown");
+    expect(rows[0].querySelector(".cv-level-detail")?.textContent).toContain("not probed");
 
     // The existing measured detail is unchanged.
     expect(within(codex).getByText("not_signed_in")).toBeTruthy();
