@@ -1309,3 +1309,11 @@ their tests now passing, and the legitimate paths kept:
 - **Gate interrupted by the Store again.** A `python3.12.exe` pytest gate run at about 01:33 UTC ended at 27% with no
   summary. The Store had rewritten the `python3.12.exe` and `pythonw*` aliases at 01:27:36. Services were unaffected,
   because they now run on the dedicated runtime. From now on, gates run on the dedicated 3.14.10 interpreter.
+
+- **Promotion refused, intermittent classified** (2026-12-07 02:10). `runtime promote c885f2198b4d`: 1 failed, 1469
+  passed. `test_dcc.py::test_supervisor_lifecycle_from_snapshot` got a `PermissionError` reading `tasks.json` while
+  the live test supervisor replaced it (a Windows sharing violation).
+  - **Cause:** the test's own read loop had no retry; product readers retry (D24). This is a test-side race, not a
+    product defect, and it is unrelated to D101 (the same test passed in the 1550-test gate).
+  - **Fix:** a retrying `_read_tasks` helper in the test. It is classified and fixed, not "resolved by a passing
+    rerun". Promotion is repeated after the fix.

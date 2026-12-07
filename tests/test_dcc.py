@@ -80,6 +80,17 @@ def test_refuses_inside_managed_worker(droot, tmp_path, monkeypatch):
         dcc.main(["runtime", "snapshot", "--source", str(ROOT)])
 
 
+def _read_tasks(state: Path) -> dict:
+    """Read tasks.json while a live supervisor may be replacing it: a Windows sharing violation is transient (D24),
+    so retry like the product readers do (promotion c885f2198b4d failed on this unretried read, 2026-12-07)."""
+    for _ in range(50):
+        try:
+            return json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+        except (PermissionError, ValueError):
+            time.sleep(0.05)
+    return json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+
+
 def make_source(tmp_path: Path) -> Path:
     """A committed copy of the current runtime sources (the working tree may hold uncommitted changes)."""
     src = tmp_path / "source"
@@ -154,7 +165,7 @@ def test_supervisor_lifecycle_from_snapshot(droot, tmp_path, capsys):
         state = pdir / "state"
         end = time.time() + 60
         while time.time() < end:
-            t = json.loads((state / "tasks.json").read_text(encoding="utf-8"))["T1"]
+            t = _read_tasks(state)["T1"]
             if t["state"] == "WORKER_DONE":
                 break
             time.sleep(0.3)
