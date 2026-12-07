@@ -2161,3 +2161,38 @@ default team.
      supervisors, so either recovers the other.
    - **Ownership and scheduling:** a restart goes through `dcc supervisor start`, so runner adoption (A08) and the
      single-instance `supervisor.pid` apply. No second scheduler is created.
+
+## D100 — Codex under MXC with the NEXUS deny profile (MXCOMNI §1, CONSOL §2, §4)
+
+- **Mode.** `codex_sandbox: "mxc"` is an owner-authority value. It passes three settings:
+  - `-c windows.sandbox="mxc"`: strict, with no backend fallback (the Codex README);
+  - the `nexus` permissions profile: `:root` read, `:workspace_roots` write, and **deny** on every folder in
+    `CODEX_MXC_DENY`;
+  - `-c default_permissions="nexus"`.
+
+  No `--sandbox` value is passed. If Codex ignored the profile, its built-in default is read-only, which fails
+  closed. `danger-full-access` stays refused (D97).
+- **Deny list** (`CODEX_MXC_DENY`):
+  - the seven G21 folders;
+  - `~/.dcc`, `~/.nexus-agents` and `~/.nexus-tools`;
+  - Documents, Desktop, Downloads and OneDrive;
+  - `.ssh`, `.aws`, `.azure` and `.git-credentials`.
+- **Why explicit denies.** MXC enforces its own policy. Commands inside it run at Low integrity, yet they could read
+  a synthetic file in the G21-labelled `~/.codex` until the profile denied it. Integrity labels are therefore not a
+  boundary for MXC, and the profile is.
+- **Qualified controls (2026-12-07, synthetic secrets, scratch workspaces):**
+  - workspace read and write allowed (positive control);
+  - write outside the workspace denied;
+  - `.git` write denied;
+  - reads in all seven G21 folders denied;
+  - `~/.dcc` read and write denied;
+  - internet and loopback (the NEXUS API) unreachable;
+  - commands run at Low integrity, inside the NEXUS Job Object, with no escaped descendants;
+  - a detached child is cleaned up when its command ends;
+  - cancellation by job termination ends the tree.
+- **Limitations, disclosed:**
+  - every other readable user file stays readable;
+  - names in denied folders may still be listed (contents are denied);
+  - startup is slow (6–16 s for PowerShell);
+  - PING cannot run (no IP driver);
+  - the Codex agent process itself runs at Medium.

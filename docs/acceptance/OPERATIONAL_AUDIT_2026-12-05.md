@@ -70,6 +70,48 @@ and its git history), the M04 and LAI mandates, `docs/CURRENT_STATE.md`, `docs/p
 `docs/operations/IDE_CLOSED_QUALIFICATION.md`. Repository HEAD at audit time: `1e1dbb0`. Nothing was run for this
 audit; no provider, app or worker log was touched.
 
+> **Update 2026-12-07 ~01:45 UTC (NEXUS principal, owner mandate CONSOL §32): comparable 119-row scoreboard against the
+> AUTH8 20:40 baseline.** The denominator is unchanged and no row was removed or merged.
+>
+> | Class | AUTH8 20:40 | Now | % now |
+> |---|---|---|---|
+> | Operationally qualified | 43 | 49 | 41.2% |
+> | Implemented, awaiting qualification | 27 | 23 | 19.3% |
+> | Partial | 31 | 29 | 24.4% |
+> | Not started | 6 | 6 | 5.0% |
+> | Owner-blocked | 12 | 12 | 10.1% |
+> | Host-blocked | 0 | 0 | 0% |
+>
+> Changed. Each is a native desktop driver run against the live API, recorded as `RESULT PASS`, with screenshots in
+> `docs/design/screenshots/2026-12-06/qualification/`:
+> - **GL3** (goal hierarchy) and **GL6** (goal UI and limits): implemented → qualified (`goals_drive.mjs`).
+> - **WS2 (rest)** (import, before/after, task link): implemented → qualified (`visual_import_drive.mjs`, 36 checks).
+> - **WS4** (per-task previews): implemented → qualified (`preview_drive.mjs` on live task QPV1, 22:41; start at
+>   Low, URL answers, a second start refused, stop, URL gone).
+> - **WS5 file inspection**: partial → qualified (`files_drive.mjs` on QPV1, 22:38, 23 checks: tree, file, before/after).
+> - **WS6** (element inspection): partial → qualified (`inspect_drive.mjs`).
+>
+> Unchanged, with reasons:
+> - **A08/A12** stay partial. Live supervisor recovery is now qualified (SD35 below), but the A12 native lifecycle
+>   is not exercised.
+> - **U3** stays partial: Codex is not qualified, see D100 and CXQ1.
+> - **WS5 checkpoints** stay partial: the module exists, but it is not wired into the store, supervisor or UI.
+>
+> **Tracked separately (mandate-added rows, not in the 119):**
+> - **Operationally qualified:**
+>   - SD35 recovery: supervisor, API and keeper killed during active DeepSeek work and recovered with no manual
+>     action, no duplicate dispatch and runners adopted;
+>   - SD31/G21: 287 of 287 paths readable from Low before, 0 after, and every harness route still works.
+> - **Partial:**
+>   - SD33 runtime independence: services run on the dedicated Python. Workers of the NEXUS project still use the
+>     Store package alias through `extra_path`. Project runtimes stay project-owned by design.
+>   - SD29 SILENT: four observation windows, 0 visible console windows; still not closed, pending a full mission run
+>     from start to completion.
+> - **Blocked by host limitation, then partially cleared:** SD32 Codex. MXC confinement passed with the NEXUS deny
+>   profile; CXQ1 has not been run yet.
+> - **Pending:** SD36 checkpoints wiring.
+> - **Research, delivered, owner decisions pending:** RX1 OmniRoute and free providers; RX2 and RX3 100X research.
+
 > **Update 2026-12-06 ~20:40 UTC (NEXUS principal, owner mandate AUTH8 §7): scoreboard against the 17:00 STATUS5 baseline.**
 >
 > | Class | STATUS5 | Now | % now |

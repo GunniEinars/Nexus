@@ -1250,3 +1250,62 @@ their tests now passing, and the legitimate paths kept:
   - R11A–R11C were requeued READY by the principal engineer: an environment failure, not a work failure.
 - **Residual.** A Store update can end NEXUS supervisors at any time. Supervisor auto-restart after such an event is
   not implemented: the supervisors stayed down until the principal engineer noticed.
+
+## MXCOMNI/CONSOL: G21 applied, services on the dedicated runtime, recovery qualified, MXC confinement (2026-12-07 00:19–01:40 UTC)
+
+- **Mandates.** MXCOMNI (00:19) and CONSOL (00:30) were recorded verbatim and registered (D98, D99, D100).
+- **Principal outage, disclosed.** The dcc-auto headless principal used **all 40** of its daily activations for
+  2026-12-07 (00:00–00:28). Each one was blocked by the broken Store `python` alias.
+  - Fix: the principal's PATH now gets `extra_path` (D99).
+  - The cap is an owner budget and was not raised. The principal engineer reviewed and integrated R11 and R12
+    instead.
+- **G21 applied live** (`credlabels.py`, `db5c9e6`):
+  - Baseline Low probe: **287 of 287** paths opened (7 folders plus 280 sampled files).
+  - After `apply` (18 s): **0 of 287**.
+  - Manifest: `~/.dcc/security/credlabels.json`.
+  - Compatibility after apply:
+    - `codex login status` = ChatGPT;
+    - the Antigravity status probe (now at Medium) = signed in, personal Google route, 77%, 4 models;
+    - the Codex status probe = signed in, chatgpt;
+    - Claude Code 2.1.336 runs;
+    - Kilo 7.8.40 runs, and the R13A and R13B DeepSeek workers dispatched and ran after the labels.
+  - No file contents were read; only names, labels and open/deny results.
+- **Dedicated runtime.**
+  - The full suite on `~/.nexus-tools/python/3.14.10` (plus its test site) passed: **1399 passed**.
+  - `dcc service use-dedicated` verified the full manifest.
+  - Both supervisors, the API and the keeper now run on `3.14.10\python.exe` (checked by process `ExecutablePath`).
+- **Recovery qualified during active work** (dcc-auto, R13A and R13B DeepSeek workers running):
+  - **Supervisor** pid 106596 killed with `taskkill /F` at 01:29:30. A new supervisor (pid 1612) ran **15.3 s** later,
+    with no manual action. Runner pids 75124 and 64284 were alive and unchanged, attempts were unchanged, and there
+    was **no duplicate dispatch**.
+  - **API** pid 106024 killed at 01:30:06. Recovered in **3.3 s** (pid 88892); `endpoint.json` matches.
+  - **Keeper** pid 40756 killed at 01:30:18. A supervisor restarted it in about **50 s** (pid 78308), on the
+    dedicated Python.
+  - The keeper log holds exactly one `restarted` record per service, with its reason. Owner stops and restarts
+    during deployment produced no keeper action.
+- **Codex MXC** (authorized and bounded):
+  - Availability: `codex -c windows.sandbox="mxc" sandbox -P :workspace -- cmd /d /c echo MXC_OK` returned
+    `MXC_OK`, exit 0.
+  - Confinement results are in D100. Two probe defects of the principal engineer's are noted: quoting broke paths,
+    and a counter matched its own query. Those results were discarded and the probes rerun.
+  - The default `:workspace` profile allowed reading a synthetic file in `~/.codex` despite the G21 label. Hence the
+    explicit deny profile (D100).
+  - CXQ1 is next: one bounded run under D100.
+- **SILENT.** Window 3 (23:22–00:21) and window 4 (00:21–01:19) each recorded **0** visible console windows. Both
+  covered real multi-agent work (R11, R12), supervisor restarts and the MXC probes.
+- **Research review** (R12A–R12C, principal spot-checks):
+  - npm `omniroute` 3.8.55, MIT, author Diego Souza: confirmed. The registry lists 97 dependencies, not 106.
+  - R12A's Gemini "disqualified in the EEA" is overstated. The terms restrict *making API clients available to EEA
+    users* to Paid Services, and EEA users get the paid-tier data terms. This is an owner or legal decision, not a
+    settled exclusion.
+
+- **Native driver results not recorded earlier** (QPV1 live task, 2026-12-06; taken from this session's tool output):
+  - `files_drive.mjs` at 22:38:33: `ok=True`, **23 checks, 0 failed**, 4 screenshots (WS5 file inspection).
+  - `preview_drive.mjs` at 22:41:10: **RESULT PASS** (WS4). The preview started at Low on the dedicated Python, the
+    URL answered, a second start was refused by the UI while the preview was live, the preview stopped, and the URL
+    then refused connections (ECONNREFUSED).
+  - Two earlier `preview_drive` runs failed: at 22:37 with "python not found" on the API PATH (fixed in config), and
+    at 22:39 on the refusal criterion (a driver defect, fixed). Both are kept as failures.
+- **Gate interrupted by the Store again.** A `python3.12.exe` pytest gate run at about 01:33 UTC ended at 27% with no
+  summary. The Store had rewritten the `python3.12.exe` and `pythonw*` aliases at 01:27:36. Services were unaffected,
+  because they now run on the dedicated runtime. From now on, gates run on the dedicated 3.14.10 interpreter.

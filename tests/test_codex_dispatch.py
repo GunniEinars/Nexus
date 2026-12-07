@@ -93,3 +93,33 @@ def test_unrestricted_codex_is_refused_at_medium(make_env, tmp_path, monkeypatch
     assert any("CODEXSEC" in str(h) for h in e.tasks()["CX1"].get("history", []))
     assert not rec.exists()                                              # Codex never ran
 
+
+
+def test_mxc_mode_selects_codex_mxc_strictly_with_the_nexus_deny_profile(make_env, tmp_path, monkeypatch):
+    """D100: codex_sandbox "mxc" passes windows.sandbox="mxc" (strict, no fallback), the `nexus` permissions profile
+    denying every credential/state folder, default_permissions="nexus", and no --sandbox mode at all."""
+    e = make_env(runtime={"allowed_worker_providers": ["stub", "codex"], "codex_command": CODEX,
+                          "worker_env_allow": ["STUB_CODEX_RECORD"], "codex_task_allowlist": ["CX1"],
+                          "codex_sandbox": "mxc"}, extra=SQLITE, sub="m")
+    rec = tmp_path / "codex-record-m.json"
+    monkeypatch.setenv("STUB_CODEX_RECORD", str(rec))
+    e.add(codex_task(e, "CX1"))
+    e.drive(lambda: e.state_of("CX1") == "WORKER_DONE", timeout=60)
+    argv = json.loads(rec.read_text(encoding="utf-8"))["argv"]
+    assert "--sandbox" not in argv and "danger-full-access" not in " ".join(argv)
+    assert 'windows.sandbox="mxc"' in argv and 'default_permissions="nexus"' in argv
+    prof = next(a for a in argv if a.startswith("permissions.nexus.filesystem="))
+    for d in ("~/.codex", "~/.claude", "~/.dcc", "~/.local/share/kilo", "~/Documents", "~/.ssh"):
+        assert f'"{d}"="deny"' in prof
+    assert '":workspace_roots"="write"' in prof and argv[:2] == ["-c", "approval_policy=never"]
+
+
+def test_unknown_codex_sandbox_value_is_refused_before_codex_runs(make_env, tmp_path, monkeypatch):
+    e = make_env(runtime={"allowed_worker_providers": ["stub", "codex"], "codex_command": CODEX,
+                          "worker_env_allow": ["STUB_CODEX_RECORD"], "codex_task_allowlist": ["CX1"],
+                          "codex_sandbox": "mxc-or-whatever"}, extra=SQLITE, sub="u")
+    rec = tmp_path / "codex-record-u.json"
+    monkeypatch.setenv("STUB_CODEX_RECORD", str(rec))
+    e.add(codex_task(e, "CX1"))
+    e.drive(lambda: e.state_of("CX1") in ("DISPATCH_FAILED", "WORKER_FAILED"), timeout=60)
+    assert not rec.exists()

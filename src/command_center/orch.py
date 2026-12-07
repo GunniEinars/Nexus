@@ -1049,6 +1049,21 @@ def codex_command(cfg: dict) -> list[str]:
     return [str(vers[-1] / "codex.exe")]
 
 
+#: D100: folders Codex's MXC sandbox must never let model-run commands read. MXC enforces its own policy (integrity
+#: labels such as G21 are not honoured inside it), so every credential and state folder is denied explicitly.
+#: Directory names may still be listed; file contents are denied (qualified 2026-12-07).
+CODEX_MXC_DENY = (".codex", ".claude", ".local/share/kilo", ".config/kilo", ".gemini", ".antigravity",
+                  "AppData/Roaming/Antigravity", ".dcc", ".nexus-agents", ".nexus-tools", "Documents", "Desktop",
+                  "Downloads", "OneDrive", ".ssh", ".aws", ".azure", ".git-credentials")
+
+
+def codex_mxc_profile() -> str:
+    """The `-c` override defining the `nexus` permissions profile: read elsewhere, write only the workspace roots,
+    deny every folder in CODEX_MXC_DENY."""
+    deny = ", ".join(f'"~/{d}"="deny"' for d in CODEX_MXC_DENY)
+    return 'permissions.nexus.filesystem={":root"="read", ":workspace_roots"="write", ' + deny + "}"
+
+
 def codex_gate(cfg: dict) -> dict:
     """D96 (DEC9 §1), before every Codex attempt, no inference: `codex login status` must classify as the owner's
     ChatGPT sign-in. An API-key login, no login or an unknown state refuses; there is never a paid fallback."""
@@ -1721,14 +1736,19 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             i = args.index("-m")
             del args[i:i + 2]
         sandbox = cfg.get("codex_sandbox", "workspace-write")  # D97 (CODEXSEC): owner key, never silently changed
-        if sandbox not in ("workspace-write", "danger-full-access", "read-only"):
+        if sandbox not in ("workspace-write", "danger-full-access", "read-only", "mxc"):
             raise RuntimeError(f"codex_sandbox {sandbox!r} is not a Codex sandbox mode")
         if sandbox == "danger-full-access" and security_profile(cfg) != RESTRICTED_WORKERS:
             # CODEXSEC: no unrestricted Codex at Medium. Without Codex's own sandbox, only an independently enforced
             # NEXUS profile (Low integrity, agent clone, broker, safe integration) may stand in for it.
             raise RuntimeError("codex_sandbox danger-full-access is refused outside restricted-workers (Low); "
                                "not dispatched (CODEXSEC)")
-        args[args.index("--sandbox") + 1] = sandbox
+        if sandbox == "mxc":  # D100: Codex's own no-admin Windows backend, selected strictly, with the NEXUS profile
+            i = args.index("--sandbox")
+            del args[i:i + 2]
+            args[1:1] = ["-c", 'windows.sandbox="mxc"', "-c", codex_mxc_profile(), "-c", 'default_permissions="nexus"']
+        else:
+            args[args.index("--sandbox") + 1] = sandbox
         args[1:1] = ["-c", "approval_policy=never"]  # non-interactive exec: nobody can answer an approval prompt
         args = [*codex_command(cfg), *args[1:]]
     else:
