@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -21,7 +23,11 @@ sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(ROOT / "privacy"))
 
 import orch  # noqa: E402
+import pi_adapter  # noqa: E402
 
+#: The user home as it was when this suite started, captured before any fixture redirects it. Only a test marked
+#: ``real_home`` may see it, and the regression tests compare against it.
+REAL_HOME = Path.home()
 
 #: D110: variables a NEXUS supervisor exports to its runners and principal. A suite run from such a context (a
 #: worker's or the principal's own `pytest`) inherited them, so every dispatching test took and released slots in the
@@ -30,11 +36,95 @@ import orch  # noqa: E402
 NEXUS_RUNTIME_VARS = ("DCC_DATA_ROOT", "DCC_PROJECT_ID", "DCC_RUNTIME", "ADCC_SLOT", "ADCC_TASK_ID", "ADCC_ROLE",
                       "ADCC_ATTEMPT", "ADCC_DONE_FILE", "ADCC_STATE_DIR", "ADCC_BROKER_PIPE", "ADCC_BROKER_CLIENT")
 
+#: Configuration pointers a supervisor also exports. Inheriting them lets a test resolve the live installation
+#: (real worktrees, real executables, the live privacy registry), so they are removed as well (D110 extension).
+NEXUS_CONFIG_VARS = ("ADCC_CONFIG", "ADCC_PRIVACY_CONFIG", "KILO_CONFIG", "CLAUDE_CONFIG_DIR")
+
+#: User-folder selectors the privacy guard reads from the ambient environment. Cleared so a test never resolves a
+#: live OneDrive root; the guard's own user-folder protection still applies to the temporary home.
+USER_FOLDER_VARS = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+
+#: Provider credentials and route selectors (R16A): the Pi adapter already keeps the authoritative provider table.
+#: Names only; values are never read, printed or stored.
+CREDENTIAL_ENV = tuple(dict.fromkeys((*pi_adapter.CREDENTIAL_ENV, "CLAUDE_CODE_USE_BEDROCK",
+                                      "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_MESSAGING_TOKEN")))
+_CREDENTIAL_UPPER = frozenset(name.upper() for name in CREDENTIAL_ENV)
+#: Environment variable families removed by prefix (ambient cloud credential sources, as the Pi adapter does).
+_CREDENTIAL_PREFIXES = ("AWS_CONTAINER_CREDENTIALS_",)
+#: Names that the autouse fixture creates for every test, so the audit test can name them without guessing.
+TEMP_HOME_SUFFIXES = ("", "AppData", "AppData/Local", "AppData/Roaming")
+
+#: Existing host-dependent tests that legitimately need the owner's home. They cannot carry the marker themselves:
+#: R16A's write scope covers new ``tests/test_isolation_audit.py``, ``tests/conftest.py`` and the new audit document,
+#: not the pre-existing test modules. The opt-out is therefore declared here, by full node id, with its reason, and
+#: the audit document records it. Remove an entry when its test carries ``@pytest.mark.real_home`` itself.
+REAL_HOME_NODE_IDS = {
+    "tests/test_mode1_preview.py::test_adopted_runtime_is_what_low_agents_run_and_rollback_restores":
+        "asserts the owner's provisioned ~/.nexus-tools/python/3.14.10 runtime and its test site (D83); the test "
+        "is skipif-guarded by the same host condition",
+}
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "real_home(reason): run this test against the real user home instead of the per-test temporary home; "
+        "a non-empty reason string is required")
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        reason = REAL_HOME_NODE_IDS.get(item.nodeid.replace("\\", "/"))
+        if reason:
+            item.add_marker(pytest.mark.real_home(reason))
+
+
+def _real_home_marker_reason(request) -> str | None:
+    """Return the marker reason, or None when the test did not opt out. An opt-out without a reason is an error."""
+    marker = request.node.get_closest_marker("real_home")
+    if marker is None:
+        return None
+    if len(marker.args) != 1 or not isinstance(marker.args[0], str) or not marker.args[0].strip():
+        pytest.fail("@pytest.mark.real_home requires one non-empty reason string, e.g. "
+                    "@pytest.mark.real_home(\"needs the owner's installed runtime\")")
+    return marker.args[0].strip()
+
 
 @pytest.fixture(autouse=True)
-def _hermetic_nexus_env(monkeypatch):
-    for name in NEXUS_RUNTIME_VARS:
+def _hermetic_nexus_env(request, monkeypatch):
+    """D110 + R16A: no test reaches live NEXUS state through the ambient environment.
+
+    Every test starts with a fresh temporary home (``USERPROFILE``, ``HOME``, ``APPDATA``, ``LOCALAPPDATA``) so
+    ``Path.home()`` and ``expanduser`` resolve outside the owner's profile; a test that genuinely needs the owner's
+    home opts out with the reasoned ``real_home`` marker. Supervisor variables, live configuration pointers and
+    provider credentials are always removed, including on the opt-out path.
+
+    The home is created beside the system temp directory, not under ``tmp_path``: pytest's temp path contains
+    ``pytest-of-...`` and the privacy guard's ``_inside_repo_fixtures`` exemption treats any path containing
+    ``pytest`` as an in-repo test fixture, so a home under it would silently disable the guard's source-document
+    refusal. It is removed when the test finishes.
+    """
+    reason = _real_home_marker_reason(request)
+    created = None
+    if reason is None:
+        created = Path(tempfile.mkdtemp(prefix="nexus-test-home-"))
+        for suffix in TEMP_HOME_SUFFIXES:
+            (created / suffix).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv("USERPROFILE", str(created))
+        monkeypatch.setenv("HOME", str(created))
+        monkeypatch.setenv("APPDATA", str(created / "AppData" / "Roaming"))
+        monkeypatch.setenv("LOCALAPPDATA", str(created / "AppData" / "Local"))
+    for name in (*NEXUS_RUNTIME_VARS, *NEXUS_CONFIG_VARS, *USER_FOLDER_VARS):
         monkeypatch.delenv(name, raising=False)
+    for name in list(os.environ):
+        upper = name.upper()
+        if upper in _CREDENTIAL_UPPER or upper.startswith(_CREDENTIAL_PREFIXES):
+            monkeypatch.delenv(name, raising=False)
+    try:
+        yield
+    finally:
+        if created is not None:
+            shutil.rmtree(created, ignore_errors=True)
 
 GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
 
