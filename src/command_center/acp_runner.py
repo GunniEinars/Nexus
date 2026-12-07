@@ -20,13 +20,19 @@ The function never raises for agent misbehaviour. It returns::
      "error": str | None, "resumed": bool}
 
 ``error`` is a short ``TypeName: message`` string describing the first failure (timeout, oversize message, closed
-agent, malformed response, launcher failure). ``cancelled`` is true once a ``session/cancel`` was needed or the
-agent reported ``stopReason: cancelled``.
+agent, malformed response, launcher failure, run-log failure). ``cancelled`` is true once a ``session/cancel`` was
+needed or the agent reported ``stopReason: cancelled``.
+
+When ``log_path`` is given, every event the ACP client yields is appended to that file as one JSON line
+``{"nexus_acp": <event>}`` and flushed before ``on_event`` runs, so the DCC ``acp`` normalizer can re-bind the events
+to the run context (D95 §5). Existing callers that pass no ``log_path`` are unchanged.
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 import acp
@@ -45,13 +51,18 @@ Clock = Callable[[], float]
 def run_acp_worker(launcher: Launcher, argv: list[str], cwd: str, prompt: str,
                    on_event: EventSink | None, cancel: threading.Event | None,
                    timeout_s: float | None, resume_session: str | None = None,
-                   *, clock: Clock = time.monotonic) -> dict:
+                   *, clock: Clock = time.monotonic, log_path: str | Path | None = None) -> dict:
     """Run one ACP turn and return its outcome (never raises for agent misbehaviour).
 
     ``cancel`` is observed by a small daemon watcher that sends ``session/cancel`` and then waits at most
     ``_CANCEL_GRACE_S`` for the prompt result; if the agent does not answer, the transport is closed and the turn
     ends with ``cancelled=True`` and an error. ``timeout_s`` bounds the whole turn (``None`` = no overall bound);
     a timeout closes the transport and returns an error. The caller owns process lifetime through ``launcher``.
+
+    ``log_path`` (optional) is the run log to append ACP events to, one ``{"nexus_acp": <event>}`` JSON line per
+    event, flushed per line. An unopenable log is reported as a returned error before any agent is started, so a
+    paid turn is never spent without the log the ingester needs. A write failure while the turn runs is reported in
+    ``error`` only when the turn itself produced no earlier error.
     """
     result: dict = {"session_id": None, "stop_reason": None, "cancelled": False, "error": None, "resumed": False}
     if timeout_s is not None:
@@ -63,6 +74,29 @@ def run_acp_worker(launcher: Launcher, argv: list[str], cwd: str, prompt: str,
         if timeout_s <= 0:
             result["error"] = f"ValueError: timeout_s must be positive: {timeout_s!r}"
             return result
+
+    log = None
+    log_state = {"error": None}
+    if log_path is not None:
+        try:
+            log = open(log_path, "a", encoding="utf-8", newline="\n")
+        except OSError as exc:
+            result["error"] = f"{type(exc).__name__}: could not open the ACP run log: {exc}"
+            return result
+
+    def deliver(event: dict) -> None:
+        """Append the event to the run log before handing it to the caller's sink (logging is best-effort)."""
+        if log is not None and log_state["error"] is None:
+            try:
+                log.write(json.dumps({"nexus_acp": event}, ensure_ascii=False) + "\n")
+                log.flush()
+            except (OSError, TypeError, ValueError) as exc:
+                log_state["error"] = f"{type(exc).__name__}: could not write the ACP run log: {exc}"
+        if on_event is not None:
+            on_event(event)
+
+    sink = deliver if (on_event is not None or log is not None) else None
+
     deadline = None if timeout_s is None else clock() + timeout_s
     done = threading.Event()
     state = {"cancel_sent": False, "cancel_timed_out": False}
@@ -81,7 +115,7 @@ def run_acp_worker(launcher: Launcher, argv: list[str], cwd: str, prompt: str,
                                        args=(client, result["session_id"], cancel, done, state),
                                        name="acp-cancel-watcher", daemon=True)
             watcher.start()
-        result["stop_reason"] = client.prompt(result["session_id"], prompt, on_event,
+        result["stop_reason"] = client.prompt(result["session_id"], prompt, sink,
                                               timeout=_remaining(deadline, clock))
         result["cancelled"] = bool(result["stop_reason"] == "cancelled" or state["cancel_sent"])
     except Exception as exc:  # agent misbehaviour and transport failures become a returned error
@@ -97,6 +131,13 @@ def run_acp_worker(launcher: Launcher, argv: list[str], cwd: str, prompt: str,
             watcher.join(timeout=_CANCEL_GRACE_S + 0.5)
         if client is not None:
             client.close()
+        if log is not None:
+            try:
+                log.close()
+            except OSError:  # a close failure must not mask the turn outcome or raise from the runner
+                pass
+    if result["error"] is None and log_state["error"] is not None:
+        result["error"] = log_state["error"]
     return result
 
 
