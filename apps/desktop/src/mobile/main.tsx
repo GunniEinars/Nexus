@@ -30,6 +30,7 @@ import { ProjectsScreen } from "./ProjectsScreen";
 import { ProjectHome } from "./ProjectHome";
 import { ConversationScreen } from "./ConversationScreen";
 import { ControlsScreen } from "./ControlsScreen";
+import { TeamScreen } from "./TeamScreen";
 import { DiffScreen } from "./DiffScreen";
 import { GoalsScreen } from "./GoalsScreen";
 import { UsageScreen } from "./UsageScreen";
@@ -45,6 +46,7 @@ export type Route =
   | { name: "home"; projectId: string }
   | { name: "chat"; projectId: string }
   | { name: "controls"; projectId: string }
+  | { name: "team"; projectId: string }
   | { name: "goals"; projectId: string }
   | { name: "usage"; projectId: string }
   | { name: "activity"; projectId: string }
@@ -68,6 +70,7 @@ export function matchRoute(pathname: string): Route {
   const section = rest[2];
   if (rest.length === 3 && section === "chat") return { name: "chat", projectId };
   if (rest.length === 3 && section === "controls") return { name: "controls", projectId };
+  if (rest.length === 3 && section === "team") return { name: "team", projectId };
   if (rest.length === 3 && section === "goals") return { name: "goals", projectId };
   if (rest.length === 3 && section === "usage") return { name: "usage", projectId };
   if (rest.length === 3 && section === "activity") return { name: "activity", projectId };
@@ -275,6 +278,16 @@ export function MobileApp({ client, store, initialSecret = null }: MobileAppProp
             client={guarded}
             projectId={route.projectId}
             onNavigate={(target) => navigate(navPath(route.projectId, target))}
+            onPairAgain={goPair}
+          />
+        );
+        break;
+      case "team":
+        screen = (
+          <TeamScreen
+            client={guarded}
+            projectId={route.projectId}
+            onBack={() => navigate(`/app/p/${route.projectId}`)}
             onPairAgain={goPair}
           />
         );
