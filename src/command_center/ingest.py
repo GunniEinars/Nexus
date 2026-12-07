@@ -81,11 +81,30 @@ def ingest_log(store, log_path: Path, ctx: contracts.RunContext, normalize: Norm
             events.append(ctx.event("error.supervisor", line_no, {"category": "normalizer_fault",
                                     "exception": type(exc).__name__}, sub=99, provenance="supervisor_measured"))
             stats["faults"] += 1
+    events.extend(_flush(normalize, ctx, line_no, stats))
     r = store.append(events, cursor={"log": name, "run_id": ctx.run_id, "byte_offset": offset + pos,
                                      "line_no": line_no})
     stats["events"] = r["inserted"]
     stats["pending_bytes"] = size - (offset + pos)
     return stats
+
+
+def _flush(normalize: Normalizer, ctx: contracts.RunContext, line_no: int, stats: dict) -> list[dict]:
+    """R15A/D115: a normalizer that coalesces consecutive lines (ACP message chunks) holds its current run on ``ctx``;
+    drain it at the end of every pass so the trailing run of a batch is never lost. A run cut by a batch boundary is
+    stored as two events (no loss, no duplicate: each keeps the idempotency key of its own first line)."""
+    flush = getattr(normalize, "flush", None)
+    if not callable(flush):
+        return []
+    try:
+        out = list(flush(ctx) or [])
+        if [e for e in out if contracts.validate(e)]:
+            raise ValueError("flush produced invalid event(s)")
+        return out
+    except Exception as exc:  # noqa: BLE001 - a normalizer fault must not stop ingestion
+        stats["faults"] += 1
+        return [ctx.event("error.supervisor", line_no, {"category": "normalizer_fault",
+                          "exception": type(exc).__name__}, sub=98, provenance="supervisor_measured")]
 
 
 def reprocess_log(store, log_path: Path, ctx: contracts.RunContext, normalize: Normalizer, version: int) -> dict:
@@ -94,6 +113,13 @@ def reprocess_log(store, log_path: Path, ctx: contracts.RunContext, normalize: N
     raw log or the ingest cursor."""
     stats = {"lines": 0, "lines_changed": 0, "replaced": 0, "added": 0}
     ctx.session_id = ctx.session_id or store.last_session(ctx.run_id)
+    by_line: dict[int, list[dict]] = {}
+
+    def keep(evs: list[dict], at: int) -> None:
+        # A coalescing normalizer returns a run's event after its last line: file it under its own first line.
+        for e in evs:
+            by_line.setdefault(int((e.get("raw_ref") or {}).get("line") or at), []).append(e)
+
     with open(log_path, "rb") as f:
         for line_no, raw in enumerate(f, 1):
             if not raw.endswith(b"\n"):
@@ -106,16 +132,24 @@ def reprocess_log(store, log_path: Path, ctx: contracts.RunContext, normalize: N
             if not isinstance(obj, dict):
                 continue
             try:
-                evs = normalize(obj, line_no, ctx) or []
+                keep(normalize(obj, line_no, ctx) or [], line_no)
             except Exception:  # noqa: BLE001 - a normalizer fault leaves the original events in place
                 continue
-            for e in evs:
-                e["idempotency_key"] = f"{e['idempotency_key']}:nv{version}"
-                e["raw_ref"] = {**(e.get("raw_ref") or {}), "nv": version}
-            r = store.reprocess_line(ctx.run_id, ctx.log_name, line_no, evs, version,
-                                     f"re-derived by {ctx.provider} normalizer v{version}")
-            if r["added"]:
-                stats["lines_changed"] += 1
-            stats["replaced"] += r["replaced"]
-            stats["added"] += r["added"]
+    flush = getattr(normalize, "flush", None)
+    if callable(flush):
+        try:
+            keep(list(flush(ctx) or []), stats["lines"])
+        except Exception:  # noqa: BLE001 - as above
+            pass
+    for line_no in sorted(by_line):
+        evs = by_line[line_no]
+        for e in evs:
+            e["idempotency_key"] = f"{e['idempotency_key']}:nv{version}"
+            e["raw_ref"] = {**(e.get("raw_ref") or {}), "nv": version}
+        r = store.reprocess_line(ctx.run_id, ctx.log_name, line_no, evs, version,
+                                 f"re-derived by {ctx.provider} normalizer v{version}")
+        if r["added"]:
+            stats["lines_changed"] += 1
+        stats["replaced"] += r["replaced"]
+        stats["added"] += r["added"]
     return stats

@@ -126,3 +126,32 @@ def test_reprocessing_supersedes_without_rewriting_history(tmp_path):
     assert [tuple(x) for x in sup] == [("re-derived by kilo normalizer v2", 2)]
     assert s.check()["ok"]
     s.close()
+
+
+def test_a_coalesced_message_at_the_end_of_a_batch_is_stored_and_reprocessing_files_it_under_its_first_line(tmp_path):
+    """R15A/D115: the ACP normalizer holds a message run until it ends; the ingester drains it at the end of every pass
+    (the worker's probe stored 0 of 3 chunks before this), re-ingest adds nothing, and re-derivation keeps the run
+    under its own first line."""
+    import normalize_acp
+    s = st.Store(tmp_path / "dcc.sqlite3", "p1")
+    log = tmp_path / "T1-1.jsonl"
+
+    def ctx():
+        return c.RunContext("p1", "T1", 1, "T1-1", "acp", "deepseek/deepseek-flash", "worker", "T1-1.jsonl")
+
+    def chunk(text):
+        return json.dumps({"nexus_acp": {"kind": "message.final", "payload": {"role": "assistant",
+                                                                             "chars": len(text)}, "content": text}})
+    log.write_text("\n".join(chunk(t) for t in ("Hello ", "brave ", "world")) + "\n", encoding="utf-8")
+    r = ingest.ingest_log(s, log, ctx(), normalize_acp.normalize)
+    assert r["events"] == 1 and r["faults"] == 0
+    rows = [dict(x) for x in s.db.execute("SELECT kind, payload_json, raw_ref_json FROM events WHERE run_id='T1-1'")]
+    assert len(rows) == 1 and rows[0]["kind"] == "message.final"
+    assert json.loads(rows[0]["payload_json"])["chars"] == len("Hello brave world")
+    assert json.loads(rows[0]["raw_ref_json"])["line"] == 1
+    assert ingest.ingest_log(s, log, ctx(), normalize_acp.normalize)["events"] == 0        # no duplicates
+    with log.open("a", encoding="utf-8") as f:                                              # the next batch
+        f.write(chunk("again") + "\n")
+    assert ingest.ingest_log(s, log, ctx(), normalize_acp.normalize)["events"] == 1        # no loss at the boundary
+    out = ingest.reprocess_log(s, log, ctx(), normalize_acp.normalize, 2)
+    assert out["lines"] == 4
