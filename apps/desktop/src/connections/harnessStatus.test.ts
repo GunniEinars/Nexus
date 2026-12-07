@@ -150,8 +150,7 @@ describe("summarizeHarness: qualification", () => {
   });
 });
 
-describe("summarizeHarness: missing session and wrong-typed data", () => {
-  it("says Codex has no session when quota or models are null", () => {
+describe("summarizeHarness: missing session and wrong-typed data", () => {  it("says Codex has no session when quota or models are null", () => {
     const view = summarizeHarness("codex", entry({
       found: [{ path: "C:/tools/codex.exe", version: "0.174.0", auto_select: true }],
       selected: "C:/tools/codex.exe",
@@ -267,5 +266,54 @@ describe("summarizeHarness: multiple quota pools and empty lists", () => {
     expect(pool.resetsUtc).toBeNull();
     expect(pool.resetLocal).toBe(NOT_REPORTED);
     expect(pool.resetUtcText).toBe(NOT_REPORTED);
+  });
+});
+
+// R11C/D97: the seven harness status levels, reported separately and never collapsed into one "ready".
+const SEVEN_LEVELS = [
+  { key: "installed", label: "Installed", state: "yes", detail: "installed, version 0.174.0" },
+  { key: "authenticated", label: "Authenticated", state: "yes", detail: "auth route chatgpt" },
+  { key: "entitlement_verified", label: "Entitlement verified", state: "unverified",
+    detail: "entitlement verified only as the route; quota not verified" },
+  { key: "execution_compatible", label: "Execution compatible", state: "blocked",
+    detail: "Codex sandbox backend disabled on this host" },
+  { key: "security_profile_compatible", label: "Security-profile compatible", state: "no",
+    detail: "security profile mode0 is not in the qualified profiles" },
+  { key: "operationally_qualified", label: "Operationally qualified", state: "no",
+    detail: "not operationally qualified: prerequisite not yes: execution_compatible" },
+  { key: "host_blocked", label: "Blocked by host limitation", state: "yes",
+    detail: "Codex sandbox backend disabled on this host" },
+];
+
+describe("summarizeHarness: status levels (R11C/D97)", () => {
+  it("keeps all seven levels in order, with their state and detail", () => {
+    const view = summarizeHarness("codex", entry({
+      status: { state: "not_signed_in", auth_route: "none", levels: SEVEN_LEVELS },
+    }));
+    expect(view.levels).toEqual(SEVEN_LEVELS);
+  });
+
+  it("accepts the levels on the entry itself too", () => {
+    const view = summarizeHarness("codex", entry({ levels: SEVEN_LEVELS }));
+    expect(view.levels).toEqual(SEVEN_LEVELS);
+  });
+
+  it("reports no levels when the field is absent, so the card renders as before", () => {
+    expect(summarizeHarness("codex", entry({ status: { state: "not_signed_in", auth_route: "none" } })).levels)
+      .toBeNull();
+    expect(summarizeHarness("codex", undefined).levels).toBeNull();
+  });
+
+  it("treats a wrong-typed payload as no levels and never invents one", () => {
+    expect(summarizeHarness("codex", entry({
+      status: { state: "not_signed_in", auth_route: "none", levels: "not a list" },
+    })).levels).toBeNull();
+    const view = summarizeHarness("codex", entry({ levels: [
+      { key: 5, state: "yes" },
+      { key: "installed", label: "Installed", state: "something", detail: "x" },
+    ] }));
+    expect(view.levels).toEqual([
+      { key: "installed", label: "Installed", state: "unverified", detail: "x" },
+    ]);
   });
 });

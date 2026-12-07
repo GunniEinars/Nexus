@@ -4,6 +4,7 @@ import { FakeBridge } from "../api/bridge";
 import type { ControlAction } from "../api/bridge";
 import type { HostInfo, HostProfile, HostTool, HostToolCandidate, PendingDevice } from "../api/types";
 import { ConnectionsView, harnessAvailability } from "./ConnectionsView";
+import { CODEX_SECURITY_PROFILE } from "../connections/harnessStatus";
 // @ts-ignore -- no node type declarations in this workspace; Vite resolves the ?raw suffix.
 import connectionsCss from "./ConnectionsView.css?raw";
 
@@ -832,7 +833,7 @@ describe("ConnectionsView per-harness detail (R8E)", () => {
     expect(within(codex).getByText("not_signed_in")).toBeTruthy();
     expect(within(codex).getByText(/sign in: see docs\/operations\/OWNER_LOGIN_HARNESSES\.md/)).toBeTruthy();
     expect(within(codex).getAllByText("not reported without a session")).toHaveLength(2);
-    expect(within(codex).getByText("Not yet qualified")).toBeTruthy();
+    expect(within(codex).getByText(CODEX_SECURITY_PROFILE)).toBeTruthy();
     expect(within(codex).getByText("draft, not yet qualified")).toBeTruthy();
 
     // The login path is plain text; nothing is opened and no install or sign-in control exists.
@@ -904,5 +905,82 @@ describe("harnessAvailability (R3D pure status function)", () => {
       expect(row.version).toBeNull();
       expect(row.found).toBeNull();
     }
+  });
+});
+
+// R11D/D97: the seven harness status levels, each with its state badge and detail. Present on the harness entry,
+// the card lists every level separately and never collapses them into one "ready".
+const D97_LEVELS = [
+  { key: "installed", label: "Installed", state: "yes", detail: "installed, version 0.174.0" },
+  { key: "authenticated", label: "Authenticated", state: "yes", detail: "auth route chatgpt" },
+  { key: "entitlement_verified", label: "Entitlement verified", state: "unverified",
+    detail: "entitlement verified only as the route; quota not verified" },
+  { key: "execution_compatible", label: "Execution compatible", state: "blocked",
+    detail: "Codex sandbox backend disabled on this host" },
+  { key: "security_profile_compatible", label: "Security-profile compatible", state: "no",
+    detail: "security profile mode0 is not in the qualified profiles" },
+  { key: "operationally_qualified", label: "Operationally qualified", state: "no",
+    detail: "not operationally qualified: prerequisite not yes: execution_compatible" },
+  { key: "host_blocked", label: "Blocked by host limitation", state: "yes",
+    detail: "Codex sandbox backend disabled on this host" },
+];
+
+const LEVEL_TONE: Record<string, string> = { yes: "emerald", no: "slate", unverified: "amber", blocked: "violet" };
+
+function levelsProfile(withLevels: boolean): HostProfile {
+  return baseProfile({
+    tools: {
+      codex: {
+        role: "harness",
+        found: [candidate(CODEX_PATH, { version: "0.174.0" })],
+        selected: CODEX_PATH,
+        harness: "codex",
+        adapter_manifest: false,
+        qualified: false,
+        status: withLevels ? { ...CODEX_STATUS, levels: D97_LEVELS } : { ...CODEX_STATUS },
+      } as unknown as HostTool,
+    },
+  });
+}
+
+describe("ConnectionsView harness status levels (R11D/D97)", () => {
+  it("lists all seven levels in order, each with its state tone and detail text", async () => {
+    render(<ConnectionsView bridge={makeBridge(hostInfo(levelsProfile(true)))} />);
+
+    const card = await screen.findByRole("region", { name: "Harness detail" });
+    const codex = within(card).getByRole("region", { name: "Codex" });
+    expect(within(codex).getByText("Status levels")).toBeTruthy();
+
+    const rows = Array.from(codex.querySelectorAll<HTMLElement>("[data-level]"));
+    expect(rows.map((row) => row.getAttribute("data-level"))).toEqual(D97_LEVELS.map((level) => level.key));
+    expect(rows.map((row) => row.querySelector("th")?.textContent)).toEqual(D97_LEVELS.map((level) => level.label));
+
+    // All four states appear, each on its documented Signal 2 tone, with the detail as real text.
+    for (const row of rows) {
+      const expected = D97_LEVELS.find((level) => level.key === row.getAttribute("data-level"))!;
+      const chip = row.querySelector<HTMLElement>(".state-chip")!;
+      expect(chip.className).toContain(`tone-${LEVEL_TONE[expected.state]}`);
+      expect(chip.textContent).toBe(expected.state);
+      expect(row.textContent).toContain(expected.detail);
+    }
+    const states = new Set(rows.map((row) => row.querySelector(".state-chip")?.textContent));
+    expect(states).toEqual(new Set(["yes", "no", "unverified", "blocked"]));
+
+    // Never collapsed into one "ready" label.
+    expect(within(codex).queryByText(/^ready$/i)).toBeNull();
+  });
+
+  it("renders exactly as before when levels are absent", async () => {
+    render(<ConnectionsView bridge={makeBridge(hostInfo(levelsProfile(false)))} />);
+
+    const card = await screen.findByRole("region", { name: "Harness detail" });
+    const codex = within(card).getByRole("region", { name: "Codex" });
+    expect(within(codex).queryByText("Status levels")).toBeNull();
+    expect(codex.querySelector("[data-level]")).toBeNull();
+
+    // The existing measured detail is unchanged.
+    expect(within(codex).getByText("not_signed_in")).toBeTruthy();
+    expect(within(codex).getByText(/sign in: see docs\/operations\/OWNER_LOGIN_HARNESSES\.md/)).toBeTruthy();
+    expect(within(codex).getByText(CODEX_SECURITY_PROFILE)).toBeTruthy();
   });
 });

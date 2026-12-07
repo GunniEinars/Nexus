@@ -12,6 +12,7 @@ import {
   NOT_REPORTED,
   OWNER_LOGIN_PATH,
   summarizeHarness,
+  type HarnessLevel,
   type HarnessView,
 } from "../connections/harnessStatus";
 import { Mono } from "../design/primitives";
@@ -513,6 +514,14 @@ function harnessStateTone(state: string): string {
   return "slate";
 }
 
+/** R11D/D97: each level state has its own Signal 2 tone; the seven levels are never merged into one label. */
+function levelTone(state: HarnessLevel["state"]): "emerald" | "slate" | "amber" | "violet" {
+  if (state === "yes") return "emerald";
+  if (state === "no") return "slate";
+  if (state === "unverified") return "amber";
+  return "violet"; // blocked
+}
+
 function ReportedOrMissing({ value, className }: { value: string; className?: string }) {
   if (value === NOT_REPORTED) return <span className="unknown">{NOT_REPORTED}</span>;
   return <span className={className}>{value}</span>;
@@ -603,6 +612,33 @@ function HarnessDetailBlock({ view }: { view: HarnessView }) {
           <dd className="cv-detail-security"><ReportedOrMissing value={view.securityProfile} /></dd>
         </div>
       </dl>
+      {view.levels !== null && view.levels.length > 0 && (
+        <div className="cv-detail-block cv-detail-levels">
+          <h4 className="cv-subhead">Status levels</h4>
+          <div className="cv-table-wrap">
+            <table className="cv-table cv-harness-table">
+              <thead>
+                <tr>
+                  <th scope="col">Level</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Detail</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.levels.map((level) => (
+                  <tr key={level.key} data-level={level.key}>
+                    <th scope="row" className="cv-row-name">{level.label}</th>
+                    <td>
+                      <span className={`state-chip tone-${levelTone(level.state)}`}>{level.state}</span>
+                    </td>
+                    <td className="cv-level-detail">{level.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       <div className="cv-detail-block">
         <h4 className="cv-subhead">Quota</h4>
         {view.quota === null ? (
