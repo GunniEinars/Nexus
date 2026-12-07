@@ -2789,3 +2789,44 @@ stays in force: no billed routes without authorization (D14), security profiles,
 - A dispatch that never started is still requeued without an event.
 
 **Tests:** the crash-injection test passed 5 of 5 repeated runs after the fix; state invariants pass.
+
+
+## D121 — Checkpoint resume and worktree restore wired (R19A; GROQ §11)
+
+**Context.**
+- R19A (DeepSeek, merged in dcc-auto and integrated as `3197289`) delivered:
+  - the operation plans and validators;
+  - `SCHEMA_V6_DDL`;
+  - the refusal codes `discard_unconfirmed` and `rescue_ref_failed`;
+  - an idempotent `record_operation`.
+- The protected wiring is the principal's.
+
+**Decision.**
+- **Store v6.** `MIGRATIONS[6] = checkpoints.SCHEMA_V6_DDL` widens the `checkpoint_operations.kind` values; the legacy
+  `restore` rows stay readable.
+- **Owner-only commands** (`commands.OWNER_ONLY`), executed by the supervisor (`orch.execute_checkpoint_op_command`).
+  Every outcome is recorded once per command id.
+  - `checkpoint_resume {checkpoint, prompt}` is non-destructive. When `validate_resume` passes, the task becomes
+    CONTINUE on the checkpoint's session (`resume_session`), with the owner's instruction as the continue prompt. The
+    next attempt runs `kilo run -s <session>` in the unchanged worktree.
+  - `checkpoint_worktree_restore {checkpoint, confirm, discard_worktree_changes, reason}` is destructive.
+    `plan_worktree_restore` first creates and verifies `refs/nexus/rescue/<checkpoint>-<stamp>` (a `git stash create`
+    commit when the tree is dirty). Only then does `git reset --hard <checkpoint head>` run. The task state is
+    unchanged, and a failed reset reports the rescue ref.
+- **Live state for the gates (caller-assembled, as R19A requires).**
+  - `current_event_seq` is the last NEXUS-recorded event **of this task's session**. The checkpoint stores the
+    project-wide mark at capture; a project-wide live mark would refuse every resume in an active project.
+  - Transcripts are observed with `os.stat` only.
+  - Kilo keeps every session in one shared `kilo.db`, whose size and time change with any session. There the
+    session-event proof is the authority, and the recorded metadata is passed through.
+  - **Disclosed limit:** a session continued outside NEXUS (an IDE) is not visible to that proof.
+- **Not yet:**
+  - fork, which needs a new task, branch and worktree plus a provider fork (next);
+  - the desktop UI (CheckpointsPanel still says that restore and fork are unavailable): a worker mission after fork.
+
+**Tests:** `tests/test_checkpoint_wiring.py` (10), including:
+- store v6;
+- an owner resume becoming a new attempt on the recorded session, with the operation recorded;
+- resume refused without an instruction (`prompt_required`) and after the worktree moved (`worktree_moved`);
+- restore refused without the discard acknowledgement, with nothing changed;
+- restore with the acknowledgement resetting to the anchor, with the dirty state recoverable from the rescue ref.

@@ -3286,6 +3286,101 @@ def execute_checkpoint_command(cmd: dict, tasks: dict) -> tuple[str, dict]:
     return "succeeded", {"checkpoint_id": rec["checkpoint_id"], "support": loc["support"]}
 
 
+def _checkpoint_git(checkpoints):
+    def git(argv, cwd):
+        r = subprocess.run(["git", "-C", str(cwd), *argv], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", creationflags=CREATE_NO_WINDOW)
+        if r.returncode != 0:
+            raise checkpoints.CheckpointRefused(checkpoints.WORKTREE_MOVED, r.stderr.strip()[:200])
+        return r.stdout
+    return git
+
+
+def _checkpoint_live(checkpoints, rec: dict, t: dict, s) -> "checkpoints.LiveState":
+    """D121: the live state for R19A's gates, assembled by the caller as the module requires.
+    * `current_event_seq` is the last event NEXUS recorded **for this session of this task**: the checkpoint stores
+      the project-wide high-water mark at capture, so a later event of this session (and only of this session) means
+      the conversation moved on. A project-wide mark would refuse every resume in a live project.
+    * The transcript is observed by `os.stat` (never read). Kilo keeps every session in one shared `kilo.db`, whose
+      size and time change with any session; there the event proof above is the authority and the recorded
+      metadata is passed through. Limitation (disclosed): a session continued outside NEXUS (an IDE) is not seen."""
+    sid = rec["session_id"]
+    seq = s.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events WHERE task_id=? AND session_id=?",
+                       (rec["task_id"], sid)).fetchone()[0]
+    loc = ((rec.get("transcript") or {}).get("locator") or {})
+    path = loc.get("path") or loc.get("locator")
+    observed = None
+    if rec.get("harness") == "kilo" and str(path or "").lower().endswith("kilo.db"):
+        observed = {"exists": Path(path).is_file(), "size": loc.get("size"), "mtime_ns": loc.get("mtime_ns")}
+    elif path:
+        try:
+            st_ = os.stat(path)
+            observed = {"exists": True, "size": st_.st_size, "mtime_ns": st_.st_mtime_ns}
+        except OSError:
+            observed = {"exists": False}
+    return checkpoints.LiveState(project=project_id(), git=_checkpoint_git(checkpoints), current_event_seq=int(seq),
+                                 transcript=observed, run_active=t.get("state") == "RUNNING",
+                                 task_state=t.get("state"), provider_session_id=t.get("session_id"))
+
+
+def execute_checkpoint_op_command(cmd: dict, tasks: dict) -> tuple[str, dict]:
+    """D121 (R19A wired; owner-only). `checkpoint_resume`: continue the checkpoint's recorded session as a new
+    attempt in the existing worktree with the owner's instruction (nothing in git changes). `checkpoint_worktree_restore`:
+    reset the task's worktree to the checkpoint head after creating a rescue ref (destructive; confirm and
+    discard acknowledgement required). Every outcome is recorded once per command id in `checkpoint_operations`."""
+    import checkpoints
+    a, kind = cmd["args"], cmd["kind"]
+    s = event_store()
+    rec = checkpoints.get_checkpoint(s.db, a["checkpoint"])
+    if rec is None or rec.get("project_id", project_id()) != project_id():
+        return "rejected", {"error": "unknown checkpoint", "code": checkpoints.CHECKPOINT_NOT_FOUND}
+    tid = rec["task_id"]
+    t = tasks.get(tid)
+    if t is None:
+        return "rejected", {"error": "the checkpoint's task is not in this project", "code": checkpoints.CHECKPOINT_NOT_FOUND}
+    live = _checkpoint_live(checkpoints, rec, t, s)
+    by = cmd.get("issued_by") or "cli"
+    op = "resume" if kind == "checkpoint_resume" else "worktree_restore"
+
+    def done(result: str, code: str | None = None, **detail):
+        checkpoints.record_operation(s.db, command_id=cmd["command_id"], checkpoint_id=rec["checkpoint_id"], kind=op,
+                                     result=result, created_by=by, detail={"code": code, **detail} if code else detail,
+                                     **{k: v for k, v in detail.items() if k in ("new_run_id", "new_commit")})
+    if op == "resume":
+        why = checkpoints.validate_resume(s.db, rec["checkpoint_id"], live=live, confirm=True, prompt=a["prompt"])
+        if why:
+            done("rejected", why)
+            return "rejected", {"error": f"resume refused: {why}", "code": why}
+        PROMPTS.mkdir(parents=True, exist_ok=True)
+        pf = PROMPTS / f"{tid}-resume-{cmd['command_id'][:8]}.md"
+        pf.write_text(a["prompt"], encoding="utf-8")
+        run_next = f"{tid}-{int(t.get('attempts') or 0) + 1}"
+        t.update(session_id=rec["session_id"], resume_session=True, state="CONTINUE", continue_prompt_file=str(pf))
+        history(t, f"resumed from checkpoint {rec['checkpoint_id']} by the owner (session {rec['session_id'][:12]})")
+        done("succeeded", new_run_id=run_next)
+        emit("checkpoint_resumed", tid, checkpoint_id=rec["checkpoint_id"], session=rec["session_id"])
+        return "succeeded", {"task": tid, "state": "CONTINUE", "next_run": run_next, "session": rec["session_id"]}
+    try:
+        plan = checkpoints.plan_worktree_restore(s.db, rec["checkpoint_id"], live=live, git=live.git,
+                                                 confirm=bool(a["confirm"]),
+                                                 discard_worktree_changes=bool(a["discard_worktree_changes"]))
+    except checkpoints.CheckpointRefused as exc:
+        done("rejected", exc.code)
+        return "rejected", {"error": f"worktree restore refused: {exc.code}", "code": exc.code}
+    wt = (rec.get("git") or {}).get("worktree") or t["worktree"]
+    try:
+        live.git(plan["reset_argv"][1:] if plan["reset_argv"][:1] == ["git"] else plan["reset_argv"], wt)
+        head = live.git(["rev-parse", "HEAD"], wt).strip()
+    except checkpoints.CheckpointRefused as exc:
+        done("failed", "reset_failed", rescue_ref=plan.get("rescue_ref"))
+        return "failed", {"error": f"reset failed after the rescue ref was created: {exc}", "rescue_ref": plan.get("rescue_ref")}
+    done("succeeded", new_commit=head, rescue_ref=plan.get("rescue_ref"))
+    history(t, f"worktree reset to checkpoint {rec['checkpoint_id']} ({head[:10]}); rescue ref {plan.get('rescue_ref')}")
+    emit("checkpoint_worktree_restored", tid, checkpoint_id=rec["checkpoint_id"], head=head, rescue_ref=plan.get("rescue_ref"))
+    return "succeeded", {"task": tid, "head": head, "rescue_ref": plan.get("rescue_ref"),
+                         "note": "the previous state is kept at the rescue ref; the task state is unchanged"}
+
+
 def principal_breaker(cfg: dict, acts: list[dict], real: list[dict]) -> bool:
     """D105 (MORN §12): the last `principal_breaker_repeats` activations were given exactly the pending events that
     are pending now, so nothing was processed (2026-12-07: 40 activations on a broken interpreter). Open the breaker:

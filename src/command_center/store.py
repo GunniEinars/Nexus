@@ -16,7 +16,7 @@ from pathlib import Path
 
 import contracts
 
-SCHEMA_VERSION = 5  # D107: v5 adds conversation checkpoints (checkpoints.SCHEMA_V5_DDL)
+SCHEMA_VERSION = 6  # D107: v5 adds conversation checkpoints; D121: v6 widens checkpoint operation kinds (R19A)
 COMMAND_STATES = ("accepted", "executing", "succeeded", "failed", "rejected")
 #: D53 goals. Levels are ordered (a child sits strictly below its parent). Completion is set by the supervisor's
 #: evidence gate only; owners may pause, resume, cancel and reopen.
@@ -135,6 +135,7 @@ ISSUER_RE = re.compile(r"desktop|cli|principal|worker|device:[a-z0-9][a-z0-9-]{3
 
 import checkpoints as _ckpt  # noqa: E402 - D107: the v5 DDL lives with the module that owns it
 MIGRATIONS[5] = _ckpt.SCHEMA_V5_DDL + _ckpt.IDEMPOTENCY_DDL
+MIGRATIONS[6] = _ckpt.SCHEMA_V6_DDL  # D121: resume / fork / worktree_restore
 
 
 class StoreError(RuntimeError):
