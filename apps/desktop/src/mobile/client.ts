@@ -5,6 +5,7 @@
 // signature covers exactly the path+query that is sent and exactly the bytes put on the wire, so the body is
 // serialised once to bytes and those same bytes are both hashed and sent.
 
+import type { Snapshot } from "../api/types";
 import { importDeviceKey, type Credential, type CredentialStore } from "./storage";
 
 const encoder = new TextEncoder();
@@ -68,6 +69,70 @@ export interface CommandReceipt {
   supervisor_running?: boolean;
   note?: string;
   [key: string]: unknown;
+}
+
+/**
+ * The snapshot slice the mobile Team screen reads (R15B). Values are configured, not observed: the snapshot's own
+ * `source` says so and the screen never presents them as effective evidence (D29).
+ *
+ * `authorized_worker_models` is the snapshot's list of worker models the owner may choose without a new billing
+ * authorization (the set_model provider gate). An older API omits it; the screen then offers only the configured
+ * worker model and says so, rather than inventing choices.
+ */
+export interface TeamSnapshotView {
+  principal_model: string | null;
+  worker_model: string | null;
+  max_workers: number | null;
+  local_max_workers: number | null;
+  authorized_worker_models: string[];
+  source: string;
+}
+
+function stringOrNull(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+function intOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    const text = stringOrNull(item);
+    if (text !== null && !out.includes(text)) out.push(text);
+  }
+  return out;
+}
+
+/**
+ * Normalise the project snapshot for the Team screen. The configured worker model is always an authorized choice
+ * (the project is configured with it today); any other entries come only from the snapshot. Malformed entries are
+ * dropped instead of being rendered or submitted.
+ */
+export function teamSnapshotView(snapshot: Snapshot): TeamSnapshotView {
+  const configured = (snapshot.configured ?? {}) as unknown as Record<string, unknown>;
+  const root = snapshot as unknown as Record<string, unknown>;
+  const worker = stringOrNull(configured.worker_model);
+  const authorized = [
+    ...stringList(configured.authorized_worker_models),
+    ...stringList(configured.allowed_worker_models),
+    ...stringList(configured.worker_models),
+    ...stringList(configured.authorized_models),
+    ...stringList(root.authorized_worker_models),
+  ];
+  const choices = worker !== null && !authorized.includes(worker) ? [worker, ...authorized] : authorized;
+  return {
+    principal_model: stringOrNull(configured.architect_model),
+    worker_model: worker,
+    max_workers: intOrNull(configured.max_workers),
+    local_max_workers: intOrNull(configured.local_max_workers),
+    authorized_worker_models: [...new Set(choices)],
+    source: stringOrNull(configured.source) ?? "configuration, not an observation",
+  };
 }
 
 export interface PairResult {
