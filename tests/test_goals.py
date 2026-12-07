@@ -285,7 +285,7 @@ def test_verification_is_bounded_cancellable_and_reruns_when_the_base_moves(make
     cmd(e, "goal_pause", {"goal": "V-long", "reason": "owner"}, cid="c-vlong-pause")
     out = settle(e, ["c-vlong-pause"])
     assert out["c-vlong-pause"]["result"]["verifications_cancelled"] == 1
-    end = time.time() + 20
+    end = time.time() + 60  # D109: honest margin; a loaded gate (30 min suite) took over 20 s to finish the cancel
     while time.time() < end and json.loads(rec.read_text(encoding="utf-8")).get("state") != "done":
         time.sleep(0.2)
     assert "cancelled" in json.loads(rec.read_text(encoding="utf-8"))["ended_by"]     # cancellable through the owned job

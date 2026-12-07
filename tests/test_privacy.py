@@ -70,6 +70,17 @@ def test_user_folder_enumeration_refused(guard_env):
     assert not cf.guard("Glob", {"pattern": "**/*", "path": str(docs)})[0]
 
 
+def test_recursive_content_search_of_broad_roots_refused_project_search_allowed(guard_env):
+    """D114 (2026-12-07 incident): rg / grep -r / findstr /s / Select-String -Recurse walk a tree like a listing."""
+    cf, _, normal, _ = guard_env
+    home = Path.home()
+    for cmd in (f'rg "CONTENT-FREE GUARD unavailable" "{home}"', f'grep -rn x "{home}"', "findstr /s x C:\\*",
+                f'Select-String -Path "{home}\\*" -Pattern x -Recurse', "rg -n x C:/Users", "rg x ~"):
+        assert not cf.guard("Bash", {"command": cmd})[0], cmd
+    for cmd in ("rg -n TODO src", f'rg -n TODO "{normal}"', "grep -rn x .", "git grep x"):
+        assert cf.guard("Bash", {"command": cmd}, cwd=str(normal))[0], cmd
+
+
 def test_hook_claude_exit_codes(guard_env):
     cf, protected, normal, cfg_file = guard_env
     env = {"ADCC_PRIVACY_CONFIG": str(cfg_file), "PYTHONIOENCODING": "utf-8"}

@@ -2420,3 +2420,160 @@ The former strict-xfail tests in `tests/test_state_invariants.py` now pass; they
 - **Tests:** a policy test with the explicit-outside refusal kept, and normalizer coalescing.
 - **Status.** ACP is *execution compatible with gaps fixed*. It is not operationally qualified until QACP1 completes
   end to end.
+
+## D112 — Groq: the free tier does not fit agent workers; owner credential store and NEXUS free-only guard (GROQ §10–§15)
+
+- **Verified facts** (`console.groq.com/docs/models` and `/rate-limits`, 2026-12-07):
+  - `openai/gpt-oss-120b` and `openai/gpt-oss-20b` are production models: 131,072 context, 65,536 max output.
+  - `qwen/qwen3.8-27b` is a **preview** model ("evaluation purposes only"): 16,384 max output.
+  - Free plan, all three: **30 RPM, 1,000 RPD, 8,000 TPM, 200,000 TPD**. At the limit the API returns 429. The Free
+    plan has no payment method, so it cannot bill.
+- **Measured fit.** Kilo agent requests in NEXUS's own R14 and R15 runs (507 steps, usage events): smallest about
+  22,000 input tokens, median about 102,000, p90 about 210,000. Every Kilo request would exceed the 8,000 TPM limit on
+  its own, so **Groq Free cannot run Kilo coding workers**, direct or through OmniRoute (same account limits).
+  It suits only single bounded requests under about 7,000 tokens: a review of a small diff, a docstring, a focused
+  question.
+- **Owner credential store** (`credstore.py`, `dcc credentials set|status|remove`):
+  - the owner pastes the key into a `getpass` prompt in their own terminal (no echo, no history);
+  - it is refused inside workers and principals;
+  - it is stored DPAPI-encrypted in `<data root>/credentials/` (Medium NWNR, closed to Low);
+  - status shows names only.
+  - **Disclosed:** DPAPI does not protect against same-user Medium processes (N1).
+- **Free-only inference guard** (`inference_guard.py`, loopback):
+  - **Caller:** a per-run token bound to one provider and one pinned model; workers get the token, never the key.
+  - **Endpoint:** only `POST /v1/chat/completions`. An exact model match is required, and the routing and fallback
+    fields `models`, `route`, `fallbacks`, `provider`, `transforms` and `extra_body` are refused.
+  - **Local limits:** a per-request token budget, and per-minute and per-day request and token counters with a 10%
+    reserve. Refusals spend no provider quota.
+  - **Upstream:** one upstream, no retry, never another provider.
+  - **Attribution:** the response's model is checked, and a mismatch is withheld.
+  - **Audit:** content-free.
+  - **Disclosed:** responses are forced non-streaming (needed to verify model and usage).
+  - Usable for direct providers and, later, in front of an OmniRoute endpoint.
+  - **Tests:** 16, against a mock upstream; no live inference.
+- **Not done:** the guard service command and a bounded live qualification. Both wait for the owner's key and the
+  owner's authorization of one synthetic request-sized task.
+
+
+## D113 — Universal provider usage policy: groundwork (BILLMODES)
+
+**Owner mandate BILLMODES (permanent).** Every provider is governed by two independent facts:
+
+- the owner's **usage mode**: `disabled`, `free_only`, `paid_uncapped` or `paid_capped` (with optional per-task,
+  daily and monthly budgets);
+- the provider's **billing mechanism**: `free_tier`, `prepaid`, `pay_as_you_go`, `subscription` or `local`.
+
+**Decision (this step).** `src/command_center/provider_policy.py` holds the policy model and admission.
+
+- **Limits are data, never code.** Each model's limits carry their `source` and `as_of`, and may be refreshed from
+  `x-ratelimit-limit-*` response headers.
+- **Admission outcomes:**
+  - `never_fits`: the request exceeds the context window, the maximum request size, the maximum output, or (in
+    free-only) the tokens-per-minute limit on its own. It fails at once, with no retry, truncation or substitution.
+  - `wait`: a minute limit would be crossed.
+  - `disabled`: in free-only, the daily free reserve is reached; there is no paid fallback.
+  - `budget`: a paid_capped estimate, counting in-flight requests, would cross a budget. A capped route without
+    configured pricing is refused.
+- **Validation** refuses unsafe combinations:
+  - a paid mode on a free tier;
+  - free-only on pay-as-you-go without a confirmed free allowance;
+  - budgets outside paid_capped.
+- A dated **temporary override** applies on its own date only.
+- **Legacy routes:** a provider with no policy entry is admitted unchanged, so DeepSeek on prepaid credits through
+  Kilo keeps its behaviour.
+- **Budgets are estimates;** provider billing is authoritative.
+
+**Tests:** `tests/test_provider_policy.py` (8).
+
+**Not yet done:**
+- wiring it into `inference_guard.py` (the draft replaces the guard's own counters);
+- the owner-only `set_provider_policy` command with audit;
+- the providers API and settings UI (SETUI);
+- R17A's researched facts for Groq paid and Flex, and DeepSeek.
+
+No paid inference, account change or billing change is made or authorized by this step.
+
+## D114 — Filesystem boundary for Kilo workers after the profile-root search (RGSEARCH)
+
+**Incident (2026-12-07, about 14:01–14:15 UTC; evidence in EVIDENCE.md, "RGSEARCH").** A Kilo session launched by
+**Trae** (`kilo.exe serve --port 0`, a child of `Trae.exe`, working directory the owner's Formatting project; not a
+NEXUS process: NEXUS starts only `kilo run --dir <worktree>` and never `kilo serve`) called the grep tool with
+`path` set to the Windows profile root. It was searching for the text of the content-free guard's own refusal
+("CONTENT-FREE GUARD unavailable"). ripgrep walked the profile and hydrated cloud-only files from the corporate
+OneDrive.
+
+**Causes (verified):**
+
+1. The guard plugin starts bare `python`. That resolved to the Microsoft Store alias, broken since the 23:31 UTC Store
+   update (D99), so the guard was "unavailable".
+2. In that state the guard refused only shell calls and marker-named calls. grep, glob and list with a plain path were
+   never checked.
+3. The owner's global Kilo config has `external_directory: allow`, so Kilo's own external-path prompt did not stop
+   the call.
+4. The refusal text invited the agent to search for it.
+
+The stored tool result shows that the model received only `[content_free: output withheld - sanitizer unavailable]`:
+no matched lines or file contents reached the provider. The hydration was local reading by ripgrep.
+
+**Decision.**
+
+- **`src/command_center/kilo_plugins/nexus-path-boundary.js`** is pure JavaScript (no Python, no network, no
+  enumeration) and fails closed. Before a tool runs, it refuses:
+  - any filesystem or shell tool when the session directory is a broad root (an incorrect working directory);
+  - recursive tools (grep, glob, list, codesearch) and recursive shell commands (rg, grep -r, findstr /s,
+    Get-ChildItem -Recurse, dir /s, tree, find, robocopy, xcopy) aimed at a broad root;
+  - any tool or command naming a path inside a protected user tree.
+
+  **Broad roots:** a drive root, a UNC share root, `X:/Users`, any profile root, and the protected trees.
+  **Protected trees:** `OneDrive*` of any profile, the environment's OneDrive roots, and Documents, Desktop,
+  Downloads, Pictures, Videos and Music.
+
+  Targets are judged lexically first, so a protected name is never touched on disk. Then the real path of the deepest
+  existing ancestor is judged, which covers junctions, links, `..`, 8.3 names, `\\?\` and Git Bash forms.
+
+  **Owner authorization:** an external path is allowed when listed in `nexus-path-boundary.allow.json` next to the
+  plugin. Drive roots, `X:/Users` and profile roots can never be authorized. Only the plugin is exported, because
+  Kilo calls every export as a plugin.
+- **Every NEXUS-launched Kilo worker loads it** (`path_boundary.py`):
+  - mode0 cloud workers, through a per-run `KILO_CONFIG` overlay that adds only the plugin (Kilo merges it over the
+    owner's global config, verified with `kilo debug config` 7.8.40);
+  - restricted workers and ACP runs, through `mode1_kilo_config` / `acp_kilo_config`;
+  - local routes, through `localroute.kilo_config`.
+
+  The plugin is served from the immutable runtime snapshot, so a worker cannot edit it. The run record carries
+  `path_boundary`. The plugin was verified to import and refuse under Kilo's own Bun runtime (1.4.4).
+- **Content-free guard template** (`templates/hooks/content-free-guard.js`):
+  - it prefers `ADCC_GUARD_PYTHON`, then the dedicated runtime, then `python`;
+  - listing tools always go to the shared check, and are refused when that check is unavailable;
+  - the refusal tells the agent not to search for the message.
+- **Shared privacy rules** (`privacy/privacy_rules.py`):
+  - recursive content searches (rg, grep -r, findstr /s, Select-String -Recurse) count as enumeration;
+  - a drive root, `X:/Users` and a profile root are user targets.
+- **Not changed (the owner's, recommended in the report):**
+  - the global `~/.config/kilo/kilo.jsonc` (`external_directory: allow`);
+  - the installed global guard plugin, which comes from the Formatting project and uses bare `python` and a
+    hardcoded marker list;
+  - the Formatting project's own privacy-rules copy.
+
+  NEXUS worker configs keep `external_directory: allow` until R18A names the exact external paths that workers
+  need (done file, broker, dedicated Python). A pattern allowlist without that list would break workers mid-run.
+- **Limits (disclosed):**
+  - The plugin is an in-process guard of the agent harness. A shell command can hide a path (variables, encoding)
+    from any text check.
+  - OS-level containment remains restricted-workers (Low integrity). Low can still **read** unlabeled user folders:
+    G21 labels cover only credential folders.
+  - Sessions started outside NEXUS (Trae, the Kilo extension) get the boundary only if the owner installs the plugin
+    globally.
+
+**Tests:**
+
+- `tests/test_path_boundary.py` (6):
+  - 20 refusals, including the incident, an incorrect working directory, traversal, Git Bash, `\\?\`, `~`, OneDrive,
+    Documents, rg, Get-ChildItem -Recurse, `$env:USERPROFILE`, `dir /s C:`, a shell working directory, and
+    `rg ..\..\..`;
+  - a junction to `C:\Users`;
+  - 16 legitimate project calls that must pass, including the done file outside the worktree and one named file
+    under the profile (D26);
+  - owner-authorized and unauthorizable allow entries;
+  - wiring for all four config paths.
+- `tests/test_privacy.py`: recursive-search refusals and legitimate project searches.

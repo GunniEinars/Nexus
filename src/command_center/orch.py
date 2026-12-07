@@ -577,7 +577,8 @@ def mode1_kilo_config(model: str) -> dict:
            "experimental": {"continue_loop_on_deny": True}}
     if prov:
         out["enabled_providers"] = [prov]
-    return out
+    import path_boundary  # D114: the filesystem boundary plugin (also reaches ACP runs through acp_kilo_config)
+    return path_boundary.with_boundary(out)
 
 
 def mode1_prompt(text: str, task: dict, ad: Path) -> str:
@@ -1856,6 +1857,10 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             env["KILO_CONFIG"] = task["kilo_config"]
             if cfg.get("local_lean_agent", False):  # D68: lean agent + no optional plugins (the privacy guard stays)
                 env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"
+        elif harness is None and not ad and worker_provider(task) == "kilo":
+            import path_boundary  # D114: mode0 cloud workers get the filesystem boundary through a per-run overlay
+            env["KILO_CONFIG"] = str(path_boundary.write_overlay(Path(run_rec).with_suffix(".kilo-boundary.json")))
+            rec["path_boundary"] = path_boundary.plugin_url()
         if harness == "agy":
             import agy_adapter
             env = agy_adapter.child_env(env)  # no Gemini key, no ADC, no Cloud project; auto-update off

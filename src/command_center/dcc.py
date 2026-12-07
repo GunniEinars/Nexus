@@ -870,6 +870,10 @@ def main(argv: list[str] | None = None) -> int:
     kpx = sub.add_parser("keeper", help="D99: health monitoring and bounded automatic recovery").add_subparsers(dest="op", required=True)
     kr = kpx.add_parser("run"); kr.add_argument("--once", action="store_true")
     kpx.add_parser("enable"); kpx.add_parser("disable"); kpx.add_parser("status")
+    crx = sub.add_parser("credentials", help="D112: owner-entered provider keys (DPAPI, no echo, never printed)").add_subparsers(dest="op", required=True)
+    cs = crx.add_parser("set"); cs.add_argument("name")
+    crx.add_parser("status")
+    cr = crx.add_parser("remove"); cr.add_argument("name")
     ig = sub.add_parser("integrate", help="D102: merge a task branch into a target repository through the scope gate")
     ig.add_argument("project"); ig.add_argument("task")
     ig.add_argument("--into", help="target repository (default: the project repository's origin)")
@@ -1056,6 +1060,26 @@ def main(argv: list[str] | None = None) -> int:
         else:
             st = read_json(kd / "status.json") if (kd / "status.json").is_file() else {}
             print(json.dumps({"enabled": (kd / "enabled").exists(), "running": keeper_alive(), **st}, indent=2))
+    elif ns.cmd == "credentials":
+        sys.path.insert(0, str(HERE))
+        import credstore
+        if ns.op == "status":
+            print(json.dumps({"credentials": credstore.status(data_root())}, indent=2))
+            return 0
+        refuse_inside_worker(f"{ns.op} a provider credential")
+        if ns.op == "remove":
+            print(json.dumps({"name": ns.name, "removed": credstore.remove(data_root(), ns.name)}))
+            return 0
+        import getpass
+        secret = getpass.getpass(f"Paste the {ns.name} key (input is hidden; press Enter): ")
+        try:
+            out = credstore.set_secret(data_root(), ns.name, secret)
+        except ValueError as exc:
+            print(f"refused: {exc}")
+            return 2
+        finally:
+            secret = None  # noqa: F841 - drop the reference
+        print(json.dumps(out))
     elif ns.cmd == "integrate":
         sys.path.insert(0, str(HERE))
         import integrate as ig_mod

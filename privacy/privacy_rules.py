@@ -86,7 +86,12 @@ _ENUM_MARKER = re.compile(
     r"|\.rglob\s*\("
     r"|\.glob\s*\(\s*['\"][^'\"]*\*\*"
     r"|\bglob\.(?:glob|iglob)\s*\(\s*['\"][^'\"]*\*\*"
-    r"|\bscandir\s*\(",
+    r"|\bscandir\s*\("
+    # D114 (2026-12-07 incident): recursive content searches walk a tree just like a listing does.
+    r"|(?:^|[\s;&|(\"'])rg(?:\.exe)?(?=\s|$)"
+    r"|\bgrep\b[^\n;|]*\s-(?:[A-Za-z]*[rR][A-Za-z]*|-recursive)\b"
+    r"|\bfindstr\b[^\n;|]*\s/s\b"
+    r"|\bselect-string\b[^\n;|]*-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?\b",
     re.I | re.S,
 )
 
@@ -350,6 +355,10 @@ def user_target(value: str | os.PathLike[str], cwd: str | None = None) -> str | 
     home = norm_text(str(Path.home())).rstrip("/")
     if text == home:
         return "the user profile root"
+    if re.fullmatch(r"[a-z]:", text):  # D114: a drive root holds every profile
+        return "a drive root"
+    if re.fullmatch(r"[a-z]:/users(?:/[^/]+)?", text):
+        return "the Users folder or a user profile root"
     for root in _user_roots():
         base = norm_text(str(root)).rstrip("/")
         if text == base or text.startswith(base + "/"):

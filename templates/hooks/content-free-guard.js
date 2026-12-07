@@ -8,7 +8,7 @@
 //           before it reaches the model (defence in depth).
 // On load it writes ~/.config/kilo/content-free-guard.loaded (timestamp only); the supervisor's run records
 // report whether that marker advanced during a worker run (guard_loaded_advanced).
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -17,8 +17,11 @@ import { join } from "node:path"
 // editing this file).
 const DEFAULT_SCRIPT = "<ABSOLUTE PATH TO>/privacy/content_free.py"
 const SCRIPT_POINTER = join(homedir(), ".config", "kilo", "content-free-guard.path")
-// Interpreter used for the guard (absolute path recommended if `python` is not on PATH).
-const PYTHON = process.env.ADCC_GUARD_PYTHON || "python"
+// Interpreter used for the guard. D114 (2026-12-07 incident): a bare `python` resolved to a broken Microsoft Store
+// alias after a Store update, the guard became "unavailable", and listing tools ran unchecked. An explicit interpreter
+// is preferred: ADCC_GUARD_PYTHON, else the NEXUS dedicated runtime, else `python` on PATH.
+const DEDICATED_PYTHON = join(homedir(), ".nexus-tools", "python", "3.14.10", "python.exe")
+const PYTHON = process.env.ADCC_GUARD_PYTHON || (existsSync(DEDICATED_PYTHON) ? DEDICATED_PYTHON : "python")
 
 function activeScript() {
   try {
@@ -56,9 +59,13 @@ try {
 // Every shell call goes to content_free.py check-json: a protected path can be assembled from quoted pieces
 // ('...part1' + 'part2'), which a substring pre-filter here cannot see; the Python check joins such pieces.
 const SHELL_TOOLS = new Set(["bash", "powershell", "shell"])
+// D114: listing tools always go to check-json, so a recursive search of a user folder is judged by the shared rules
+// even when its path carries no marker (the filesystem boundary itself is nexus-path-boundary.js, which needs no Python).
+const LISTING_TOOLS = new Set(["grep", "glob", "list", "codesearch"])
 
 function needsCheck(tool, args) {
   if (SHELL_TOOLS.has(String(tool ?? "").toLowerCase())) return true
+  if (LISTING_TOOLS.has(String(tool ?? "").toLowerCase())) return true
   if (MARKERS === null) return true
   const t = norm(JSON.stringify(args ?? {}))
   if (MARKERS.some((m) => t.includes(m))) return true
@@ -86,8 +93,10 @@ export const ContentFreeGuard = async ({ directory }) => {
       } catch (e) {
         // Fail closed: if the shared Python rules are unavailable, a shell call (or a call that names a
         // protected marker) is refused, not allowed.
-        if (SHELL_TOOLS.has(String(input.tool ?? "").toLowerCase()) || touchesMarker(output.args)) {
-          throw new Error("CONTENT-FREE GUARD unavailable; refusing a shell or protected-looking call.")
+        const t = String(input.tool ?? "").toLowerCase()
+        if (SHELL_TOOLS.has(t) || LISTING_TOOLS.has(t) || touchesMarker(output.args)) {
+          throw new Error("CONTENT-FREE GUARD unavailable; refusing a shell, listing or protected-looking call. " +
+            "This is a host configuration problem: do not search the filesystem for this message; stop and report it.")
         }
         return
       }

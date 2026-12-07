@@ -1442,3 +1442,58 @@ their tests now passing, and the legitimate paths kept:
   exit 0. From now on, merges into canonical use `--no-commit` and are committed only after the gate.
 - **R14E mutation pilot** (isolated copies, never the promoted runtime): **16 of 16 mutants killed** (7 in
   `integrate.check`, 9 in `orch.principal_breaker`), on two sweeps, with no survivors.
+
+
+## RGSEARCH: the profile-root ripgrep search (investigated 2026-12-07 14:20–16:10 UTC)
+
+**Method.**
+- Read-only process metadata: the parent chain via CIM, and the current directory read from the process environment
+  block with `proc_cwd.py`.
+- Kilo's session database, metadata and tool-call parts only. No transcript text other than the one tool call
+  identified below.
+- Attribute-only scans of the Formatting project (reparse points, cloud placeholders), with no names printed.
+- No recursive search of the profile or OneDrive, no file contents opened, and nothing sent to any provider.
+
+**Verified.**
+- **Process origin.** Both `kilo.exe serve --port 0` processes are children of `Trae.exe`:
+  - pid 18208, running since 2026-12-04, working directory this repository;
+  - pid 55568, started 09:02 UTC, working directory the owner's Formatting project.
+
+  NEXUS workers are `kilo run --format json --dir <worktree>` children of NEXUS python runners; NEXUS never starts
+  `kilo serve`.
+- **Sessions since 23:00 UTC (29 Kilo sessions):** 26 in NEXUS worktrees and 3 in the Formatting project (Trae).
+  None had a working directory at the profile root, a drive root or OneDrive.
+- **The call.**
+  - Session `ses_daf32eec8f…` (Trae, Formatting project, deepseek/deepseek-flash), active 14:01:37–14:15:09 UTC.
+  - It called the grep tool with pattern `CONTENT-FREE GUARD unavailable` and `path` set to the profile root.
+  - Kilo metadata: 100 matches, truncated.
+  - The stored tool output, the text returned to the model, is exactly
+    `[content_free: output withheld - sanitizer unavailable]`.
+  - **No matched lines or file contents were returned to the model or the provider.**
+- **Phrase origin.** The refusal text of the content-free guard plugin: the NEXUS template
+  `templates/hooks/content-free-guard.js`, and the installed global `~/.config/kilo/plugin/content-free-guard.js`,
+  which comes from the Formatting project.
+  - The guard was unavailable because it starts bare `python`, the Store alias broken since the 23:31 UTC update.
+  - In that state it refused only shell and marker calls, and its output stage withheld results.
+- **The Formatting project** has no directory or file reparse points and no cloud placeholders: 1,862 directories
+  and 17,420 files, checked by attribute only.
+- **Global Kilo config:** `external_directory: allow`.
+
+**Not verified (uncertainty).**
+- The 497 MB hydration figure is the owner's observation; NEXUS did not measure it.
+- Which files ripgrep opened: not inspected, by design.
+- Whether Trae's own non-Kilo agent made separate filesystem calls: outside Kilo's database, not examined.
+- Sessions before 23:00 UTC on 2026-12-06 were not reviewed.
+- Hydration copies cloud files down to this computer. It is not an upload, and no outbound transfer of file contents
+  by NEXUS or Kilo was found.
+
+**Fix (D114).**
+- New `nexus-path-boundary.js`, loaded by every NEXUS-launched Kilo worker.
+- Guard template interpreter and listing checks.
+- Privacy-rule markers.
+- Tests:
+  - `tests/test_path_boundary.py` 6 passed;
+  - `tests/test_privacy.py` 11 passed;
+  - the related suites (`test_localroute`, `test_mode1_preview`, `test_acp_dispatch`) 38 passed.
+- Verified under Kilo's Bun 1.4.4: the profile-root grep was refused and the project grep allowed.
+- Delegated audit R18A (DeepSeek, read-only) queued: working-directory propagation and the bypass catalogue.

@@ -189,7 +189,8 @@ def kilo_config(model: str, cfg: dict) -> dict:
         raise ValueError(f"{model!r} is not a local model")
     ctx = int(cfg.get("local_context", 32768))
     lean = {"default_agent": LEAN_AGENT, "agent": {LEAN_AGENT: lean_agent()}} if cfg.get("local_lean_agent", False) else {}
-    return {
+    import path_boundary  # D114: the filesystem boundary plugin
+    return path_boundary.with_boundary({
         "$schema": "https://app.kilo.ai/config.json",
         **lean,
         "enabled_providers": [prov],
@@ -203,7 +204,7 @@ def kilo_config(model: str, cfg: dict) -> dict:
             "models": {name: {"name": name, "tool_call": True,
                               "limit": {"context": ctx, "output": int(cfg.get("local_max_output", 4096))}}},
         }},
-    }
+    })
 
 
 def write_kilo_config(state: Path, model: str, cfg: dict) -> Path:
