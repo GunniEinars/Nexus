@@ -1,6 +1,38 @@
 # Live development plan
 
-**Current plan (2026-12-05):** `docs/plan/NEXUS_ROADMAP.md` (phases F, W, R, G, U, H, V) together with the owner
+## Current plan (2026-12-07, owner mandate LEAD: principal-led end-to-end delivery)
+
+**Target: NEXUS 1.0-RC, owner-local.** The owner directs goals from the desktop or the phone. NEXUS plans the work,
+DeepSeek workers build it in isolated worktrees, the principal reviews it, and supervisor-owned gates integrate it.
+The owner sees the evidence and controls autonomy, settings and spending. It runs safely on this workstation, with
+no installer or distribution (C1).
+
+### Streams and state
+
+| Stream | Done (evidence) | Next |
+|---|---|---|
+| **Core loop** (goal → plan → workers → review → gate → merge) | Qualified (LQC, R1–R18 missions); merge gate supervisor-owned and candidate-bound (D115) | R19–R20 through the loop; principal-side gate adoption observed (R18A first gate) |
+| **Runtime reliability** | Dedicated Python, keeper, network-aware retries, breaker (D99–D105); torn reads fixed (D109, D115) | No autostart after a reboot (the owner rebooted 16:55, services stayed down until 19:08): **owner decision** on a logon start (MORN: startup policies need authorization) |
+| **Filesystem and privacy boundaries** | Path-boundary plugin in every NEXUS Kilo worker (D114); worktree validation (D118); worker lane entry point (D116) | R18A R2 `external_directory` allowlist (qualify first), R3 plugin hardening, R5 agy policy; owner: install the plugin globally and switch the global `external_directory` to `ask` (D114 report) |
+| **Owner settings (SETUI)** | Allowance (D106); runtime settings registry, command and API (D117) | R20A desktop Operations and provider policy UI; R20B mobile; owner-authority keys (provider permissions) through an audited flow |
+| **Providers and billing (BILLMODES)** | Policy model, guard admission, owner command, API (D113); R17A facts | Guard service command and a bounded free Groq qualification (**owner**: key and authorization); a DeepSeek balance read (`/user/balance`) in Connections |
+| **Workspace** | Checkpoints create (D107); ACP live (D108/D111); RunsView | R19A resume, fork and worktree restore (backend), then commands, API and UI wiring (principal), then desktop UI |
+| **Visual acceptance** | 2026-12-06 packages | 2026-12-07 package after R20 (owner: visual acceptance) |
+| **Security review** | Addendum through D97 | Addendum D98–D118; independent review OP8 |
+
+### Working rules (LEAD)
+
+- **Delegation.** Workers (DeepSeek through dcc-auto) take every non-protected module, the UI and research. The
+  principal takes the protected modules, wiring, security and integration.
+- **Integration.** Through `dcc integrate` dry runs, then a candidate branch gated by pytest, tsc and vitest, then a
+  fast-forward, then a runtime promotion.
+- **Sync.** canonical → dcc-auto only while dcc-auto's principal is idle (a sync during its gate invalidates the gate,
+  as observed 19:2x).
+- **Owner decisions** are collected in each report and never assumed.
+
+---
+
+**Previous plan (2026-12-05, kept for history):** `docs/plan/NEXUS_ROADMAP.md` (phases F, W, R, G, U, H, V) together with the owner
 mandates registered in `docs/product/MANDATES.md`. Status at this checkpoint:
 
 | Area | State |

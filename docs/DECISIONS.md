@@ -2702,3 +2702,38 @@ stays in force: no billed routes without authorization (D14), security profiles,
 - **Tests:** guard 16 (policy in the providers.json shape), policy 8, command 3.
 - **Not done:** the guard service command and the bounded live Groq qualification, which still wait for the owner's
   key and authorization.
+
+
+## D118 — Worker working directories are validated at creation, launch and in the runner (R18A R1, R4)
+
+**Finding (R18A, DeepSeek audit merged in dcc-auto).**
+- A task's `worktree` was never validated. `ensure_worktree` accepted any existing path, and a relative value such as
+  `"."` became the supervisor's own directory for mode0 Kilo, agy, Codex, ACP and local routes (F1, F2).
+- For ACP the same value is also the confinement root of the permission policy (F4).
+
+**Decision.**
+- `orch.worktree_refusal(path)` requires an absolute path that is none of the following:
+  - a drive or share root;
+  - `X:/Users`;
+  - a profile root;
+  - inside a `OneDrive*` or personal folder (Documents, Desktop, Downloads, Pictures, Videos, Music) of any profile.
+- **Where it is called:**
+  - `add_task`: refused at creation, before any worktree, runner or record exists;
+  - `ensure_worktree`, at launch: dispatch fails with `worktree_not_confined`;
+  - `runworker`: a tampered `tasks.json` is caught before the agent starts;
+  - `run_acp_task`, which also requires an existing directory before the policy is built (R18A R4).
+- Containment inside `worktree_parent` is **not** required: an owner's explicit `--worktree` elsewhere stays
+  possible.
+
+**Tests:** `tests/test_worktree_validation.py` (16):
+- 13 unconfined forms refused;
+- the profile root refused, and normal absolute worktrees on C: and D: accepted;
+- `add_task` refusing before anything exists, with a normal task completing;
+- a tampered record refused at launch.
+
+**Next from R18A (ranked):**
+1. R2: an `external_directory` pattern allowlist per run. It needs a qualification run first, because a missing
+   pattern breaks a worker mid-run. It ships behind a project setting, qualified on `nexus-r6-units`.
+2. R3: plugin hardening for non-protected external paths and environment-variable reads in non-recursive commands.
+3. R5: an agy boundary, or agy confined to restricted-workers (an owner decision).
+4. R6: narrower principal `--add-dir`.

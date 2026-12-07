@@ -1557,8 +1557,38 @@ def spawn_detached(args: list[str], cwd: Path, env: dict | None = None) -> subpr
                                 stderr=subprocess.DEVNULL, env=env)
 
 
+PERSONAL_FOLDERS = ("documents", "desktop", "downloads", "pictures", "videos", "music")
+
+
+def worktree_refusal(path) -> str | None:
+    """D118 (R18A R1): a worker's working directory must be an absolute folder that is not a broad root (drive, UNC
+    share, X:/Users, a profile root) and not inside a protected user tree (OneDrive*, personal folders). Every
+    harness inherits this value as its cwd (and ACP as its confinement root), so a malformed task can never make the
+    supervisor's own directory, the profile or a drive the agent's workspace. Returns a refusal or None."""
+    if not isinstance(path, str) or not path.strip():
+        return "worktree_not_confined: empty worktree"
+    p = Path(path)
+    if not p.is_absolute() or not p.drive:
+        return f"worktree_not_confined: {path!r} is not an absolute path"
+    s = str(p.resolve(strict=False)).replace("\\", "/").rstrip("/").lower()
+    if re.fullmatch(r"[a-z]:", s) or re.fullmatch(r"//[^/]+(/[^/]+)?", s):
+        return "worktree_not_confined: a drive or share root"
+    m = re.fullmatch(r"[a-z]:/users(?:/([^/]+)(?:/([^/]+).*)?)?", s)
+    if m and (m.group(1) is None or m.group(2) is None):
+        return "worktree_not_confined: the Users folder or a profile root"
+    if m and (m.group(2).startswith("onedrive") or m.group(2) in PERSONAL_FOLDERS):
+        return "worktree_not_confined: inside a OneDrive or personal user folder"
+    home = str(Path.home().resolve()).replace("\\", "/").rstrip("/").lower()
+    if s == home:
+        return "worktree_not_confined: the profile root"
+    return None
+
+
 def ensure_worktree(task: dict) -> None:
     _need()
+    why = worktree_refusal(task.get("worktree"))
+    if why:
+        raise RuntimeError(why)
     wt = Path(task["worktree"])
     if wt.exists():
         return
@@ -1804,6 +1834,9 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if not (ad / "repo").is_dir():
             raise RuntimeError(f"restricted-workers: agent clone {ad / 'repo'} missing; refusing to run weaker (D73)")
     workdir = str(ad / "repo") if ad else task["worktree"]
+    why = worktree_refusal(workdir)
+    if why:  # D118: the runner never starts an agent in an unconfined directory (checked again here: tasks.json)
+        raise RuntimeError(why)
     harness = task_harness(task)
     if harness == "agy":  # D92: verified binary, stream-json, useG1Credits:false per session, no forbidden flags
         text = agy_prompt(text, tid, Path(workdir))
@@ -1993,6 +2026,9 @@ def run_acp_task(tid: str, attempt: str, task: dict, text: str, job, env: dict, 
         holder["proc"] = p
         return p
     audit: list[dict] = []
+    why = worktree_refusal(task.get("worktree"))
+    if why or not Path(task["worktree"]).is_dir():  # D118 (R18A R4): never let a fallback cwd become the policy root
+        raise RuntimeError(why or "worktree_not_confined: the ACP workspace does not exist")
     policy = acp_policy.workspace_policy(task["worktree"], lambda r: audit.append(r) if len(audit) < 500 else None,
                                          session_cwd_default=True)  # D111: session cwd = the workspace
     cancel = threading.Event()
@@ -3731,6 +3767,10 @@ def add_task(new: dict) -> None:
         tasks = load_tasks()
         if new["id"] in tasks:
             raise SystemExit(f"task {new['id']} exists")
+        if new.get("worktree") is not None or new.get("harness") is None:
+            why = worktree_refusal(new.get("worktree"))
+            if why:  # D118: refused at creation, before any worktree, runner or record exists
+                raise SystemExit(f"task {new['id']}: {why}")
         new.setdefault("state", "READY")
         holds = plan_holds()
         if holds and new["state"] in DISPATCHABLE:
