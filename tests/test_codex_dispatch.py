@@ -97,10 +97,14 @@ def test_unrestricted_codex_is_refused_at_medium(make_env, tmp_path, monkeypatch
 
 def test_mxc_mode_selects_codex_mxc_strictly_with_the_nexus_deny_profile(make_env, tmp_path, monkeypatch):
     """D100: codex_sandbox "mxc" passes windows.sandbox="mxc" (strict, no fallback), the `nexus` permissions profile
-    denying every credential/state folder, default_permissions="nexus", and no --sandbox mode at all."""
+    denying every credential/state folder, default_permissions="nexus", and no --sandbox mode at all. Commands find
+    the adopted dedicated Python first on PATH, with its test site (D83)."""
+    rt = tmp_path / "rt-3.14.10"
+    rt.mkdir()
+    (rt / "nexus-agent-python.json").write_text("{}", encoding="utf-8")  # an adopted runtime (D83), test fixture
     e = make_env(runtime={"allowed_worker_providers": ["stub", "codex"], "codex_command": CODEX,
                           "worker_env_allow": ["STUB_CODEX_RECORD"], "codex_task_allowlist": ["CX1"],
-                          "codex_sandbox": "mxc"}, extra=SQLITE, sub="m")
+                          "codex_sandbox": "mxc", "agent_python": str(rt)}, extra=SQLITE, sub="m")
     rec = tmp_path / "codex-record-m.json"
     monkeypatch.setenv("STUB_CODEX_RECORD", str(rec))
     e.add(codex_task(e, "CX1"))
@@ -112,6 +116,8 @@ def test_mxc_mode_selects_codex_mxc_strictly_with_the_nexus_deny_profile(make_en
     for d in ("~/.codex", "~/.claude", "~/.dcc", "~/.local/share/kilo", "~/Documents", "~/.ssh"):
         assert f'"{d}"="deny"' in prof
     assert '":workspace_roots"="write"' in prof and argv[:2] == ["-c", "approval_policy=never"]
+    assert '"~/.nexus-tools"' not in prof                                 # the dedicated Python stays readable
+    assert "PYTHONNOUSERSITE" in json.loads(rec.read_text(encoding="utf-8"))["env"]
 
 
 def test_unknown_codex_sandbox_value_is_refused_before_codex_runs(make_env, tmp_path, monkeypatch):

@@ -1051,9 +1051,10 @@ def codex_command(cfg: dict) -> list[str]:
 
 #: D100: folders Codex's MXC sandbox must never let model-run commands read. MXC enforces its own policy (integrity
 #: labels such as G21 are not honoured inside it), so every credential and state folder is denied explicitly.
-#: Directory names may still be listed; file contents are denied (qualified 2026-12-07).
+#: Directory names may still be listed; file contents are denied (qualified 2026-12-07). ~/.nexus-tools stays readable:
+#: the sandboxed commands run the dedicated Python from it (writes outside the workspace are denied anyway).
 CODEX_MXC_DENY = (".codex", ".claude", ".local/share/kilo", ".config/kilo", ".gemini", ".antigravity",
-                  "AppData/Roaming/Antigravity", ".dcc", ".nexus-agents", ".nexus-tools", "Documents", "Desktop",
+                  "AppData/Roaming/Antigravity", ".dcc", ".nexus-agents", "Documents", "Desktop",
                   "Downloads", "OneDrive", ".ssh", ".aws", ".azure", ".git-credentials")
 
 
@@ -1795,6 +1796,12 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if harness == "codex":
             import codex_adapter
             env = codex_adapter.child_env(env)  # no OPENAI_API_KEY / CODEX_API_KEY / OPENAI_BASE_URL
+            if cfg.get("codex_sandbox") == "mxc":  # D100: commands in MXC use the adopted dedicated Python (D83)
+                import agentpython
+                rt = agentpython.current(cfg)
+                if rt is not None:
+                    env["PATH"] = os.pathsep.join([str(rt), env.get("PATH", "")])
+                    env.update(agentpython.runtime_env(cfg))
         if S.export_task_env and ad:  # Low agents get no path into the supervisor's state
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_DONE_FILE=str(ad / "done.json"))
         elif S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
