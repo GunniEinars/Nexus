@@ -21,8 +21,9 @@ separately instead of rewriting the other levels.
     qualified_profiles list of security-profile names
     qualified          bool
 
-The route ``consumer`` is treated as authenticated (D97 records the owner's ChatGPT login as the authorized route).
-An ``api_key`` route is refused with "API-key route is not authorized" (AUTH8: API-key login is never authorized).
+``chatgpt`` (the owner's Codex sign-in, D96/D97) and ``consumer`` (agy's personal Google OAuth route, AUTH8 §1) are
+authorized non-API-key routes and both authenticate. An ``api_key`` route is refused with "API-key route is not
+authorized" (AUTH8: API-key login is never authorized).
 ``entitlement == "route_only"`` stays ``unverified`` because the quota was not measured (D97: "verified only as the
 route"). ``execution_compatible`` is ``yes`` only for Codex with a measured, non-disabled sandbox backend; a
 non-Codex harness has no execution fact here and is therefore ``unverified``, not silently compatible.
