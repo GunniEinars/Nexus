@@ -189,6 +189,19 @@ def test_one_path_outside_denies_the_whole_request(workspace, tmp_path):
                  reason="outside_workspace", paths=2, tool_kind="edit")
 
 
+def test_clearly_path_shaped_value_under_an_unknown_key_is_denied(workspace, tmp_path):
+    _assert_deny(workspace,
+                 _request("read", locations=["notes.txt"], raw={"mystery": str(tmp_path / "outside.txt")}),
+                 reason="outside_workspace", paths=2, tool_kind="read")
+
+
+def test_absolute_looking_text_is_not_treated_as_a_path(workspace):
+    _assert_allow(workspace,
+                  _request("edit", locations=["a.py"],
+                           raw={"newString": r"C:\Windows\System32\not-a-path", "oldString": "../x"}),
+                  reason="inside_workspace", paths=1, tool_kind="edit")
+
+
 def test_unc_path_is_denied_without_touching_the_network(workspace):
     _assert_deny(workspace, _request("read", locations=[r"\\server\share\notes.txt"]),
                  reason="unc_path", paths=1, tool_kind="read")

@@ -79,6 +79,14 @@ _PATH_KEYS = frozenset({
 #: Raw-input keys that carry a command working directory.
 _CWD_KEYS = frozenset({"cwd", "workdir", "workingdirectory", "directory", "dir"})
 
+#: Raw-input keys that carry prose, file content or command text rather than a path. They are never scanned for
+#: path-shaped strings, so an absolute-looking string in an edited file does not turn into a false denial.
+_TEXT_KEYS = frozenset({
+    "content", "text", "newtext", "oldtext", "newstring", "oldstring", "patch", "diff", "output",
+    "stdout", "stderr", "command", "description", "title", "query", "prompt", "message", "code",
+    "note", "notes", "summary", "reason", "explanation",
+})
+
 #: Windows device names refused wherever they appear as a path component.
 _RESERVED_NAME = re.compile(
     r"^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])"
@@ -309,6 +317,10 @@ def _request_paths(tool_call: dict) -> list[object]:
     raw = tool_call.get("rawInput")
     if raw is not None:
         values.extend(_collect_keyed_values(raw, _PATH_KEYS))
+        # Defence in depth: a path can hide under a provider-specific key. Clearly path-shaped values outside
+        # the known text keys are checked too, so an allowed `locations` entry cannot mask an absolute outside
+        # path stored elsewhere in rawInput.
+        values.extend(_unlabelled_path_values(raw))
     return _dedupe(values)
 
 
@@ -335,6 +347,34 @@ def _collect_keyed_values(value: object, keys: frozenset[str]) -> list[object]:
         for item in value:
             found.extend(_collect_keyed_values(item, keys))
     return found
+
+
+def _unlabelled_path_values(value: object) -> list[object]:
+    """Collect clearly path-shaped strings under keys this policy does not know (known/text keys skipped)."""
+    found: list[object] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            normalized = _normalize_key(key) if isinstance(key, str) else ""
+            if normalized in _PATH_KEYS or normalized in _CWD_KEYS or normalized in _TEXT_KEYS:
+                continue
+            found.extend(_unlabelled_path_values(item))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_unlabelled_path_values(item))
+    elif isinstance(value, str) and _looks_like_path(value):
+        found.append(value)
+    return found
+
+
+def _looks_like_path(value: str) -> bool:
+    """True for absolute/rooted/UNC/device forms and strings with a parent component (not plain prose)."""
+    if not value or "\x00" in value:
+        return False
+    if value.startswith(("/", "\\")) or value.replace("/", "\\").startswith("\\\\"):
+        return True
+    if re.match(r"^[A-Za-z]:", value):
+        return True
+    return ".." in [part for part in re.split(r"[\\/]+", value) if part]
 
 
 def _flatten(value: object, keys: frozenset[str]) -> list[object]:
