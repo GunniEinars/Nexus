@@ -1,8 +1,9 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
-import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
-  GoalsInfo, GoalTreeInfo, HostInfo, PendingDevice, PreviewControlResult, PreviewStatus, PreviewsInfo, ProjectSummary,
-  RemoteConfirmResult, ServicesInfo, Snapshot, TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
+import type { CheckpointCreateResult, CheckpointRecord, CheckpointsInfo, CommandKind, CommandReceipt, CommandRecord, ConversationPage,
+  DccEvent, EventContent, EventPage, ExecutionInfo, GoalsInfo, GoalTreeInfo, HostInfo, PendingDevice,
+  PreviewControlResult, PreviewStatus, PreviewsInfo, ProjectSummary, RemoteConfirmResult, ServicesInfo, Snapshot,
+  TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -57,6 +58,12 @@ export interface Bridge {
   /** R13D: keeper health and the service interpreter (`GET /v1/services`). Read-only. An older API without the
    *  route resolves to null so the panel can say the data is not available. */
   services(): Promise<ServicesInfo | null>;
+  /** R14B: this task's checkpoints and each harness's support level (`GET /v1/projects/{id}/checkpoints?task=`).
+   *  Read-only. An older API without the route resolves to null so the panel can say checkpoints are not available. */
+  checkpoints(projectId: string, taskId: string): Promise<CheckpointsInfo | null>;
+  /** R14B: ask the API to anchor a checkpoint (`POST /v1/projects/{id}/checkpoints`). Never rejects: a refusal keeps
+   *  its stable `checkpoints.py` code, and an older API is `unavailable`. */
+  createCheckpoint(projectId: string, taskId: string, label: string): Promise<CheckpointCreateResult>;
   /** R1E: start one preview through the Tauri `api_preview_control` route. Never rejects. */
   previewStart(projectId: string, taskId: string, name: string): Promise<PreviewControlResult>;
   /** R1E: stop one preview through the Tauri `api_preview_control` route. Never rejects. */
@@ -86,6 +93,40 @@ const REMOTE_DETAIL_MAX = 300;
 export function assertProjectId(id: string): string {
   if (!ID_RE.test(id)) throw new Error(`invalid project id: ${id}`);
   return id;
+}
+
+/** R14B: the checkpoint label bound `checkpoints.py` accepts, and the error detail the panel is willing to show. */
+const CHECKPOINT_LABEL_MAX = 200;
+const CHECKPOINT_DETAIL_MAX = 300;
+
+/** Parse a checkpoint POST body. Returns null when the text is not the documented JSON shape. */
+type CheckpointBody = { checkpoint_id?: unknown; error?: unknown; code?: unknown };
+
+function parseCheckpointCreate(text: string): CheckpointCreateResult | null {
+  let body: CheckpointBody;
+  try {
+    body = JSON.parse(text) as CheckpointBody;
+  } catch {
+    return null;
+  }
+  if (body && typeof body.checkpoint_id === "string" && body.checkpoint_id !== "") {
+    return { outcome: "created", checkpoint_id: body.checkpoint_id };
+  }
+  if (body && typeof body.code === "string" && body.code !== "") {
+    return { outcome: "refused", code: body.code, message: typeof body.error === "string" ? body.error : "" };
+  }
+  return null;
+}
+
+/** `api_checkpoint_create` rejects with `HTTP <code>: <body>` like the other POST routes. A body carrying a stable
+ *  checkpoint code is a refusal; a 404 without one is an older API; anything else is a transport failure. */
+function checkpointResultFromError(message: string): CheckpointCreateResult {
+  const sep = message.indexOf(": ");
+  const body = sep >= 0 ? message.slice(sep + 2).trim() : "";
+  const parsed = body ? parseCheckpointCreate(body) : null;
+  if (parsed) return parsed;
+  if (message.startsWith("HTTP 404:")) return { outcome: "unavailable", message: "checkpoints not available" };
+  return { outcome: "failed", message: message.slice(0, CHECKPOINT_DETAIL_MAX) };
 }
 
 /** Tauri implementation: `api_get` (GET /v1/... only) and the `api_subscribe` stream bridge. */
@@ -222,6 +263,31 @@ export class TauriBridge implements Bridge {
   /** R13D: keeper/service health. An older API without the route answers 404, which `getOrNull` maps to null. */
   services(): Promise<ServicesInfo | null> {
     return this.getOrNull<ServicesInfo>("/v1/services");
+  }
+
+  /** R14B: the task's checkpoints. An older API without the route answers 404, which `getOrNull` maps to null. */
+  async checkpoints(projectId: string, taskId: string): Promise<CheckpointsInfo | null> {
+    if (!TASK_ID_RE.test(taskId)) throw new Error(`invalid task id: ${taskId}`);
+    const q = new URLSearchParams({ task: taskId });
+    return this.getOrNull<CheckpointsInfo>(`/v1/projects/${assertProjectId(projectId)}/checkpoints?${q}`);
+  }
+
+  /** R14B: create a checkpoint. The webview has no generic POST route, so the dedicated Tauri command performs it;
+   *  its error convention matches `api_post_command`. The call resolves with a typed outcome and never rejects. */
+  async createCheckpoint(projectId: string, taskId: string, label: string): Promise<CheckpointCreateResult> {
+    if (!ID_RE.test(projectId) || !TASK_ID_RE.test(taskId) || label.length > CHECKPOINT_LABEL_MAX) {
+      return { outcome: "failed", message: "invalid checkpoint request" };
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const text = await invoke<string>("api_checkpoint_create", {
+        projectId, body: JSON.stringify({ task: taskId, label }),
+      });
+      return parseCheckpointCreate(text) ?? { outcome: "failed", message: "unexpected checkpoint response" };
+    } catch (err) {
+      const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      return checkpointResultFromError(message);
+    }
   }
 
   previewStart(projectId: string, taskId: string, name: string): Promise<PreviewControlResult> {
@@ -382,7 +448,9 @@ export class FakeBridge implements Bridge {
                              remotePending?: PendingDevice[];
                              previews?: Record<string, PreviewsInfo>;
                              /** R13D: the `GET /v1/services` payload; null/absent = old API without the route. */
-                             servicesInfo?: ServicesInfo | null }) {
+                             servicesInfo?: ServicesInfo | null;
+                             /** R14B: checkpoint payloads keyed "<project>:<task>"; null/absent = old API. */
+                             checkpointsInfo?: Record<string, CheckpointsInfo | null> }) {
     this.pendingDevices = (data.remotePending ?? []).map((d) => ({ ...d }));
   }
 
@@ -458,6 +526,35 @@ export class FakeBridge implements Bridge {
   /** R13D: an old API without the route is seeded as null (the view's "not available" state). */
   async services(): Promise<ServicesInfo | null> {
     return this.data.servicesInfo ?? null;
+  }
+  /** R14B: every create attempt, in order; tests assert the exact task and label. */
+  checkpointCalls: { projectId: string; taskId: string; label: string }[] = [];
+  /** R14B: queued POST outcomes (a test pushes a refusal); an empty queue creates and appends a record. */
+  checkpointResults: CheckpointCreateResult[] = [];
+  async checkpoints(projectId: string, taskId: string): Promise<CheckpointsInfo | null> {
+    return this.data.checkpointsInfo?.[`${projectId}:${taskId}`] ?? null;
+  }
+  async createCheckpoint(projectId: string, taskId: string, label: string): Promise<CheckpointCreateResult> {
+    this.checkpointCalls.push({ projectId, taskId, label });
+    const queued = this.checkpointResults.shift();
+    if (queued) return queued;
+    const key = `${projectId}:${taskId}`;
+    const info = this.data.checkpointsInfo?.[key] ?? null;
+    const support = info?.support ?? { kilo: "supported" };
+    const harness = Object.keys(support)[0] ?? "kilo";
+    const checkpoint_id = `CKPT-test-${String(this.checkpointCalls.length).padStart(3, "0")}`;
+    const record: CheckpointRecord = {
+      checkpoint_id, task_id: taskId, harness, session_id: null, state: "valid",
+      label: label.trim() || null, created_utc: new Date().toISOString(),
+      git: { head: "test-head", branch: "test-branch" },
+      transcript: { support: support[harness] ?? "supported", kind: "kilo-sqlite" },
+    };
+    // A fresh object, not an in-place unshift: the panel's reload must see a new reference to re-render.
+    (this.data.checkpointsInfo ??= {})[key] = {
+      checkpoints: [record, ...(info?.checkpoints ?? [])],
+      support,
+    };
+    return { outcome: "created", checkpoint_id };
   }
   async previewStart(projectId: string, taskId: string, name: string): Promise<PreviewControlResult> {
     this.previewCalls.push({ action: "start", projectId, taskId, name });
