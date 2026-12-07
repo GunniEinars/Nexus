@@ -1867,7 +1867,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         elif S.export_task_env:  # addition to the original harness: lets non-LLM workers find their done file
             env.update(ADCC_TASK_ID=tid, ADCC_ATTEMPT=str(attempt), ADCC_STATE_DIR=str(STATE),
                        ADCC_DONE_FILE=str(DONE / f"{tid}.json"))
-        if harness in ("agy", "codex") and S.export_task_env:  # D92/D96: workspace done file, collected after
+        if (harness in ("agy", "codex") or task.get("transport") == "acp") and S.export_task_env:  # D92/D96/D111
             env["ADCC_DONE_FILE"] = str(Path(workdir) / AGY_DONE_NAME)
         stdin_f = None
         if harness == "codex":  # D96: `codex exec ... -` reads the prompt from stdin, never from argv
@@ -1901,6 +1901,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             proc = job.spawn_low([lowil.resolve_exe(args[0]), *args[1:]], cwd=workdir, env=env, stdout=out,
                                  stdin=stdin_f)
         elif task.get("transport") == "acp":
+            text = agy_prompt(text, tid, Path(workdir))  # D111: the done file lives in the workspace (edits allowed)
             out.close()  # the ACP runner appends {"nexus_acp": event} lines to the run log itself (D95 §5)
             acp_out = run_acp_task(tid, attempt, task, text, job, env, Path(log), cfg, rec, run_rec)
             proc, code, ended_by = acp_out
@@ -1918,7 +1919,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             pass
         if ended_by:
             rec["terminated_reason"] = ended_by
-        if harness in ("agy", "codex"):
+        if harness in ("agy", "codex") or task.get("transport") == "acp":
             collect_workspace_done(tid, Path(workdir), ad)
         if stdin_f is not None:
             stdin_f.close()
@@ -1976,7 +1977,8 @@ def run_acp_task(tid: str, attempt: str, task: dict, text: str, job, env: dict, 
         holder["proc"] = p
         return p
     audit: list[dict] = []
-    policy = acp_policy.workspace_policy(task["worktree"], lambda r: audit.append(r) if len(audit) < 500 else None)
+    policy = acp_policy.workspace_policy(task["worktree"], lambda r: audit.append(r) if len(audit) < 500 else None,
+                                         session_cwd_default=True)  # D111: session cwd = the workspace
     cancel = threading.Event()
     resume = task.get("session_id") if int(attempt) > 1 and task.get("resume_session", True) else None
     timeout = float(cfg.get("task_timeout_seconds") or 0) or None

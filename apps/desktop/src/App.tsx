@@ -25,7 +25,7 @@ import { PlanView } from "./views/PlanView";
 import { PrincipalWorkspace } from "./views/PrincipalWorkspace";
 import { ProjectsView } from "./views/ProjectsView";
 import { QualityView } from "./views/QualityView";
-import { RunInspector } from "./views/RunInspector";
+import { RunsView } from "./views/RunsView";  // R14B/D111: RunInspector plus the task's checkpoints
 import { SettingsView } from "./views/SettingsView";
 import { TeamBuilder } from "./views/TeamBuilder";
 import { TeamView } from "./views/TeamView";
@@ -284,7 +284,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                   </ul>
                   <div className="run-detail">
                     {runId ? (() => { const run = snap.runs.find((r) => r.run_id === runId);
-                      return run ? <RunInspector key={run.run_id} bridge={bridge} projectId={selected} run={run} submit={submit} /> : null; })()
+                      return run ? <RunsView key={run.run_id} bridge={bridge} projectId={selected} run={run} submit={submit} /> : null; })()
                       : <Empty title="Select a run" detail="Every worker run and principal activation, with observed model and session." />}
                   </div>
                 </div>

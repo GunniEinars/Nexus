@@ -1,5 +1,5 @@
-// R14B: the bridge surface for checkpoints. The read is a GET through `api_get`; the write uses the dedicated
-// `api_checkpoint_create` Tauri command (the webview has no generic POST) and maps its body/errors to a typed result.
+// R14B/D111: the bridge surface for checkpoints. The read is a GET through `api_get`; the write is the owner command
+// `checkpoint_create` through `api_post_command`, then the command's result through `api_get` (no new Tauri command).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -51,36 +51,45 @@ describe("TauriBridge checkpoints read", () => {
 });
 
 describe("TauriBridge checkpoint create", () => {
-  it("posts the task and label through api_checkpoint_create and parses the id", async () => {
-    vi.mocked(invoke).mockResolvedValue(JSON.stringify({ checkpoint_id: "CKPT-9" }));
-
-    await expect(new TauriBridge().createCheckpoint(PROJECT, TASK, "before refactor"))
-      .resolves.toEqual({ outcome: "created", checkpoint_id: "CKPT-9" });
-    expect(vi.mocked(invoke)).toHaveBeenCalledWith("api_checkpoint_create", {
-      projectId: PROJECT,
-      body: JSON.stringify({ task: TASK, label: "before refactor" }),
+  function route(status: { state: string; result: Record<string, unknown> | null } | "404") {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "api_post_command") return JSON.stringify({ command_id: "x", state: "accepted", duplicate: false });
+      if (cmd === "api_get" && String((args as { path: string }).path).includes("/commands/")) {
+        if (status === "404") throw "HTTP 404: not found";
+        return JSON.stringify({ command_id: "x", kind: "checkpoint_create", ...status });
+      }
+      throw new Error(`unexpected ${cmd}`);
     });
+  }
+
+  it("submits checkpoint_create through api_post_command and returns the created id", async () => {
+    route({ state: "succeeded", result: { checkpoint_id: "CKPT-9", support: "partial" } });
+    await expect(new TauriBridge().createCheckpoint(PROJECT, TASK, "before refactor", 1000, 1))
+      .resolves.toEqual({ outcome: "created", checkpoint_id: "CKPT-9" });
+    const post = vi.mocked(invoke).mock.calls.find((c) => c[0] === "api_post_command")!;
+    const body = JSON.parse((post[1] as { body: string }).body);
+    expect(body.kind).toBe("checkpoint_create");
+    expect(body.args).toEqual({ task: TASK, label: "before refactor" });
   });
 
-  it("maps an HTTP error carrying a checkpoint code to a refusal", async () => {
-    vi.mocked(invoke).mockRejectedValue(
-      'HTTP 409: {"error": "the worktree is not clean", "code": "dirty_worktree"}');
-
-    await expect(new TauriBridge().createCheckpoint(PROJECT, TASK, "x")).resolves.toEqual({
+  it("maps a rejected command with a checkpoint code to a refusal", async () => {
+    route({ state: "rejected", result: { error: "the worktree is not clean", code: "dirty_worktree" } });
+    await expect(new TauriBridge().createCheckpoint(PROJECT, TASK, "x", 1000, 1)).resolves.toEqual({
       outcome: "refused", code: "dirty_worktree", message: "the worktree is not clean",
     });
   });
 
-  it("maps a 404 without a code to unavailable", async () => {
-    vi.mocked(invoke).mockRejectedValue("HTTP 404: not found");
-    await expect(new TauriBridge().createCheckpoint(PROJECT, TASK, "x"))
+  it("maps an API that does not know the command to unavailable", async () => {
+    vi.mocked(invoke).mockRejectedValue("HTTP 400: unknown command kind checkpoint_create");
+    await expect(new TauriBridge().createCheckpoint(PROJECT, TASK, "x", 1000, 1))
       .resolves.toEqual({ outcome: "unavailable", message: "checkpoints not available" });
   });
 
-  it("maps an unparseable success body to failed", async () => {
-    vi.mocked(invoke).mockResolvedValue("not json");
-    await expect(new TauriBridge().createCheckpoint(PROJECT, TASK, "x"))
-      .resolves.toEqual({ outcome: "failed", message: "unexpected checkpoint response" });
+  it("reports a queued command honestly when no supervisor answers in time", async () => {
+    route({ state: "accepted", result: null });
+    const r = await new TauriBridge().createCheckpoint(PROJECT, TASK, "x", 20, 5);
+    expect(r.outcome).toBe("failed");
+    expect(r.outcome === "failed" && r.message).toContain("queued");
   });
 
   it("refuses an oversized label locally without a request", async () => {

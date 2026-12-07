@@ -105,7 +105,7 @@ Audit = Callable[[dict], None]
 Policy = Callable[[dict], object]
 
 
-def workspace_policy(workspace: str, audit: Audit) -> Policy:
+def workspace_policy(workspace: str, audit: Audit, *, session_cwd_default: bool = False) -> Policy:
     """Return a permission policy confined to ``workspace`` that reports every decision to ``audit``.
 
     ``workspace`` must be a non-empty path string; it is resolved once. The returned callable accepts the ACP
@@ -116,6 +116,10 @@ def workspace_policy(workspace: str, audit: Audit) -> Policy:
 
     def policy(request: dict) -> object:
         decision, reason, tool_kind, path_count = _decide(request, root)
+        if session_cwd_default and decision == "deny" and reason == "missing_cwd":
+            # D111: a command without a working directory runs in the ACP session's cwd, and NEXUS created the
+            # session with cwd = the workspace (session/new). An explicit cwd elsewhere is still denied.
+            decision, reason = "allow", "cwd_session_workspace"
         options = request.get("options") if isinstance(request, dict) else None
         selected: str | None = None
         if decision == "allow":

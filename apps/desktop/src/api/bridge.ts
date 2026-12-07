@@ -272,21 +272,42 @@ export class TauriBridge implements Bridge {
     return this.getOrNull<CheckpointsInfo>(`/v1/projects/${assertProjectId(projectId)}/checkpoints?${q}`);
   }
 
-  /** R14B: create a checkpoint. The webview has no generic POST route, so the dedicated Tauri command performs it;
-   *  its error convention matches `api_post_command`. The call resolves with a typed outcome and never rejects. */
-  async createCheckpoint(projectId: string, taskId: string, label: string): Promise<CheckpointCreateResult> {
+  /** R14B/D111: create a checkpoint through the owner-command path (`checkpoint_create` via `api_post_command`, the
+   *  same validation, rate limit and audit as every owner command), then read that command's result. Resolves with a
+   *  typed outcome and never rejects: a refusal keeps its stable `checkpoints.py` code; an API that does not know the
+   *  command is `unavailable`; no answer within the wait (no supervisor running) is `failed` with the reason. */
+  async createCheckpoint(projectId: string, taskId: string, label: string,
+                         waitMs = 15000, pollMs = 300): Promise<CheckpointCreateResult> {
     if (!ID_RE.test(projectId) || !TASK_ID_RE.test(taskId) || label.length > CHECKPOINT_LABEL_MAX) {
       return { outcome: "failed", message: "invalid checkpoint request" };
     }
+    const commandId = newCommandId();
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const text = await invoke<string>("api_checkpoint_create", {
-        projectId, body: JSON.stringify({ task: taskId, label }),
-      });
-      return parseCheckpointCreate(text) ?? { outcome: "failed", message: "unexpected checkpoint response" };
+      await this.command(projectId, "checkpoint_create", label ? { task: taskId, label } : { task: taskId }, commandId);
     } catch (err) {
       const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      if (message.startsWith("HTTP 400:") && message.includes("checkpoint_create")) {
+        return { outcome: "unavailable", message: "checkpoints not available" };
+      }
       return checkpointResultFromError(message);
+    }
+    const end = Date.now() + waitMs;
+    for (;;) {
+      const rec = await this.commandStatus(projectId, commandId);
+      if (rec && (rec.state === "succeeded" || rec.state === "rejected" || rec.state === "failed")) {
+        const res = (rec.result ?? {}) as { checkpoint_id?: unknown; error?: unknown; code?: unknown };
+        if (rec.state === "succeeded" && typeof res.checkpoint_id === "string" && res.checkpoint_id) {
+          return { outcome: "created", checkpoint_id: res.checkpoint_id };
+        }
+        const message = String(res.error ?? rec.state).slice(0, 300);
+        return typeof res.code === "string" && res.code
+          ? { outcome: "refused", code: res.code, message }
+          : { outcome: "failed", message };
+      }
+      if (Date.now() >= end) {
+        return { outcome: "failed", message: "queued: no supervisor answered yet; the command stays in the inbox" };
+      }
+      await new Promise((r) => setTimeout(r, pollMs));
     }
   }
 

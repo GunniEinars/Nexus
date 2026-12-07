@@ -54,6 +54,12 @@ def normalize(obj: dict, line_no: int, ctx: contracts.RunContext) -> list[dict]:
         return []
 
     _learn_session(event, ctx)
+    if kind == "reasoning.observed" and getattr(ctx, "acp_last_kind", None) == kind:
+        # D111: the agent streams thoughts chunk by chunk (18,766 events in one 5-minute real turn); consecutive
+        # reasoning chunks are one observation. Counted, content not stored (reasoning content is not kept anyway).
+        ctx.acp_coalesced = int(getattr(ctx, "acp_coalesced", 0)) + 1
+        return []
+    ctx.acp_last_kind = kind
     observed = event.get("observed_at_utc")
     observed_at_utc = observed if isinstance(observed, str) and observed else None
     try:

@@ -273,6 +273,17 @@ def test_command_without_a_working_directory_is_denied(workspace):
                  reason="missing_cwd", paths=0, tool_kind="execute")
 
 
+def test_command_without_a_working_directory_runs_in_the_session_workspace_when_enabled(workspace):
+    """D111: ACP dispatch creates the session with cwd = workspace, so a cwd-less command runs there."""
+    records = []
+    policy = acp_policy.workspace_policy(str(workspace), records.append, session_cwd_default=True)
+    req = _request("execute", raw={"command": "pytest"})
+    assert policy(req) == "allow-once"
+    assert records[-1]["decision"] == "allow" and records[-1]["reason"] == "cwd_session_workspace"
+    outside = _request("execute", raw={"command": "pytest", "cwd": str(workspace.parent)})
+    assert policy(outside) == "reject-once"                         # an explicit outside cwd is still denied
+
+
 def test_command_with_working_directory_outside_is_denied(workspace, tmp_path):
     _assert_deny(workspace, _request("execute", raw={"command": "pytest", "cwd": str(tmp_path)}),
                  reason="outside_workspace", paths=1, tool_kind="execute")

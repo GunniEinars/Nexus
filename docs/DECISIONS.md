@@ -2393,3 +2393,30 @@ The former strict-xfail tests in `tests/test_state_invariants.py` now pass; they
   with pid and creation time. QACP1 then waited for a free slot as the cap requires.
 - **Disclosed.** R14C's second attempt ran over the owner's cap (three workers) until it ended. Worker prompts
   already said to unset these variables. Prompts are not enforcement; the fixture is.
+
+## D111 — ACP fixes from the first live run (QACP1)
+
+- **Live run.** QACP1, attempt 1, 10:44:37–10:49:18 UTC, on the real `kilo acp` 7.8.40 and the authorized
+  `deepseek/deepseek-flash` route.
+  - The turn completed (`end_turn`), session `ses_dafe4c56…`, inside the owned job, with the dedicated Python on
+    PATH.
+  - Events are attributed to provider `acp` and model `deepseek/deepseek-flash`, from the NEXUS-pinned config.
+  - Five edits were allowed inside the workspace (the test file and the report).
+  - **Fourteen command requests were denied as `missing_cwd`:** Kilo sends execute requests without a working
+    directory. The worker therefore could not run pytest, commit, or write the done file outside its workspace, and
+    the attempt ended WORKER_STOPPED (exit 0, no done file).
+  - **19,741 events** were stored for the 5-minute turn, 18,766 of them `reasoning.observed` (one per streamed
+    chunk).
+- **Fixes.**
+  1. `workspace_policy(..., session_cwd_default=True)` (ACP dispatch only) allows a cwd-less command as running in
+     the session cwd, which NEXUS sets to the workspace in `session/new`. The reason is recorded as
+     `cwd_session_workspace`. An explicit cwd outside the workspace is still denied, and the strict default is
+     unchanged.
+     - **Disclosed:** in mode0 a command at Medium can still change directory itself. The cwd rule was never a
+       confinement boundary (D95).
+  2. ACP uses the workspace done file (`.nexus-done.json`), collected after the run, as agy and Codex do.
+  3. The `acp` normalizer coalesces consecutive `reasoning.observed` chunks into one event (`ctx.acp_coalesced`
+     counts them).
+- **Tests:** a policy test with the explicit-outside refusal kept, and normalizer coalescing.
+- **Status.** ACP is *execution compatible with gaps fixed*. It is not operationally qualified until QACP1 completes
+  end to end.

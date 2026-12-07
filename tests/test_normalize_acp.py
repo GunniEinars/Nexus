@@ -206,3 +206,18 @@ def test_two_lines_get_distinct_idempotency_keys():
     assert out1[0]["idempotency_key"] == "T1-1:1:0"
     assert out2[0]["idempotency_key"] == "T1-1:2:0"
     assert ctx.acp_rebound == 2
+
+
+def test_consecutive_reasoning_chunks_are_coalesced_into_one_observation():
+    """D111: a real ACP turn streamed 18,766 thought chunks; consecutive ones are one event (counted)."""
+    import contracts
+    import normalize_acp
+    ctx = contracts.RunContext("p", "T1", 1, "T1-1", "acp", "deepseek/deepseek-flash", "worker", "T1-1.jsonl")
+    def line(kind, n):
+        payload = {"chars": 7} if kind == "reasoning.observed" else {"role": "assistant", "chars": 7}
+        return {"nexus_acp": {"kind": kind, "payload": payload, "content": f"chunk {n}"}}
+    out = []
+    for n, kind in enumerate(["reasoning.observed"] * 5 + ["message.final"] + ["reasoning.observed"] * 3):
+        out += normalize_acp.normalize(line(kind, n), n + 1, ctx)
+    assert [e["kind"] for e in out] == ["reasoning.observed", "message.final", "reasoning.observed"]
+    assert ctx.acp_coalesced == 6
