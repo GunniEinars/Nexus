@@ -6,7 +6,9 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import { invoke } from "@tauri-apps/api/core";
 import { FakeBridge, TauriBridge } from "./bridge";
-import type { GoalTreeInfo, PendingDevice, PreviewStatus, PreviewsInfo } from "./types";
+import type {
+  GoalTreeInfo, PendingDevice, PreviewStatus, PreviewsInfo, ProvidersInfo, RuntimeSettingsInfo,
+} from "./types";
 
 const DEVICE: PendingDevice = {
   device_id: "dev-0123456789",
@@ -247,5 +249,189 @@ describe("R1E previews bridge", () => {
       { action: "start", projectId: "proj-alpha", taskId: "T1", name: "web" },
       { action: "stop", projectId: "proj-alpha", taskId: "T1", name: "web" },
     ]);
+  });
+});
+
+describe("R20A runtime settings bridge", () => {
+  const SETTINGS: RuntimeSettingsInfo = {
+    settings: [
+      { key: "max_auto_retries", group: "recovery", type: "int", label: "Retries", min: 0, max: 10, value: 3, default: 3 },
+      { key: "auto_architect", group: "autonomy", type: "bool", label: "Auto principal", value: false, default: false },
+    ],
+    groups: ["recovery", "autonomy", "resources"],
+    applies: "next supervisor tick",
+  };
+
+  it("TauriBridge reads GET /v1/projects/{id}/settings", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify(SETTINGS));
+    await expect(new TauriBridge().runtimeSettings("proj-alpha")).resolves.toEqual(SETTINGS);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("api_get", { path: "/v1/projects/proj-alpha/settings" });
+  });
+
+  it("TauriBridge resolves null when an older API has no settings route (404)", async () => {
+    vi.mocked(invoke).mockRejectedValue("HTTP 404: not found");
+    await expect(new TauriBridge().runtimeSettings("proj-alpha")).resolves.toBeNull();
+  });
+
+  it("setRuntimeSettings posts only the changed keys and polls the command to success", async () => {
+    const calls: { command: string; args: Record<string, unknown> }[] = [];
+    let postedId = "";
+    vi.mocked(invoke).mockImplementation(((command: string, args: Record<string, unknown>) => {
+      calls.push({ command, args });
+      if (command === "api_post_command") {
+        postedId = (JSON.parse(String(args.body)) as { command_id: string }).command_id;
+        return Promise.resolve(JSON.stringify({ command_id: postedId, state: "accepted", duplicate: false,
+          supervisor_running: true, note: "accepted" }));
+      }
+      return Promise.resolve(JSON.stringify({
+        command_id: postedId, kind: "set_runtime_settings", args: {}, issued_by: "owner",
+        issued_at_utc: "2026-12-07T00:00:00Z", state: "succeeded",
+        result: { before: { max_auto_retries: 3 }, after: { max_auto_retries: 5 },
+                  applies: "next supervisor tick (no restart)" },
+        updated_at_utc: "2026-12-07T00:00:01Z",
+      }));
+    }) as unknown as typeof invoke);
+
+    const result = await new TauriBridge().setRuntimeSettings("proj-alpha", { max_auto_retries: 5 }, "tune retries");
+    expect(result).toEqual({
+      outcome: "applied", before: { max_auto_retries: 3 }, after: { max_auto_retries: 5 },
+      applies: "next supervisor tick (no restart)",
+    });
+    const post = calls.find((c) => c.command === "api_post_command");
+    expect(post).toBeDefined();
+    const body = JSON.parse(String(post!.args.body)) as { kind: string; args: Record<string, unknown> };
+    expect(body.kind).toBe("set_runtime_settings");
+    expect(body.args).toEqual({ settings: { max_auto_retries: 5 }, reason: "tune retries" });
+    expect(calls.some((c) => c.command === "api_get" && String(c.args.path).endsWith(`/commands/${postedId}`))).toBe(true);
+  });
+
+  it("setRuntimeSettings surfaces the server's rejection text", async () => {
+    const record = {
+      command_id: "c-rejected", kind: "set_runtime_settings", args: {}, issued_by: "owner",
+      issued_at_utc: "2026-12-07T00:00:00Z", state: "rejected",
+      result: { error: "max_auto_retries must be a whole number from 0 to 10" },
+      updated_at_utc: "2026-12-07T00:00:01Z",
+    };
+    vi.mocked(invoke).mockImplementation(((command: string) => {
+      if (command === "api_post_command") {
+        return Promise.resolve(JSON.stringify({ command_id: "c-rejected", state: "accepted", duplicate: false,
+          supervisor_running: true, note: "" }));
+      }
+      return Promise.resolve(JSON.stringify(record));
+    }) as unknown as typeof invoke);
+
+    await expect(new TauriBridge().setRuntimeSettings("proj-alpha", { max_auto_retries: 99 }))
+      .resolves.toEqual({ outcome: "rejected",
+        message: "max_auto_retries must be a whole number from 0 to 10" });
+  });
+
+  it("setRuntimeSettings refuses an empty request locally without invoking", async () => {
+    await expect(new TauriBridge().setRuntimeSettings("proj-alpha", {}))
+      .resolves.toMatchObject({ outcome: "failed" });
+    expect(vi.mocked(invoke)).not.toHaveBeenCalled();
+  });
+
+  it("FakeBridge records the exact changed keys and updates the seeded registry", async () => {
+    const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {},
+      runtimeSettingsInfo: { "proj-alpha": SETTINGS } });
+    await expect(bridge.setRuntimeSettings("proj-alpha", { max_auto_retries: 5 }, "tune"))
+      .resolves.toMatchObject({ outcome: "applied" });
+    expect(bridge.runtimeSettingCalls).toEqual([
+      { projectId: "proj-alpha", settings: { max_auto_retries: 5 }, reason: "tune" },
+    ]);
+    expect(bridge.submitted[0]).toMatchObject({ kind: "set_runtime_settings",
+      args: { settings: { max_auto_retries: 5 }, reason: "tune" } });
+    const reloaded = await bridge.runtimeSettings("proj-alpha");
+    expect(reloaded?.settings.find((s) => s.key === "max_auto_retries")?.value).toBe(5);
+  });
+});
+
+describe("R20A provider policy bridge", () => {
+  const PROVIDERS: ProvidersInfo = {
+    providers: [
+      { provider: "deepseek", mode: "paid_capped", configured_mode: "paid_capped", mechanism: "prepaid",
+        budgets: { daily: 5 }, models: ["deepseek-chat"], problems: [] },
+    ],
+    legacy: "providers without an entry keep their existing behaviour",
+    modes: ["disabled", "free_only", "paid_uncapped", "paid_capped"],
+    mechanisms: ["free_tier", "prepaid", "pay_as_you_go", "subscription", "local"],
+  };
+
+  it("TauriBridge reads GET /v1/providers", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify(PROVIDERS));
+    await expect(new TauriBridge().providers()).resolves.toEqual(PROVIDERS);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("api_get", { path: "/v1/providers" });
+  });
+
+  it("TauriBridge resolves null when an older API has no providers route (404)", async () => {
+    vi.mocked(invoke).mockRejectedValue("HTTP 404: not found");
+    await expect(new TauriBridge().providers()).resolves.toBeNull();
+  });
+
+  it("setProviderPolicy posts the entry and polls the command to success", async () => {
+    const calls: { command: string; args: Record<string, unknown> }[] = [];
+    let postedId = "";
+    vi.mocked(invoke).mockImplementation(((command: string, args: Record<string, unknown>) => {
+      calls.push({ command, args });
+      if (command === "api_post_command") {
+        postedId = (JSON.parse(String(args.body)) as { command_id: string }).command_id;
+        return Promise.resolve(JSON.stringify({ command_id: postedId, state: "accepted", duplicate: false,
+          supervisor_running: true, note: "" }));
+      }
+      return Promise.resolve(JSON.stringify({
+        command_id: postedId, kind: "set_provider_policy", args: {}, issued_by: "owner",
+        issued_at_utc: "2026-12-07T00:00:00Z", state: "succeeded",
+        result: { provider: "groq", before: "legacy", after: "free_only",
+                  note: "budgets are estimates; provider billing is authoritative" },
+        updated_at_utc: "2026-12-07T00:00:01Z",
+      }));
+    }) as unknown as typeof invoke);
+
+    const entry = { mode: "free_only" as const, mechanism: "free_tier" as const };
+    await expect(new TauriBridge().setProviderPolicy("proj-alpha", "groq", entry))
+      .resolves.toEqual({ outcome: "applied", provider: "groq", before: "legacy", after: "free_only",
+        note: "budgets are estimates; provider billing is authoritative" });
+    const post = calls.find((c) => c.command === "api_post_command");
+    const body = JSON.parse(String(post!.args.body)) as { kind: string; args: Record<string, unknown> };
+    expect(body.kind).toBe("set_provider_policy");
+    expect(body.args).toEqual({ provider: "groq", entry });
+  });
+
+  it("setProviderPolicy surfaces a rejection and refuses an empty provider locally", async () => {
+    vi.mocked(invoke).mockImplementation(((command: string) => {
+      if (command === "api_post_command") {
+        return Promise.resolve(JSON.stringify({ command_id: "c1", state: "accepted", duplicate: false,
+          supervisor_running: true, note: "" }));
+      }
+      return Promise.resolve(JSON.stringify({
+        command_id: "c1", kind: "set_provider_policy", args: {}, issued_by: "owner",
+        issued_at_utc: "2026-12-07T00:00:00Z", state: "rejected",
+        result: { error: "a paid usage mode needs a paid billing mechanism" },
+        updated_at_utc: "2026-12-07T00:00:01Z",
+      }));
+    }) as unknown as typeof invoke);
+
+    await expect(new TauriBridge().setProviderPolicy("proj-alpha", "groq",
+      { mode: "paid_capped", mechanism: "free_tier" }))
+      .resolves.toEqual({ outcome: "rejected", message: "a paid usage mode needs a paid billing mechanism" });
+
+    vi.mocked(invoke).mockClear();
+    await expect(new TauriBridge().setProviderPolicy("proj-alpha", "  ",
+      { mode: "free_only", mechanism: "free_tier" })).resolves.toMatchObject({ outcome: "failed" });
+    expect(vi.mocked(invoke)).not.toHaveBeenCalled();
+  });
+
+  it("FakeBridge records the entry and updates the seeded report", async () => {
+    const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {}, providersInfo: PROVIDERS });
+    const entry = { mode: "paid_capped" as const, mechanism: "prepaid" as const, budgets: { daily: 9 } };
+    await expect(bridge.setProviderPolicy("proj-alpha", "deepseek", entry, "raise cap"))
+      .resolves.toMatchObject({ outcome: "applied", provider: "deepseek", before: "paid_capped", after: "paid_capped" });
+    expect(bridge.providerPolicyCalls).toEqual([
+      { projectId: "proj-alpha", provider: "deepseek", entry, reason: "raise cap" },
+    ]);
+    expect(bridge.submitted[0]).toMatchObject({ kind: "set_provider_policy",
+      args: { provider: "deepseek", entry, reason: "raise cap" } });
+    const report = await bridge.providers();
+    expect(report?.providers[0].budgets).toEqual({ daily: 9 });
   });
 });

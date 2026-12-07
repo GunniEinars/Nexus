@@ -2,8 +2,9 @@
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { ActivationInfo, CheckpointCreateResult, CheckpointRecord, CheckpointsInfo, CommandKind, CommandReceipt, CommandRecord, ConversationPage,
   DccEvent, EventContent, EventPage, ExecutionInfo, GoalsInfo, GoalTreeInfo, HostInfo, PendingDevice,
-  PreviewControlResult, PreviewStatus, PreviewsInfo, ProjectSummary, RemoteConfirmResult, ServicesInfo, Snapshot,
-  TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
+  PreviewControlResult, PreviewStatus, PreviewsInfo, ProjectSummary, ProviderPolicyApplyResult, ProviderPolicyEntry,
+  ProvidersInfo, RemoteConfirmResult, RuntimeSettingsApplyResult, RuntimeSettingValue, RuntimeSettingsInfo,
+  ServicesInfo, Snapshot, TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -61,6 +62,20 @@ export interface Bridge {
   /** R14F: the principal activation allowance report (`GET /v1/projects/{id}/activations`, D106). Read-only and
    *  content-free. An older API without the route resolves to null so the panel can say it is not available. */
   activations(projectId: string): Promise<ActivationInfo | null>;
+  /** R20A/D117: the owner-adjustable runtime settings with effective values and defaults
+   *  (`GET /v1/projects/{id}/settings`). Read-only; an older API without the route resolves to null. */
+  runtimeSettings(projectId: string): Promise<RuntimeSettingsInfo | null>;
+  /** R20A/D113: every provider's usage policy, effective mode, budgets, models and problems
+   *  (`GET /v1/providers`). An older API without the route resolves to null. */
+  providers(): Promise<ProvidersInfo | null>;
+  /** R20A/D117: submit `set_runtime_settings {settings, reason}` through the owner-command path and poll its final
+   *  state. Only the keys the caller passes are changed. Never rejects. */
+  setRuntimeSettings(projectId: string, settings: Record<string, RuntimeSettingValue>, reason?: string):
+    Promise<RuntimeSettingsApplyResult>;
+  /** R20A/D113: submit `set_provider_policy {provider, entry, reason}` through the owner-command path and poll its
+   *  final state. Never rejects. Credentials are never part of `entry`. */
+  setProviderPolicy(projectId: string, provider: string, entry: ProviderPolicyEntry, reason?: string):
+    Promise<ProviderPolicyApplyResult>;
   /** R14B: this task's checkpoints and each harness's support level (`GET /v1/projects/{id}/checkpoints?task=`).
    *  Read-only. An older API without the route resolves to null so the panel can say checkpoints are not available. */
   checkpoints(projectId: string, taskId: string): Promise<CheckpointsInfo | null>;
@@ -130,6 +145,23 @@ function checkpointResultFromError(message: string): CheckpointCreateResult {
   if (parsed) return parsed;
   if (message.startsWith("HTTP 404:")) return { outcome: "unavailable", message: "checkpoints not available" };
   return { outcome: "failed", message: message.slice(0, CHECKPOINT_DETAIL_MAX) };
+}
+
+/** R20A: the plain text of a thrown value, bounded for display. */
+function errorText(err: unknown, max = 300): string {
+  const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+  return message.slice(0, max);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** R20A: a rejected/failed owner command's server error text (bounded), or its state when no text was given. */
+function commandError(rec: CommandRecord, max = 300): string {
+  const res = rec.result ?? {};
+  const error = typeof res.error === "string" ? res.error : "";
+  return (error || rec.state).slice(0, max);
 }
 
 /** Tauri implementation: `api_get` (GET /v1/... only) and the `api_subscribe` stream bridge. */
@@ -271,6 +303,93 @@ export class TauriBridge implements Bridge {
   /** R14F: the principal activation report. An older API without the route answers 404, mapped to null. */
   activations(projectId: string): Promise<ActivationInfo | null> {
     return this.getOrNull<ActivationInfo>(`/v1/projects/${assertProjectId(projectId)}/activations`);
+  }
+
+  /** R20A/D117: the runtime settings registry with effective values. An older API answers 404, mapped to null. */
+  runtimeSettings(projectId: string): Promise<RuntimeSettingsInfo | null> {
+    return this.getOrNull<RuntimeSettingsInfo>(`/v1/projects/${assertProjectId(projectId)}/settings`);
+  }
+
+  /** R20A/D113: the provider policy report. An older API answers 404, mapped to null. */
+  providers(): Promise<ProvidersInfo | null> {
+    return this.getOrNull<ProvidersInfo>("/v1/providers");
+  }
+
+  /** Read one owner command's record until it reaches a terminal state, or return null after `waitMs`. */
+  private async pollCommand(projectId: string, commandId: string, waitMs: number,
+                            pollMs: number): Promise<CommandRecord | null> {
+    const end = Date.now() + waitMs;
+    for (;;) {
+      const rec = await this.commandStatus(projectId, commandId);
+      if (rec && (rec.state === "succeeded" || rec.state === "rejected" || rec.state === "failed")) return rec;
+      if (Date.now() >= end) return null;
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  }
+
+  /** R20A/D117: `set_runtime_settings` through the owner-command path (same validation, rate limit and audit as
+   *  every owner command), then read the command's result. Resolves with a typed outcome and never rejects. */
+  async setRuntimeSettings(projectId: string, settings: Record<string, RuntimeSettingValue>, reason = "",
+                           waitMs = 15000, pollMs = 300): Promise<RuntimeSettingsApplyResult> {
+    if (!ID_RE.test(projectId) || !settings || Object.keys(settings).length === 0) {
+      return { outcome: "failed", message: "invalid runtime settings request" };
+    }
+    const commandId = newCommandId();
+    const args: Record<string, unknown> = { settings };
+    if (reason.trim()) args.reason = reason.trim();
+    try {
+      await this.command(projectId, "set_runtime_settings", args, commandId);
+    } catch (err) {
+      return { outcome: "failed", message: errorText(err) };
+    }
+    const rec = await this.pollCommand(projectId, commandId, waitMs, pollMs);
+    if (!rec) {
+      return { outcome: "failed", message: "queued: no supervisor answered yet; the command stays in the inbox" };
+    }
+    if (rec.state === "succeeded") {
+      const res = (rec.result ?? {}) as { before?: unknown; after?: unknown; applies?: unknown };
+      return {
+        outcome: "applied",
+        before: isRecord(res.before) ? res.before : {},
+        after: isRecord(res.after) ? res.after : (settings as Record<string, unknown>),
+        applies: typeof res.applies === "string" && res.applies ? res.applies : "next supervisor tick (no restart)",
+      };
+    }
+    return { outcome: rec.state === "rejected" ? "rejected" : "failed", message: commandError(rec) };
+  }
+
+  /** R20A/D113: `set_provider_policy` through the owner-command path, then read the command's result. Resolves with
+   *  a typed outcome and never rejects; the result note repeats that budgets are estimates. */
+  async setProviderPolicy(projectId: string, provider: string, entry: ProviderPolicyEntry, reason = "",
+                          waitMs = 15000, pollMs = 300): Promise<ProviderPolicyApplyResult> {
+    const name = provider.trim();
+    if (!ID_RE.test(projectId) || !name || !entry || !entry.mode || !entry.mechanism) {
+      return { outcome: "failed", message: "invalid provider policy request" };
+    }
+    const commandId = newCommandId();
+    const args: Record<string, unknown> = { provider: name, entry };
+    if (reason.trim()) args.reason = reason.trim();
+    try {
+      await this.command(projectId, "set_provider_policy", args, commandId);
+    } catch (err) {
+      return { outcome: "failed", message: errorText(err) };
+    }
+    const rec = await this.pollCommand(projectId, commandId, waitMs, pollMs);
+    if (!rec) {
+      return { outcome: "failed", message: "queued: no supervisor answered yet; the command stays in the inbox" };
+    }
+    if (rec.state === "succeeded") {
+      const res = (rec.result ?? {}) as { provider?: unknown; before?: unknown; after?: unknown; note?: unknown };
+      return {
+        outcome: "applied",
+        provider: typeof res.provider === "string" ? res.provider : name,
+        before: typeof res.before === "string" ? res.before : "legacy",
+        after: typeof res.after === "string" ? res.after : entry.mode,
+        note: typeof res.note === "string" && res.note
+          ? res.note : "budgets are estimates; provider billing is authoritative",
+      };
+    }
+    return { outcome: rec.state === "rejected" ? "rejected" : "failed", message: commandError(rec) };
   }
 
   /** R14B: the task's checkpoints. An older API without the route answers 404, which `getOrNull` maps to null. */
@@ -481,7 +600,11 @@ export class FakeBridge implements Bridge {
                              /** R14B: checkpoint payloads keyed "<project>:<task>"; null/absent = old API. */
                              checkpointsInfo?: Record<string, CheckpointsInfo | null>;
                              /** R14F: activation reports keyed by project id; null/absent = old API without the route. */
-                             activationsInfo?: Record<string, ActivationInfo | null> }) {
+                             activationsInfo?: Record<string, ActivationInfo | null>;
+                             /** R20A/D117: runtime settings reports keyed by project id; absent = old API. */
+                             runtimeSettingsInfo?: Record<string, RuntimeSettingsInfo | null>;
+                             /** R20A/D113: the provider policy report; null/absent = old API without the route. */
+                             providersInfo?: ProvidersInfo | null }) {
     this.pendingDevices = (data.remotePending ?? []).map((d) => ({ ...d }));
   }
 
@@ -561,6 +684,60 @@ export class FakeBridge implements Bridge {
   /** R14F: an old API without the route is seeded as null (the panel's "not available" state). */
   async activations(projectId: string): Promise<ActivationInfo | null> {
     return this.data.activationsInfo?.[projectId] ?? null;
+  }
+  /** R20A: every submit attempt, in order; the panel sends only the changed keys. */
+  runtimeSettingCalls: { projectId: string; settings: Record<string, RuntimeSettingValue>; reason: string }[] = [];
+  /** R20A: queued apply outcomes (a test pushes a refusal); an empty queue applies and updates the seeded registry. */
+  runtimeSettingResults: RuntimeSettingsApplyResult[] = [];
+  /** R20A: every provider policy submit attempt, in order. */
+  providerPolicyCalls: { projectId: string; provider: string; entry: ProviderPolicyEntry; reason: string }[] = [];
+  /** R20A: queued provider outcomes; an empty queue applies and updates the seeded report. */
+  providerPolicyResults: ProviderPolicyApplyResult[] = [];
+  async runtimeSettings(projectId: string): Promise<RuntimeSettingsInfo | null> {
+    return this.data.runtimeSettingsInfo?.[projectId] ?? null;
+  }
+  async providers(): Promise<ProvidersInfo | null> {
+    return this.data.providersInfo ?? null;
+  }
+  async setRuntimeSettings(projectId: string, settings: Record<string, RuntimeSettingValue>,
+                           reason = ""): Promise<RuntimeSettingsApplyResult> {
+    this.runtimeSettingCalls.push({ projectId, settings, reason });
+    await this.command(projectId, "set_runtime_settings", reason ? { settings, reason } : { settings });
+    const queued = this.runtimeSettingResults.shift();
+    if (queued) return queued;
+    const info = this.data.runtimeSettingsInfo?.[projectId] ?? null;
+    const before: Record<string, unknown> = {};
+    for (const key of Object.keys(settings)) before[key] = info?.settings.find((s) => s.key === key)?.value ?? null;
+    if (info) {
+      const settingsList = info.settings.map((s) => Object.prototype.hasOwnProperty.call(settings, s.key)
+        ? { ...s, value: settings[s.key] } : s);
+      this.data.runtimeSettingsInfo![projectId] = { ...info, settings: settingsList };
+    }
+    return { outcome: "applied", before, after: { ...settings },
+             applies: info?.applies ?? "next supervisor tick (no restart)" };
+  }
+  async setProviderPolicy(projectId: string, provider: string, entry: ProviderPolicyEntry,
+                          reason = ""): Promise<ProviderPolicyApplyResult> {
+    this.providerPolicyCalls.push({ projectId, provider, entry, reason });
+    await this.command(projectId, "set_provider_policy", reason ? { provider, entry, reason } : { provider, entry });
+    const queued = this.providerPolicyResults.shift();
+    if (queued) return queued;
+    const info = this.data.providersInfo ?? null;
+    const row = info?.providers.find((p) => p.provider === provider);
+    const before = row?.mode ?? "legacy";
+    if (info) {
+      const updated = {
+        provider, mode: entry.mode, configured_mode: entry.mode, mechanism: entry.mechanism,
+        budgets: entry.budgets ?? {}, models: row?.models ?? [], problems: [], changed_utc: new Date().toISOString(),
+      };
+      this.data.providersInfo = {
+        ...info,
+        providers: [...info.providers.filter((p) => p.provider !== provider), updated]
+          .sort((a, b) => a.provider.localeCompare(b.provider)),
+      };
+    }
+    return { outcome: "applied", provider, before, after: entry.mode,
+             note: "budgets are estimates; provider billing is authoritative" };
   }
   /** R14B: every create attempt, in order; tests assert the exact task and label. */
   checkpointCalls: { projectId: string; taskId: string; label: string }[] = [];
