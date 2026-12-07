@@ -442,7 +442,7 @@ exactly `auto` or `auto/...`, case-insensitive (**V**, `src/shared/constants/aut
 
 | Surface | Applies? | Evidence | Label |
 |---|---|---|---|
-| **Automatic routing** (`auto`, `auto/*`) | **Yes**, to the virtual candidate pool | `buildPreparedPool` is the only strict call site; `createVirtualAutoCombo` is entered only for the reserved namespace | V |
+| **Automatic routing** (`auto`, `auto/*`) | **Yes**, to the virtual candidate pool | `buildPreparedPool` is the only strict call site in the fetched dispatch path; `createVirtualAutoCombo` is entered only for the reserved namespace | V |
 | **Explicit provider/model request** (e.g. `groq/openai/gpt-oss-120b`) | **No** | `createVirtualAutoCombo` returns the stored combo unchanged when `isAutoRouting` is false; the strict filter is never constructed | V |
 | **Stored custom combo** (a user-defined combo, including a combo whose strategy is `auto`) | **No** | `resolveChatCombo` returns the stored combo and `handleComboChat` runs it; no `strictZeroCostFilter` call appears in the fetched chat/combo path. `autoStrategy.ts` has no strict reference | V/U |
 | **Fallback inside an `auto/*` combo** | **Yes**, while the combo's targets are the filtered candidates | Targets come from the filtered pool; the combo moves only among its own targets | V |
@@ -500,8 +500,10 @@ connection (Groq) and **no paid provider connection and no payment method**. Any
 | **NC12** | Every trial response: compare the reported upstream model/provider to the pinned id. | Exact match required. Missing attribution or a different model = stop. |
 
 The controls that need a live 5xx are optional; the **static** assertion (empty `globalFallbackModel`, no paid
-connections, no `manage` key in the worker, no custom combos) is mandatory before the first request. A control that
-would require a paid connection is **not run**; it is recorded as untested rather than risked.
+connections, no `manage` key in the worker, no custom combos) is mandatory before the first request. NC3 and NC4
+require temporarily enabling a setting; run them only if the owner explicitly authorises that change, and restore
+the setting immediately. A control that would require a paid connection is **not run**; it is recorded as untested
+rather than risked.
 
 ---
 
@@ -736,8 +738,14 @@ Rules:
 - The Kilo provider name is `omniroute`; the **gateway model id** is the exact string OmniRoute lists. The registry
   entry is provider `groq`, model `openai/gpt-oss-120b` (**V**, `providers/registry/groq/index.ts:3-24`); the
   gateway's public id is expected to be `groq/openai/gpt-oss-120b`. Confirm it from `GET /v1/models` before pinning.
+- **The coding task uses this explicit id.** That is deliberate: it is the only way to guarantee the model the
+  worker sees, and it also records the fact that STRICT_ZERO_COST does **not** apply to an explicit request. The
+  strict-mode gate is checked separately (§6.6, Phase A) with an `auto` request whose API-key model allowance contains
+  only this id. Do not use the coding task's success as evidence that strict mode works; it exercises a different
+  path.
 - Do not use `auto`, `auto/*`, `openrouter/free`, a combo name, a `models` fallback array, or a second model in the
-  Kilo config. Kilo must send exactly one model id.
+  **coding-task** Kilo config. Kilo must send exactly one model id for the task. The only `auto` requests in the
+  trial are the declared Phase A gate probe and the separately declared NC3 negative-control probe.
 - The NEXUS-side provider allowlist must include `omniroute` (an owner-authority change, outside this research task)
   and must still enforce the pinned-model rule at dispatch. The prefix check alone is insufficient because the
   gateway chooses the upstream (**NX**, `OMNIROUTE.md` §5.1; D72).
@@ -763,7 +771,8 @@ Record from the **NEXUS-owned** log and the gateway response, not from the gatew
 
 | Measurement | How |
 |---|---|
-| Task result | `pytest` exit code and pass/fail count on the final scratch tree |
+| Phase A gate result | Candidate listing reasons; the single `auto` probe's reported model/provider and quota headers |
+| Phase B task result | `pytest` exit code and pass/fail count on the final scratch tree |
 | Tool-call validity | Schema-valid tool calls / attempted calls, from the harness log |
 | Latency | Time to first token and total wall time |
 | Tokens | Provider-reported usage and the response's usage fields |
@@ -779,24 +788,38 @@ Stop the whole run immediately if any of these occurs:
 
 1. any request is billed, or a paid model is reported, or a 402/billing response appears;
 2. any response lacks attribution, or reports a model/provider other than the pinned one;
-3. any request uses `auto`, a combo, a fallback array, or a model outside the pinned id;
+3. any **coding-task** request uses `auto`, a combo, a fallback array, or a model outside the pinned id; the single
+   declared Phase A `auto` probe is the only exception and is recorded separately;
 4. any provider ToS is implicated (cookie/OAuth/subscription path, resale/shared access);
 5. more than 10 task failures, more than 2 hours, or more than the pre-agreed token budget;
 6. the gateway cannot be stopped cleanly by the owner's `omniroute stop` (report; do not kill it);
 7. the management credential or admin password is observed in a worker-accessible location.
 
-### 6.6 Controls to run before the first inference request
+### 6.6 Controls to run before the first coding request
+
+The trial has **two phases**. Phase A checks the strict-mode gate and the negative controls; Phase B runs the
+synthetic coding task on the explicit pinned model. Do not merge the evidence.
+
+**Phase A — strict-mode gate (read-only plus one declared `auto` probe).**
 
 1. The static controls in §3.5: no paid connections, no custom combos, empty `globalFallbackModel`, no
    `manage`/`admin` key in the worker, task/web-search/reasoning overrides disabled.
-2. `GET /v1/auto-combo/{channel}/candidates` with strict on: every candidate either `SAFE` or excluded with a
+2. Restrict the inference key's model allowance to the pinned Groq id, so the `auto` pool has only that candidate.
+3. `GET /v1/auto-combo/{channel}/candidates` with strict on: every candidate either `SAFE` or excluded with a
    known reason; the pinned Groq id is present and `SAFE`.
-3. `GET /v1/models`: record whether paid models are advertised (expected: they may be). The NEXUS guard must refuse
+4. Send **one** `auto` probe (the only `auto` request in the trial). Record the candidate listing, the reported
+   upstream model, and the quota headers. If the response is not the pinned model, stop. This is the only evidence
+   that strict mode was actually exercised.
+5. `GET /v1/models`: record whether paid models are advertised (expected: they may be). The NEXUS guard must refuse
    any id outside the pinned allowlist.
-4. Inference probe: `POST /v1/chat/completions` without a key must be 401; with the inference key must succeed.
-5. Management probe: the inference key against `PUT /api/settings` must be 403.
-6. Only then run the synthetic task. The first request is also the first live negative control for attribution; if
-   the response's model is not the pinned id, stop.
+6. Management probe: the inference key against `PUT /api/settings` must be 403.
+
+**Phase B — synthetic coding task (explicit pinned id).**
+
+7. Inference probe: `POST /v1/chat/completions` without a key must be 401; with the inference key and the explicit
+   pinned id must succeed.
+8. Run the synthetic task. This request is an explicit model request: STRICT_ZERO_COST does not apply to it. Its
+   guard is the NEXUS-side pinned-model check. If the response's model is not the pinned id, stop.
 
 ### 6.7 Rollback
 
