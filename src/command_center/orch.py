@@ -67,7 +67,7 @@ def configure(path: str | os.PathLike | None = None) -> _settings.Settings:
     HEAVY = S.heavy_lock
     NATIVE_LOCK = S.native_lock  # lane for native builds + native app sessions
     CONFIG = STATE / "config.json"
-    PY = S.python
+    PY = sys.executable  # D101: NEXUS runners run on the supervisor's own (service) interpreter, never S.python
     GUARD_LOADED = S.guard_loaded_marker
     if "janitor" in sys.modules:  # keep the janitor's ownership rule in step with a re-configuration
         sys.modules["janitor"].configure_ownership(S.root, S.build_dir_patterns)
@@ -1458,6 +1458,21 @@ def scope_violations(task: dict) -> list[str]:
     return out
 
 
+def terminate_orphan_worker(pid: int, start) -> bool:
+    """D101: end the process tree of a worker whose runner died, after re-checking its identity (pid + creation time),
+    so a reused pid is never touched. Returns whether the worker is gone afterwards."""
+    if not alive(pid, start):
+        return True
+    taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+    subprocess.run([str(taskkill), "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=60,
+                   creationflags=CREATE_NO_WINDOW)
+    for _ in range(50):
+        if not alive(pid, start):
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def spawn_detached(args: list[str], cwd: Path, env: dict | None = None) -> subprocess.Popen:
     env = child_env(env)
     try:
@@ -2465,6 +2480,13 @@ def tick(cfg: dict) -> None:
                     continue
                 t.pop("dispatch_pending", None)  # a record exists but the runner is gone: finish it normally
             rec = json.loads(Path(t["run_record"]).read_text(encoding="utf-8")) if Path(t["run_record"]).exists() else {}
+            wpid = rec.get("worker_pid")
+            if wpid and rec.get("exit_code") is None and alive(int(wpid), rec.get("worker_start")):
+                # D101: the runner died but its worker survived (its interpreter was ended from outside). An unowned
+                # worker must never keep editing the worktree while the task is requeued: end its tree first.
+                ended = terminate_orphan_worker(int(wpid), rec.get("worker_start"))
+                history(t, f"runner gone; orphaned worker pid {wpid} {'terminated' if ended else 'could not be ended'}")
+                emit("orphan_worker_terminated", tid, worker_pid=wpid, ended=ended)
             if rec.get("session_id"):
                 t["session_id"] = rec["session_id"]
             done_file = DONE / f"{tid}.json"

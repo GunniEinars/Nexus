@@ -2196,3 +2196,24 @@ default team.
   - startup is slow (6–16 s for PowerShell);
   - PING cannot run (no IP driver);
   - the Codex agent process itself runs at Medium.
+
+## D101 — Runners on the service interpreter; orphaned workers are ended (CONSOL §5–§6)
+
+- **Found 2026-12-07, during the first full mission after the migration.** The supervisors ran on the dedicated
+  Python. Their runners, however, were launched with `PY = S.python`: the project's configured interpreter, here the
+  Store package alias. At about 01:35 a Store servicing ended every Store-Python process, a pytest gate run
+  included. The R13A–R13C runners died with it, and their Kilo workers kept running as orphans.
+
+  The supervisor recorded the attempts as WORKER_FAILED but left the workers editing the worktrees. Requeueing would
+  have put two workers on one worktree.
+- **Fix 1.** `PY = sys.executable`: NEXUS runners (`_runworker`, `_runverify`, `_runarchitect`) always use the
+  supervisor's own interpreter, which is the service interpreter (D99). `S.python` remains the project's interpreter
+  for project work.
+- **Fix 2.** When a runner is found dead and its recorded worker (pid plus creation time) is still alive, the
+  supervisor ends the worker's tree before it finishes the attempt. History records "orphaned worker pid N
+  terminated", and the event `orphan_worker_terminated` is emitted.
+  - Tests (`tests/test_orphan_worker.py`): the orphan is ended, and the test fails on the previous code; a worker
+    that is already gone is not touched; runners use the supervisor's interpreter.
+- **Live remediation.** The two orphaned trees (R13A pid 58784, R13C pid 114732; 14 processes in total) were ended
+  by the principal engineer after their worktrees were confirmed from their command lines. The owner's Trae Kilo
+  process was not touched.
