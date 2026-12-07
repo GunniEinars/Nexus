@@ -2872,3 +2872,54 @@ list.
 
 **Tests:** `tests/test_agy_dispatch.py` (11), including the Medium refusal, and the existing dispatch tests with the
 explicit opt-in.
+
+
+## D123 — Service keys and the NEXUS services are managed from the app, on any installation (APPCTL)
+
+**Owner mandate APPCTL (permanent, 2026-12-07 23:17Z):**
+- every API key for a service NEXUS uses is entered and saved in the app;
+- everything NEXUS needs to run (keeper, API, supervisors, start at sign-in) can be started, stopped and configured
+  from the app, on any computer.
+
+**Groq check, same message.**
+- The key is present (`groq`, saved 23:12:13Z by the owner).
+- The policy was set through the owner command `set_provider_policy`: `free_only` on `free_tier`, model
+  `openai/gpt-oss-20b`, documented limits.
+- The single authorized request first returned **403** in 0.08 s with no tokens spent. Groq's Cloudflare front
+  refuses the default `Python-urllib` agent (error 1010, verified without a key: the default agent gets 403, a named
+  agent gets 401). The guard now sends `User-Agent: NEXUS-inference-guard/1.0` (test added).
+- The retried request: **200**, 0.39 s, attributed model `openai/gpt-oss-20b`, 81 + 40 tokens on the free tier,
+  audit content-free.
+- The reply text was empty because the reasoning model used 34 of the 40 output tokens. Callers must budget output
+  for reasoning.
+
+**Decision.**
+- **Keys.**
+  - The desktop's `credential_set(name, key)` passes the key only to the launcher's **standard input**
+    (`dcc credentials set <name> --stdin`): never in argv, never through the HTTP API (which the mobile gateway
+    fronts), never in a command record or a log.
+  - The launcher encrypts it with DPAPI in the Medium, no-read-up `credentials/` folder (D112).
+  - `credential_services` lists the known services (`credstore.SERVICES`: DeepSeek, Groq, OpenRouter) with
+    presence; `credential_remove` removes one. Desktop only.
+- **Keys reach workers per route.** `orch.route_credentials`: a key saved in the app for the worker's provider route
+  is set in that run's environment (overriding an inherited value) and recorded by variable name only
+  (`credentials_injected`). Without a saved key, the existing behaviour (an inherited variable or the harness's own
+  sign-in) is unchanged. A key never reaches another route.
+- **Services.**
+  - `dcc service autostart on|off|status` writes or removes the per-user Startup shortcut. It runs the windowless
+    twin of the service interpreter with this installation's launcher, `keeper run`, and enables the keeper.
+  - All paths are derived from the installation: the Startup folder from `SHGetFolderPath(CSIDL_STARTUP)`,
+    PowerShell by its absolute system path.
+  - The desktop's `dcc_control` gains `keeper_enable|disable|status` and `autostart_on|off|status`, beside the
+    existing supervisor and API actions.
+  - On a new computer the owner starts the desktop app, which can start the API, and turns on "Start NEXUS at
+    sign-in" in Settings.
+- **The screens** (Settings: keys form, keeper and sign-in controls) are delegated as mission R22.
+
+**Tests:** `tests/test_appctl.py` (3):
+- a piped key is stored encrypted and never echoed, empty input is refused, and remove works;
+- a saved key reaches only its route and wins over an inherited value, with no injection without an installation;
+- the sign-in shortcut is created and removed with installation paths, in a temporary Startup folder with the keeper
+  start stubbed.
+
+Also the guard user-agent test. The Rust code compiles (`cargo check`).

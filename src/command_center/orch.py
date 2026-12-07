@@ -1453,6 +1453,27 @@ def worker_env(base: dict, model: str | None, cfg: dict | None = None) -> tuple[
     return out, sorted(dropped)
 
 
+def route_credentials(env: dict, model: str | None) -> list[str]:
+    """D123 (APPCTL): a key the owner saved in the app (credstore, DPAPI) for this worker's provider route is set in
+    the worker's environment for this run only, overriding an inherited value. Returns the variable names (never the
+    values). Without a saved key the existing behaviour (inherited variable or the harness's own sign-in) is kept."""
+    prov = (model or "").split("/", 1)[0] if "/" in (model or "") else ""
+    names = ROUTE_CREDENTIALS.get(prov, ())
+    root = _data_root()
+    if not names or root is None:
+        return []
+    import credstore
+    try:
+        secret = credstore.get_secret(root, prov)
+    except (OSError, ValueError):
+        return []
+    if not secret:
+        return []
+    for n in names:
+        env[n] = secret
+    return list(names)
+
+
 def scope_violations(task: dict) -> list[str]:
     """D72 (review G3): files the worker changed (committed since base + uncommitted) outside its write_scope.
     DETECTION after the run, not prevention (prevention needs an OS boundary, track T1)."""
@@ -1912,6 +1933,9 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                 env.update(agentpython.runtime_env(cfg))
                 rec["worker_python"] = str(rt / "python.exe")
         rec["env_dropped_names"] = dropped_env
+        injected = route_credentials(env, task.get("model", cfg["model"]))  # D123: names only in the record
+        if injected:
+            rec["credentials_injected"] = injected
         if S.set_cargo_target_dir:
             env["CARGO_TARGET_DIR"] = cargo_target_dir()
         if task.get("kilo_config"):  # D61: local model: NEXUS-owned Kilo config, only the local provider enabled

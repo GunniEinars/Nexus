@@ -186,6 +186,8 @@ Mandatory product acceptance gates (SEC §13). No production-readiness claim whi
 | SD45 | NEXUS free-only request guard for direct providers and gateways (GROQ §14) | Pending |
 | SD46 | Universal provider usage policy: modes, billing mechanisms, limits from authoritative sources, optional budgets with disclosed estimate limits, owner-only audited switching in Connections, Settings and mobile, DeepSeek behaviour preserved (BILLMODES) | Pending |
 | SD47 | Principal-led end-to-end delivery (LEAD): a live, prioritized build plan driven through NEXUS missions and DeepSeek workers, principal review and integration, evidence for every result | Active |
+| SD48 | In-app credential entry and storage for every service key NEXUS uses (owner-only, never in commands/logs/events, DPAPI store) (APPCTL) | Active |
+| SD49 | In-app service lifecycle on any installation: keeper, API, supervisors, start at sign-in — start/stop/status/enable from Settings, paths derived from the installation (APPCTL) | Active |
 | RX5 (tracked separately) | Groq direct connection and OmniRoute gateway trial (GROQ §10-§17) | Preparing |
 | RX4 (research, tracked separately) | OmniRoute controlled trial preparation: release verification, STRICT_ZERO_COST boundaries, OpenRouter and Groq eligibility, configuration and bounded qualification proposal (MORN §14–§18) | Pending |
 | RX1 (research, tracked separately) | OmniRoute upstream, free providers and integration architecture (CONSOL §8–§16, assignments A–C) | Running: R12A |
