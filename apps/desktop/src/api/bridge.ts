@@ -2,7 +2,7 @@
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { CommandKind, CommandReceipt, CommandRecord, ConversationPage, DccEvent, EventContent, EventPage, ExecutionInfo,
   GoalsInfo, GoalTreeInfo, HostInfo, PendingDevice, PreviewControlResult, PreviewStatus, PreviewsInfo, ProjectSummary,
-  RemoteConfirmResult, Snapshot, TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
+  RemoteConfirmResult, ServicesInfo, Snapshot, TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -54,6 +54,9 @@ export interface Bridge {
   remoteConfirm(deviceId: string, code: string): Promise<RemoteConfirmResult>;
   /** R1E: configured previews for the project and this task's status records (D81). Read-only. */
   previews(projectId: string, taskId: string): Promise<PreviewsInfo>;
+  /** R13D: keeper health and the service interpreter (`GET /v1/services`). Read-only. An older API without the
+   *  route resolves to null so the panel can say the data is not available. */
+  services(): Promise<ServicesInfo | null>;
   /** R1E: start one preview through the Tauri `api_preview_control` route. Never rejects. */
   previewStart(projectId: string, taskId: string, name: string): Promise<PreviewControlResult>;
   /** R1E: stop one preview through the Tauri `api_preview_control` route. Never rejects. */
@@ -216,6 +219,11 @@ export class TauriBridge implements Bridge {
     return this.get<PreviewsInfo>(`/v1/projects/${assertProjectId(projectId)}/tasks/${encodeURIComponent(taskId)}/previews`);
   }
 
+  /** R13D: keeper/service health. An older API without the route answers 404, which `getOrNull` maps to null. */
+  services(): Promise<ServicesInfo | null> {
+    return this.getOrNull<ServicesInfo>("/v1/services");
+  }
+
   previewStart(projectId: string, taskId: string, name: string): Promise<PreviewControlResult> {
     return this.previewControl(projectId, taskId, name, "start");
   }
@@ -372,7 +380,9 @@ export class FakeBridge implements Bridge {
                              goalTrees?: Record<string, GoalTreeInfo>;
                              trees?: Record<string, TaskTree>; files?: Record<string, TaskFile>;
                              remotePending?: PendingDevice[];
-                             previews?: Record<string, PreviewsInfo> }) {
+                             previews?: Record<string, PreviewsInfo>;
+                             /** R13D: the `GET /v1/services` payload; null/absent = old API without the route. */
+                             servicesInfo?: ServicesInfo | null }) {
     this.pendingDevices = (data.remotePending ?? []).map((d) => ({ ...d }));
   }
 
@@ -444,6 +454,10 @@ export class FakeBridge implements Bridge {
   async previews(projectId: string, taskId: string): Promise<PreviewsInfo> {
     return this.data.previews?.[`${projectId}:${taskId}`]
       ?? { configured: [], previews: [], launcher: "unbound" };
+  }
+  /** R13D: an old API without the route is seeded as null (the view's "not available" state). */
+  async services(): Promise<ServicesInfo | null> {
+    return this.data.servicesInfo ?? null;
   }
   async previewStart(projectId: string, taskId: string, name: string): Promise<PreviewControlResult> {
     this.previewCalls.push({ action: "start", projectId, taskId, name });

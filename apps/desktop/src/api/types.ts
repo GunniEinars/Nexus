@@ -443,6 +443,30 @@ export interface ConversationPage {
   messages: OwnerMessage[];
 }
 
+// ---------------------------------------------------------------- service health (R13D, CONSOL §6/§33)
+/** One service's recovery state, as the keeper reports it. An unknown future string is never treated as "ok". */
+export type ServiceState = "ok" | "wait" | "restart" | "blocked";
+
+/** The keeper's own state plus the state of every service it watches (`GET /v1/services`). */
+export interface KeeperInfo {
+  enabled: boolean;
+  running: boolean;
+  utc: string | null;             // last health check; null = never checked
+  services: Record<string, ServiceState>;
+}
+
+/** The interpreter NEXUS services run on (D99). `selected` says whether it is the dedicated one. */
+export interface ServicePythonInfo {
+  path: string;
+  selected: "dedicated" | "current";
+}
+
+/** The read-only service health payload. A missing route (older API) resolves to null in the bridge. */
+export interface ServicesInfo {
+  keeper: KeeperInfo;
+  python: ServicePythonInfo;
+}
+
 // ---- Execution profiles (D46, D50). Options are exact harness tokens from capability manifests.
 export interface ExecutionAppliedRecord {
   control: string;

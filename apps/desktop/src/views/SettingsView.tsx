@@ -11,7 +11,9 @@ import {
   Activity, Bot, Cpu, Crown, Keyboard, type LucideIcon, Palette, Scale, ServerCog, ShieldCheck, Stethoscope,
 } from "lucide-react";
 import type { Snapshot } from "../api/types";
+import type { Bridge } from "../api/bridge";
 import { Empty, Kbd, Mono, Unknown } from "../design/primitives";
+import { ServiceHealth } from "../health/ServiceHealth";
 import type { MotionPref, Shortcut, Theme } from "../shell/preferences";
 import "../shell/motion.css";
 import "./SettingsView.css";
@@ -159,6 +161,7 @@ export function SettingsView({
   onMotion,
   snapshot,
   shortcuts,
+  bridge,
 }: {
   theme: Theme;
   onTheme: (t: Theme) => void;
@@ -166,6 +169,8 @@ export function SettingsView({
   onMotion: (m: MotionPref) => void;
   snapshot: Snapshot | null;
   shortcuts: Shortcut[];
+  /** R13D: read-only keeper/service health, mounted in Runtime & resources. Omitted: the panel is not mounted. */
+  bridge?: Bridge;
 }): JSX.Element {
   const [active, setActive] = useState("appearance");
   const paneRef = useRef<HTMLDivElement>(null);
@@ -301,6 +306,9 @@ export function SettingsView({
             <Row label="Task state source" description="The authoritative task store."
                  value={snapshot ? <span>{snapshot.tasks_source}</span> : <NoSnapshot />} kind={snapshot ? "observed" : "unavailable"} />
           </Group>
+          {/* R13D: keeper/service health. Read-only; the panel never starts, stops or restarts a service.
+              Without a bridge there is no data source, so the panel is not mounted (the App always supplies one). */}
+          {bridge && <ServiceHealth bridge={bridge} />}
         </Category>
 
         <Category id="security">
