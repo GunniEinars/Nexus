@@ -113,6 +113,7 @@ OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_provider
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
                                   "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python",
                                   "agy_command", "agy_mode", "agy_task_allowlist", "agy_min_remaining_pct",
+                                  "agy_mode0_allowed",
                                   "codex_command", "codex_task_allowlist", "codex_sandbox"})
 
 
@@ -1452,6 +1453,27 @@ def worker_env(base: dict, model: str | None, cfg: dict | None = None) -> tuple[
     return out, sorted(dropped)
 
 
+def route_credentials(env: dict, model: str | None) -> list[str]:
+    """D123 (APPCTL): a key the owner saved in the app (credstore, DPAPI) for this worker's provider route is set in
+    the worker's environment for this run only, overriding an inherited value. Returns the variable names (never the
+    values). Without a saved key the existing behaviour (inherited variable or the harness's own sign-in) is kept."""
+    prov = (model or "").split("/", 1)[0] if "/" in (model or "") else ""
+    names = ROUTE_CREDENTIALS.get(prov, ())
+    root = _data_root()
+    if not names or root is None:
+        return []
+    import credstore
+    try:
+        secret = credstore.get_secret(root, prov)
+    except (OSError, ValueError):
+        return []
+    if not secret:
+        return []
+    for n in names:
+        env[n] = secret
+    return list(names)
+
+
 def scope_violations(task: dict) -> list[str]:
     """D72 (review G3): files the worker changed (committed since base + uncommitted) outside its write_scope.
     DETECTION after the run, not prevention (prevention needs an OS boundary, track T1)."""
@@ -1557,8 +1579,38 @@ def spawn_detached(args: list[str], cwd: Path, env: dict | None = None) -> subpr
                                 stderr=subprocess.DEVNULL, env=env)
 
 
+PERSONAL_FOLDERS = ("documents", "desktop", "downloads", "pictures", "videos", "music")
+
+
+def worktree_refusal(path) -> str | None:
+    """D118 (R18A R1): a worker's working directory must be an absolute folder that is not a broad root (drive, UNC
+    share, X:/Users, a profile root) and not inside a protected user tree (OneDrive*, personal folders). Every
+    harness inherits this value as its cwd (and ACP as its confinement root), so a malformed task can never make the
+    supervisor's own directory, the profile or a drive the agent's workspace. Returns a refusal or None."""
+    if not isinstance(path, str) or not path.strip():
+        return "worktree_not_confined: empty worktree"
+    p = Path(path)
+    if not p.is_absolute() or not p.drive:
+        return f"worktree_not_confined: {path!r} is not an absolute path"
+    s = str(p.resolve(strict=False)).replace("\\", "/").rstrip("/").lower()
+    if re.fullmatch(r"[a-z]:", s) or re.fullmatch(r"//[^/]+(/[^/]+)?", s):
+        return "worktree_not_confined: a drive or share root"
+    m = re.fullmatch(r"[a-z]:/users(?:/([^/]+)(?:/([^/]+).*)?)?", s)
+    if m and (m.group(1) is None or m.group(2) is None):
+        return "worktree_not_confined: the Users folder or a profile root"
+    if m and (m.group(2).startswith("onedrive") or m.group(2) in PERSONAL_FOLDERS):
+        return "worktree_not_confined: inside a OneDrive or personal user folder"
+    home = str(Path.home().resolve()).replace("\\", "/").rstrip("/").lower()
+    if s == home:
+        return "worktree_not_confined: the profile root"
+    return None
+
+
 def ensure_worktree(task: dict) -> None:
     _need()
+    why = worktree_refusal(task.get("worktree"))
+    if why:
+        raise RuntimeError(why)
     wt = Path(task["worktree"])
     if wt.exists():
         return
@@ -1656,6 +1708,16 @@ def acquire_global_slot(tag: str) -> Path | None:
     return None
 
 
+def emit_dispatched(tid: str, task: dict) -> None:
+    """D120 (A08): `dispatched` is exactly-once per attempt. Its id derives from the dispatch intent persisted before
+    the spawn (attempt and started_epoch), so the normal path and every crash-recovery path that finds the runner
+    started emit the same event once (a hard kill between the spawn and the emit lost it: crash-injection C5)."""
+    attempt = int(task.get("attempts") or 0)
+    stamp = datetime.fromtimestamp(float(task.get("started_epoch") or time.time())).strftime("%Y%m%dT%H%M%S")
+    emit("dispatched", tid, once=(stamp, f"a{attempt}"),  # same id format and ordering as other events
+         attempt=attempt, worktree=task.get("worktree"))
+
+
 def launch(task: dict, cfg: dict, persist=None) -> None:
     tid = task["id"]
     attempt = task.get("attempts", 0) + 1
@@ -1668,6 +1730,12 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     if harness == "agy":  # D92: entitlement and personal route, every attempt; stops at quota exhaustion
         if tid not in (cfg.get("agy_task_allowlist") or []):  # D94: the owner authorizes agy per assignment
             raise RuntimeError(f"agy: not_authorized_for_task ({tid} is not in agy_task_allowlist); not dispatched")
+        if security_profile(cfg) != RESTRICTED_WORKERS and cfg.get("agy_mode0_allowed") is not True:
+            # D122 (PERMIT, R18A R5): Antigravity has no NEXUS filesystem boundary at Medium (no path-boundary plugin,
+            # no ACP policy, no sandbox). It runs only under restricted-workers unless the owner sets the
+            # owner-authority key `agy_mode0_allowed: true` in the installation file.
+            raise RuntimeError("agy: agy_requires_restricted_workers (no filesystem boundary at Medium; the owner may "
+                               "set agy_mode0_allowed in the installation file); not dispatched")
         task["agy_gate"] = agy_gate(cfg, tid)
     if harness == "codex":  # D96: owner authorizes Codex per assignment; ChatGPT route checked every attempt
         if tid not in (cfg.get("codex_task_allowlist") or []):
@@ -1727,7 +1795,7 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     task.pop("dispatch_pending", None)
     task.pop("continue_prompt_file", None)
     history(task, f"dispatched attempt {attempt} runner pid {p.pid}")
-    emit("dispatched", tid, attempt=attempt, worktree=task["worktree"])
+    emit_dispatched(tid, task)
     if S.event_store:
         model = task.get("model", cfg["model"])
         record(lambda: [_ev("task.dispatched", {"attempt": attempt, "branch": task.get("branch"),
@@ -1804,6 +1872,9 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         if not (ad / "repo").is_dir():
             raise RuntimeError(f"restricted-workers: agent clone {ad / 'repo'} missing; refusing to run weaker (D73)")
     workdir = str(ad / "repo") if ad else task["worktree"]
+    why = worktree_refusal(workdir)
+    if why:  # D118: the runner never starts an agent in an unconfined directory (checked again here: tasks.json)
+        raise RuntimeError(why)
     harness = task_harness(task)
     if harness == "agy":  # D92: verified binary, stream-json, useG1Credits:false per session, no forbidden flags
         text = agy_prompt(text, tid, Path(workdir))
@@ -1862,6 +1933,9 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                 env.update(agentpython.runtime_env(cfg))
                 rec["worker_python"] = str(rt / "python.exe")
         rec["env_dropped_names"] = dropped_env
+        injected = route_credentials(env, task.get("model", cfg["model"]))  # D123: names only in the record
+        if injected:
+            rec["credentials_injected"] = injected
         if S.set_cargo_target_dir:
             env["CARGO_TARGET_DIR"] = cargo_target_dir()
         if task.get("kilo_config"):  # D61: local model: NEXUS-owned Kilo config, only the local provider enabled
@@ -1870,8 +1944,16 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                 env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"
         elif harness is None and not ad and worker_provider(task) == "kilo":
             import path_boundary  # D114: mode0 cloud workers get the filesystem boundary through a per-run overlay
-            env["KILO_CONFIG"] = str(path_boundary.write_overlay(Path(run_rec).with_suffix(".kilo-boundary.json")))
+            ext = None
+            if cfg.get("kilo_external_allowlist"):  # D119 (R18A R2): owner opt-in after a live qualification
+                ext = path_boundary.external_allowlist(
+                    DONE / f"{tid}.json", [HEAVY, NATIVE_LOCK], Path(__file__).resolve().parent,
+                    Path(S.privacy_guard_script).parent if S.privacy_guard_script else None,
+                    Path(PY).resolve().parent, env.get("TEMP"))
+            env["KILO_CONFIG"] = str(path_boundary.write_overlay_with(Path(run_rec).with_suffix(".kilo-boundary.json"),
+                                                                      ext))
             rec["path_boundary"] = path_boundary.plugin_url()
+            rec["external_allowlist"] = bool(ext)
         if harness == "agy":
             import agy_adapter
             env = agy_adapter.child_env(env)  # no Gemini key, no ADC, no Cloud project; auto-update off
@@ -1993,6 +2075,9 @@ def run_acp_task(tid: str, attempt: str, task: dict, text: str, job, env: dict, 
         holder["proc"] = p
         return p
     audit: list[dict] = []
+    why = worktree_refusal(task.get("worktree"))
+    if why or not Path(task["worktree"]).is_dir():  # D118 (R18A R4): never let a fallback cwd become the policy root
+        raise RuntimeError(why or "worktree_not_confined: the ACP workspace does not exist")
     policy = acp_policy.workspace_policy(task["worktree"], lambda r: audit.append(r) if len(audit) < 500 else None,
                                          session_cwd_default=True)  # D111: session cwd = the workspace
     cancel = threading.Event()
@@ -2753,6 +2838,7 @@ def tick(cfg: dict) -> None:
                     t.update(runner_pid=int(rec0["pid"]), runner_start=rec0.get("pid_start"))
                     t.pop("dispatch_pending", None)
                     history(t, f"runner pid {rec0['pid']} adopted after a supervisor restart")
+                    emit_dispatched(tid, t)  # D120: the runner started, so the dispatch happened (exactly once)
                     emit("runner_adopted", tid, attempt=t.get("attempts"), runner_pid=rec0["pid"])
                     running += 1
                     continue
@@ -2767,6 +2853,7 @@ def tick(cfg: dict) -> None:
                     emit("dispatch_requeued", tid)
                     continue
                 t.pop("dispatch_pending", None)  # a record exists but the runner is gone: finish it normally
+                emit_dispatched(tid, t)  # D120: it did start (its record exists)
             rec = json.loads(Path(t["run_record"]).read_text(encoding="utf-8")) if Path(t["run_record"]).exists() else {}
             wpid = rec.get("worker_pid")
             if wpid and rec.get("exit_code") is None and alive(int(wpid), rec.get("worker_start")):
@@ -3228,6 +3315,101 @@ def execute_checkpoint_command(cmd: dict, tasks: dict) -> tuple[str, dict]:
     history(t, f"checkpoint {rec['checkpoint_id']} created ({loc['support']} transcript support)")
     emit("checkpoint_created", a["task"], checkpoint_id=rec["checkpoint_id"], support=loc["support"])
     return "succeeded", {"checkpoint_id": rec["checkpoint_id"], "support": loc["support"]}
+
+
+def _checkpoint_git(checkpoints):
+    def git(argv, cwd):
+        r = subprocess.run(["git", "-C", str(cwd), *argv], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", creationflags=CREATE_NO_WINDOW)
+        if r.returncode != 0:
+            raise checkpoints.CheckpointRefused(checkpoints.WORKTREE_MOVED, r.stderr.strip()[:200])
+        return r.stdout
+    return git
+
+
+def _checkpoint_live(checkpoints, rec: dict, t: dict, s) -> "checkpoints.LiveState":
+    """D121: the live state for R19A's gates, assembled by the caller as the module requires.
+    * `current_event_seq` is the last event NEXUS recorded **for this session of this task**: the checkpoint stores
+      the project-wide high-water mark at capture, so a later event of this session (and only of this session) means
+      the conversation moved on. A project-wide mark would refuse every resume in a live project.
+    * The transcript is observed by `os.stat` (never read). Kilo keeps every session in one shared `kilo.db`, whose
+      size and time change with any session; there the event proof above is the authority and the recorded
+      metadata is passed through. Limitation (disclosed): a session continued outside NEXUS (an IDE) is not seen."""
+    sid = rec["session_id"]
+    seq = s.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events WHERE task_id=? AND session_id=?",
+                       (rec["task_id"], sid)).fetchone()[0]
+    loc = ((rec.get("transcript") or {}).get("locator") or {})
+    path = loc.get("path") or loc.get("locator")
+    observed = None
+    if rec.get("harness") == "kilo" and str(path or "").lower().endswith("kilo.db"):
+        observed = {"exists": Path(path).is_file(), "size": loc.get("size"), "mtime_ns": loc.get("mtime_ns")}
+    elif path:
+        try:
+            st_ = os.stat(path)
+            observed = {"exists": True, "size": st_.st_size, "mtime_ns": st_.st_mtime_ns}
+        except OSError:
+            observed = {"exists": False}
+    return checkpoints.LiveState(project=project_id(), git=_checkpoint_git(checkpoints), current_event_seq=int(seq),
+                                 transcript=observed, run_active=t.get("state") == "RUNNING",
+                                 task_state=t.get("state"), provider_session_id=t.get("session_id"))
+
+
+def execute_checkpoint_op_command(cmd: dict, tasks: dict) -> tuple[str, dict]:
+    """D121 (R19A wired; owner-only). `checkpoint_resume`: continue the checkpoint's recorded session as a new
+    attempt in the existing worktree with the owner's instruction (nothing in git changes). `checkpoint_worktree_restore`:
+    reset the task's worktree to the checkpoint head after creating a rescue ref (destructive; confirm and
+    discard acknowledgement required). Every outcome is recorded once per command id in `checkpoint_operations`."""
+    import checkpoints
+    a, kind = cmd["args"], cmd["kind"]
+    s = event_store()
+    rec = checkpoints.get_checkpoint(s.db, a["checkpoint"])
+    if rec is None or rec.get("project_id", project_id()) != project_id():
+        return "rejected", {"error": "unknown checkpoint", "code": checkpoints.CHECKPOINT_NOT_FOUND}
+    tid = rec["task_id"]
+    t = tasks.get(tid)
+    if t is None:
+        return "rejected", {"error": "the checkpoint's task is not in this project", "code": checkpoints.CHECKPOINT_NOT_FOUND}
+    live = _checkpoint_live(checkpoints, rec, t, s)
+    by = cmd.get("issued_by") or "cli"
+    op = "resume" if kind == "checkpoint_resume" else "worktree_restore"
+
+    def done(result: str, code: str | None = None, **detail):
+        checkpoints.record_operation(s.db, command_id=cmd["command_id"], checkpoint_id=rec["checkpoint_id"], kind=op,
+                                     result=result, created_by=by, detail={"code": code, **detail} if code else detail,
+                                     **{k: v for k, v in detail.items() if k in ("new_run_id", "new_commit")})
+    if op == "resume":
+        why = checkpoints.validate_resume(s.db, rec["checkpoint_id"], live=live, confirm=True, prompt=a["prompt"])
+        if why:
+            done("rejected", why)
+            return "rejected", {"error": f"resume refused: {why}", "code": why}
+        PROMPTS.mkdir(parents=True, exist_ok=True)
+        pf = PROMPTS / f"{tid}-resume-{cmd['command_id'][:8]}.md"
+        pf.write_text(a["prompt"], encoding="utf-8")
+        run_next = f"{tid}-{int(t.get('attempts') or 0) + 1}"
+        t.update(session_id=rec["session_id"], resume_session=True, state="CONTINUE", continue_prompt_file=str(pf))
+        history(t, f"resumed from checkpoint {rec['checkpoint_id']} by the owner (session {rec['session_id'][:12]})")
+        done("succeeded", new_run_id=run_next)
+        emit("checkpoint_resumed", tid, checkpoint_id=rec["checkpoint_id"], session=rec["session_id"])
+        return "succeeded", {"task": tid, "state": "CONTINUE", "next_run": run_next, "session": rec["session_id"]}
+    try:
+        plan = checkpoints.plan_worktree_restore(s.db, rec["checkpoint_id"], live=live, git=live.git,
+                                                 confirm=bool(a["confirm"]),
+                                                 discard_worktree_changes=bool(a["discard_worktree_changes"]))
+    except checkpoints.CheckpointRefused as exc:
+        done("rejected", exc.code)
+        return "rejected", {"error": f"worktree restore refused: {exc.code}", "code": exc.code}
+    wt = (rec.get("git") or {}).get("worktree") or t["worktree"]
+    try:
+        live.git(plan["reset_argv"][1:] if plan["reset_argv"][:1] == ["git"] else plan["reset_argv"], wt)
+        head = live.git(["rev-parse", "HEAD"], wt).strip()
+    except checkpoints.CheckpointRefused as exc:
+        done("failed", "reset_failed", rescue_ref=plan.get("rescue_ref"))
+        return "failed", {"error": f"reset failed after the rescue ref was created: {exc}", "rescue_ref": plan.get("rescue_ref")}
+    done("succeeded", new_commit=head, rescue_ref=plan.get("rescue_ref"))
+    history(t, f"worktree reset to checkpoint {rec['checkpoint_id']} ({head[:10]}); rescue ref {plan.get('rescue_ref')}")
+    emit("checkpoint_worktree_restored", tid, checkpoint_id=rec["checkpoint_id"], head=head, rescue_ref=plan.get("rescue_ref"))
+    return "succeeded", {"task": tid, "head": head, "rescue_ref": plan.get("rescue_ref"),
+                         "note": "the previous state is kept at the rescue ref; the task state is unchanged"}
 
 
 def principal_breaker(cfg: dict, acts: list[dict], real: list[dict]) -> bool:
@@ -3731,6 +3913,10 @@ def add_task(new: dict) -> None:
         tasks = load_tasks()
         if new["id"] in tasks:
             raise SystemExit(f"task {new['id']} exists")
+        if new.get("worktree") is not None or new.get("harness") is None:
+            why = worktree_refusal(new.get("worktree"))
+            if why:  # D118: refused at creation, before any worktree, runner or record exists
+                raise SystemExit(f"task {new['id']}: {why}")
         new.setdefault("state", "READY")
         holds = plan_holds()
         if holds and new["state"] in DISPATCHABLE:

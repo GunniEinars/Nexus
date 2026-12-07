@@ -35,6 +35,11 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # principal activations until resumed (owner messages still reach the principal through the inbox).
     # D107: an anchor checkpoint of a task's conversation and worktree (metadata only; restore/fork not yet offered)
     "checkpoint_create": {"task": (str, True), "label": (str, False)},
+    # D121 (R19A wired): continue the recorded session as a new attempt with the owner's instruction (non-destructive),
+    # and reset a worktree to a checkpoint (destructive: confirm + discard acknowledgement; a rescue ref first)
+    "checkpoint_resume": {"checkpoint": (str, True), "prompt": (str, True)},
+    "checkpoint_worktree_restore": {"checkpoint": (str, True), "confirm": (bool, True),
+                                    "discard_worktree_changes": (bool, True), "reason": (str, False)},
     "set_activation_allowance": {"daily": (int, False), "today": (int, False), "paused": (bool, False),
                                  "reason": (str, False)},
     # D117 (SETUI): owner-adjustable runtime settings from runtime_settings.REGISTRY; applied on the next tick
@@ -89,7 +94,8 @@ def _validate_annotations(anns) -> list[str]:
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
 OWNER_ONLY = frozenset({"approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
-                        "set_runtime_settings", "set_provider_policy",
+                        "set_runtime_settings", "set_provider_policy", "checkpoint_resume",
+                        "checkpoint_worktree_restore",
                         "set_execution",
                         "goal_review", "goal_edit",
                         "goal_cancel", "new_principal_session"})
@@ -361,6 +367,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         return "succeeded", {"before": before, "after": after, "applies": "next supervisor tick (no restart)"}
     if kind == "checkpoint_create":
         return orch.execute_checkpoint_command(cmd, tasks)
+    if kind in ("checkpoint_resume", "checkpoint_worktree_restore"):
+        return orch.execute_checkpoint_op_command(cmd, tasks)
     if kind.startswith("goal_"):
         return orch.execute_goal_command(cmd)
     if kind.startswith("visual_"):

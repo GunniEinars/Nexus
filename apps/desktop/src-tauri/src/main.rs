@@ -248,6 +248,14 @@ fn dcc_control(action: String, project_id: Option<String>) -> Result<String, Str
         }
         // D59: rediscover this computer's tools, runtimes and hardware (read-only probes; writes host-profile.json)
         "host_discover" => vec!["host".into(), "discover".into(), "--json".into()],
+        // D123 (APPCTL): the keeper (it restarts supervisors and the API) and the start at Windows sign-in, with
+        // paths the launcher derives from this installation, so the same controls work on any computer.
+        "keeper_enable" | "keeper_disable" | "keeper_status" => {
+            vec!["keeper".into(), action.trim_start_matches("keeper_").into()]
+        }
+        "autostart_on" | "autostart_off" | "autostart_status" => {
+            vec!["service".into(), "autostart".into(), action.trim_start_matches("autostart_").into()]
+        }
         "api_start" => {
             let fallback = spawn_api_detached(&info.python, &launcher)?;
             return Ok(if fallback {
@@ -291,6 +299,76 @@ fn dcc_control(action: String, project_id: Option<String>) -> Result<String, Str
         .map_err(|e| format!("could not run the DCC launcher: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     if out.status.success() { Ok(text) } else { Err(text) }
+}
+
+fn launcher_python() -> Result<(std::path::PathBuf, String), String> {
+    let root = data_root();
+    let info: Launcher = serde_json::from_str(
+        &std::fs::read_to_string(root.join("bin").join("launcher.json"))
+            .map_err(|_| "no promoted DCC runtime (bin/launcher.json missing)".to_string())?,
+    )
+    .map_err(|e| format!("invalid launcher.json: {e}"))?;
+    Ok((root.join("bin").join("dcc.py"), info.python))
+}
+
+fn valid_credential_name(n: &str) -> bool {
+    let b = n.as_bytes();
+    (1..=32).contains(&b.len())
+        && b[0].is_ascii_alphanumeric()
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'_')
+}
+
+/// D123 (APPCTL): the services that take a key, with whether one is stored (names and times only).
+#[tauri::command(async)]
+fn credential_services() -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    let (launcher, python) = launcher_python()?;
+    let out = std::process::Command::new(python).arg(&launcher).args(["credentials", "services"])
+        .creation_flags(CREATE_NO_WINDOW).output().map_err(|e| format!("could not run the DCC launcher: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    if out.status.success() { Ok(text) } else { Err(text + &String::from_utf8_lossy(&out.stderr)) }
+}
+
+/// D123 (APPCTL): store a service key typed into the desktop app. The key is written only to the launcher's
+/// standard input (never argv, never the HTTP API, never a command record, never a log); the launcher encrypts it
+/// with DPAPI under the owner's account. Desktop-only: the mobile gateway has no path to this.
+#[tauri::command(async)]
+fn credential_set(name: String, secret: String) -> Result<String, String> {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    if !valid_credential_name(&name) {
+        return Err("invalid service name".into());
+    }
+    let key = secret.trim().to_string();
+    if key.is_empty() || key.len() > 4096 || key.contains(['\r', '\n', '\0']) {
+        return Err("the key is empty, too long or has line breaks".into());
+    }
+    let (launcher, python) = launcher_python()?;
+    let mut child = std::process::Command::new(python).arg(&launcher).args(["credentials", "set", &name, "--stdin"])
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| format!("could not run the DCC launcher: {e}"))?;
+    {
+        let mut stdin = child.stdin.take().ok_or("no stdin")?;
+        stdin.write_all(key.as_bytes()).and_then(|_| stdin.write_all(b"\n")).map_err(|e| e.to_string())?;
+    }
+    drop(key);
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    if out.status.success() { Ok(text) } else { Err(text + &String::from_utf8_lossy(&out.stderr)) }
+}
+
+/// D123 (APPCTL): remove a stored service key.
+#[tauri::command(async)]
+fn credential_remove(name: String) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    if !valid_credential_name(&name) {
+        return Err("invalid service name".into());
+    }
+    let (launcher, python) = launcher_python()?;
+    let out = std::process::Command::new(python).arg(&launcher).args(["credentials", "remove", &name])
+        .creation_flags(CREATE_NO_WINDOW).output().map_err(|e| format!("could not run the DCC launcher: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    if out.status.success() { Ok(text) } else { Err(text + &String::from_utf8_lossy(&out.stderr)) }
 }
 
 /// Absolute local Windows path typed by the owner: drive-letter form, bounded, no control characters.
@@ -542,7 +620,7 @@ fn main() {
                 window.app_handle().state::<terminal::Terminals>().close_where(None, None);
             }
         })
-        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list])
+        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, credential_services, credential_set, credential_remove, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list])
         .run(tauri::generate_context!())
         .expect("error while running the Development Command Center");
 }

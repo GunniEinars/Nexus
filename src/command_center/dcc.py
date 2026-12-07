@@ -548,6 +548,54 @@ def keeper_alive() -> bool:
         return False
 
 
+AUTOSTART_NAME = "NEXUS keeper.lnk"
+
+
+def startup_folder() -> Path:
+    """The current user's Startup folder as Windows reports it (CSIDL_STARTUP), never a hard-coded path."""
+    if sys.platform != "win32":
+        raise SystemExit("sign-in start is implemented for Windows")
+    import ctypes
+    buf = ctypes.create_unicode_buffer(1024)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 7, None, 0, buf) != 0:
+        raise SystemExit("could not resolve the Startup folder")
+    return Path(buf.value)
+
+
+def autostart_target() -> tuple[str, str]:
+    """(program, arguments) for the sign-in start of THIS installation: the windowless twin of the service
+    interpreter running the installed launcher's `keeper run` (the keeper then restarts supervisors and the API)."""
+    py = Path(service_python())
+    w = py.with_name("pythonw.exe")
+    return str(w if w.is_file() else py), f'"{install_launcher()}" keeper run'
+
+
+def autostart(state: str) -> dict:
+    """D123 (APPCTL): `on` enables the keeper and writes a per-user Startup shortcut; `off` removes it (the running
+    keeper is left alone); `status` reports. No administrator rights, registry, scheduled task or service."""
+    lnk = startup_folder() / AUTOSTART_NAME
+    prog, args = autostart_target()
+    if state == "on":
+        kd = keeper_dir()
+        kd.mkdir(parents=True, exist_ok=True)
+        (kd / "enabled").write_text(now(), encoding="utf-8")
+        (kd / "STOP").unlink(missing_ok=True)
+        ps = ("$ws=New-Object -ComObject WScript.Shell;$s=$ws.CreateShortcut($env:NX_LNK);$s.TargetPath=$env:NX_PROG;"
+              "$s.Arguments=$env:NX_ARGS;$s.WorkingDirectory=$env:NX_CWD;$s.WindowStyle=7;"
+              "$s.Description='NEXUS: start the keeper at sign-in (D123)';$s.Save()")
+        env = dict(os.environ, NX_LNK=str(lnk), NX_PROG=prog, NX_ARGS=args, NX_CWD=str(data_root()))
+        pwsh = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        r = subprocess.run([str(pwsh), "-NoProfile", "-NonInteractive", "-Command", ps], env=env,
+                           capture_output=True, text=True, timeout=60, creationflags=0x08000000)
+        if r.returncode != 0 or not lnk.is_file():
+            raise SystemExit(f"could not create the sign-in shortcut: {r.stderr.strip()[-300:]}")
+        keeper_ensure()
+    elif state == "off":
+        lnk.unlink(missing_ok=True)
+    return {"autostart": lnk.is_file(), "shortcut": str(lnk), "program": prog, "arguments": args,
+            "keeper_enabled": (keeper_dir() / "enabled").exists(), "keeper_running": keeper_alive()}
+
+
 def keeper_ensure() -> bool:
     """Start the keeper when the owner enabled it and it is not running (supervisors and `supervisor start`)."""
     if not (keeper_dir() / "enabled").exists() or keeper_alive():
@@ -870,9 +918,12 @@ def main(argv: list[str] | None = None) -> int:
     kpx = sub.add_parser("keeper", help="D99: health monitoring and bounded automatic recovery").add_subparsers(dest="op", required=True)
     kr = kpx.add_parser("run"); kr.add_argument("--once", action="store_true")
     kpx.add_parser("enable"); kpx.add_parser("disable"); kpx.add_parser("status")
+    aux = svx.add_parser("autostart", help="D123: start the keeper (and through it NEXUS) at Windows sign-in")
+    aux.add_argument("state", choices=["on", "off", "status"])
     crx = sub.add_parser("credentials", help="D112: owner-entered provider keys (DPAPI, no echo, never printed)").add_subparsers(dest="op", required=True)
     cs = crx.add_parser("set"); cs.add_argument("name")
-    crx.add_parser("status")
+    cs.add_argument("--stdin", action="store_true", help="D123: read the key from standard input (the desktop app)")
+    crx.add_parser("status"); crx.add_parser("services", help="D123: services that take a key, with presence")
     cr = crx.add_parser("remove"); cr.add_argument("name")
     ig = sub.add_parser("integrate", help="D102: merge a task branch into a target repository through the scope gate")
     ig.add_argument("project"); ig.add_argument("task")
@@ -1034,6 +1085,11 @@ def main(argv: list[str] | None = None) -> int:
             (data_root() / "api" / "STOP").write_text(now(), encoding="utf-8")
             print("API stop requested")
     elif ns.cmd == "service":
+        if ns.op == "autostart":
+            if ns.state != "status":
+                refuse_inside_worker("change the sign-in start")
+            print(json.dumps(autostart(ns.state), indent=2))
+            return 0
         if ns.op == "show":
             sel = read_json(data_root() / "service.json") if (data_root() / "service.json").is_file() else "current"
             print(json.dumps({"python": service_python(), "selection": sel}, indent=2))
@@ -1066,12 +1122,18 @@ def main(argv: list[str] | None = None) -> int:
         if ns.op == "status":
             print(json.dumps({"credentials": credstore.status(data_root())}, indent=2))
             return 0
+        if ns.op == "services":
+            print(json.dumps({"services": credstore.services(data_root())}, indent=2))
+            return 0
         refuse_inside_worker(f"{ns.op} a provider credential")
         if ns.op == "remove":
             print(json.dumps({"name": ns.name, "removed": credstore.remove(data_root(), ns.name)}))
             return 0
-        import getpass
-        secret = getpass.getpass(f"Paste the {ns.name} key (input is hidden; press Enter): ")
+        if ns.stdin:  # D123: the app pipes the key; it never appears in argv, the API, a command record or a log
+            secret = sys.stdin.readline().rstrip(chr(13) + chr(10))
+        else:
+            import getpass
+            secret = getpass.getpass(f"Paste the {ns.name} key (input is hidden; press Enter): ")
         try:
             out = credstore.set_secret(data_root(), ns.name, secret)
         except ValueError as exc:

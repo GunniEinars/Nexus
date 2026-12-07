@@ -2702,3 +2702,224 @@ stays in force: no billed routes without authorization (D14), security profiles,
 - **Tests:** guard 16 (policy in the providers.json shape), policy 8, command 3.
 - **Not done:** the guard service command and the bounded live Groq qualification, which still wait for the owner's
   key and authorization.
+
+
+## D118 — Worker working directories are validated at creation, launch and in the runner (R18A R1, R4)
+
+**Finding (R18A, DeepSeek audit merged in dcc-auto).**
+- A task's `worktree` was never validated. `ensure_worktree` accepted any existing path, and a relative value such as
+  `"."` became the supervisor's own directory for mode0 Kilo, agy, Codex, ACP and local routes (F1, F2).
+- For ACP the same value is also the confinement root of the permission policy (F4).
+
+**Decision.**
+- `orch.worktree_refusal(path)` requires an absolute path that is none of the following:
+  - a drive or share root;
+  - `X:/Users`;
+  - a profile root;
+  - inside a `OneDrive*` or personal folder (Documents, Desktop, Downloads, Pictures, Videos, Music) of any profile.
+- **Where it is called:**
+  - `add_task`: refused at creation, before any worktree, runner or record exists;
+  - `ensure_worktree`, at launch: dispatch fails with `worktree_not_confined`;
+  - `runworker`: a tampered `tasks.json` is caught before the agent starts;
+  - `run_acp_task`, which also requires an existing directory before the policy is built (R18A R4).
+- Containment inside `worktree_parent` is **not** required: an owner's explicit `--worktree` elsewhere stays
+  possible.
+
+**Tests:** `tests/test_worktree_validation.py` (16):
+- 13 unconfined forms refused;
+- the profile root refused, and normal absolute worktrees on C: and D: accepted;
+- `add_task` refusing before anything exists, with a normal task completing;
+- a tampered record refused at launch.
+
+**Next from R18A (ranked):**
+1. R2: an `external_directory` pattern allowlist per run. It needs a qualification run first, because a missing
+   pattern breaks a worker mid-run. It ships behind a project setting, qualified on `nexus-r6-units`.
+2. R3: plugin hardening for non-protected external paths and environment-variable reads in non-recursive commands.
+3. R5: an agy boundary, or agy confined to restricted-workers (an owner decision).
+4. R6: narrower principal `--add-dir`.
+
+
+## D119 — Kilo `external_directory` as a per-run allowlist, owner opt-in after a live qualification (R18A R2)
+
+**Decision.**
+- `path_boundary.external_allowlist` builds the per-run rule set. Everything is denied (`"*": "deny"`) except:
+  - the task's done file;
+  - the heavy and native lane locks and their queue folders;
+  - the NEXUS module folder (`worker_cli.py`, `native.py`);
+  - the privacy guard folder;
+  - the dedicated Python;
+  - `%TEMP%`.
+- The mode0 overlay carries it under `permission.external_directory` when the project's owner setting
+  `kilo_external_allowlist` is on (registry group `security`, D117). It is off by default.
+- Run records carry `external_allowlist: true|false`.
+- Verified with `kilo debug config` 7.8.40: the overlay's rules replace the owner's global `allow` for that run.
+- **Live qualification** on nexus-r6-units, DeepSeek mode0 Kilo, with the principal's auto-activation off through
+  D117 for the run:
+  - **QEXT1** (`a1a8609`):
+    - a worktree read succeeded;
+    - `read C:/Windows/win.ini` was **refused** (`{"permission":"external_directory","pattern":"*","action":"deny"}`);
+    - heavy acquire and release through `worker_cli` returned exit 0;
+    - **defect:** the exact-file rule for the done file did not match, because Kilo evaluates the file's folder, and
+      the `write` tool was denied. The worker wrote the done file through a shell `python -c` and disclosed it, which
+      demonstrates the known shell residual.
+  - **Fix:** the done folder's glob (`<state>/done/*`) is allowed. That folder holds only done files, and the
+    supervisor accepts one only for the task and attempt it dispatched.
+  - **QEXT2** (source tree, `--runtime dev`): the external read was refused, and the done file was written with the
+    `write` tool. **Qualified.**
+  - Both qualification tasks were cancelled; their branches are unmerged and their evidence is in EVIDENCE.md.
+- The path-boundary plugin stays the independent second control. ACP keeps `deny`, and restricted workers keep
+  their own config.
+
+**Tests:** `tests/test_path_boundary.py`:
+- deny by default, with exactly NEXUS's paths allowed;
+- the overlay carries the rules;
+- with the setting off, the overlay has no permission block.
+
+## D120 — `dispatched` is exactly-once and survives a supervisor kill mid-dispatch (A08)
+
+**Finding (gate run of D119, crash-injection test).**
+- After six hard kills, task C5 had `attempts = 1` but no `dispatched` event.
+- A kill between the runner spawn and the emit was recovered as "runner adopted", which emits only
+  `runner_adopted`, so the dispatch record was lost.
+
+**Decision.**
+- `emit_dispatched` derives the event id from the dispatch intent persisted before the spawn (attempt and
+  `started_epoch`, in the normal event-id time format, so ordering is unchanged) with `once=`.
+- It is called on the normal path and on both recovery paths where the runner did start (adopted, or record present).
+- A dispatch that never started is still requeued without an event.
+
+**Tests:** the crash-injection test passed 5 of 5 repeated runs after the fix; state invariants pass.
+
+
+## D121 — Checkpoint resume and worktree restore wired (R19A; GROQ §11)
+
+**Context.**
+- R19A (DeepSeek, merged in dcc-auto and integrated as `3197289`) delivered:
+  - the operation plans and validators;
+  - `SCHEMA_V6_DDL`;
+  - the refusal codes `discard_unconfirmed` and `rescue_ref_failed`;
+  - an idempotent `record_operation`.
+- The protected wiring is the principal's.
+
+**Decision.**
+- **Store v6.** `MIGRATIONS[6] = checkpoints.SCHEMA_V6_DDL` widens the `checkpoint_operations.kind` values; the legacy
+  `restore` rows stay readable.
+- **Owner-only commands** (`commands.OWNER_ONLY`), executed by the supervisor (`orch.execute_checkpoint_op_command`).
+  Every outcome is recorded once per command id.
+  - `checkpoint_resume {checkpoint, prompt}` is non-destructive. When `validate_resume` passes, the task becomes
+    CONTINUE on the checkpoint's session (`resume_session`), with the owner's instruction as the continue prompt. The
+    next attempt runs `kilo run -s <session>` in the unchanged worktree.
+  - `checkpoint_worktree_restore {checkpoint, confirm, discard_worktree_changes, reason}` is destructive.
+    `plan_worktree_restore` first creates and verifies `refs/nexus/rescue/<checkpoint>-<stamp>` (a `git stash create`
+    commit when the tree is dirty). Only then does `git reset --hard <checkpoint head>` run. The task state is
+    unchanged, and a failed reset reports the rescue ref.
+- **Live state for the gates (caller-assembled, as R19A requires).**
+  - `current_event_seq` is the last NEXUS-recorded event **of this task's session**. The checkpoint stores the
+    project-wide mark at capture; a project-wide live mark would refuse every resume in an active project.
+  - Transcripts are observed with `os.stat` only.
+  - Kilo keeps every session in one shared `kilo.db`, whose size and time change with any session. There the
+    session-event proof is the authority, and the recorded metadata is passed through.
+  - **Disclosed limit:** a session continued outside NEXUS (an IDE) is not visible to that proof.
+- **Not yet:**
+  - fork, which needs a new task, branch and worktree plus a provider fork (next);
+  - the desktop UI (CheckpointsPanel still says that restore and fork are unavailable): a worker mission after fork.
+
+**Tests:** `tests/test_checkpoint_wiring.py` (10), including:
+- store v6;
+- an owner resume becoming a new attempt on the recorded session, with the operation recorded;
+- resume refused without an instruction (`prompt_required`) and after the worktree moved (`worktree_moved`);
+- restore refused without the discard acknowledgement, with nothing changed;
+- restore with the acknowledgement resetting to the anchor, with the dirty state recoverable from the rescue ref.
+
+
+## D122 — Owner decisions carried out under PERMIT: logon start, owner-wide Kilo boundary, Antigravity confinement
+
+**Owner mandate PERMIT (2026-12-07 22:33Z):** permission for everything the principal can do on the "Waiting on you"
+list.
+
+**Carried out.**
+1. **NEXUS starts at Windows sign-in.**
+   - A per-user Startup-folder shortcut, `NEXUS keeper.lnk`, runs `pythonw.exe ~/.dcc/bin/dcc.py keeper run`. It is
+     windowless (SILENT), and the keeper refuses a second instance (tested against the running keeper:
+     "keeper already running", exit 0).
+   - The keeper restarts every supervisor that was running without a stop request, and the API while its keep
+     marker exists (D99).
+   - No administrator rights, no registry, no scheduled task, no service. Removal: delete the shortcut.
+   - Not yet observed across a real reboot; verified at the next owner sign-in.
+2. **The owner's own Kilo sessions** (Trae, the Kilo extension):
+   - `~/.config/kilo/plugin/nexus-path-boundary.js` is installed: a copy of the qualified NEXUS plugin, loaded first
+     (`kilo debug config`). Under Kilo's Bun it refused a profile-root grep and allowed a project grep.
+   - The global `~/.config/kilo/kilo.jsonc` `external_directory` changed from `allow` to `ask` (backup
+     `kilo.jsonc.bak-20261207-permit`). Interactive sessions now ask before leaving their project.
+   - Running Trae Kilo servers apply both after a Trae restart. The global copy does not update itself; the
+     principal refreshes it when the plugin changes.
+   - Because headless workers cannot answer `ask`, `kilo_external_allowlist` (D119) was first enabled for every
+     NEXUS project:
+     - dcc-auto and nexus-r6-units through the owner command;
+     - the idle dcc, toy-calc and nexus-m1-qual through their state config (backups kept), effective when they next
+       run on a current runtime.
+3. **The Formatting guard's interpreter** needed no change. The Formatting project had already reworked its guard
+   at 17:18 for the incident: an absolute `.venv-ocr` interpreter first (present), search and list tools always
+   checked, and broad roots refused in JavaScript.
+4. **Antigravity is confined.** An authorized agy task is refused at Medium (`agy_requires_restricted_workers`).
+   It runs only under restricted-workers, unless the owner sets the new owner-authority key `agy_mode0_allowed: true`
+   in the installation file (R18A R5, option B). Codex stays MXC-only (D100).
+
+**Still the owner's.**
+- **Groq:** no key is stored (`dcc credentials status`: none). The owner enters it with `dcc credentials set groq`.
+  The first bounded free request follows, with the D113 free-only policy.
+- **Visual sign-off:** after R21A.
+
+**Tests:** `tests/test_agy_dispatch.py` (11), including the Medium refusal, and the existing dispatch tests with the
+explicit opt-in.
+
+
+## D123 — Service keys and the NEXUS services are managed from the app, on any installation (APPCTL)
+
+**Owner mandate APPCTL (permanent, 2026-12-07 23:17Z):**
+- every API key for a service NEXUS uses is entered and saved in the app;
+- everything NEXUS needs to run (keeper, API, supervisors, start at sign-in) can be started, stopped and configured
+  from the app, on any computer.
+
+**Groq check, same message.**
+- The key is present (`groq`, saved 23:12:13Z by the owner).
+- The policy was set through the owner command `set_provider_policy`: `free_only` on `free_tier`, model
+  `openai/gpt-oss-20b`, documented limits.
+- The single authorized request first returned **403** in 0.08 s with no tokens spent. Groq's Cloudflare front
+  refuses the default `Python-urllib` agent (error 1010, verified without a key: the default agent gets 403, a named
+  agent gets 401). The guard now sends `User-Agent: NEXUS-inference-guard/1.0` (test added).
+- The retried request: **200**, 0.39 s, attributed model `openai/gpt-oss-20b`, 81 + 40 tokens on the free tier,
+  audit content-free.
+- The reply text was empty because the reasoning model used 34 of the 40 output tokens. Callers must budget output
+  for reasoning.
+
+**Decision.**
+- **Keys.**
+  - The desktop's `credential_set(name, key)` passes the key only to the launcher's **standard input**
+    (`dcc credentials set <name> --stdin`): never in argv, never through the HTTP API (which the mobile gateway
+    fronts), never in a command record or a log.
+  - The launcher encrypts it with DPAPI in the Medium, no-read-up `credentials/` folder (D112).
+  - `credential_services` lists the known services (`credstore.SERVICES`: DeepSeek, Groq, OpenRouter) with
+    presence; `credential_remove` removes one. Desktop only.
+- **Keys reach workers per route.** `orch.route_credentials`: a key saved in the app for the worker's provider route
+  is set in that run's environment (overriding an inherited value) and recorded by variable name only
+  (`credentials_injected`). Without a saved key, the existing behaviour (an inherited variable or the harness's own
+  sign-in) is unchanged. A key never reaches another route.
+- **Services.**
+  - `dcc service autostart on|off|status` writes or removes the per-user Startup shortcut. It runs the windowless
+    twin of the service interpreter with this installation's launcher, `keeper run`, and enables the keeper.
+  - All paths are derived from the installation: the Startup folder from `SHGetFolderPath(CSIDL_STARTUP)`,
+    PowerShell by its absolute system path.
+  - The desktop's `dcc_control` gains `keeper_enable|disable|status` and `autostart_on|off|status`, beside the
+    existing supervisor and API actions.
+  - On a new computer the owner starts the desktop app, which can start the API, and turns on "Start NEXUS at
+    sign-in" in Settings.
+- **The screens** (Settings: keys form, keeper and sign-in controls) are delegated as mission R22.
+
+**Tests:** `tests/test_appctl.py` (3):
+- a piped key is stored encrypted and never echoed, empty input is refused, and remove works;
+- a saved key reaches only its route and wins over an inherited value, with no injection without an installation;
+- the sign-in shortcut is created and removed with installation paths, in a temporary Startup folder with the keeper
+  start stubbed.
+
+Also the guard user-agent test. The Rust code compiles (`cargo check`).

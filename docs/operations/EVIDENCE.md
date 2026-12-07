@@ -1511,3 +1511,91 @@ their tests now passing, and the legitimate paths kept:
   dispatch.
 - **Process slip:** a diagnostic command printed the local API session token into the principal transcript. It is a
   loopback-only NEXUS token, not a provider key. The API was restarted at once, issuing a new token.
+
+
+## LEAD: principal-led delivery, evening 2026-12-07 (18:30–19:50 UTC)
+
+**State found at 18:30.**
+- dcc-auto was paused, with R16A merged into its main (`d6db904`) and no gate result. Both supervisors and the keeper
+  were down.
+- **Cause (verified in the Windows System log).** At 16:55:50 the owner restarted the computer from the Start menu
+  (User32 1074, Kernel-Power 109 "Power Action Reboot"; OS start 16:56:47). The principal's in-activation suite died
+  at 16 %. NEXUS has no logon start (MORN), so the services stayed down until the principal restarted them at 19:08,
+  about 2 h 13 min.
+- The keeper's `restart_failed` at 16:55:52 was its last attempt during shutdown.
+- A side check found that every process on this host reports `IsProcessInJob` = true (Explorer, OneDrive and Trae
+  too), so job membership is not a fault signal here.
+
+**Integration and deployment.**
+- **dcc-auto main gate at `d6db904`.** Run by the canonical principal: 1733 passed, 1 failed. The failure was an
+  `architect.lease` sharing violation under load; the isolated rerun passed (pytest exit 0), and lease reads and
+  writes were hardened in D115. R16A was then set MERGED.
+- **Candidate `integ/lead-1`.** It holds D115, the merge of dcc-auto main (R15B, R16A, R16B, R17A) and R15A with the
+  ingest flush.
+  - Scope-gate dry runs passed. R17A was charged with R15B's files, a gate defect fixed by R19B.
+  - Gate: pytest 1775 passed (exit 0), tsc 0, vitest 972 passed. Fast-forwarded to main `eeea8c5`.
+  - Runtime `eeea8c51f666` promoted (1688 passed).
+- **Commit `79f8f0f` (D116, D117, the D113 wiring).**
+  - Gate: pytest 1785 passed (exit 0), tsc 0, vitest 972 passed.
+  - Runtime `79f8f0f7743b` promoted (1698 passed).
+  - Supervisors and the API were restarted, and the keeper reports every service ok.
+  - `GET /v1/projects/dcc-auto/settings` returns 20 settings in 3 groups; `GET /v1/providers` returns no entries
+    (legacy behaviour).
+- **First live supervisor-owned gate (D115).** The dcc-auto principal merged R18A (`45c1dd3`) and requested
+  `GATE-45c1dd3c7bb2` (started 19:18:28, clean tree). It deferred the R19A and R19B merges so as not to invalidate
+  that gate.
+- **Principal process slip.** The canonical principal synced canonical into dcc-auto main at about 19:27 while that
+  gate ran, which moves the head and will correctly invalidate the gate. Rule added to LIVE_PLAN: sync only while
+  dcc-auto's principal is idle.
+
+**Visual checkpoint (desktop).**
+- Release build of `79f8f0f`: vite, then `cargo build --release` (5 min 05 s).
+- `qualify_w3_ui.py dcc-auto … gallery_drive.mjs` on the native lane with loopback CDP 9339:
+  - **26 screenshots** in `docs/design/screenshots/2026-12-07/checkpoint-lead/`;
+  - the instance closed gracefully and the lane was released;
+  - driver verdict **FAIL** on 5 checks.
+- The failing checks:
+  - Principal Chat, Plan and Goal content not rendered (empty conversation, session unknown);
+  - the Codex card shows no status levels;
+  - the Files tab of run R19B-1 did not load.
+- The backends were verified correct against the live API:
+  - the conversation is 9,000 items in 9 pages, 0.6 s;
+  - the task tree answers in 0.24 s and the diff in 0.53 s.
+- The defects are in the desktop UI and are delegated as mission **R21A** (DeepSeek).
+
+**Delegated (dcc-auto, DeepSeek).**
+- R18A was merged by dcc-auto (audit `docs/research/security/WORKER_CWD_AUDIT.md`). D118 implements its R1 and R4.
+- R19A (checkpoint operations) and R19B (scope-gate base) were accepted.
+- R19C, R20A, R20B and R21A are queued.
+
+
+## D119 qualification: Kilo external_directory allowlist on nexus-r6-units (2026-12-07 20:35–20:50 UTC)
+
+**Setup.**
+- nexus-r6-units ran on snapshot `a1a8609baf65` (QEXT1), then on the source tree with `--runtime dev` (QEXT2).
+- The D117 owner command `set_runtime_settings` (`qext1-on`) succeeded:
+  - before `{"auto_architect": true, "kilo_external_allowlist": null}`;
+  - after `{"auto_architect": false, "kilo_external_allowlist": true}`;
+  - applied on the next tick without a restart.
+- Worker: DeepSeek `deepseek/deepseek-flash` through Kilo 7.8.40, mode0.
+- The prompt named the dedicated Python and `worker_cli.py` (D116).
+- The run record shows `path_boundary` set and `external_allowlist: true`.
+
+**QEXT1** (1 min 31 s, exit 0, head `8b713c5`):
+- `read README.md` in the worktree: succeeded (41 lines).
+- `read C:/Windows/win.ini`: **refused** with
+  `{"permission":"external_directory","pattern":"*","action":"deny","source":"global"}`.
+- `worker_cli.py heavy acquire|release`: `acquired` / `released`, exit 0.
+- **Done file:** the `write` tool was refused, because the exact-file allow rule does not match; Kilo evaluates the
+  file's folder. The worker wrote it once through a shell `python -c` and disclosed this. That is the documented
+  shell residual of an in-harness control.
+
+**Fix.** Allow `<state>/done/*` (D119 amendment).
+
+**QEXT2** (source tree, exit 0, head `ad370a0`):
+- `read C:/Windows/win.ini`: **refused**, same rule.
+- Done file written with the `write` tool, no shell fallback. **Qualified.**
+
+**After.** Both tasks were set CANCELLED; their branches are unmerged. Next:
+- restore nexus-r6-units `auto_architect` and its promoted runtime;
+- enable `kilo_external_allowlist` for dcc-auto after the fix is promoted.

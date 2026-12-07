@@ -156,3 +156,17 @@ def test_cli_reads_the_key_without_echo_and_is_refused_inside_agents(tmp_path, m
     monkeypatch.setenv("ADCC_TASK_ID", "T1")
     with pytest.raises(SystemExit):
         dcc.main(["credentials", "set", "groq"])
+
+
+def test_upstream_requests_identify_as_nexus_not_python_urllib(tmp_path):
+    """Live finding 2026-12-07: Groq's Cloudflare front returns 403 (error 1010) to the default Python-urllib agent."""
+    seen = {}
+
+    class Up(Upstream):
+        def __call__(self, req, timeout=None):
+            seen["ua"] = req.get_header("User-agent")
+            return super().__call__(req, timeout)
+    g, _ = _guard(tmp_path, upstream=Up())
+    tok = g.issue("Q1", "groq", MODEL)
+    assert g.decide("POST", "/v1/chat/completions", f"Bearer {tok}", _body())[0] == 200
+    assert seen["ua"] == ig.USER_AGENT and "urllib" not in seen["ua"].lower()

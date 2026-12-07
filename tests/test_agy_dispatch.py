@@ -21,7 +21,8 @@ def env_for(make_env, tmp_path, allowed=("deepseek", "stub", "antigravity")):
     rec = tmp_path / "agy-record.json"
     e = make_env(runtime={"allowed_worker_providers": list(allowed), "agy_command": AGY,
                           "worker_env_allow": ["STUB_AGY_RECORD"],
-                          "agy_task_allowlist": ["AG1", "AG2", "AG3", "AG4", "AG5", "AGR"]}, extra=SQLITE)
+                          "agy_task_allowlist": ["AG1", "AG2", "AG3", "AG4", "AG5", "AGR"],
+                          "agy_mode0_allowed": True}, extra=SQLITE)   # D122: the owner's explicit opt-in
     return e, rec
 
 
@@ -122,3 +123,15 @@ def test_agy_quota_reserve_refuses_below_the_reserve_and_allows_above(make_env, 
     monkeypatch.setenv("STUB_AGY_REMAINING", "76")              # above the reserve: the legitimate path
     assert orch.agy_gate(orch.config(), "AGR")["usage"].startswith("Gemini Models")
 
+
+
+def test_agy_is_refused_at_medium_without_the_owners_explicit_opt_in(make_env, tmp_path):
+    """D122 (PERMIT, R18A R5): Antigravity has no NEXUS filesystem boundary at Medium; without restricted-workers or
+    the owner-authority key `agy_mode0_allowed`, an authorized agy task is refused before anything starts."""
+    e = make_env(runtime={"allowed_worker_providers": ["deepseek", "stub", "antigravity"], "agy_command": AGY,
+                          "agy_task_allowlist": ["AGM"]}, extra=SQLITE)
+    e.add(agy_task(e, "AGM"))
+    e.drive(lambda: e.state_of("AGM") not in ("READY",))
+    t = e.tasks()["AGM"]
+    assert t["state"] != "RUNNING" and "agy_requires_restricted_workers" in json.dumps(t)
+    assert "agy_mode0_allowed" in orch.OWNER_AUTHORITY_KEYS            # a principal or worker cannot set it

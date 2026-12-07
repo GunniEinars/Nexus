@@ -111,3 +111,22 @@ def remove(root: Path, name: str) -> bool:
             p.unlink()
             hit = True
     return hit
+
+
+#: D123 (APPCTL): the services NEXUS uses that take an owner key, for the app's key form. `env` is the variable a
+#: worker harness reads for that provider route (injected per run by the runner, never inherited or logged).
+SERVICES = {
+    "deepseek": {"label": "DeepSeek API", "used_by": "Kilo workers on deepseek/* models", "env": "DEEPSEEK_API_KEY",
+                 "url": "https://platform.deepseek.com/api_keys"},
+    "groq": {"label": "Groq (GroqCloud)", "used_by": "the NEXUS inference guard (free-only policy, D113)", "env": None,
+             "url": "https://console.groq.com/keys"},
+    "openrouter": {"label": "OpenRouter", "used_by": "gateway routes (not enabled; owner authorization needed, D14)",
+                   "env": "OPENROUTER_API_KEY", "url": "https://openrouter.ai/settings/keys"},
+}
+
+
+def services(root: Path) -> list[dict]:
+    """Every known service with whether a key is stored (names and times only, never values)."""
+    have = {s["name"]: s for s in status(root)}
+    return [{"name": n, **meta, "present": bool(have.get(n, {}).get("present")), "set_utc": have.get(n, {}).get("set_utc")}
+            for n, meta in SERVICES.items()]

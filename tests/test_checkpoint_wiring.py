@@ -45,7 +45,7 @@ def kilo_task(make_env, tmp_path, monkeypatch):
 def test_store_migrates_to_v5_with_the_checkpoint_tables(make_env):
     e = make_env(extra=SQLITE)
     s = orch.event_store()
-    assert s.version() == st.SCHEMA_VERSION == 5
+    assert s.version() == st.SCHEMA_VERSION == 6  # D121: v6 widens checkpoint operation kinds
     names = {r[0] for r in s.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"checkpoints", "checkpoint_criteria", "checkpoint_operations", "checkpoint_commands"} <= names
 
@@ -120,3 +120,65 @@ def test_api_lists_checkpoints_with_support_and_queues_creation_without_a_superv
         srv.stopping.set()
         srv.shutdown()
         srv.server_close()
+
+
+# ------------------------------------------------------------------------------- D121: resume and worktree restore
+def _checkpoint(e, cid="ck-r"):
+    _, _ = cmd(e, "checkpoint_create", {"task": "K1", "label": "anchor"}, cid=cid)
+    res = settle(e, [cid])[cid]
+    assert res["state"] == "succeeded", res.get("result")
+    return res["result"]["checkpoint_id"]
+
+
+def test_owner_resumes_a_checkpoint_as_a_new_attempt_with_the_instruction(kilo_task):
+    e, wt = kilo_task
+    ck = _checkpoint(e)
+    _, _ = cmd(e, "checkpoint_resume", {"checkpoint": ck, "prompt": "Continue: add the edge-case test."}, cid="rs-1")
+    res = settle(e, ["rs-1"])["rs-1"]
+    assert res["state"] == "succeeded", res.get("result")
+    t = orch.load_tasks()["K1"]
+    assert t["state"] in ("CONTINUE", "RUNNING", "WORKER_DONE") and t["session_id"] == "ses_synthetic123"
+    ops = orch.event_store().db.execute("SELECT kind, result FROM checkpoint_operations").fetchall()
+    assert [tuple(r) for r in ops] == [("resume", "succeeded")]
+    assert e.events("checkpoint_resumed", "K1")
+
+
+def test_resume_is_refused_without_an_instruction_or_after_the_worktree_moved(kilo_task):
+    e, wt = kilo_task
+    ck = _checkpoint(e)
+    _, _ = cmd(e, "checkpoint_resume", {"checkpoint": ck, "prompt": "   "}, cid="rs-empty")
+    res = settle(e, ["rs-empty"])["rs-empty"]
+    assert res["state"] == "rejected" and res["result"]["code"] == "prompt_required"
+    (wt / "b.txt").write_text("b\n")
+    git("add", "b.txt", cwd=wt)
+    git(*GIT_ID, "commit", "-q", "-m", "b", cwd=wt)
+    _, _ = cmd(e, "checkpoint_resume", {"checkpoint": ck, "prompt": "go on"}, cid="rs-moved")
+    res = settle(e, ["rs-moved"])["rs-moved"]
+    assert res["state"] == "rejected" and res["result"]["code"] == "worktree_moved"
+    assert orch.load_tasks()["K1"]["state"] == "WORKER_DONE"
+
+
+def test_worktree_restore_needs_the_discard_acknowledgement_and_keeps_a_rescue_ref(kilo_task):
+    e, wt = kilo_task
+    ck = _checkpoint(e)
+    anchor = git("rev-parse", "HEAD", cwd=wt).strip()
+    (wt / "c.txt").write_text("c\n")
+    git("add", "c.txt", cwd=wt)
+    git(*GIT_ID, "commit", "-q", "-m", "c", cwd=wt)
+    moved = git("rev-parse", "HEAD", cwd=wt).strip()
+    (wt / "a.txt").write_text("dirty\n")                                   # uncommitted work to rescue
+    _, _ = cmd(e, "checkpoint_worktree_restore", {"checkpoint": ck, "confirm": True,
+                                                  "discard_worktree_changes": False}, cid="wr-no")
+    res = settle(e, ["wr-no"])["wr-no"]
+    assert res["state"] == "rejected" and res["result"]["code"] == "discard_unconfirmed"
+    assert git("rev-parse", "HEAD", cwd=wt).strip() == moved                # nothing changed
+    _, _ = cmd(e, "checkpoint_worktree_restore", {"checkpoint": ck, "confirm": True,
+                                                  "discard_worktree_changes": True, "reason": "bad direction"},
+               cid="wr-yes")
+    res = settle(e, ["wr-yes"])["wr-yes"]
+    assert res["state"] == "succeeded", res.get("result")
+    assert git("rev-parse", "HEAD", cwd=wt).strip() == anchor
+    ref = res["result"]["rescue_ref"]
+    rescued = git("rev-parse", ref, cwd=wt).strip()
+    assert git("show", f"{rescued}:a.txt", cwd=wt) == "dirty\n"            # the dirty state is recoverable
+    assert e.events("checkpoint_worktree_restored", "K1")

@@ -48,6 +48,10 @@ FORBIDDEN_FIELDS = {"models", "route", "fallbacks", "provider", "transforms", "e
 MAX_BODY = 2_000_000
 
 
+#: Groq sits behind Cloudflare, which refuses the default `Python-urllib` agent with 403 (error 1010; 2026-12-07).
+USER_AGENT = "NEXUS-inference-guard/1.0"
+
+
 class Policy:
     """A snapshot of providers.json (D113); `entry` is the provider_policy entry."""
 
@@ -179,7 +183,8 @@ class Guard:
         body["stream"] = False  # attribution and usage are checked on the full response
         req = urllib.request.Request(prov["base_url"].rstrip("/") + ALLOWED_PATH, method="POST",
                                      data=json.dumps(body).encode("utf-8"),
-                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                                              "User-Agent": USER_AGENT})  # Cloudflare 1010 refuses Python-urllib
         try:
             with self.open(req, timeout=120) as r:
                 status, data = r.status, r.read(4_000_000)
