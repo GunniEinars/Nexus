@@ -2,5 +2,10 @@
   "SD35": ["src/command_center/keeper.py", "src/command_center/dcc.py"],
   "SD31": ["src/command_center/credlabels.py", "src/command_center/host.py"],
   "A08": ["src/command_center/orch.py"],
-  "G21": ["src/command_center/credlabels.py"]
+  "G21": ["src/command_center/credlabels.py"],
+  "SD37": ["src/command_center/orch.py", "src/command_center/adcc_settings.py"],
+  "SD39": ["src/command_center/orch.py", "src/command_center/adcc_settings.py"],
+  "SD38": ["src/command_center/integrate.py"],
+  "SD36": ["src/command_center/checkpoints.py", "src/command_center/transcripts.py"],
+  "SD33": ["src/command_center/dcc.py", "src/command_center/agentpython.py"]
 }
