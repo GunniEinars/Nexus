@@ -33,7 +33,7 @@ export function buildTurns(items: ConversationItem[]): Turn[] {
   const out: Turn[] = [];
   const byCall = new Map<string, { name: string; status: string | null }>();
   for (const it of items) {
-    const p = it.payload as Record<string, unknown>;
+    const p = (it.payload ?? {}) as Record<string, unknown>;
     if (it.kind === "owner.instruction" && it.content != null) {
       out.push({ type: "owner", seq: it.seq, at: it.observed_at_utc, messageId: String(p.message_id ?? ""),
                  text: it.content, mode: String(p.mode ?? "mission") });
@@ -66,6 +66,24 @@ const DELIVERY_LABEL: Record<string, string> = {
 
 /** Turns rendered at once; older turns stay one click away so long histories remain smooth. */
 export const TURN_PAGE = 60;
+
+/** How often the conversation is polled for new items. */
+export const CONVERSATION_POLL_MS = 2000;
+
+/** Newest sequence window read first so the latest turns render before the whole history is backfilled. */
+export const CONVERSATION_TAIL_WINDOW = 1000;
+
+/**
+ * Append only items not already held and keep ascending sequence order. A poll that brings nothing returns the same
+ * array so the page identity check can skip a re-render.
+ */
+export function mergeConversation(prev: ConversationItem[], incoming: ConversationItem[]): ConversationItem[] {
+  if (incoming.length === 0) return prev;
+  const seen = new Set(prev.map((i) => i.seq));
+  const added = incoming.filter((i) => !seen.has(i.seq));
+  if (added.length === 0) return prev;
+  return prev.concat(added).sort((a, b) => a.seq - b.seq);
+}
 
 /** R1F: refresh the parent-goal options while the create form is visible, matching the goals panel cadence. */
 export const GOAL_FORM_POLL_MS = 10_000;
@@ -181,24 +199,73 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   const lastCount = useRef(0);
   const restore = useRef<{ h: number; top: number } | null>(null);
   const sentTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The newest sequence in the snapshot lets the first load show the tail before backfilling all pages.
+  const headSeqRef = useRef<number | null>(null);
+  headSeqRef.current = snapshot?.head_seq ?? null;
 
-  useEffect(() => {
-    setPage({ items: [], next_after: 0, messages: [] }); setLoaded(false); setLimit(TURN_PAGE);
-    lastCount.current = 0; atBottomRef.current = true; setAtBottom(true); setUnseen(0);
-  }, [projectId]);
-
+  // Large histories (the live project has ~9,000 conversation items): show the newest window first, read the full
+  // history once for "Show earlier", then poll only items after the newest one already held. The poll must not depend
+  // on `liveTick`, or every streamed event would cancel an in-flight multi-page read and restart it.
   useEffect(() => {
     let alive = true;
-    const load = () => bridge.conversation(projectId, 0)
-      .then((p) => {
-        if (!alive) return;
-        setPage((prev) => (pageKey(prev) === pageKey(p) ? prev : p)); setError(null); setLoaded(true);
-      })
-      .catch((e) => { if (alive) { setError(String(e)); setLoaded(true); } });
-    load();
-    const t = setInterval(load, 2000);
+    let inFlight = false;
+    let initialDone = false;
+    let lastSeq = 0;
+    setPage({ items: [], next_after: 0, messages: [] });
+    setLoaded(false); setLimit(TURN_PAGE); setError(null);
+    lastCount.current = 0; atBottomRef.current = true; setAtBottom(true); setUnseen(0);
+
+    const apply = (p: ConversationPage, replace: boolean) => {
+      setPage((prev) => {
+        const items = replace ? p.items : mergeConversation(prev.items, p.items);
+        const next: ConversationPage = { items, next_after: p.next_after, messages: p.messages };
+        return pageKey(prev) === pageKey(next) ? prev : next;
+      });
+    };
+
+    const load = async () => {
+      if (!alive || inFlight) return;
+      inFlight = true;
+      try {
+        if (!initialDone) {
+          const head = headSeqRef.current;
+          if (typeof head === "number" && head > CONVERSATION_TAIL_WINDOW) {
+            try {
+              const tail = await bridge.conversation(projectId, head - CONVERSATION_TAIL_WINDOW);
+              if (!alive) return;
+              if (tail.items.length > 0) {
+                lastSeq = tail.next_after;
+                apply(tail, true);
+                setError(null); setLoaded(true);
+              }
+            } catch {
+              // A failed tail read falls through to the full read, which reports the error.
+            }
+          }
+          // One full read gives "Show earlier" its history; the poll below never repeats it.
+          const full = await bridge.conversation(projectId, 0);
+          if (!alive) return;
+          initialDone = true;
+          lastSeq = full.next_after;
+          apply(full, true);
+          setError(null); setLoaded(true);
+        } else {
+          const p = await bridge.conversation(projectId, lastSeq);
+          if (!alive) return;
+          lastSeq = p.next_after;
+          apply(p, false);
+        }
+      } catch (e) {
+        if (alive) { setError(String(e)); setLoaded(true); }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void load();
+    const t = setInterval(() => { void load(); }, CONVERSATION_POLL_MS);
     return () => { alive = false; clearInterval(t); };
-  }, [bridge, projectId, liveTick]);
+  }, [bridge, projectId]);
 
   useEffect(() => () => { if (sentTimer.current) clearTimeout(sentTimer.current); }, []);
 
