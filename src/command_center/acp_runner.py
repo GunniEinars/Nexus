@@ -51,7 +51,8 @@ Clock = Callable[[], float]
 def run_acp_worker(launcher: Launcher, argv: list[str], cwd: str, prompt: str,
                    on_event: EventSink | None, cancel: threading.Event | None,
                    timeout_s: float | None, resume_session: str | None = None,
-                   *, clock: Clock = time.monotonic, log_path: str | Path | None = None) -> dict:
+                   *, clock: Clock = time.monotonic, log_path: str | Path | None = None,
+                   permission_policy=acp.deny_all) -> dict:
     """Run one ACP turn and return its outcome (never raises for agent misbehaviour).
 
     ``cancel`` is observed by a small daemon watcher that sends ``session/cancel`` and then waits at most
@@ -103,7 +104,7 @@ def run_acp_worker(launcher: Launcher, argv: list[str], cwd: str, prompt: str,
     client = None
     watcher = None
     try:
-        client = acp.AcpClient(launcher, list(argv), cwd)
+        client = acp.AcpClient(launcher, list(argv), cwd, permission_policy=permission_policy)
         client.initialize(timeout=_remaining(deadline, clock))
         if resume_session is not None and client.agent_capabilities.get("loadSession") is True:
             result["session_id"] = client.load_session(resume_session, cwd, timeout=_remaining(deadline, clock))
