@@ -170,6 +170,17 @@ def candidates(rule: dict, env: dict | None = None, which=shutil.which) -> list[
     return out
 
 
+def managed_tool(path: str) -> bool:
+    """D98 (G21): a binary NEXUS installed and verified itself, under ~/.nexus-tools/<tool>/<version>/. Only these may
+    run with the owner's real profile, at Medium, because the credential folders are closed to Low readers."""
+    try:
+        root = (Path.home() / ".nexus-tools").resolve()
+        p = Path(path).resolve()
+    except OSError:
+        return False
+    return p.is_file() and root in p.parents and len(p.relative_to(root).parts) == 3
+
+
 def _run_version_probe(path: str, timeout: float, args: tuple[str, ...] = ("--version",),
                        real_profile: bool = False, agy_log: bool = False) -> tuple[int | None, str]:
     """G17 (D85): a discovered executable is untrusted. Its `--version` runs at Low integrity inside an owned Job
@@ -189,7 +200,9 @@ def _run_version_probe(path: str, timeout: float, args: tuple[str, ...] = ("--ve
         env = {"SystemRoot": sysroot, "PATH": os.pathsep.join([str(Path(path).parent), str(Path(sysroot) / "System32")]),
                "TEMP": str(work), "TMP": str(work), "USERPROFILE": str(work), "HOME": str(work),
                "LOCALAPPDATA": str(work), "APPDATA": str(work), "NO_COLOR": "1"}
-        if real_profile:  # D92 status probes: the harness must find the owner's sign-in state (read only, at Low)
+        if real_profile:  # D92 status probes: the harness must find the owner's sign-in state (read only)
+            if not managed_tool(path):  # D98 (G21): only a NEXUS-managed, verified binary reads the owner's profile
+                return None, "refused: real-profile status probes run only for NEXUS-managed binaries (G21)"
             for k in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "USERNAME"):
                 if os.environ.get(k):
                     env[k] = os.environ[k]
@@ -199,14 +212,18 @@ def _run_version_probe(path: str, timeout: float, args: tuple[str, ...] = ("--ve
         try:
             with open(out_file, "w", encoding="utf-8", errors="replace") as out:
                 pre = ["--log-file", str(work / "agy.log")] if agy_log else []  # auth record goes to the log
-                proc = job.spawn_low([path, *pre, *args], cwd=str(work), env=env, stdout=out)
+                if real_profile:  # D98 (G21): credential folders are no-read-up for Low, so this read runs at Medium
+                    proc = job.spawn([path, *pre, *args], cwd=str(work), env=env, stdout=out,
+                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                else:
+                    proc = job.spawn_low([path, *pre, *args], cwd=str(work), env=env, stdout=out)
                 try:
                     code = proc.wait(timeout)
                 except subprocess.TimeoutExpired:
                     job.terminate()
                     code = None
                 finally:
-                    proc.close()
+                    getattr(proc, "close", lambda: None)()  # a Popen (Medium) has no close()
         finally:
             job.close()
         text = out_file.read_text(encoding="utf-8", errors="replace")
@@ -240,7 +257,8 @@ _AGY_MODEL = re.compile(r"^(gemini-[a-z0-9.-]+)\t(.+)$")
 
 def harness_status(harness: str, path: str, timeout: float = 90) -> dict:
     """D92 (AUTH8 §3): what Connections may show about an integrated harness, measured, never assumed. Read-only
-    commands at Low integrity, no inference: Antigravity `usage` and `models`; Codex `login status`. The account
+    commands, no inference: Antigravity `usage` and `models`; Codex `login status`. They read the owner's sign-in, so
+    they run at Medium in an owned job and only for NEXUS-managed binaries (D98, G21). The account
     e-mail that agy logs is never returned. Anything not measured is reported as unknown, never invented."""
     if path.lower().endswith(SHIM_SUFFIXES):
         return {"state": "unknown", "reason": "script shim; configure the executable"}

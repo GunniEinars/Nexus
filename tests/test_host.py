@@ -3,6 +3,9 @@ Hermetic: synthetic environment variables and files under tmp_path; no real tool
 from __future__ import annotations
 
 import json
+import os
+import sys
+from pathlib import Path
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -159,3 +162,27 @@ def test_codex_login_status_classification(monkeypatch, text, state, route):
     s = host.harness_status("codex", "C:/x/codex.exe")
     assert (s["state"], s["auth_route"]) == (state, route)
     assert s["quota"] is None and s["models"] is None          # not measurable without a session: unknown, not invented
+
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="integrity levels are Windows-only")
+def test_real_profile_probe_runs_managed_binaries_at_medium_and_refuses_others(tmp_path, monkeypatch):
+    """D98 (G21): credential folders are closed to Low, so the sign-in probe runs at Medium, but only for a binary
+    NEXUS manages (~/.nexus-tools/<tool>/<version>/). Anything else is refused before it starts."""
+    import shutil
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    tool = tmp_path / ".nexus-tools" / "probe" / "1.0" / "whoami.exe"
+    tool.parent.mkdir(parents=True)
+    shutil.copyfile(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "whoami.exe", tool)
+    assert host.managed_tool(str(tool))
+    code, text = host._run_version_probe(str(tool), 60, ("/groups",), real_profile=True)
+    assert code == 0 and "S-1-16-8192" in text                       # Medium mandatory level
+    stray = tmp_path / "elsewhere" / "whoami.exe"
+    stray.parent.mkdir()
+    shutil.copyfile(tool, stray)
+    assert not host.managed_tool(str(stray))
+    code, text = host._run_version_probe(str(stray), 60, ("/groups",), real_profile=True)
+    assert code is None and "refused" in text
+    code, text = host._run_version_probe(str(stray), 60, ("/groups",))  # discovery probes stay at Low
+    assert code == 0 and "S-1-16-4096" in text

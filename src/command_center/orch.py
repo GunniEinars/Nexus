@@ -2978,6 +2978,8 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
             profiles.adjust_env(env, exec_records)
             exec_file.write_text(json.dumps(exec_records, indent=2), encoding="utf-8")
         env["ADCC_ROLE"] = "principal"  # dcc.py refuses supervisor/runtime changes from a principal (D17, D21)
+        if S.extra_path:  # D99: the principal resolves `python` like the workers do (never a broken Store alias)
+            env["PATH"] = os.pathsep.join(S.extra_path + [env.get("PATH", "")])
         if "--input-format" in args:
             code = _run_principal_streaming(args, prompt.read().decode("utf-8", errors="replace"), f, env)
         else:
@@ -3027,6 +3029,31 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
                 or '"type":"result"' in Path(out).read_text(encoding="utf-8", errors="replace")
             mark_messages(ids, "answered" if answered else "failed", Path(out).stem, sid)
     emit("architect_run_ended", "ARCHITECT", exit_code=code, session_id=sid)
+
+
+def ensure_keeper() -> bool:
+    """D99: the keeper restarts supervisors and supervisors restart the keeper. Only when the owner enabled it
+    (<data root>/keeper/enabled) and it is not running; hidden and detached like every NEXUS service (D93)."""
+    root = _data_root()
+    if root is None or not (root / "keeper" / "enabled").exists() or (root / "keeper" / "STOP").exists():
+        return False
+    try:
+        kp, ks = (root / "keeper" / "keeper.pid").read_text().split()
+        if alive(int(kp), None if ks == "None" else int(ks)):
+            return False
+    except (OSError, ValueError):
+        pass
+    launcher = root / "bin" / "dcc.py"
+    if not launcher.is_file():
+        return False
+    log = open(root / "keeper" / "keeper-console.log", "a", encoding="utf-8")
+    try:
+        subprocess.Popen([sys.executable, str(launcher), "keeper", "run"], env=child_env(), stdin=subprocess.DEVNULL,
+                         stdout=log, stderr=subprocess.STDOUT, creationflags=DETACHED, close_fds=True)
+    finally:
+        log.close()
+    emit("keeper_started", "SUPERVISOR")
+    return True
 
 
 def supervise(max_ticks: int | None = None) -> None:
@@ -3080,6 +3107,11 @@ def supervise(max_ticks: int | None = None) -> None:
             except Exception as exc:  # noqa: BLE001 - keep the daemon alive, record the fault
                 emit("supervisor_error", "SUPERVISOR", error=str(exc)[:400])
             n += 1
+            if n % 6 == 1:  # D99: about once a minute
+                try:
+                    ensure_keeper()
+                except Exception as exc:  # noqa: BLE001 - recovery support never stops the supervisor
+                    emit("supervisor_error", "SUPERVISOR", error=f"keeper: {exc}"[:400])
             if max_ticks is not None and n >= max_ticks:
                 break
             time.sleep(cfg["tick_seconds"])

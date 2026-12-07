@@ -2092,3 +2092,72 @@ default team.
   - **Blocked by host limitation**: no Codex sandbox backend, so workspace-write cannot execute commands;
   - Not security-profile compatible under mode0;
   - Not operationally qualified.
+
+## D98 — Owner mandate MXCOMNI: bounded Codex MXC qualification, runtime independence, OmniRoute research
+
+1. **Codex: bounded, in order, stopping at the first failure.**
+   1. G21 credential-folder protection: plan, apply, verify, rollback, with a compatibility check for every authorized
+      harness route.
+   2. One non-inference MXC availability test.
+   3. Confinement tests using synthetic secrets only.
+   4. One real CXQ1.
+
+   If MXC is incompatible, unreliable or needs substantial engineering, the investigation stops. Codex then stays
+   *installed, authenticated, blocked by host limitation*, and its adapter stays for another computer. The split
+   executor is not pursued. Medium `danger-full-access` and the administrative sandbox setup remain refused (D97).
+2. **G21 scope rule.** A folder is labelled no-read-up only if every authorized route that reads it runs at Medium.
+   A route that must read credentials at Low (if any) is either moved to Medium for that read or left unlabelled
+   with the exposure disclosed. It is never silently broken.
+3. **Runtime independence.**
+   - NEXUS services (supervisors, API, runners) move to the verified dedicated Python
+     (`~/.nexus-tools/python/<version>`) where it is compatible. Store Python and PATH aliases become fallbacks,
+     never incidental dependencies.
+   - A health monitor gives bounded automatic recovery, with backoff and a restart budget. It never restarts after
+     an intentional owner stop, a pause or an emergency stop.
+   - Qualification is a real unexpected termination recovered without manual action.
+4. **OmniRoute.** Research only: no installation, accounts, inference or package downloads.
+   - Public web pages, source files and registry metadata may be read; `npm view` is metadata only. Nothing is
+     cloned, packed or installed.
+   - Advertised model counts and free-token totals are claims, not capacity.
+   - Any later integration must be free-only and fail closed: an owner allowlist of providers and pinned models, no
+     paid fallback, no silent substitution, and actual provider and model attribution.
+   - It does not block the roadmap.
+
+## D99 — G21 credential-folder protection; service runtime selection; the keeper (MXCOMNI §1–§2, CONSOL §3, §5–§6)
+
+1. **G21.** `credlabels.py` (`plan | apply | verify | rollback`, refused inside agents) labels the harness
+   credential and config folders Medium no-write-up plus **no-read-up** (inheritable). The folders are
+   `~/.codex`, `~/.claude`, `~/.local/share/kilo`, `~/.config/kilo`, `~/.gemini`, `~/.antigravity` and
+   `%APPDATA%/Antigravity`.
+   - A manifest of the previous labels is written before any change, and a failure part-way rolls back.
+   - The verify probe only **opens** handles at Low; it never reads content.
+   - Explicitly labelled children (which do not inherit) are reported by `plan`.
+   - Tests run on scratch homes with synthetic secrets. They cover Low denied, the Medium owner able to read and to
+     refresh by file replacement (the replacement inherits the label), rollback restoring access, and refusal inside
+     agents.
+   - **Dependency found:** the only Low readers of the owner's profile were NEXUS's own harness status probes
+     (`agy usage` and `models`, `codex login status`, D92). They now run at **Medium** inside an owned job, and only
+     for binaries NEXUS installed and verified under `~/.nexus-tools/<tool>/<version>/`. Every other binary is
+     refused before it starts. Discovery `--version` probes stay at Low (G17).
+   - Restricted workers already use a per-agent home and receive their provider key through the environment
+     (D72), so they do not depend on the owner's folders. G21 does **not** close the environment-variable exposure
+     between Low processes (THREAT_MODEL), and it does nothing against Medium agents (N1, G4).
+2. **Service runtime.** `dcc service use-dedicated` verifies the dedicated NEXUS Python (full manifest check, plus a
+   test that it can import `sqlite3`, `ctypes` and `ssl`) and records it in `<data root>/service.json`.
+   - Supervisors, the API (`dcc api start`), the keeper and `launcher.json` then run on it. Runners and the
+     principal inherit it from the supervisor.
+   - A recorded interpreter that has disappeared is refused, never silently replaced.
+   - Projects keep their own configured `python` for their work (CONSOL §5).
+3. **The keeper** (`keeper.py`, `dcc keeper run | enable | disable | status`):
+   - **Restarts** a project supervisor only if it was started before, is not running, has no `STOP` file and is not
+     archived. Owner stop, emergency stop and `dcc supervisor stop` all leave `STOP`; pause and drain keep it
+     running.
+   - **Restarts** the API only while `<data root>/api/keep` exists. `dcc api start` writes it and `dcc api stop`
+     removes it.
+   - **Budget:** at most three restarts in 30 minutes, with a backoff of 0, 30 and 120 s.
+   - **Blocked:** a spent budget makes the service `blocked`. That is reported once in `keeper.log` and
+     `status.json`, and it is not retried until the service is healthy again.
+   - **Mutual recovery:** supervisors start an enabled keeper about once a minute, and the keeper restarts
+     supervisors, so either recovers the other.
+   - **Ownership and scheduling:** a restart goes through `dcc supervisor start`, so runner adoption (A08) and the
+     single-instance `supervisor.pid` apply. No second scheduler is created.

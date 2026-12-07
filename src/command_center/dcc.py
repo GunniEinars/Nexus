@@ -429,7 +429,7 @@ def install_launcher() -> Path:
     p = data_root() / "bin" / "dcc.py"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(LAUNCHER, encoding="utf-8")
-    write_json(p.parent / "launcher.json", {"python": sys.executable})  # read by the desktop app (dcc_control)
+    write_json(p.parent / "launcher.json", {"python": service_python()})  # read by the desktop app (dcc_control)
     return p
 
 
@@ -443,6 +443,182 @@ def resolve_runtime(choice: str | None, proj: dict) -> tuple[str, Path]:
                          "or pass --runtime dev explicitly")
     rid = resolve_runtime_id(rid)
     return rid, runtime_verify(rid)
+
+
+# ------------------------------------------------------------------------------------------ service runtime (D99)
+def service_python() -> str:
+    """D99 (MXCOMNI §2): the interpreter NEXUS services run on. The owner selects the verified dedicated NEXUS Python
+    with `dcc service use-dedicated` (<data root>/service.json); without that selection, the interpreter running
+    this command. A selected interpreter that has disappeared is refused, never silently replaced."""
+    f = data_root() / "service.json"
+    if not f.is_file():
+        return sys.executable
+    py = read_json(f).get("python")
+    if not py or not Path(py).is_file():
+        raise SystemExit(f"service python {py!r} from {f} is missing; run `dcc service use-dedicated` or "
+                         "`dcc service use-current`")
+    return py
+
+
+def service_use(dedicated: bool, version: str | None) -> dict:
+    refuse_inside_worker("select the service interpreter")
+    f = data_root() / "service.json"
+    if not dedicated:
+        f.unlink(missing_ok=True)
+        return {"python": sys.executable, "selected": "current"}
+    sys.path.insert(0, str(HERE))
+    import agentpython
+    root = agentpython.tools_root()
+    vers = sorted((d for d in root.iterdir() if d.is_dir() and (d / "python.exe").is_file()
+                   and (d / agentpython.MANIFEST).is_file()),
+                  key=lambda d: tuple(int(x) for x in re.findall(r"\d+", d.name)))
+    if version:
+        vers = [d for d in vers if d.name == version]
+    if not vers:
+        raise SystemExit(f"no verified dedicated Python under {root}")
+    d = vers[-1]
+    v = agentpython.verify(d, full=True)
+    if not v.get("ok"):
+        raise SystemExit(f"dedicated Python {d} failed verification: {v.get('problems')}")
+    py = d / "python.exe"
+    r = subprocess.run([str(py), "-I", "-c", "import sqlite3, ctypes, ssl, json; print('ok')"], capture_output=True,
+                       text=True, timeout=60, creationflags=0x08000000 if sys.platform == "win32" else 0)
+    if r.returncode != 0 or "ok" not in r.stdout:
+        raise SystemExit(f"dedicated Python {py} cannot run NEXUS services: {r.stderr.strip()[:300]}")
+    write_json(f, {"python": str(py), "version": d.name, "selected_utc": now()})
+    return {"python": str(py), "selected": "dedicated", "version": d.name}
+
+
+HIDDEN_DETACHED = 0x00000200 | 0x08000000  # NEW_PROCESS_GROUP | NO_WINDOW (D93)
+
+
+def _spawn_service(args: list[str], log: Path) -> subprocess.Popen:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    out = open(log, "a", encoding="utf-8")
+    try:
+        try:
+            return subprocess.Popen(args, env=_clean_env(), stdin=subprocess.DEVNULL, stdout=out,
+                                    stderr=subprocess.STDOUT, creationflags=HIDDEN_DETACHED | 0x01000000,
+                                    close_fds=True)
+        except OSError:  # breakaway refused by an enclosing job
+            return subprocess.Popen(args, env=_clean_env(), stdin=subprocess.DEVNULL, stdout=out,
+                                    stderr=subprocess.STDOUT, creationflags=HIDDEN_DETACHED, close_fds=True)
+    finally:
+        out.close()
+
+
+def api_alive() -> bool:
+    try:
+        p, st = (data_root() / "api" / "api.pid").read_text().split()
+        return _alive(int(p), st)
+    except (OSError, ValueError):
+        return False
+
+
+def api_start(wait: float = 30) -> dict:
+    """Start the local API in the background on the service interpreter and keep it: the keeper restarts it after
+    an unexpected end until `dcc api stop`."""
+    refuse_inside_worker("start the API")
+    api_dir = data_root() / "api"
+    api_dir.mkdir(parents=True, exist_ok=True)
+    (api_dir / "keep").write_text(now(), encoding="utf-8")
+    if api_alive():
+        return {"running": True, "started": False}
+    (api_dir / "STOP").unlink(missing_ok=True)
+    p = _spawn_service([service_python(), str(install_launcher()), "api", "serve"], api_dir / "api-console.log")
+    end = time.time() + wait
+    while time.time() < end:
+        if api_alive():
+            return {"running": True, "started": True, "launcher_pid": p.pid}
+        if p.poll() not in (None, 0):
+            raise SystemExit(f"API exited during start (code {p.returncode}); see {api_dir / 'api-console.log'}")
+        time.sleep(0.3)
+    raise SystemExit(f"API not ready within {wait:g} s")
+
+
+def keeper_dir() -> Path:
+    return data_root() / "keeper"
+
+
+def keeper_alive() -> bool:
+    try:
+        p, st = (keeper_dir() / "keeper.pid").read_text().split()
+        return _alive(int(p), st)
+    except (OSError, ValueError):
+        return False
+
+
+def keeper_ensure() -> bool:
+    """Start the keeper when the owner enabled it and it is not running (supervisors and `supervisor start`)."""
+    if not (keeper_dir() / "enabled").exists() or keeper_alive():
+        return False
+    _spawn_service([service_python(), str(install_launcher()), "keeper", "run"], keeper_dir() / "keeper-console.log")
+    return True
+
+
+class _KeeperEnv:
+    def projects(self):
+        return all_projects(include_archived=True)
+
+    def supervisor_info(self, pid_):
+        return supervisor_info(pid_)
+
+    def started_before(self, pid_):
+        return (project_dir(pid_) / "state" / "supervisor-launch.json").is_file()
+
+    def start_supervisor(self, pid_):
+        r = subprocess.run([service_python(), str(install_launcher()), "supervisor", "start", pid_],
+                           env=_clean_env(), capture_output=True, text=True, timeout=180,
+                           creationflags=0x08000000 if sys.platform == "win32" else 0)
+        if r.returncode != 0:
+            raise RuntimeError((r.stdout + r.stderr).strip()[-300:])
+
+    def api_keep(self):
+        return (data_root() / "api" / "keep").exists()
+
+    def api_alive(self):
+        return api_alive()
+
+    def start_api(self):
+        api_start()
+
+
+def keeper_run(once: bool = False) -> int:
+    """The keeper loop: one instance per data root; ends on <data root>/keeper/STOP or when disabled."""
+    sys.path.insert(0, str(HERE))
+    import orch
+    import keeper as kp
+    kd = keeper_dir()
+    kd.mkdir(parents=True, exist_ok=True)
+    pidf = kd / "keeper.pid"
+    if keeper_alive():
+        raise SystemExit("keeper already running")
+    pidf.unlink(missing_ok=True)
+    pidf.write_text(f"{os.getpid()} {orch.proc_start(os.getpid())}")
+    k = kp.Keeper(data_root(), _KeeperEnv())
+    k.log(service="keeper", action="started", pid=os.getpid(), python=sys.executable)
+    try:
+        while True:
+            if (kd / "STOP").exists() or not (kd / "enabled").exists():
+                k.log(service="keeper", action="stopped")
+                return 0
+            status = k.tick()
+            write_json(kd / "status.json", {"utc": now(), "pid": os.getpid(), "services": status})
+            if once:
+                return 0
+            try:
+                interval = float(read_json(kd / "config.json").get("interval", kp.INTERVAL))
+            except (OSError, ValueError, AttributeError):
+                interval = kp.INTERVAL
+            end = time.time() + interval
+            while time.time() < end and not (kd / "STOP").exists():  # an owner disable takes effect promptly
+                time.sleep(0.5)
+    finally:
+        try:
+            if pidf.read_text().split()[0] == str(os.getpid()):
+                pidf.unlink()
+        except (OSError, IndexError):
+            pass
 
 
 # ------------------------------------------------------------------------------------------ supervisor
@@ -518,16 +694,17 @@ def supervisor_start(pid_: str, runtime: str | None, wait: float) -> dict:
     env["DCC_RUNTIME"] = rid
     env["DCC_DATA_ROOT"] = str(data_root())  # cross-project slots (D40)
     orch_py = rdir / "src" / "command_center" / "orch.py"
+    py = service_python()  # D99: the dedicated NEXUS Python when the owner selected it
     console = open(pdir / "supervisor-console.log", "a", encoding="utf-8")
-    console.write(f"\n--- {now()} start runtime {rid}\n")
+    console.write(f"\n--- {now()} start runtime {rid} python {py}\n")
     console.flush()
     flags = 0x00000200 | 0x08000000  # NEW_PROCESS_GROUP | NO_WINDOW: a hidden console its children inherit (D93)
     try:
-        p = subprocess.Popen([sys.executable, str(orch_py), "supervise"], cwd=str(pdir), env=env,
+        p = subprocess.Popen([py, str(orch_py), "supervise"], cwd=str(pdir), env=env,
                              stdin=subprocess.DEVNULL, stdout=console, stderr=subprocess.STDOUT,
                              creationflags=flags | 0x01000000, close_fds=True)
     except OSError:
-        p = subprocess.Popen([sys.executable, str(orch_py), "supervise"], cwd=str(pdir), env=env,
+        p = subprocess.Popen([py, str(orch_py), "supervise"], cwd=str(pdir), env=env,
                              stdin=subprocess.DEVNULL, stdout=console, stderr=subprocess.STDOUT,
                              creationflags=flags, close_fds=True)
     console.close()
@@ -541,9 +718,10 @@ def supervisor_start(pid_: str, runtime: str | None, wait: float) -> dict:
                 sup = {}
             if sup.get("pid") == p.pid:
                 launch = {"pid": p.pid, "runtime": rid, "runtime_dir": str(rdir), "started": now(),
-                          "launch_env": launch_report}
+                          "python": py, "launch_env": launch_report}
                 write_json(state / "supervisor-launch.json", launch)
                 print(f"supervisor of {pid_} running: pid {p.pid}, runtime {rid}")
+                keeper_ensure()
                 return launch
         if p.poll() is not None:
             tail = (pdir / "supervisor-console.log").read_text(encoding="utf-8", errors="replace")[-600:]
@@ -685,6 +863,13 @@ def main(argv: list[str] | None = None) -> int:
     a1.add_argument("--origin", action="append", default=[], help="extra allowed Origin (e.g. a dev server)")
     a1.add_argument("--max-seconds", type=float, default=None)
     apx.add_parser("stop")
+    apx.add_parser("start", help="D99: start in the background on the service interpreter and keep it running")
+    svx = sub.add_parser("service", help="D99: the interpreter NEXUS services run on").add_subparsers(dest="op", required=True)
+    su = svx.add_parser("use-dedicated"); su.add_argument("--version")
+    svx.add_parser("use-current"); svx.add_parser("show")
+    kpx = sub.add_parser("keeper", help="D99: health monitoring and bounded automatic recovery").add_subparsers(dest="op", required=True)
+    kr = kpx.add_parser("run"); kr.add_argument("--once", action="store_true")
+    kpx.add_parser("enable"); kpx.add_parser("disable"); kpx.add_parser("status")
     th = sub.add_parser("terminal-host", help="D90: Low task-sandbox shell inside the desktop's pseudo console")
     th.add_argument("project"); th.add_argument("task")
     ns = ap.parse_args(argv)
@@ -833,10 +1018,40 @@ def main(argv: list[str] | None = None) -> int:
         if ns.op == "serve":
             api.serve(data_root(), ns.port, origins=api.DEFAULT_ORIGINS + tuple(ns.origin),
                       max_seconds=ns.max_seconds)
+        elif ns.op == "start":
+            print(json.dumps(api_start(), indent=2))
         else:
             (data_root() / "api").mkdir(parents=True, exist_ok=True)
+            (data_root() / "api" / "keep").unlink(missing_ok=True)  # an owner stop: the keeper leaves it stopped
             (data_root() / "api" / "STOP").write_text(now(), encoding="utf-8")
             print("API stop requested")
+    elif ns.cmd == "service":
+        if ns.op == "show":
+            sel = read_json(data_root() / "service.json") if (data_root() / "service.json").is_file() else "current"
+            print(json.dumps({"python": service_python(), "selection": sel}, indent=2))
+        else:
+            out = service_use(ns.op == "use-dedicated", getattr(ns, "version", None))
+            install_launcher()  # launcher.json follows the selection
+            print(json.dumps(out, indent=2))
+    elif ns.cmd == "keeper":
+        kd = keeper_dir()
+        if ns.op == "run":
+            refuse_inside_worker("run the keeper")
+            return keeper_run(ns.once)
+        if ns.op in ("enable", "disable"):
+            refuse_inside_worker(f"{ns.op} the keeper")
+            kd.mkdir(parents=True, exist_ok=True)
+            if ns.op == "enable":
+                (kd / "enabled").write_text(now(), encoding="utf-8")
+                (kd / "STOP").unlink(missing_ok=True)
+                print(json.dumps({"enabled": True, "started": keeper_ensure()}, indent=2))
+            else:
+                (kd / "enabled").unlink(missing_ok=True)
+                (kd / "STOP").write_text(now(), encoding="utf-8")
+                print(json.dumps({"enabled": False}, indent=2))
+        else:
+            st = read_json(kd / "status.json") if (kd / "status.json").is_file() else {}
+            print(json.dumps({"enabled": (kd / "enabled").exists(), "running": keeper_alive(), **st}, indent=2))
     elif ns.cmd == "orch":
         args = ns.args[1:] if ns.args[:1] == ["--"] else ns.args
         return run_orch(ns.id, args)
