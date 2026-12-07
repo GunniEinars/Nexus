@@ -509,6 +509,46 @@ export type CheckpointCreateResult =
   | { outcome: "unavailable"; message: string }
   | { outcome: "failed"; message: string };
 
+// ---------------------------------------------------------------- principal activation allowance (R14F, D106)
+/** The effective allowance for the local date (`allowance.effective`). `temporary` is true only while a `today`
+ *  limit set through `set_activation_allowance` applies; it then expires by itself at local midnight. */
+export interface ActivationAllowance {
+  date: string;
+  limit: number;
+  default: number;
+  temporary: boolean;
+  reason: string;
+}
+
+/** One activation from the content-free history: when, how many trigger events, and those events' kinds. */
+export interface ActivationHistoryEntry {
+  time: string | null;
+  events: number;
+  reasons: string[];
+}
+
+/**
+ * R14F: `GET /v1/projects/{id}/activations`. Content-free: times, counts, event kinds and flags. An older API
+ * without the route resolves to null in the bridge.
+ *
+ * `remote` is optional and set only by the mobile gateway: it reports whether the caller may submit
+ * `set_activation_allowance` remotely. The local desktop API omits it. Absence means "not allowed remotely", so a
+ * mobile client never assumes a permission the server did not grant.
+ */
+export interface ActivationInfo {
+  allowance: ActivationAllowance;
+  consumed: number;
+  remaining: number;
+  reset: string;
+  timezone: string;
+  utc_offset: string;
+  paused: boolean;
+  breaker_open: boolean;
+  network_wait: boolean;
+  history: ActivationHistoryEntry[];
+  remote?: { can_set_allowance?: boolean };
+}
+
 // ---- Execution profiles (D46, D50). Options are exact harness tokens from capability manifests.
 export interface ExecutionAppliedRecord {
   control: string;

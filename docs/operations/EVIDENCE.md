@@ -1392,3 +1392,48 @@ their tests now passing, and the legitimate paths kept:
   - 4098fdf (D107): 1685 passed in the gate, but promotion refused (1 failed: the verification torn read, fixed in
     D109).
   - D108 gate: 1 failed, an ACP test's own torn read (fixed in D109).
+
+## Midday 2026-12-07: ACP live qualification, live checkpoint, slot interference, R14 (10:15–13:00 UTC)
+
+- **QACP1** (ACP over real `kilo acp` 7.8.40 on `deepseek/deepseek-flash`, mode0, D108):
+  - **Attempt 1** (10:44:37–10:49:18) completed the turn (`end_turn`, session `ses_dafe4c56…`). Model attribution
+    in the events: `deepseek/deepseek-flash`.
+    - Five edits were allowed inside the workspace; fourteen commands were denied as `missing_cwd`.
+    - The attempt ended WORKER_STOPPED with no done file.
+    - 19,741 events, 18,766 of them reasoning chunks.
+  - **Attempt 2** (11:36:51–11:38:57) on runtime `efd7c9f7baa7` (D111): the same session was resumed
+    (`ses_dafe4c56…`).
+    - Three cwd-less commands were allowed as `cwd_session_workspace`, and two edits inside the workspace.
+    - The worker ran `python -m pytest -q tests/test_allowance_edges.py`: **5 passed**. It committed `69ab978`.
+    - The workspace done file was collected, and the task is WORKER_DONE / AWAITING_REVIEW.
+    - 389 events, with reasoning coalesced to 6.
+  - **Principal review:** the 5 tests are correct and pass independently (5 passed).
+  - **Remaining gap:** message chunks still map to 334 `message.final` events. A follow-up.
+- **Live checkpoint** (MORN §22): owner command `checkpoint_create` on R14F, 12:01.
+  - Result: `CKPT-20261207T120104Z-08d4e4`, harness kilo, real session `ses_daffbfc0…`, head `669f7d1`, state
+    `valid`, transcript support partial (the Kilo store is only `stat`ed). It was read back through
+    `GET /v1/projects/dcc-auto/checkpoints?task=R14F`.
+  - Defect found and fixed: the API reported `transcript.kind` as null (read from the wrong level).
+  - The label's `§` was double-encoded on the Git Bash CLI path only.
+- **Slot interference** (D110). At 10:33 the live `~/.dcc/slots` was empty while three workers ran. The cause: a
+  principal-run full suite inherited `DCC_DATA_ROOT`. The fix is an autouse fixture.
+  - The two live slot records were restored.
+  - Disclosed: R14C's second attempt ran over the cap of 2. Later a naming mismatch left R14E without a slot record
+    until it ended.
+- **SILENT.** Window A (08:37–09:36) and window C1 (11:13–12:12) each recorded **0** visible console windows.
+  - The re-arm loop failed silently between about 09:36 and 11:13 (a `pgrep` dependency). R14 therefore does
+    **not** count as a fully observed mission. Windows C2 onward continue.
+- **R14.** A, B, C, D and F were merged by the dcc-auto principal, after its own review and full suites. It caught
+  and reverted an R14C test pinned to one interpreter version. R14E and QACP1 await review.
+  - Principal activations today: 44 of 100 (ACT100). The breaker never opened.
+- **Gate history, honest.**
+  - The merged tree's first full run: 1 failed (`test_locks` stall test). Its 3 s / 0.5 CPU-s threshold was starved
+    under contention; it was widened to 8 s / 0.2 CPU-s. The live config is 1200 s / 2.0 CPU-s.
+  - The second run: 1 failed (`test_acp` response timeout). Its 0.3 s client-wide timeout also bounded the stub's
+    initialize; it is now scoped to the prompt only.
+  - Both were classified and fixed, not waived by a rerun.
+- **Privacy guard and heavy lane** (owner decision #25). The guard's script check matches an enumeration marker
+  anywhere in a file (here the word `find ` in a comment of `orch.py`) and a home reference anywhere
+  (`Path.home()` for `~/.nexus-tools`). It therefore refuses `orch.py heavy acquire`, although that path enumerates
+  nothing. This is a guard false positive, and changing the guard is the owner's decision. The recommendation is to
+  require the marker and the home target in the same statement.

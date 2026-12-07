@@ -166,11 +166,13 @@ def test_agent_crash_mid_turn_raises_cleanly(make_client):
 
 
 def test_response_timeout_raises_a_clear_error(make_client):
-    client = make_client(response_timeout=0.3)
+    # D109 (2026-12-07): a 0.3 s client-wide timeout also bounded `initialize`, which a contended gate run could not
+    # meet (the stub agent's startup); the timeout under test is the prompt's, so only the prompt gets 0.3 s.
+    client = make_client(response_timeout=30.0)
     session = _start(client)
 
     with pytest.raises(acp.AcpTimeoutError) as caught:
-        client.prompt(session, "STUB-ACP: hang", None)
+        client.prompt(session, "STUB-ACP: hang", None, timeout=0.3)
     assert "session/prompt" in str(caught.value)
 
 

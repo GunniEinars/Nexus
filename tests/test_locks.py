@@ -288,8 +288,10 @@ def test_worker_cancel_terminates_only_the_owned_tree_and_preserves_work(make_en
 
 def test_stalled_worker_is_ended_but_busy_worker_is_not(make_env):
     """D34: no output and no CPU for stall_seconds = stalled (ended, WORKER_FAILED); CPU-busy silence is work."""
-    e = make_env(runtime={"stall_seconds": 3, "stall_cpu_seconds": 0.5})
-    e.add(e.task("ST", "hang 120"), e.task("BZ", "busy 8"))
+    # D109 (2026-12-07): 3 s / 0.5 CPU-s needed ~17% of a core; a 40-minute contended gate starved the busy stub and it
+    # was judged stalled. 8 s / 0.2 CPU-s (~2.5%) keeps the distinction with a margin; live config is 1200 s / 2.0 s.
+    e = make_env(runtime={"stall_seconds": 8, "stall_cpu_seconds": 0.2})
+    e.add(e.task("ST", "hang 120"), e.task("BZ", "busy 12"))
     e.drive(lambda: e.state_of("ST") == "WORKER_FAILED" and e.state_of("BZ") == "WORKER_DONE", timeout=90)
     assert e.events("worker_stalled", "ST") and not e.events("worker_stalled", "BZ")
     assert e.events("worker_failed", "ST")[0]["ended_by"] == "stalled"

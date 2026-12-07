@@ -608,7 +608,7 @@ class Backend:
                 g = json.loads(d.pop("git_json") or "{}")
                 tr = json.loads(d.pop("transcript_json") or "{}")
                 d["git"] = {"head": g.get("head"), "branch": g.get("branch")}
-                d["transcript"] = {"kind": (tr.get("locator") or {}).get("kind"),
+                d["transcript"] = {"kind": tr.get("kind"),  # checkpoints._transcript_metadata: kind is top-level
                                    "support": self.CHECKPOINT_SUPPORT.get(d.get("harness"), "unsupported")}
                 rows.append(d)
         return {"checkpoints": rows, "support": self.CHECKPOINT_SUPPORT}

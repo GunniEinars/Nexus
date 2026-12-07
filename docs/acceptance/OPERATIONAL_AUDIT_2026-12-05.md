@@ -70,6 +70,53 @@ and its git history), the M04 and LAI mandates, `docs/CURRENT_STATE.md`, `docs/p
 `docs/operations/IDE_CLOSED_QUALIFICATION.md`. Repository HEAD at audit time: `1e1dbb0`. Nothing was run for this
 audit; no provider, app or worker log was touched.
 
+> **Update 2026-12-07 ~13:00 UTC (NEXUS principal, owner mandate MORN §23): comparable 119-row scoreboard against
+> the CONSOL 01:45 baseline.** The denominator is unchanged and no row was removed.
+>
+> | Class | CONSOL 01:45 | Now | % now |
+> |---|---|---|---|
+> | Operationally qualified | 49 | 50 | 42.0% |
+> | Implemented, awaiting qualification | 23 | 23 | 19.3% |
+> | Partial | 29 | 28 | 23.5% |
+> | Not started | 6 | 6 | 5.0% |
+> | Owner-blocked | 12 | 12 | 10.1% |
+>
+> Changed:
+> - **U1** (ACP worker adapter): partial → **qualified, mode0 scope**. QACP1 ran on real `kilo acp` 7.8.40 with:
+>   - the model pinned by NEXUS (`deepseek/deepseek-flash`, attributed in the events);
+>   - the permission policy enforced and audited;
+>   - the session resumed (`ses_dafe4c56…`);
+>   - the owned job and structured `acp` events;
+>   - the worker's own test run: 5 passed;
+>   - a commit and the done file, then principal review.
+>
+>   Under restricted-workers ACP is refused and never downgraded (D95 §3); that is disclosed, not hidden.
+>
+> Unchanged, with reasons:
+> - **WS5 checkpoints** stay partial. Anchor creation is wired through store v5, the owner command, the API and the
+>   desktop panel, and was created live on a real Kilo session (`CKPT-20261207T120104Z-08d4e4`). Restore and fork are
+>   not offered, and the panel has not yet been run natively.
+> - **A08/A12** unchanged.
+>
+> **Tracked separately:**
+> - **Qualified:**
+>   - SD33 runtime independence: supervisors, API, keeper, runners and the workers of NEXUS's own project run on the
+>     dedicated Python, observed through dispatch, recovery, promotion and Modern Standby;
+>   - SD38 scope gate: refusal tested before merge, then used live for R13A, R13C and the R14 dry runs;
+>   - SD35 recovery and SD31/G21, both earlier.
+> - **Implemented and tested, not live-triggered:**
+>   - SD37 network resilience: simulated outages; standby survival observed, but no worker ran during the real network
+>     loss;
+>   - SD39 principal breaker;
+>   - SD40 allowance controls: the desktop panel from R14F, not yet run natively.
+> - **Partial:**
+>   - SD29 SILENT: windows A and C1 recorded 0 windows; a watcher gap of about 09:36–11:13 means R14 is not a
+>     complete observation;
+>   - SD36 checkpoints;
+>   - SD41 SETUI: audit done (`docs/product/SETTINGS_AUDIT.md`); file-only gaps remain for owner-authority keys,
+>     retry and recovery policies, quota reserves and the global cap.
+> - **Research:** RX1 and RX4 OmniRoute prepared. A controlled trial waits for owner accounts.
+
 > **Update 2026-12-07 ~01:45 UTC (NEXUS principal, owner mandate CONSOL §32): comparable 119-row scoreboard against the
 > AUTH8 20:40 baseline.** The denominator is unchanged and no row was removed or merged.
 >
