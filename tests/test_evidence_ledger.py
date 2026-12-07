@@ -127,9 +127,13 @@ def test_fingerprint_includes_the_python_runtime_version(tmp_path):
     repo = make_repo(tmp_path)
     result = el.fingerprint(repo, "A08")
     assert result["python_version"] == platform.python_version()
-    # The version is identity, not just metadata: a different interpreter version is a different identity.
-    assert el.fingerprint(repo, "A08", python_version="3.12.10")["digest"] != result["digest"]
-    assert el.fingerprint(repo, "A08", python_version="3.12.10")["python_version"] == "3.12.10"
+    # The version is identity, not just metadata: two different explicit versions are two different identities.
+    # Both are supplied, so this assertion cannot depend on the interpreter running the tests.
+    older = el.fingerprint(repo, "A08", python_version="3.0.0")
+    newer = el.fingerprint(repo, "A08", python_version="3.0.1")
+    assert older["digest"] != newer["digest"]
+    assert older["python_version"] == "3.0.0"
+    assert newer["python_version"] == "3.0.1"
 
 
 def test_fingerprint_includes_the_promoted_runtime_id_only_when_supplied(tmp_path):
@@ -285,9 +289,9 @@ def test_status_of_a_requirement_matching_no_file_is_never_current(tmp_path):
 
 def test_status_stale_when_the_python_runtime_version_changes(tmp_path):
     repo = make_repo(tmp_path)
-    entry = el.record(repo, "A08", "reports/example.md#runtime", python_version="3.12.10")
-    assert el.status(repo, "A08", entry, python_version="3.12.10") == el.STATUS_CURRENT
-    assert el.status(repo, "A08", entry, python_version="3.12.11") == el.STATUS_STALE
+    entry = el.record(repo, "A08", "reports/example.md#runtime", python_version="3.0.0")
+    assert el.status(repo, "A08", entry, python_version="3.0.0") == el.STATUS_CURRENT
+    assert el.status(repo, "A08", entry, python_version="3.0.1") == el.STATUS_STALE
 
 
 def test_status_stale_when_the_promoted_runtime_id_changes(tmp_path):
