@@ -5,9 +5,11 @@ write-scope violation; the supervisor's own gate (`set MERGED` refuses an unacce
 path. This module is the normal integration path for task branches, and the gate runs **before** the merge:
 
 1. the task exists and its state is WORKER_DONE, ACCEPTED or MERGED (never RUNNING or a failed attempt);
-2. the files the branch changes relative to the target's HEAD are recomputed from git (the task record is not
+2. the files the branch changes relative to the project base are recomputed from git (the task record is not
    trusted for this) and compared with the task's `write_scope`; `reports/<task>.md` is part of the done-file
-   protocol. Any other out-of-scope file refuses the merge unless the owner accepted exactly that file
+   protocol. The comparison starts at `git merge-base <project base> <branch>` in the project repository, not at the
+   target's HEAD: the project base can already contain other merged tasks, and those files must not be charged to
+   this one (R19B). Any other out-of-scope file refuses the merge unless the owner accepted exactly that file
    (`approve scope:<task>`, which records the violation list; D72);
 3. the target has no uncommitted changes to any file the merge touches.
 
@@ -53,6 +55,28 @@ def in_scope(path: str, patterns: list[str]) -> bool:
     return False
 
 
+def _rev(repo: Path, ref: str) -> str:
+    """The commit `ref` resolves to in `repo`, or "" when it does not (no error: candidates are probes)."""
+    return _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False).strip()
+
+
+def project_base(project_repo: Path, task: dict, branch: str) -> str:
+    """The ref a task branch was cut from, resolved in the project repository (R19B).
+
+    The recorded `base` is authoritative. Otherwise the project repository's current branch is used (its main
+    checkout is the base branch), then its remote default branch, then `main`/`master`. A candidate equal to the task
+    branch itself or one that does not resolve is skipped."""
+    candidates = [task.get("base"),
+                  _git(project_repo, "symbolic-ref", "--short", "-q", "HEAD", check=False).strip(),
+                  _git(project_repo, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD", check=False).strip(),
+                  "main", "master"]
+    for ref in candidates:
+        if ref and ref != branch and _rev(project_repo, ref):
+            return ref
+    raise Refused(f"no project base found for {branch} in {project_repo} (recorded base, HEAD, origin/HEAD, main "
+                  f"and master do not resolve)")
+
+
 def check(task: dict, tid: str, changed: list[str]) -> list[str]:
     """Return the refusal reasons (empty = integrable)."""
     why = []
@@ -73,7 +97,8 @@ def check(task: dict, tid: str, changed: list[str]) -> list[str]:
     return why
 
 
-def integrate(tasks_file: Path, project_repo: Path, target: Path, tid: str, *, dry_run: bool = False) -> dict:
+def integrate(tasks_file: Path, project_repo: Path, target: Path, tid: str, *, dry_run: bool = False,
+              base: str | None = None) -> dict:
     tasks = json.loads(Path(tasks_file).read_text(encoding="utf-8"))
     if tid not in tasks:
         raise Refused(f"unknown task {tid}")
@@ -81,10 +106,15 @@ def integrate(tasks_file: Path, project_repo: Path, target: Path, tid: str, *, d
     branch = task.get("branch")
     if not branch:
         raise Refused(f"{tid} has no branch")
+    if not _rev(project_repo, branch):
+        raise Refused(f"{tid} branch {branch} does not exist in the project repository")
+    base_ref = base or project_base(project_repo, task, branch)
+    fork = _git(project_repo, "merge-base", base_ref, branch, check=False).strip()
+    if not fork:
+        raise Refused(f"no common history between the project base {base_ref} and {branch}")
     ref = f"refs/integrate/{branch}"
     _git(target, "fetch", "-q", str(project_repo), f"+{branch}:{ref}")
-    base = _git(target, "merge-base", "HEAD", ref).strip()
-    changed = [l for l in _git(target, "diff", "--name-only", f"{base}..{ref}").splitlines() if l.strip()]
+    changed = [l for l in _git(target, "diff", "--name-only", f"{fork}..{ref}").splitlines() if l.strip()]
     why = check(task, tid, changed)
     dirty = {_norm(l[3:]) for l in _git(target, "status", "--porcelain").splitlines() if len(l) > 3}
     clash = [f for f in changed if _norm(f) in dirty]
