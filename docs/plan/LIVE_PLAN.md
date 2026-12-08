@@ -20,7 +20,21 @@ no installer or distribution (C1).
 | **Visual acceptance** | 2026-12-06 packages | 2026-12-07 package after R20 (owner: visual acceptance) |
 | **Security review** | Addendum through D97 | Addendum D98–D118; independent review OP8 |
 
-### Delivery order to the release candidate (owner, DECIDE8 / D128; 2026-12-08)
+### H1: owner daily use first (owner, H1DIR / D136; 2026-12-08). Supersedes the D128 order below.
+
+| Step | What | Who | State |
+|---|---|---|---|
+| H1.1 | Integrate R23A, R24A, R24B and R25A into canonical (gated); R22A after the owner's review package | canonical principal | In progress |
+| H1.0 | "Pause all autonomy" switch (D139) | canonical principal | Next |
+| H1.2 | Workers at Low by default, owner-project toolchain included (D138); toolchain report first | canonical principal (+ worker for tests) | After H1.0 |
+| H1.3 | Project setup entirely in the app, Git first-class (D137) | principal (backend), worker (UI) | — |
+| H1.4 | Owner approval: integration branch → local merge to main; owner Push | principal + worker | — |
+| H1.5 + H1.7 | Stable built app with Start-menu shortcut; updates from the app | canonical principal | — |
+| H1.6 | Qualification on a clone of AndroidControl, owner-driven from the app | owner (principal watches) | — |
+
+Deferred until H1 is qualified: the phone route and Tailscale, PORTABLE, DeepSeek through the guard (H2).
+
+### Delivery order to the release candidate (DECIDE8 / D128; superseded by H1 above)
 
 | # | Step | State |
 |---|---|---|

@@ -3201,3 +3201,94 @@ CLI). The mobile protections stay unchanged on top.
 
 **Test:** `tests/test_appctl.py::test_d135_a_path_like_runtime_id_is_refused`. It refuses a trailing slash, a
 backslash, `..` and uppercase; a proper id passes the check.
+
+
+## D136 — H1 (owner daily use) before H2; order of H1 (owner mandate H1DIR)
+
+**Decision.**
+- H1 comes before the 1.0-RC work (H2).
+- The phone route, Tailscale and PORTABLE work are **deferred until H1 is qualified**. Exception: the THREAT_MODEL §7
+  wording fix (D140), documents only.
+- **H1 order:**
+  - **H1.1:** integrate R23A, R24A, R24B and R25A (gated). R22A waits for the owner's review package.
+  - **H1.0:** the "Pause all autonomy" switch (D139).
+  - **H1.2:** workers at Low by default (D138), after a read-only toolchain inspection of the owner project.
+  - **H1.3:** project setup entirely in the app, including Git (D137).
+  - **H1.4:** the owner approval step.
+  - **H1.5 + H1.7:** a stable built desktop app with a Start-menu shortcut, and updates from the app (no hand-typed
+    ids; the built app is part of the update).
+  - **H1.6:** qualification on a **clone** of the owner's AndroidControl project
+    (`C:\Users\goe\Build\AndroidControl-nexus`; the original is never modified). The owner runs it from the app; the
+    principal watches and intervenes only when asked.
+- **H1.6 missions:**
+  - Mission 1 (qualification) is a test-verifiable change, proposed after the toolchain inspection and approved by the
+    owner.
+  - Mission 2 is the Bluetooth audio stutter: research first, then small changes **the owner tests in the truck**. No
+    fix is claimed without that test.
+- **Reporting:** after each H1 step, report what was done, the evidence, the repository, the test counts, and which
+  principal (canonical or dcc-auto) did what. STATUS_AUDIT is updated after H1.6.
+
+## D137 — Git is first-class; NEXUS merges only into an integration branch and never pushes (H1DIR §2, §5)
+
+**Decision.**
+- **Integration branch.** For owner projects NEXUS merges only into a per-project integration branch, default
+  `nexus/integration`.
+- **Approval.** The owner's approval in the app merges it into `main` **locally**. A rejection goes back to the
+  principal with the owner's note.
+- **No push by NEXUS.** Pushing is an explicit owner action: the owner Push button shows exactly which commits go
+  where, asks for confirmation and is audited. It is never triggered by an agent.
+- **Git in the app:**
+  - register from a local repository or clone from a URL;
+  - show branch, uncommitted changes, remote, ahead and behind;
+  - fetch and pull, so missions start from an up-to-date base.
+- **Dirty checkout.** NEXUS refuses to merge into a checkout with uncommitted owner changes, and says why.
+- **Credentials.** Authentication uses the existing Git credential helper (Git Credential Manager). NEXUS stores no
+  token of its own.
+- **Finding G23** (FINDINGS_REGISTER): same-user Medium agents, including the principal, could use the stored Git
+  credentials. It stays open until the principal runs at Low.
+- **Scope.** NEXUS's own development (dcc-auto → canonical) keeps its existing procedure. This decision governs owner
+  projects.
+
+## D138 — Workers at Low before any owner project; the Low toolchain rules (H1DIR §3, H1.2)
+
+**Decision.**
+- **Workers run at Low (restricted-workers) before NEXUS touches any of the owner's personal projects.**
+- **Toolchain inspection first.** The owner project's toolchain (language, build system, JDK, Gradle and Android SDK
+  versions and locations, existing tests) is inspected read-only and reported first. Low qualification must cover it
+  as well as NEXUS's own toolchain.
+- **Caches.** `node_modules` is linked **read-only** and never relabelled. Vite and Vitest caches, Gradle
+  (`GRADLE_USER_HOME` or a project cache) and Android build caches are redirected to a Low-writable folder inside the
+  worktree.
+- **PATH.** The Low PATH gets only the specific toolchain folders needed (Node, JDK, Gradle, Android SDK tools),
+  never the owner's full PATH. A test checks the Low PATH against an explicit allowlist: no tailscale, and no adb
+  unless the owner approves it separately.
+- **No device access.** Workers never talk to a physical device: no adb install or shell. Installing on the device is
+  the owner's.
+- **Qualification before switching over:** one Python task, one desktop (vitest) task, and one build plus unit-test
+  task on the owner project, all at Low.
+
+## D139 — "Pause all autonomy": one owner switch that makes a freeze real (H1DIR §4)
+
+**Finding (STATUS_AUDIT §D).** During the audit freeze, dcc-auto's principal created and ran R24B (03:01–03:25 UTC)
+on its own.
+
+**Decision.**
+- One owner switch, **"Pause all autonomy"**, stops for **every project and every principal**, including
+  dcc-auto's:
+  - `auto_architect` wake-ups;
+  - dispatch;
+  - guarded goal continuation.
+- It is persisted, audited and shown clearly in the app.
+- Running tasks finish or stop through owned cancellation; nothing new starts.
+- **Tests:** paused means no wake-up and no dispatch; unpaused, the legitimate path resumes.
+
+## D140 — Small items from the audit (H1DIR "small items")
+
+- **Keeper status.** Deliberately stopped projects show as **"stopped (by owner)"**, not "ok".
+- **THREAT_MODEL §7.**
+  - The tailscale CLI block is **defence in depth, not a boundary**: a same-user process can reach tailscaled's
+    LocalAPI, run a renamed binary, or script it.
+  - The controlling mitigations are the **ACL** and the **drift check**.
+  - When Tailscale is not installed, the drift check reports **"remote: not configured, local-only"** as a normal
+    state. Code change in H1.0's batch.
+- **Reports** say which principal did what: the canonical principal (this session) or dcc-auto's headless principal.

@@ -142,3 +142,10 @@ security-sensitive capability may be implemented without being security-qualifie
 | Port mapping opens an inbound path on the router | UPnP, NAT-PMP or PCP | `TS_DISABLE_PORTMAPPER=true` (owner, at install) | Verified by the owner (`tailscale netcheck`), not by NEXUS. |
 | Lost or stolen phone | Holds the device key and the tailnet membership | NEXUS device revoke + remove the device in the tailnet; key expiry on | Until revoked, the phone can use its owner verbs (restricted tier needs re-pairing; R5 passkey step-up is post-RC). |
 | Provider terms | Free plan is "non-commercial use" | Owner confirmed a personal project (D132) | Re-decide if the use changes. |
+
+**Correction (D140, owner H1DIR).**
+- The tailscale CLI block is **defence in depth, not a boundary**. A same-user process can reach tailscaled's LocalAPI
+  directly, run a renamed copy of the binary, or script the same calls.
+- The **controlling mitigations** are the tailnet **ACL** (owner devices → desktop:443 only, no funnel nodeAttr, owner
+  edits only) and the **NEXUS drift check**, which disables the mobile path with an owner alert.
+- Without Tailscale installed, the drift check reports **"remote: not configured, local-only"**, the normal state.
