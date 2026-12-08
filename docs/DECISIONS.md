@@ -3182,3 +3182,22 @@ CLI). The mobile protections stay unchanged on top.
 - on the real screen, they **pass** (64 of 64).
 
 **Tests:** `tests/test_api.py::test_conversation_opens_on_the_latest_page_and_pages_backwards`.
+
+
+## D135 — Runtime ids are validated (finding during DECIDE9 deployment)
+
+**Finding.**
+- `dcc runtime promote cc6d0ac2077c/` was accepted. The id came with a trailing slash from a directory listing in the
+  principal's shell.
+- `resolve_runtime_id` only checked that `<runtime>/<id>/MANIFEST.json` resolves, so the promotion succeeded and wrote
+  `"runtime": "cc6d0ac2077c/"` into `current.json`.
+- The snapshot was correct (1773 passed, 16 skipped).
+
+**Decision.**
+- A runtime id or prefix must be lowercase hex (`[0-9a-f]{4,40}`); anything else is refused before any path is used.
+- `current.json` was repaired in place to the same snapshot id, with an evidence note `repaired`.
+- Principal practice: snapshot ids are read from the snapshot command's output, never typed. Two earlier wrong-id
+  attempts today failed safely with "unknown runtime".
+
+**Test:** `tests/test_appctl.py::test_d135_a_path_like_runtime_id_is_refused`. It refuses a trailing slash, a
+backslash, `..` and uppercase; a proper id passes the check.

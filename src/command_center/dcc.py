@@ -348,7 +348,11 @@ def runtime_snapshot(source: Path, ref: str) -> Path:
 
 
 def resolve_runtime_id(rid: str) -> str:
-    """A runtime id or any unique prefix of one (at least 4 characters)."""
+    """A runtime id or any unique prefix of one (at least 4 characters). D135: only lowercase hex is an id; a path-like
+    value (`cc6d0ac2077c/` from a directory listing, 2026-12-08) was accepted because the manifest path still
+    resolved, and was written into current.json."""
+    if not re.fullmatch(r"[0-9a-f]{4,40}", rid or ""):
+        raise SystemExit(f"invalid runtime id {rid!r}: lowercase hex only")
     if (runtime_root() / rid / "MANIFEST.json").is_file():
         return rid
     hits = [p.parent.name for p in runtime_root().glob("*/MANIFEST.json") if p.parent.name.startswith(rid)] \
