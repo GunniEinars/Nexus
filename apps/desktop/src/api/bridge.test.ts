@@ -7,7 +7,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 import { invoke } from "@tauri-apps/api/core";
 import { FakeBridge, TauriBridge } from "./bridge";
 import type {
-  CredentialService, GoalTreeInfo, PendingDevice, PreviewStatus, PreviewsInfo, ProvidersInfo, RuntimeSettingsInfo,
+  ConversationItem, CredentialService, GoalTreeInfo, PendingDevice, PreviewStatus, PreviewsInfo, ProvidersInfo,
+  RuntimeSettingsInfo,
 } from "./types";
 
 const DEVICE: PendingDevice = {
@@ -500,5 +501,44 @@ describe("R22A service keys and NEXUS services bridge", () => {
     expect(bridge.serviceControlCalls).toEqual([
       "keeper_enable", "keeper_status", "autostart_on", "autostart_status",
     ]);
+  });
+});
+
+describe("R25A/D134 latest-first conversation pages", () => {
+  it("conversationLatest asks for the newest page with before=9007199254740991", async () => {
+    const body = { items: [], next_after: 0, messages: [], earlier: false, first_seq: null };
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify(body));
+    await expect(new TauriBridge().conversationLatest("proj-alpha", 500)).resolves.toEqual(body);
+    expect(invoke).toHaveBeenCalledWith("api_get", {
+      path: "/v1/projects/proj-alpha/conversation?before=9007199254740991&limit=500",
+    });
+  });
+
+  it("conversationBefore uses first_seq as the cursor and passes earlier/first_seq through", async () => {
+    const body = {
+      items: [], next_after: 900, messages: [], earlier: true, first_seq: 901,
+    };
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify(body));
+    await expect(new TauriBridge().conversationBefore("proj-alpha", 1200, 500)).resolves.toEqual(body);
+    expect(invoke).toHaveBeenCalledWith("api_get", {
+      path: "/v1/projects/proj-alpha/conversation?before=1200&limit=500",
+    });
+  });
+
+  it("FakeBridge slices the seeded history the way before= does", async () => {
+    const items = [1, 2, 3, 4, 5].map((seq) => ({ seq }) as unknown as ConversationItem);
+    const bridge = new FakeBridge({
+      projects: [], snapshots: {}, events: {},
+      conversation: { p1: { items, next_after: 5, messages: [] } },
+    });
+    await expect(bridge.conversationLatest("p1", 2)).resolves.toMatchObject({
+      items: [{ seq: 4 }, { seq: 5 }], earlier: true, first_seq: 4,
+    });
+    await expect(bridge.conversationBefore("p1", 4, 2)).resolves.toMatchObject({
+      items: [{ seq: 2 }, { seq: 3 }], earlier: true, first_seq: 2,
+    });
+    await expect(bridge.conversationBefore("p1", 2, 2)).resolves.toMatchObject({
+      items: [{ seq: 1 }], earlier: false, first_seq: 1,
+    });
   });
 });

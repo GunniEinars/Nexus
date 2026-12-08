@@ -442,6 +442,10 @@ export interface ConversationPage {
   items: ConversationItem[];
   next_after: number;
   messages: OwnerMessage[];
+  /** R25A/D134: a `before=` page says whether items older than `first_seq` exist. An `after=` page omits it. */
+  earlier?: boolean;
+  /** R25A/D134: the oldest sequence on a `before=` page: the cursor for the next older page (`null` when empty). */
+  first_seq?: number | null;
 }
 
 // ---------------------------------------------------------------- service keys (R22A, D123)

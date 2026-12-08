@@ -70,8 +70,20 @@ export const TURN_PAGE = 60;
 /** How often the conversation is polled for new items. */
 export const CONVERSATION_POLL_MS = 2000;
 
-/** Newest sequence window read first so the latest turns render before the whole history is backfilled. */
-export const CONVERSATION_TAIL_WINDOW = 1000;
+/** R25A/D134: the newest page opened first, and the size of each "Show earlier" page. */
+export const CONVERSATION_PAGE_SIZE = 500;
+
+/** R25A/D134: when the newest page holds no session, page back for one, bounded to this many pages in total. */
+export const SESSION_LOOKBACK_MAX_PAGES = 10;
+
+/** A principal activation's `session.started` item carries the session facts shown beside the conversation. */
+function isPrincipalSession(it: ConversationItem): boolean {
+  return it.kind === "session.started" && it.actor_role === "principal";
+}
+
+function hasPrincipalSession(items: ConversationItem[]): boolean {
+  return items.some(isPrincipalSession);
+}
 
 /**
  * Append only items not already held and keep ascending sequence order. A poll that brings nothing returns the same
@@ -169,6 +181,10 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   const [page, setPage] = useState<ConversationPage>({ items: [], next_after: 0, messages: [] });
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  // R25A/D134: whether older items exist on the server, and the state of a "Show earlier" page read.
+  const [earlier, setEarlier] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [earlierError, setEarlierError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [mode, setMode] = useState<Mode>("chat");
   const [executeDirect, setExecuteDirect] = useState(false);
@@ -199,13 +215,12 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   const lastCount = useRef(0);
   const restore = useRef<{ h: number; top: number } | null>(null);
   const sentTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The newest sequence in the snapshot lets the first load show the tail before backfilling all pages.
-  const headSeqRef = useRef<number | null>(null);
-  headSeqRef.current = snapshot?.head_seq ?? null;
+  // Older turns added by "Show earlier" are not new arrivals: they must not count toward the "N new" jump button.
+  const olderTurns = useRef(0);
 
-  // Large histories (the live project has ~9,000 conversation items): show the newest window first, read the full
-  // history once for "Show earlier", then poll only items after the newest one already held. The poll must not depend
-  // on `liveTick`, or every streamed event would cancel an in-flight multi-page read and restart it.
+  // R25A/D134: open on the newest page instead of reading ~9,000 items from after=0, then poll only items after the
+  // newest one already held. The poll must not depend on `liveTick`, or every streamed event would cancel an in-flight
+  // read and restart it.
   useEffect(() => {
     let alive = true;
     let inFlight = false;
@@ -213,12 +228,16 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     let lastSeq = 0;
     setPage({ items: [], next_after: 0, messages: [] });
     setLoaded(false); setLimit(TURN_PAGE); setError(null);
+    setEarlier(false); setLoadingEarlier(false); setEarlierError(null);
     lastCount.current = 0; atBottomRef.current = true; setAtBottom(true); setUnseen(0);
+    olderTurns.current = 0;
 
-    const apply = (p: ConversationPage, replace: boolean) => {
+    const apply = (items: ConversationItem[], messages: ConversationPage["messages"], replace: boolean) => {
       setPage((prev) => {
-        const items = replace ? p.items : mergeConversation(prev.items, p.items);
-        const next: ConversationPage = { items, next_after: p.next_after, messages: p.messages };
+        const merged = replace ? items : mergeConversation(prev.items, items);
+        const next: ConversationPage = {
+          items: merged, next_after: merged.length ? merged[merged.length - 1].seq : 0, messages,
+        };
         return pageKey(prev) === pageKey(next) ? prev : next;
       });
     };
@@ -228,34 +247,36 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
       inFlight = true;
       try {
         if (!initialDone) {
-          const head = headSeqRef.current;
-          if (typeof head === "number" && head > CONVERSATION_TAIL_WINDOW) {
-            try {
-              const tail = await bridge.conversation(projectId, head - CONVERSATION_TAIL_WINDOW);
-              if (!alive) return;
-              if (tail.items.length > 0) {
-                lastSeq = tail.next_after;
-                apply(tail, true);
-                setError(null); setLoaded(true);
-              }
-            } catch {
-              // A failed tail read falls through to the full read, which reports the error.
-            }
-          }
-          // One full read gives "Show earlier" its history; the poll below never repeats it.
-          const full = await bridge.conversation(projectId, 0);
+          const latest = await bridge.conversationLatest(projectId, CONVERSATION_PAGE_SIZE);
           if (!alive) return;
+          let items = latest.items;
+          let more = latest.earlier ?? false;
+          let pages = 1;
+          // The session facts come from a `session.started` item. When the newest page does not hold one, page back
+          // until it appears or no older items remain, bounded so a session-less project still renders quickly.
+          while (!hasPrincipalSession(items) && more && pages < SESSION_LOOKBACK_MAX_PAGES) {
+            const cursor = items.length ? items[0].seq : latest.first_seq;
+            if (typeof cursor !== "number") { more = false; break; }
+            const older = await bridge.conversationBefore(projectId, cursor, CONVERSATION_PAGE_SIZE);
+            if (!alive) return;
+            pages += 1;
+            items = older.items.concat(items);
+            more = older.earlier ?? false;
+          }
           initialDone = true;
-          lastSeq = full.next_after;
-          apply(full, true);
+          lastSeq = Math.max(latest.next_after, items.length ? items[items.length - 1].seq : 0);
+          apply(items, latest.messages, true);
+          setEarlier(more);
           setError(null); setLoaded(true);
         } else {
+          // Only items after the newest one held; the whole history is never re-read.
           const p = await bridge.conversation(projectId, lastSeq);
           if (!alive) return;
-          lastSeq = p.next_after;
-          apply(p, false);
+          lastSeq = Math.max(lastSeq, p.next_after);
+          apply(p.items, p.messages, false);
         }
       } catch (e) {
+        // Leave initialDone false so a failed newest-page read is retried as the newest page, never from after=0.
         if (alive) { setError(String(e)); setLoaded(true); }
       } finally {
         inFlight = false;
@@ -342,9 +363,15 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     atBottomRef.current = true; setAtBottom(true); setUnseen(0);
   }, []);
 
-  // Follow new turns only while the owner is reading the latest; otherwise count them for the jump button.
+  // Follow new turns only while the owner is reading the latest; otherwise count them for the jump button. Turns
+  // prepended by "Show earlier" are older, not new, so they never count toward the unseen badge.
   useLayoutEffect(() => {
-    const added = turns.length - lastCount.current;
+    let added = turns.length - lastCount.current;
+    if (added > 0 && olderTurns.current > 0) {
+      const older = Math.min(added, olderTurns.current);
+      olderTurns.current -= older;
+      added -= older;
+    }
     if (added > 0) {
       if (atBottomRef.current || lastCount.current === 0) scrollToBottom(lastCount.current !== 0);
       else setUnseen((u) => u + added);
@@ -354,11 +381,11 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
 
   useLayoutEffect(() => { if (working && atBottomRef.current) scrollToBottom(false); }, [working, scrollToBottom]);
 
-  // Keep the reading position when earlier turns are revealed above it.
+  // Keep the reading position when earlier turns are revealed above it (local reveal or a prepended server page).
   useLayoutEffect(() => {
     const el = scroller.current, r = restore.current;
     if (el && r) { el.scrollTop = el.scrollHeight - r.h + r.top; restore.current = null; }
-  }, [limit]);
+  }, [limit, page.items.length]);
 
   function onScroll() {
     const el = scroller.current;
@@ -368,10 +395,41 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     if (bottom) setUnseen(0);
   }
 
-  function showEarlier() {
+  async function showEarlier() {
     const el = scroller.current;
     if (el) restore.current = { h: el.scrollHeight, top: el.scrollTop };
-    setLimit((l) => l + TURN_PAGE);
+    // Turns already held are revealed first (they are one click away); only then is the previous server page read.
+    if (hidden > 0) {
+      setLimit((l) => l + TURN_PAGE);
+      return;
+    }
+    const cursor = page.items[0]?.seq;
+    if (!earlier || loadingEarlier || typeof cursor !== "number") {
+      restore.current = null;
+      return;
+    }
+    setLoadingEarlier(true);
+    setEarlierError(null);
+    try {
+      const p = await bridge.conversationBefore(projectId, cursor, CONVERSATION_PAGE_SIZE);
+      const added = buildTurns(p.items).length;
+      olderTurns.current += added;
+      setPage((prev) => {
+        const items = mergeConversation(prev.items, p.items);
+        const next: ConversationPage = {
+          items, next_after: items.length ? items[items.length - 1].seq : prev.next_after, messages: prev.messages,
+        };
+        return pageKey(prev) === pageKey(next) ? prev : next;
+      });
+      setEarlier(p.earlier ?? false);
+      if (added > 0) setLimit((l) => l + added);
+      if (p.items.length === 0) restore.current = null;
+    } catch (e) {
+      restore.current = null;
+      setEarlierError(String(e));
+    } finally {
+      setLoadingEarlier(false);
+    }
   }
 
   // Autosize the composer to its content (bounded; CSS sets the minimum).
@@ -555,11 +613,14 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
                 </div>
               </div>
             )}
-            {hidden > 0 && (
+            {(hidden > 0 || earlier) && (
               <div className="pw-earlier">
-                <button type="button" className="btn ghost" onClick={showEarlier}>
-                  Show earlier ({hidden} older {hidden === 1 ? "entry" : "entries"})
+                <button type="button" className="btn ghost" onClick={() => void showEarlier()} disabled={loadingEarlier}>
+                  {hidden > 0
+                    ? `Show earlier (${hidden} older ${hidden === 1 ? "entry" : "entries"})`
+                    : loadingEarlier ? "Loading earlier…" : "Show earlier"}
                 </button>
+                {earlierError && <span role="alert" className="pw-earlier-error">{earlierError}</span>}
               </div>
             )}
             {visible.map((t) => {
