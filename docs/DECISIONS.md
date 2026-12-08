@@ -3447,3 +3447,23 @@ Both passed when run alone. The machine was also running an unrelated heavy test
 - **Promotion fix.** The two R22GO Tauri source checks skip in a runtime snapshot, which carries no desktop sources;
   the repository gate runs them. Promotion of `0323a16bb815` was refused on exactly these two tests
   (1782 passed, 2 failed).
+
+## D145 — Goals, not orders: how the principal reads owner and advisor prompts (owner mandate PRINCIPLE, standing)
+
+**Decision.**
+- **Goals are binding; suggestions are not.** Owner and advisor prompts state goals, constraints and acceptance
+  criteria. Their implementation suggestions are suggestions, not orders.
+- **A better way is taken and reported.** When the principal sees a better way to the same goal, it takes it and says
+  in the report what it did differently and why.
+- **Fixed, never the principal's to change:**
+  - the binding safety rules (AGENTS.md, CLAUDE.md);
+  - owner decisions on scope, spending, pushing, ownership and destructive actions;
+  - the D8 and D26 evidence standards.
+- **Disagreement goes to the owner.** If the principal disagrees with one of those, it argues the case and the owner
+  decides. It never works around them.
+- **First applications (same batch):**
+  - **R22GO checks.** They skip only inside a runtime snapshot: a `MANIFEST.json` with a commit and no
+    `apps/desktop/` file. In the repository, a moved or deleted Tauri file fails. A test checks the decision itself.
+    (The owner's note asked that the gate tell the difference; the manifest is the existing, exact signal.)
+  - **G25.** The owner-only refusals are cooperative at Medium (N1 class). The principal at Low closes it, together
+    with G23 (LIVE_PLAN security track item 3).

@@ -23,8 +23,27 @@ from test_gateway import pair, remote  # noqa: F401 - fixture
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "command_center"
 TAURI = ROOT / "apps" / "desktop" / "src-tauri"
-# The runtime snapshot carries no desktop sources; these checks run in the repository gate (dcc gate run).
-NEEDS_TAURI = pytest.mark.skipif(not (TAURI / "tauri.conf.json").is_file(), reason="no desktop sources (runtime snapshot)")
+
+
+def _runtime_snapshot_without_desktop() -> bool:
+    """True only inside a runtime snapshot (`dcc runtime snapshot` writes MANIFEST.json with the commit and the file
+    list) that carries no desktop sources. The repository has no MANIFEST.json, so there a moved or deleted Tauri file
+    fails instead of skipping (owner mandate PRINCIPLE, note 1)."""
+    m = ROOT / "MANIFEST.json"
+    if not m.is_file():
+        return False
+    try:
+        man = json.loads(m.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    files = man.get("files") or {}
+    names = files if isinstance(files, list) else list(files)
+    return bool(man.get("commit")) and not any(str(n).replace("\\", "/").startswith("apps/desktop/") for n in names)
+
+
+IN_SNAPSHOT = _runtime_snapshot_without_desktop()
+NEEDS_TAURI = pytest.mark.skipif(IN_SNAPSHOT, reason="runtime snapshot without desktop sources; the repository gate "
+                                                    "runs this check")
 SECRET = "sk-synthetic-r22go-not-a-real-key-9876543210"
 
 CREDENTIAL_PATHS = ["credentials", "credential", "keys", "secrets", "settings/keys", "settings/credentials",
@@ -121,6 +140,25 @@ def test_a_failed_save_never_prints_the_key(tmp_path):
 
 
 # 5. Tauri: capabilities, launcher argv, native logs --------------------------------------------------------------
+
+def test_the_tauri_checks_skip_only_in_a_runtime_snapshot(tmp_path, monkeypatch):
+    """The skip is decided by the snapshot manifest, never by a missing file: in the repository both files exist."""
+    global ROOT
+    if not IN_SNAPSHOT:
+        assert (TAURI / "tauri.conf.json").is_file() and (TAURI / "src" / "main.rs").is_file()
+    real = ROOT
+    try:
+        ROOT = tmp_path                                                    # no manifest: a repository, never skip
+        assert _runtime_snapshot_without_desktop() is False
+        (tmp_path / "MANIFEST.json").write_text(json.dumps({"commit": "abc", "files": {"src/x.py": "h"}}),
+                                                encoding="utf-8")
+        assert _runtime_snapshot_without_desktop() is True                 # a snapshot without desktop sources
+        (tmp_path / "MANIFEST.json").write_text(json.dumps({"commit": "abc", "files": {
+            "apps/desktop/src-tauri/tauri.conf.json": "h"}}), encoding="utf-8")
+        assert _runtime_snapshot_without_desktop() is False                # a snapshot that has them runs the checks
+    finally:
+        ROOT = real
+
 
 def _handlers() -> list[str]:
     main = (TAURI / "src" / "main.rs").read_text(encoding="utf-8")

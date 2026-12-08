@@ -708,6 +708,10 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: f
             if only and name not in only:
                 continue
             argv, cwd, env, limit = plan[name]
+            # Windows resolves the program with this process's PATH, not the child's: resolve it with the step's
+            # PATH (cargo lives in ~/.cargo/bin; found by the first D144 gate, 2026-12-08)
+            exe = shutil.which(argv[0], path=(env or os.environ).get("PATH"))
+            argv = [exe or argv[0], *argv[1:]]
             if not cwd.is_dir():
                 rec["steps"].append({"step": name, "skipped": f"{cwd} not present"})
                 continue
@@ -720,9 +724,10 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: f
                     code = None
                 except OSError as exc:
                     code, rec["error"] = None, f"{name}: {exc}"[:300]
-            tail = (out_dir / f"{name}.out").read_bytes()[-2000:].decode("utf-8", "replace").strip().splitlines()
+            tail = (out_dir / f"{name}.out").read_bytes()[-6000:].decode("utf-8", "replace").strip().splitlines()
+            counts = [l.strip() for l in tail if re.search(r"(passed|failed|test result|error)", l)]
             rec["steps"].append({"step": name, "exit_code": code, "duration_s": round(time.time() - t0, 1),
-                                 "summary": tail[-1][:300] if tail else ""})
+                                 "summary": (counts or tail or [""])[-1][:300]})
             if code != 0:
                 break
     finally:

@@ -77,6 +77,8 @@ mandates registered in `docs/product/MANDATES.md`. Status at this checkpoint:
 1. Live-state labelling: a migration and recovery procedure for `~\.dcc`, tested on a scratch data root first.
 2. Capability broker (T2, CAPABILITY_BROKER.md): closes N1/N3/N4 together with the labels.
 3. Principal at Low: Claude Code, agent-only Git copy, `CLAUDE_CONFIG_DIR`, principal review and tests at Low.
+   It closes G23 (Git credentials) and G25 (the owner-only command refusals are cooperative at Medium), together
+   with N1 for the principal.
 4. Worker Low PATH should provide an interpreter.
 5. Mount the mobile Re-pair notice.
 6. Re-review package.
