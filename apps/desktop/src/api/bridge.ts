@@ -1,10 +1,12 @@
 // The only way the UI reaches DCC. The bearer token never enters the webview: the Tauri side performs the
 // HTTP calls (DECISIONS D23). Views depend on the `Bridge` interface so they can be tested with `FakeBridge`.
 import type { ActivationInfo, CheckpointCreateResult, CheckpointRecord, CheckpointsInfo, CommandKind, CommandReceipt, CommandRecord, ConversationPage,
+  CredentialRemoveResult, CredentialService, CredentialServicesInfo, CredentialSetResult,
   DccEvent, EventContent, EventPage, ExecutionInfo, GoalsInfo, GoalTreeInfo, HostInfo, PendingDevice,
   PreviewControlResult, PreviewStatus, PreviewsInfo, ProjectSummary, ProviderPolicyApplyResult, ProviderPolicyEntry,
   ProvidersInfo, RemoteConfirmResult, RuntimeSettingsApplyResult, RuntimeSettingValue, RuntimeSettingsInfo,
-  ServicesInfo, Snapshot, TaskDiff, TaskFile, TaskRef, TaskTree, VisualCapture, VisualImage } from "./types";
+  ServiceControlAction, ServiceControlResult, ServicesInfo, Snapshot, TaskDiff, TaskFile, TaskRef, TaskTree,
+  VisualCapture, VisualImage } from "./types";
 
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
@@ -29,6 +31,16 @@ export interface Bridge {
   conversation(projectId: string, after: number): Promise<ConversationPage>;
   /** Supervisor/API lifecycle through the DCC launcher (promoted runtime); resolves with the launcher's output. */
   control(action: ControlAction, projectId?: string): Promise<string>;
+  /** R22A/D123: the services that take an owner key, with whether one is stored. Names and times only. */
+  credentialServices(): Promise<CredentialService[]>;
+  /** R22A/D123: store a key typed in the app. The Tauri side sends it to the launcher on stdin; it is never
+   *  echoed, logged or returned. Resolves with `{name, stored}`. */
+  setCredential(name: string, secret: string): Promise<CredentialSetResult>;
+  /** R22A/D123: remove a stored key. Resolves with `{name, removed}`. */
+  removeCredential(name: string): Promise<CredentialRemoveResult>;
+  /** R22A/D123: keeper, sign-in start and the local API through the launcher (`dcc_control`). Never quotes the
+   *  key: these actions carry no credential. */
+  serviceControl(action: ServiceControlAction): Promise<ServiceControlResult>;
   /** This computer's identity and last discovered profile (harnesses, local runtimes, hardware). Read-only. */
   host(): Promise<HostInfo>;
   /** Execution options per role (manifests), overrides and last applied configuration (D50). Read-only. */
@@ -233,6 +245,42 @@ export class TauriBridge implements Bridge {
   async control(action: ControlAction, projectId?: string): Promise<string> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<string>("dcc_control", { action, projectId: projectId ?? null });
+  }
+
+  /** R22A/D123: `credential_services` prints `{"services": [...]}`; the key value is never part of it. */
+  async credentialServices(): Promise<CredentialService[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const text = await invoke<string>("credential_services");
+    const body = JSON.parse(text) as CredentialServicesInfo;
+    return body.services ?? [];
+  }
+
+  /** R22A/D123: `credential_set({name, secret})` sends the key to the Tauri side, which passes it to the launcher
+   *  on stdin and returns only `{name, stored}` (never the key). */
+  async setCredential(name: string, secret: string): Promise<CredentialSetResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const text = await invoke<string>("credential_set", { name, secret });
+    return JSON.parse(text) as CredentialSetResult;
+  }
+
+  async removeCredential(name: string): Promise<CredentialRemoveResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const text = await invoke<string>("credential_remove", { name });
+    return JSON.parse(text) as CredentialRemoveResult;
+  }
+
+  /** R22A/D123: the keeper/sign-in actions print JSON; `api_start`/`api_restart` print a sentence. Both are typed
+   *  as `ServiceControlResult`, with the sentence in `message`. Launcher failures reject and surface to the caller. */
+  async serviceControl(action: ServiceControlAction): Promise<ServiceControlResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const text = await invoke<string>("dcc_control", { action, projectId: null });
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (isRecord(parsed)) return parsed as ServiceControlResult;
+    } catch {
+      // A plain-text answer (the API lifecycle actions); carry it through.
+    }
+    return { message: text.trim() };
   }
 
   execution(projectId: string): Promise<ExecutionInfo> {
@@ -604,8 +652,16 @@ export class FakeBridge implements Bridge {
                              /** R20A/D117: runtime settings reports keyed by project id; absent = old API. */
                              runtimeSettingsInfo?: Record<string, RuntimeSettingsInfo | null>;
                              /** R20A/D113: the provider policy report; null/absent = old API without the route. */
-                             providersInfo?: ProvidersInfo | null }) {
+                             providersInfo?: ProvidersInfo | null;
+                             /** R22A/D123: the services that take a key; absent = an empty list. */
+                             credentialServicesInfo?: CredentialService[];
+                             /** R22A/D123: the seeded keeper state; absent = disabled and not running. */
+                             keeperInfo?: ServiceControlResult;
+                             /** R22A/D123: the seeded sign-in start state; absent = off. */
+                             autostartInfo?: boolean }) {
     this.pendingDevices = (data.remotePending ?? []).map((d) => ({ ...d }));
+    this.keeperState = { enabled: false, running: false, ...(data.keeperInfo ?? {}) };
+    this.autostartState = data.autostartInfo ?? false;
   }
 
   /** Mutable pending list: a successful confirm removes the device; a test may push a device for a poll. */
@@ -648,6 +704,77 @@ export class FakeBridge implements Bridge {
     const error = this.controlErrors[action];
     if (error) throw new Error(error);
     return `${action} ok`;
+  }
+
+  /** R22A/D123: every service-key call, in order. The secret is recorded only so a test can assert it was passed;
+   *  the component never keeps it in state or renders it. */
+  setCredentialCalls: { name: string; secret: string }[] = [];
+  removeCredentialCalls: string[] = [];
+  /** Test helper: force a launcher failure for one service (the key text is surfaced, as the real launcher does). */
+  credentialSetErrors: Record<string, string> = {};
+  credentialRemoveErrors: Record<string, string> = {};
+  /** R22A: every `dcc_control` service action, in order, and its mutable state. */
+  serviceControlCalls: ServiceControlAction[] = [];
+  /** Test helper: force one action to reject, to exercise the error path. */
+  serviceControlErrors: Partial<Record<ServiceControlAction, string>> = {};
+  keeperState: ServiceControlResult;
+  autostartState: boolean;
+
+  async credentialServices(): Promise<CredentialService[]> {
+    return (this.data.credentialServicesInfo ?? []).map((s) => ({ ...s }));
+  }
+
+  async setCredential(name: string, secret: string): Promise<CredentialSetResult> {
+    this.setCredentialCalls.push({ name, secret });
+    const error = this.credentialSetErrors[name];
+    if (error) throw new Error(error);
+    const row = (this.data.credentialServicesInfo ?? []).find((s) => s.name === name);
+    if (row) {
+      row.present = true;
+      row.set_utc = new Date().toISOString();
+    }
+    return { name, stored: true };
+  }
+
+  async removeCredential(name: string): Promise<CredentialRemoveResult> {
+    this.removeCredentialCalls.push(name);
+    const error = this.credentialRemoveErrors[name];
+    if (error) throw new Error(error);
+    const row = (this.data.credentialServicesInfo ?? []).find((s) => s.name === name);
+    const removed = !!row?.present;
+    if (row) {
+      row.present = false;
+      row.set_utc = null;
+    }
+    return { name, removed };
+  }
+
+  async serviceControl(action: ServiceControlAction): Promise<ServiceControlResult> {
+    this.serviceControlCalls.push(action);
+    const error = this.serviceControlErrors[action];
+    if (error) throw new Error(error);
+    switch (action) {
+      case "keeper_status":
+        return { ...this.keeperState };
+      case "keeper_enable":
+        this.keeperState = { ...this.keeperState, enabled: true, running: true };
+        return { enabled: true, started: true };
+      case "keeper_disable":
+        this.keeperState = { ...this.keeperState, enabled: false, running: false };
+        return { enabled: false, running: false };
+      case "autostart_status":
+        return { autostart: this.autostartState };
+      case "autostart_on":
+        this.autostartState = true;
+        return { autostart: true };
+      case "autostart_off":
+        this.autostartState = false;
+        return { autostart: false };
+      case "api_start":
+        return { message: "API starting" };
+      case "api_restart":
+        return { message: "API restarting" };
+    }
   }
   async execution(projectId: string): Promise<ExecutionInfo> {
     const e = this.data.execution?.[projectId];

@@ -1,0 +1,11 @@
+/* R22A/D123: the service-keys table. Signal 2 tokens only (V01). */
+.sk-key-cell { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.sk-key-input {
+  width: 220px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-sunken);
+  color: var(--fg);
+}
+.sk-key-input:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-soft); }
