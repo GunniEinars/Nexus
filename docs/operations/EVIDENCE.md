@@ -1686,3 +1686,20 @@ R21A: files=8 out_of_scope=['apps/desktop/src/views/ConnectionsView.test.tsx'] f
 - The fixture-armed check passed.
 - The normal run on the real screen: 64 checks, 0 failed; the three principal-mode checks passed.
 - Both runs closed their instance gracefully and released the lane.
+
+
+## D125 sign-in qualification: PASSED (2026-12-08, owner reboot and sign-in)
+
+- **Owner observation:** no console windows, no flashes, no focus stealing.
+- **Process evidence (read-only, nothing started by the principal):**
+  - OS boot 07:50:43Z; Winlogon 7001 sign-in 07:51:07Z; explorer.exe 07:51:08Z.
+  - `pythonw.exe "C:\Users\goe\.dcc\bin\dcc.py" keeper run` pid 19680 started 07:55:13Z, parent explorer.exe
+    (pid 9452). This is the Startup-folder shortcut; the principal starts only `python.exe`.
+  - keeper pid 16468 (`pythonw.exe`) 07:55:14Z, logged `started … pythonw.exe`.
+  - dcc-auto supervisor pid 12324 07:55:18Z (keeper log `restarted` 07:55:52Z, after readiness).
+  - nexus-r6-units supervisor pid 12664 07:55:53Z (log 07:55:57Z).
+  - local API pid 22496 07:55:58Z (log `restarted … the owner keeps it`).
+- The supervisors of `dcc`, `nexus-m1-qual` and `toy-calc` stayed down: each had a STOP file from an intentional stop.
+  This is correct, but the keeper status labels them `ok` (cosmetic defect, STATUS_AUDIT §D).
+- Windows ran the Startup item about 4 min after sign-in.
+- Full audit: `docs/status/STATUS_AUDIT_2026-12-08.md`.
