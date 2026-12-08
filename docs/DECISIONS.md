@@ -3319,3 +3319,35 @@ on its own.
   needing a restart, instead of `ok`.
 - The drift check reports `not_configured` with "remote: not configured, local-only" when Tailscale is not installed.
 - Tests: `tests/test_keeper.py`, `tests/test_tailnet.py`.
+
+
+## D141 — R22A conditions met; the AndroidControl clone and its GitHub remote (owner mandates R22GO, GHREMOTE)
+
+**Decision.**
+- **R22A** integrates only with the owner's conditions in place. They are the five no-key tests, the Tauri capability
+  check (credential commands only from the local main window), the launcher argv and native-log check, and no
+  length in `<name>.json`. Evidence is in EVIDENCE "R22GO".
+- **AndroidControl-nexus** (`C:\Users\goe\Build\AndroidControl-nexus`) is a copy of the owner's project; the original
+  is never modified.
+  - It has `git init -b main`, a `.gitignore` (scout reports, `build/`, `.gradle/`, `local.properties`, keystores,
+    IDE files), a secrets scan and a file list before the first commit.
+  - Its `origin` is `https://github.com/GunniEinars/AndroidControl.git`, added after the first local commit.
+  - **NEXUS does not push.** The owner runs the first push, which also confirms Git Credential Manager. Later pushes
+    use the owner Push button (D137).
+
+## D142 — Git identity: the owner's machine identity, and distinguishable NEXUS authorship (owner mandate GITID)
+
+**Decision.**
+- **Owner identity.** The owner set the global Git identity of this machine to `GunniEinars` /
+  `194919830+GunniEinars@users.noreply.github.com` (`git config --global`, owner-authorized).
+- **NEXUS authorship in owner projects.**
+  - **Author:** a commit made by a NEXUS agent is authored `NEXUS (<role>)`, for example `NEXUS (principal)` or
+    `NEXUS (DeepSeek worker)`, with the owner's noreply email.
+  - **Trailer:** the commit carries the trailer `NEXUS-Task: <task id>`, for example `NEXUS-Task: M1-A`.
+  - **Owner commits:** a commit the owner makes or explicitly claims, such as the first AndroidControl commit, uses
+    the owner's identity and has no NEXUS author.
+- **Implementation (H1.3/H1.4).** The worker merge and the integration-branch commits for owner projects set the
+  author and add the trailer. A test checks that an agent commit cannot carry the owner's plain name. NEXUS's own
+  repository (dcc-auto → canonical) keeps its existing procedure.
+- **Flakiness.** Tests that fail only under CPU contention (vitest alongside pytest) are recorded as findings and do
+  not block a gate that passes when rerun on its own.

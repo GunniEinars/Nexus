@@ -1703,3 +1703,33 @@ R21A: files=8 out_of_scope=['apps/desktop/src/views/ConnectionsView.test.tsx'] f
   This is correct, but the keeper status labels them `ok` (cosmetic defect, STATUS_AUDIT §D).
 - Windows ran the Startup item about 4 min after sign-in.
 - Full audit: `docs/status/STATUS_AUDIT_2026-12-08.md`.
+
+## R22GO: the owner's conditions on R22A, and a disclosed principal incident (2026-12-08)
+
+**Conditions met (canonical principal; branch `integ/r22a`).**
+- `tests/test_r22go_credentials.py` has 6 tests. Each one also checks the legitimate path (D26):
+  - **Local API:** there is no credential route. GET returns 404, POST returns 405, and a `set_credential` command
+    kind returns 400. `/v1/providers`, `/v1/autonomy` and `/v1/projects` still answer.
+  - **Remote gateway:** there is no credential route for a paired, confirmed device. `/r/v1/projects` still answers.
+  - **After a save:** no file under the data folder holds the key, in UTF-8, in UTF-16 or as its tail. The metadata
+    file holds only `name` and `set_utc`; the length field `chars` was removed from `credstore.set_secret`.
+  - **Failed save:** no key is printed, whether the store refuses the key (too long) or fails itself (the
+    credentials folder is a file). A save afterwards succeeds.
+  - **Tauri capabilities:**
+    - one window, `main`;
+    - one capability file, `default.json`, with windows `["main"]` and no `remote`;
+    - every permission is `allow-*`, and every command is declared in `build.rs`, which matches `generate_handler!`;
+    - the credential commands are granted only there.
+  - **Launcher:** the argv is `credentials set <name> --stdin`, and the key goes on stdin with `CREATE_NO_WINDOW`.
+    The native code has no print, log or tracing macro outside its tests.
+- `ServiceKeys.test.tsx`: after a save, the key is not in `localStorage`, `sessionStorage` or cookies, and unrelated
+  storage is kept.
+
+**Incident (principal, disclosed to the owner).**
+- While copying AndroidControl to `C:/Users/goe/Build/AndroidControl-nexus`, robocopy was not on PATH.
+- The next step, a PowerShell `Get-ChildItem <path> -Recurse`, was given a path that did not exist. It listed
+  `C:/Users/goe/Build` recursively (file names only).
+- The principal stopped its own background task. No file contents were read, nothing was sent anywhere, and
+  `C:/Users/goe/Build` is not in OneDrive.
+- The copy was then done with Python `shutil.copytree` from the exact source path.
+- **Rule kept:** no recursive listing without an explicit root that has been checked to exist.

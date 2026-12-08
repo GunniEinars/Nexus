@@ -77,8 +77,8 @@ def set_secret(root: Path, name: str, secret: str) -> dict:
     tmp.write_bytes(_dpapi(secret.strip().encode("utf-8"), True))
     os.replace(tmp, d / f"{name}.bin")
     (d / f"{name}.json").write_text(json.dumps({"name": name, "set_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                                                                   time.gmtime()),
-                                                "chars": len(secret.strip())}), encoding="utf-8")
+                                                                                   time.gmtime())}),
+                                     encoding="utf-8")  # R22GO: no length or other property of the key
     return {"name": name, "stored": True}
 
 
