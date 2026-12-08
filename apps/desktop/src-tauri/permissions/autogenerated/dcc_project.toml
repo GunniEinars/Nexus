@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dcc-project"
+description = "Enables the dcc_project command without any pre-configured scope."
+commands.allow = ["dcc_project"]
+
+[[permission]]
+identifier = "deny-dcc-project"
+description = "Denies the dcc_project command without any pre-configured scope."
+commands.deny = ["dcc_project"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-api-unsubscribe"
+description = "Enables the api_unsubscribe command without any pre-configured scope."
+commands.allow = ["api_unsubscribe"]
+
+[[permission]]
+identifier = "deny-api-unsubscribe"
+description = "Denies the api_unsubscribe command without any pre-configured scope."
+commands.deny = ["api_unsubscribe"]
