@@ -526,6 +526,18 @@ if (ws && checks.every((check) => check.ok)) {
     await shot("settings-service-health");
 
     // 2) Principal modes, then the Goal form with its limit inputs visible.
+    // DECIDE9 §3 self-test: NEXUS_DRIVER_SELFTEST=break-principal removes the Principal composer and goal form in
+    // the page (a deliberately broken fixture), so the three principal-mode checks must FAIL. Never set in normal runs.
+    if (process.env.NEXUS_DRIVER_SELFTEST === "break-principal") {
+      await evaluate(() => {
+        const kill = () => document.querySelectorAll("textarea[aria-label='Message to the principal'], form.gf")
+          .forEach((n) => n.remove());
+        new MutationObserver(kill).observe(document.body, { childList: true, subtree: true });
+        kill();
+        return true;
+      });
+      record("selftest fixture armed", true, "break-principal");
+    }
     const principal = await evaluate(pageNav, "Principal");
     record("section principal", principal, principal ? "" : "nav Principal was not found");
     if (principal) {

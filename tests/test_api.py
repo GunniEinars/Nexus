@@ -182,6 +182,23 @@ def test_conversation_includes_owner_and_principal_text_marked_untrusted(served)
     assert conv["messages"][0]["message_id"] == "MSG-1" and conv["messages"][0]["state"] == "queued"
 
 
+def test_conversation_opens_on_the_latest_page_and_pages_backwards(served):
+    """DECIDE9 §4: `before` returns the newest items first-page (ascending) and says whether older ones exist; the
+    app opens on the latest page instead of loading the whole history (the ~20 s first render, 2026-12-08)."""
+    srv, s, state = served
+    import contracts as c
+    ctx = c.RunContext("proj", None, None, "arch-1", "claude", "claude-opus-5-5", "principal", "a.jsonl")
+    s.append([ctx.event("message.final", i, {"role": "assistant", "chars": 1}, content=f"m{i}") for i in range(1, 8)])
+    code, last, _ = get(srv, "/v1/projects/proj/conversation?before=999999999&limit=3")
+    assert code == 200 and [i["content"] for i in last["items"]] == ["m5", "m6", "m7"] and last["earlier"] is True
+    _, prev, _ = get(srv, f"/v1/projects/proj/conversation?before={last['first_seq']}&limit=3")
+    assert [i["content"] for i in prev["items"]] == ["m2", "m3", "m4"] and prev["earlier"] is True
+    _, first, _ = get(srv, f"/v1/projects/proj/conversation?before={prev['first_seq']}&limit=3")
+    assert [i["content"] for i in first["items"]] == ["m1"] and first["earlier"] is False
+    _, inc, _ = get(srv, f"/v1/projects/proj/conversation?after={last['next_after']}")
+    assert inc["items"] == [] and "earlier" not in inc                       # incremental polling unchanged
+
+
 def test_task_diff_and_spec_are_read_only_and_bounded(served, tmp_path):
     srv, s, state = served
     import subprocess as sp

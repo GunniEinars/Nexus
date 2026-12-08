@@ -1650,3 +1650,39 @@ of an already-merged task was checked vacuously (0 files). Fixed (`integrate.tas
 - R24A (acceptance matrix refresh from evidence, with the A21 cross-network row) is queued;
 - R22A (app keys and services screens) and R23A (portability audit) are merged in **dcc-auto** but **not yet in
   canonical**.
+
+
+## DECIDE9: merge-check audit, driver self-test, conversation paging (2026-12-08 01:40–)
+
+**Merge-check audit (D131).**
+- Fixed fork logic over every task merged into **canonical** since LEAD.
+- Project repository: **dcc-auto** `~/.dcc/work/dcc-auto`.
+- Columns: changed files of the task's own commits, out-of-scope files (task report excluded), flagged at worker done,
+  acceptance.
+
+```
+R15A: files=3 out_of_scope=- flagged=- accepted=- in_canonical=True
+R15B: files=5 out_of_scope=- flagged=- accepted=- in_canonical=True
+R16A: files=4 out_of_scope=- flagged=- accepted=- in_canonical=True
+R16B: files=2 out_of_scope=- flagged=- accepted=- in_canonical=True
+R17A: files=2 out_of_scope=- flagged=- accepted=- in_canonical=True
+R18A: files=2 out_of_scope=- flagged=- accepted=- in_canonical=True
+R19A: files=3 out_of_scope=- flagged=- accepted=- in_canonical=True
+R19B: files=3 out_of_scope=- flagged=- accepted=- in_canonical=True
+R19C: files=4 out_of_scope=- flagged=- accepted=- in_canonical=True
+R20A: files=10 out_of_scope=- flagged=- accepted=- in_canonical=True
+R20B: files=10 out_of_scope=- flagged=- accepted=- in_canonical=True
+R21A: files=8 out_of_scope=['apps/desktop/src/views/ConnectionsView.test.tsx'] flagged=['apps/desktop/src/views/ConnectionsView.test.tsx'] accepted={'by': 'principal', 'role': 'principal', 'record': 'D129'} in_canonical=True
+```
+
+- **Result:** no unaccepted out-of-scope file. R20A and R20B touch disjoint files (settings/connections/api versus
+  mobile).
+- **Mutation:** `test_d131_…` under the old fork logic fails with "DID NOT RAISE Refused".
+
+**Screenshot-driver self-test (D134 proof).**
+- The promoted runtime `7f4563ad70fe` and the release build of `7f4563a` (same desktop source) were used.
+- `NEXUS_DRIVER_SELFTEST=break-principal`: 65 checks, 4 failed. These were `principal mode Chat`, `principal mode
+  Plan`, `principal mode Goal` ("did not render") and `goal form limits visible` (it depends on the removed goal form).
+- The fixture-armed check passed.
+- The normal run on the real screen: 64 checks, 0 failed; the three principal-mode checks passed.
+- Both runs closed their instance gracefully and released the lane.

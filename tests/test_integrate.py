@@ -175,3 +175,33 @@ def test_a_task_already_merged_in_the_project_is_still_checked_against_its_own_c
     tasks.write_text(json.dumps(data))
     with pytest.raises(ig.Refused, match="src/other.py"):
         ig.integrate(tasks, project, target, "T1", dry_run=True)
+
+
+def _merged_in_project(tmp_path, files):
+    """A task merged into the project base (as dcc-auto does) before canonical integration; the target lags."""
+    project = _repo(tmp_path / "project")
+    target = tmp_path / "target"
+    subprocess.run(["git", "clone", "-q", str(project), str(target)], check=True)
+    git("checkout", "-q", "-b", "t1-branch", cwd=project)
+    for rel, text in files.items():
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(text)
+    git("add", "-A", cwd=project)
+    git(*GIT_ID, "commit", "-q", "-m", "task 1", cwd=project)
+    git("checkout", "-q", "main", cwd=project)
+    git(*GIT_ID, "merge", "--no-ff", "-q", "-m", "merge task 1 in the project", "t1-branch", cwd=project)
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text(json.dumps({"T1": {"state": "MERGED", "branch": "t1-branch", "base": "main",
+                                        "write_scope": ["src/feature.py"]}}))
+    return tasks, project, target
+
+
+def test_d131_a_project_merged_task_with_an_out_of_scope_file_is_flagged_and_an_in_scope_one_passes(tmp_path):
+    """D131 (DECIDE9 §2): the vacuous-pass bug let any task already merged in dcc-auto through the canonical gate.
+    Bad path: an out-of-scope file is refused. Legitimate path (D26): an in-scope task merges."""
+    tasks, project, target = _merged_in_project(tmp_path / "bad", {"src/feature.py": "ok\n", "README.md": "x\n"})
+    with pytest.raises(ig.Refused, match="README.md"):
+        ig.integrate(tasks, project, target, "T1")
+    tasks, project, target = _merged_in_project(tmp_path / "ok", {"src/feature.py": "ok\n"})
+    out = ig.integrate(tasks, project, target, "T1")
+    assert out["merged"] and out["files"] == 1 and (target / "src" / "feature.py").read_text() == "ok\n"

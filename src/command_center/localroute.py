@@ -170,7 +170,8 @@ commands. Never install software or change system settings."""
 # Bash denies repeated in object form: per-agent rules come after the global ones and the last match wins, so a plain
 # "bash": "allow" would silently cancel the owner's global denies (docs/research/harnesses/lighter-local-harnesses.md).
 LEAN_BASH_DENY = ("winget *", "*winget install*", "choco *", "msiexec*", "*msiexec *", "*-Verb RunAs*",
-                  "*-verb runas*", "npm install -g*", "npm i -g*", "*.msi *", "Start-Process * -Verb*")
+                  "*-verb runas*", "npm install -g*", "npm i -g*", "*.msi *", "Start-Process * -Verb*",
+                  "tailscale*", "*tailscale *", "*tailscale.exe*")  # D133
 
 
 def lean_agent() -> dict:

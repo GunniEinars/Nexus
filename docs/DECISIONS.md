@@ -3081,3 +3081,104 @@ spread across machines and networks. LIVE_PLAN carries this order.
 
 **Also (DECIDE8 §7).** Inference-guard `allow` lines now carry the usage `mode` (test
 `test_allow_lines_record_the_policy_mode`).
+
+
+## D131 — Merge-check audit after the vacuous-pass bug, and its regression test (DECIDE9 §1–§2)
+
+**Audit.**
+- The scope check was re-run with the fixed fork logic (D129) over **every task merged into canonical** since the
+  principal took charge: R15A–R21A, which covers both canonical merges made after R19B introduced the bug.
+- Per task: files, out-of-scope files, flagged files, acceptance.
+- Result: **no unaccepted out-of-scope file.** The only out-of-scope file is R21A's
+  `apps/desktop/src/views/ConnectionsView.test.tsx`, accepted by the **principal** with record D129.
+- The full table is in EVIDENCE.md ("DECIDE9: merge-check audit").
+
+**Regression.**
+- `tests/test_integrate.py::test_d131_a_project_merged_task_with_an_out_of_scope_file_is_flagged_and_an_in_scope_one_passes`:
+  - bad path: a task merged in the project with `README.md` outside its scope is refused at canonical integration;
+  - legitimate path: an in-scope merged task merges with 1 file.
+- **Mutation check:** with the old fork logic (`merge-base(base, branch)`) swapped back in, the test fails
+  ("DID NOT RAISE Refused"), so it would have caught the bug.
+
+## D132 — Cross-network route approved: Tailscale Personal, free plan (DECIDE9 §5)
+
+**Decision.**
+- The owner approved the route in `docs/research/mobile/CROSS_NETWORK_RECOMMENDATION.md`: Tailscale Personal, free
+  plan.
+- **Non-commercial use confirmed by the owner:** NEXUS is the owner's personal project. **If that ever changes, this
+  route must be re-decided before continued use.**
+- No paid plan, no payment method.
+- The owner performs the one-time administrator install from `docs/operations/TAILSCALE_OWNER_SETUP.md`, which
+  includes the Authenticode publisher check `O=Tailscale Inc.` with status `Valid`.
+- Agents never elevate and never run the tailscale CLI (D133).
+
+**Still to build** (RC-blocking per D127 #6):
+- the fixed gateway port;
+- connectivity shown on both devices;
+- the phone outbox with safe queueing;
+- the QR pairing screen;
+- a real-phone qualification across networks;
+- review question 26.
+
+## D133 — Required hardening of the Tailscale route (DECIDE9 §6–§7)
+
+**Owner-side** (the setup steps):
+- tailnet lock on, with the desktop as signing node;
+- **key expiry on**;
+- port mapping off (`TS_DISABLE_PORTMAPPER=true`);
+- **Funnel never**, with **no `funnel` nodeAttr** in the policy; only the owner edits the policy;
+- ACL: the owner's devices → desktop:443 only;
+- Serve forwards **only** to the mobile gateway port (`dcc remote tailnet-expect --port N`; the local API port is
+  refused).
+
+**NEXUS-side** (`src/command_center/tailnet.py`):
+- `check` reads `tailscale serve status`, `lock status` and `status` (JSON, read-only). It flags:
+  - Funnel anywhere;
+  - any exposed port but 443;
+  - raw TCP forwards;
+  - non-proxy handlers or paths other than `/`;
+  - Serve to the local API port or to any port other than the approved gateway port;
+  - tailnet lock off;
+  - key expiry off.
+- `enforce` writes an owner alert and **disables the mobile path**; `dcc remote enable` is refused while the alert is
+  open; the owner acknowledges with `dcc remote tailnet-ack`.
+- The keeper runs the check **at start and every 5 minutes**. `dcc remote tailnet-check` runs it on demand.
+- Not installed means remote is unavailable, with no alert.
+- Port mapping and the policy cannot be read by the CLI. They are listed as owner-verified, not assumed.
+
+**Agents may not run the tailscale CLI:**
+- `privacy_rules.TAILSCALE_CLI`, applied by `content_free.guard`; it cannot be wrapped;
+- the path-boundary plugin shell rule, in every NEXUS Kilo worker and the owner's global copy;
+- `LOW_BASH_DENY` and `LEAN_BASH_DENY`.
+
+NEXUS's own check runs in the owner's keeper and CLI, outside any agent guard, and keeps working (test with a stub
+CLI). The mobile protections stay unchanged on top.
+
+**Threat model:** `docs/security/THREAT_MODEL.md` §7. **Re-review:** addendum in
+`SECURITY_REREVIEW_PACKAGE_2026-12-06.md`.
+
+**Tests:**
+- `tests/test_tailnet.py` (4): approved configuration ok; every drift named; not installed; disable, alert, refused
+  enable, acknowledge and the legitimate enable; agents refused while the keeper's check works with a stub;
+- `tests/test_path_boundary.py::test_d133_agents_may_not_run_the_tailscale_cli`.
+
+## D134 — The Principal conversation opens on the latest page (DECIDE9 §3–§4)
+
+**Finding.**
+- The desktop loaded the whole conversation, 9,000+ items in 1,000-item pages, before the first render: about 20 s in
+  the real build.
+- The visual driver reported "did not render" for Chat, Plan and Goal because its waits were not awaited.
+
+**Decision.**
+- `GET /v1/projects/{id}/conversation?before=<seq>&limit=N` returns the **latest** N items with seq < before, in
+  ascending order, plus `earlier` and `first_seq` for backward paging. `after` polling is unchanged.
+- The desktop opens on `before=<large>` and pages backwards on "Show earlier". That UI change is delegated as
+  mission R25A.
+- The driver gains a documented self-test switch, `NEXUS_DRIVER_SELFTEST=break-principal`, which removes the
+  composer and the goal form in the page.
+
+**Proof** (EVIDENCE):
+- with the broken fixture, the three principal-mode checks **fail**;
+- on the real screen, they **pass** (64 of 64).
+
+**Tests:** `tests/test_api.py::test_conversation_opens_on_the_latest_page_and_pages_backwards`.

@@ -177,3 +177,16 @@ def test_external_allowlist_denies_everything_but_nexus_paths(tmp_path):
     assert out["permission"]["external_directory"] == rules and out["plugin"] == [path_boundary.plugin_url()]
     off = json.loads(path_boundary.write_overlay_with(tmp_path / "o2.json", None).read_text(encoding="utf-8"))
     assert "permission" not in off                                       # default: the owner's setting is unchanged
+
+
+def test_d133_agents_may_not_run_the_tailscale_cli(tmp_path):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    cases = [("bash", {"command": "tailscale serve status"}, True),
+             ("bash", {"command": '"C:\Program Files\Tailscale\tailscale.exe" funnel 443 on'}, True),
+             ("bash", {"command": "npm test && tailscale up"}, True),
+             ("bash", {"command": "git status"}, False),
+             ("bash", {"command": "cat docs/tailscale.md"}, False)]
+    out = run([{"tool": t, "args": a, "directory": str(proj)} for t, a, _ in cases], tmp=tmp_path)
+    for (t, a, refused), why in zip(cases, out):
+        assert (why is not None and "tailscale CLI" in why) if refused else why is None, (a, why)

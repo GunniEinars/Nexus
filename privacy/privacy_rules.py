@@ -95,6 +95,9 @@ _ENUM_MARKER = re.compile(
     re.I | re.S,
 )
 
+#: D133: the tailscale CLI, in any spelling an agent shell could use (path, .exe, quoted, after an operator).
+TAILSCALE_CLI = re.compile(r"(?:^|[\s;&|(\"'/\\])tailscale(?:\.exe)?(?=[\s\"';&|)]|$)", re.I)
+
 #: Copying a user-folder tree.
 _COPY_MARKER = re.compile(
     r"\bcopy-item\b|\bcopytree\s*\(|\bshutil\.copy\w*\s*\(|\brobocopy\b|\bxcopy\b|\bcp\s|\bcopy\s",
