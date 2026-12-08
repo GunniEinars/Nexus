@@ -828,7 +828,10 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float | None, max_wait
                        f"--hookTimeout={prof['hook_timeout_ms']}"]
     plan = {"pytest": ([sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider"], repo, py_env, 5400),
             "tsc": ([npx, "tsc", "--noEmit"], desktop, None, 900),
-            "vitest": ([npx, "vitest", "run", *vitest_settings, "--reporter=default", "--reporter=json",
+            # D138: --configLoader runner: the default loader writes node_modules/.vite-temp, which is read-only
+            # in a Low worker's linked node_modules (H1.2 qualification Q-VT); the same loader everywhere.
+            "vitest": ([npx, "vitest", "run", "--configLoader", "runner", *vitest_settings, "--reporter=default",
+                        "--reporter=json",
                         f"--outputFile={vitest_json}"], desktop, None, 2700),
             "cargo": (["cargo", "test"], desktop / "src-tauri", cargo_env, 2700)}
 
@@ -871,7 +874,8 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float | None, max_wait
                         report = None
                     files = sorted(str(p) for p in (desktop / "src").rglob("*.test.ts*"))
                     failing = vitest_failures(report, files) or []
-                    rerun = [npx, "vitest", "run", "--maxWorkers=1", f"--testTimeout={prof['test_timeout_ms']}",
+                    rerun = [npx, "vitest", "run", "--configLoader", "runner", "--maxWorkers=1",
+                             f"--testTimeout={prof['test_timeout_ms']}",
                              f"--hookTimeout={prof['hook_timeout_ms']}", *failing]
                 if failing and len(failing) <= RERUN_MAX:
                     rr = run(rerun, cwd, env, limit, f"{name}.rerun.out")

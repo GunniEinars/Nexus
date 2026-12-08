@@ -280,6 +280,26 @@
    "tests": [
     "tests/test_low_toolchain.py::test_the_low_path_is_an_explicit_allowlist"
    ]
+  },
+  {
+   "id": "sandbox-output-crash",
+   "guards": "a sandbox run is reported even when its output cannot be encoded by the console",
+   "file": "src/command_center/orch.py",
+   "old": "    print(data[-20000:].encode(enc, \"replace\").decode(enc, \"replace\"))",
+   "new": "    print(data[-20000:])",
+   "tests": [
+    "tests/test_mode1_preview.py::test_sandbox_output_that_the_console_cannot_encode_is_still_reported"
+   ]
+  },
+  {
+   "id": "low-android-home-is-owners",
+   "guards": "a Low Android build keeps its debug keystore and locks in the agent folder, never the owner's ~/.android",
+   "file": "src/command_center/orch.py",
+   "old": "        out[\"ANDROID_USER_HOME\"] = str(home / \".android\")",
+   "new": "        pass",
+   "tests": [
+    "tests/test_low_toolchain.py::test_the_low_path_is_an_explicit_allowlist"
+   ]
   }
  ]
 }

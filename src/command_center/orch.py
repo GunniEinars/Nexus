@@ -679,6 +679,8 @@ def run_low(argv: list[str], ad: Path, cfg: dict, out, job) -> tuple:
     try:
         env, _dropped = worker_env(child_env(), "", cfg)  # no model -> no route credential
         env = low_worker_env(env, ad)
+        if os.environ.get("NEXUS_IN_HOST_LANE") == "1":  # D146: the caller holds the host lane (sandbox, gate)
+            env["NEXUS_IN_HOST_LANE"] = "1"
         exe = shutil.which(argv[0], path=env.get("PATH")) or lowil.resolve_exe(argv[0])  # the Low PATH's program
         proc = job.spawn_low([exe, *argv[1:]], cwd=str(ad / "repo"), env=env, stdout=out)
     except BaseException:
@@ -688,6 +690,30 @@ def run_low(argv: list[str], ad: Path, cfg: dict, out, job) -> tuple:
 
 
 def sandbox_run(ref: str, argv: list[str], timeout_s: int = 900) -> int:
+    """D81 sandbox under the host heavy lane (H1.2 finding: a sandbox can be a full Gradle build, D144). Inside a
+    run that already holds the lane (NEXUS_IN_HOST_LANE=1) it does not take it again."""
+    root = _data_root()
+    if root is None or os.environ.get("NEXUS_IN_HOST_LANE") == "1":
+        return _sandbox_run(ref, argv, timeout_s)
+    import hostlane
+    who, deadline = f"sandbox {project_id()} {ref}"[:120], time.time() + 1800
+    while True:
+        taken, why = hostlane.acquire(root, who, f"sandbox: {' '.join(argv)}"[:200])
+        if taken:
+            break
+        if time.time() > deadline:
+            print(f"sandbox: the host heavy lane stayed busy for 30 min: {why}", file=sys.stderr)
+            return 3
+        time.sleep(10)
+    os.environ["NEXUS_IN_HOST_LANE"] = "1"  # what this sandbox starts runs inside the lane it holds
+    try:
+        return _sandbox_run(ref, argv, timeout_s)
+    finally:
+        os.environ.pop("NEXUS_IN_HOST_LANE", None)
+        hostlane.release(root, who)
+
+
+def _sandbox_run(ref: str, argv: list[str], timeout_s: int = 900) -> int:
     """D81 (owner mandate SECDEC §1, Option B): the principal runs agent-written code (tests, builds) here instead of in
     its Medium worktree: a fresh Low clone of the task branch or ref, an owned job, no provider credentials, bounded
     time. Prints the output tail; returns the command's exit code (124 on timeout). Under Option B the principal's
@@ -721,7 +747,9 @@ def sandbox_run(ref: str, argv: list[str], timeout_s: int = 900) -> int:
         if guard:
             guard.close()
     data = out_path.read_bytes().decode("utf-8", "replace")
-    print(data[-20000:])
+    # H1.2 finding: vitest prints "✓"; a redirected cp1252 console must not turn the result into a traceback
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(data[-20000:].encode(enc, "replace").decode(enc, "replace"))
     print(f"[sandbox] commit {commit[:12]} at Low integrity, exit {code}, {round(time.time() - start, 1)} s, "
           f"folder {ad}")
     return code
@@ -878,6 +906,8 @@ def low_worker_env(env: dict, ad: Path) -> dict:
             "// NEXUS (D138): Low workers build offline against the owner's read-only dependency cache.\n"
             "gradle.startParameter.offline = true\n", encoding="utf-8")
         out["GRADLE_USER_HOME"] = str(gh)
+    if "ANDROID_HOME" in tc["env"]:  # H1.2 finding: Java's home is the Windows profile, not USERPROFILE; AGP's
+        out["ANDROID_USER_HOME"] = str(home / ".android")  # debug keystore and locks go to the agent's own folder
     out["NEXUS_VITE_CACHE_DIR"] = str(ad / "xdg" / "cache" / "vite")  # vite.config.ts: never inside node_modules
     import agentpython
     out.update(agentpython.runtime_env(config()))  # D83: the adopted runtime's test site; no user site, no bytecode
@@ -2817,6 +2847,7 @@ def runverify(cid: str, name: str) -> None:
         while True:
             taken, why = hostlane.acquire(lane_root, lane_who, f"merge gate {cid}")
             if taken:
+                os.environ["NEXUS_IN_HOST_LANE"] = "1"  # the gate's own runs (Medium or Low) hold this lane
                 break
             if time.time() > deadline or flag.exists():
                 write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": None,

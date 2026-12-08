@@ -67,6 +67,7 @@ def test_the_low_path_is_an_explicit_allowlist(make_env, tmp_path):
     assert "gradle.startParameter.offline = true" in init
     assert env["GRADLE_RO_DEP_CACHE"] == str(tc / "gradle-cache")
     assert env["NEXUS_VITE_CACHE_DIR"].startswith(str(ad))
+    assert env["ANDROID_USER_HOME"] == str(ad / "home" / ".android")    # never the owner's ~/.android (H1.2)
 
 
 def test_without_a_toolchain_the_low_path_is_unchanged(make_env, tmp_path):
