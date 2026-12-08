@@ -537,9 +537,11 @@ if (ws && checks.every((check) => check.ok)) {
           record(`principal mode ${mode}`, false, picked.why);
           continue;
         }
+        // 2026-12-08: these waits were not awaited, so `wanted.ok` read a pending Promise and every mode was reported
+        // as "did not render" (a false failure).
         const wanted = mode === "Goal"
-          ? waitFor(pageGoalFormState, [], (form) => (form && form.present ? form : null), 20000, "goal form")
-          : waitFor(pageHas, ["textarea[aria-label='Message to the principal']"],
+          ? await waitFor(pageGoalFormState, [], (form) => (form && form.present ? form : null), 20000, "goal form")
+          : await waitFor(pageHas, ["textarea[aria-label='Message to the principal']"],
               (value) => (value === true ? true : null), 20000, `principal ${mode} composer`);
         record(`principal mode ${mode}`, wanted.ok, wanted.ok ? "" : `the ${mode} content did not render`);
         await shot(`principal-${mode.toLowerCase()}`);
