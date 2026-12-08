@@ -26,7 +26,7 @@ no installer or distribution (C1).
 |---|---|---|---|
 | H1.1 | Integrate R23A, R24A, R24B and R25A into canonical (gated); R22A after the owner's review package | canonical principal | In progress |
 | H1.0 | "Pause all autonomy" switch (D139) | canonical principal | Next |
-| H1.2 | Workers at Low by default, owner-project toolchain included (D138); toolchain report first | canonical principal (+ worker for tests) | After H1.0 |
+| H1.2 | Workers at Low by default, owner-project toolchain included (D138) | **Done (D150)**: qualified at Low (Python, vitest, Android offline build+test), containment evidence; Rust at Low and an OS boundary for adb remain | canonical principal (+ worker for tests) | After H1.0 |
 | H1.3 | Project setup entirely in the app, Git first-class (D137) | principal (backend), worker (UI) | — |
 | H1.4 | Owner approval: integration branch → local merge to main; owner Push | principal + worker | — |
 | H1.5 + H1.7 | Stable built app with Start-menu shortcut; updates from the app | canonical principal | — |

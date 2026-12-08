@@ -479,7 +479,9 @@ def security_profile(cfg: dict) -> str:
       the principal is a TRUSTED Medium-integrity component whose owner-only compliance stays cooperative. Not Mode 1.
     - `mode1`, `mode2`: known but not available here; requesting them refuses dispatch. A requested profile is never
       silently replaced by a weaker one, and an unknown value is refused too."""
-    prof = str(cfg.get("security_profile") or "mode0")
+    # D138 (H1.2): workers run at Low by default; a configuration without a profile fails closed to Low (its
+    # dispatch is refused if the Low prerequisites are missing; it never runs at Medium unless mode0 is chosen)
+    prof = str(cfg.get("security_profile") or RESTRICTED_WORKERS)
     prof = PROFILE_ALIASES.get(prof, prof)
     if prof in PROFILES_NOT_AVAILABLE:
         raise RuntimeError(f"security_profile {prof!r} requested but not available: {PROFILES_NOT_AVAILABLE[prof]}; "

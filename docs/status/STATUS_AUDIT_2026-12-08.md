@@ -192,7 +192,7 @@ terminal or the canonical principal.
 | # | What | Status today | Size (estimate) | Depends on | Who |
 |---|---|---|---|---|---|
 | H1.1 | Integrate R22A, R23A, R24A, R24B and R25A into canonical; deploy | done in dcc-auto | S (≤1 mission) | freeze lifted | Principal |
-| H1.2 | Low workers by default, including Node and `node_modules` in the Low clone (D128 step 2) | PARTIAL | M (1–2 missions) | H1.1 | Principal, plus a worker for tests |
+| H1.2 | Low workers by default, including Node and `node_modules` in the Low clone | **Done 2026-12-08 (D150)**: QUALIFIED at Low (Q-PY, Q-VT, Q-AC); open: Rust at Low, an OS boundary for adb | M |
 | H1.3 | Owner-project onboarding from the app: the wizard sets principal autonomy, the worker harness link (detected) and the merge target | PARTIAL | M | H1.2 | Principal (backend), worker (UI) |
 | H1.4 | Owner approval before merge into an owner project (diff → approve or reject in the app), merge to a chosen branch | NOT STARTED | M | H1.3 | Principal and worker |
 | H1.5 | Desktop launch without the repository: a Start-menu shortcut to a stable built copy (no installer) | NOT STARTED | S | — | Principal |

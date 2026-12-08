@@ -3654,3 +3654,54 @@ switch, with `paused_by`: "owner: all autonomy" or "project". It comes with a te
     recorded;
   - a test that fails again is a real failure.
   - Catalogued mutations: `gate-rerun-failure-counted-as-pass`, `gate-no-isolated-rerun`.
+
+
+## D150 — H1.2: workers at Low by default, with the owner-project toolchain (D138; mandates H1DIR, R22GO, LOADGATE, QUALDESIGN)
+
+**Decision.**
+- **Low by default.**
+  - A configuration without `security_profile` resolves to `restricted-workers` and fails closed: dispatch is
+    refused if the Low prerequisites are missing, never run at Medium.
+  - `dcc project init` writes `restricted-workers` (and the newest provisioned agent Python) unless the owner chooses
+    `--security-profile mode0`.
+  - The app's project registration (H1.3) uses the same path.
+- **Low toolchain (owner authority, `runtime.low_toolchain`).**
+  - `java_home`, `gradle_home` (an installed distribution), `gradle_ro_dep_cache`, `android_sdk`, `path_dirs`,
+    `ro_links`.
+  - **The Low PATH** is an explicit allowlist: `extra_path`, the agent's Python shims, the listed toolchain folders,
+    the agents' Git, and the Windows system folders. Never the owner's PATH.
+  - A folder holding `adb`, `fastboot`, the emulator or `tailscale` is refused. The SDK is environment only
+    (`ANDROID_HOME`), so `platform-tools` is never on the PATH.
+  - **Gradle:**
+    - `GRADLE_USER_HOME` is in the agent folder;
+    - an init script forces offline;
+    - `GRADLE_RO_DEP_CACHE` is the owner's cache, read-only to Low.
+  - **Android:** `ANDROID_USER_HOME` is in the agent folder. Java's home is the Windows profile, so without it AGP
+    reached for the owner's `~/.android`, and was refused.
+  - **Vite:** `NEXUS_VITE_CACHE_DIR` is outside `node_modules`.
+  - **`ro_links`** (`node_modules`) are junctions made after the clone is labelled, so their targets keep their
+    Medium label and are read-only to Low.
+  - Kilo's bash denies `adb`, `fastboot` and `tailscale`. `run_low` resolves programs with the Low PATH.
+- **Vitest** runs with `--configLoader runner` everywhere: the desktop `test` script and the gate. The default loader
+  writes `node_modules/.vite-temp`, which is read-only at Low (found by Q-VT).
+- **Sandbox runs** take the host heavy lane, because they can be full builds, and pass the lane marker to the runs
+  they start. Their output can no longer crash on a cp1252 console.
+
+**Qualification, real DeepSeek workers at Low, 2026-12-08** (EVIDENCE "H1.2 qualification").
+- Q-PY (Python), Q-VT (desktop vitest) and Q-AC (Android: write, offline build and unit test) were all independently
+  rerun by the principal at Low.
+- They are parked and never merged. `androidcontrol` is a qualification-only CLI registration: base
+  `nexus/qualification`, no principal, never pushed. It is not H1.6 evidence.
+
+**Containment (QUALDESIGN 3).**
+- From a Low context, these were refused: reading `<data root>/credentials`, writing `~/.gradle`, writing the SDK,
+  and `adb`/`tailscale` by name. The toolchain calls succeeded in the same run.
+- **Disclosed:** `adb.exe` by its absolute path runs at Low. Low can execute any readable program, so device access
+  is blocked only by the PATH and Kilo's bash deny, which is not an OS boundary.
+- **Proposal, owner decision:** a Medium no-read-up label on `~/Android/platform-tools` and `~/Android/emulator`.
+  Owner tools at Medium are unaffected.
+
+**Not qualified at Low (disclosed).**
+- Rust (`src-tauri`) tasks. Cargo needs a writable `CARGO_HOME` registry and `target`; that is a follow-up.
+- dcc-auto is switched to Low with Node and the `node_modules` link. A Rust task there will fail at Low until cargo
+  is qualified.

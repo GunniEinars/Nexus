@@ -104,3 +104,31 @@ def test_node_modules_is_linked_read_only_and_never_relabelled(make_env, tmp_pat
     assert lowil.label_of(nm) == before                                    # the target keeps its own label
     assert "LW" not in lowil.label_of(nm)
     assert orch.link_ro(repo, orch.config()) == []                         # idempotent
+
+
+def test_workers_are_at_low_by_default_and_mode0_is_an_explicit_choice():
+    """D138 (H1.2): no profile means restricted-workers (fails closed to Low); mode0 must be chosen."""
+    assert orch.security_profile({}) == orch.RESTRICTED_WORKERS
+    assert orch.security_profile({"security_profile": None}) == orch.RESTRICTED_WORKERS
+    assert orch.security_profile({"security_profile": "mode0"}) == "mode0"      # legitimate path (D26)
+
+
+def test_a_new_project_is_registered_at_low_unless_mode0_is_chosen(tmp_path):
+    import json
+    import subprocess
+    src = Path(__file__).resolve().parents[1] / "src" / "command_center" / "dcc.py"
+    env = {k: v for k, v in os.environ.items() if k not in ("ADCC_ROLE", "ADCC_TASK_ID")}
+    env["DCC_DATA_ROOT"] = str(tmp_path / "data")
+    for name, extra, want in (("lowp", [], "restricted-workers"), ("devp", ["--security-profile", "mode0"], "mode0")):
+        repo = tmp_path / name
+        repo.mkdir()
+        for a in (["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                                 "commit", "-q", "--allow-empty", "-m", "init"]):
+            subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+        r = subprocess.run([sys.executable, str(src), "project", "init", "--id", name, "--repo", str(repo),
+                            "--worker-model", "deepseek/deepseek-flash", "--architect-model", "opus",
+                            "--worker-command", "w.exe", "--architect-command", "a.exe", *extra],
+                           capture_output=True, text=True, env=env, timeout=120)
+        assert r.returncode == 0, r.stderr
+        cfg = json.loads((tmp_path / "data" / "projects" / name / "command_center.json").read_text(encoding="utf-8"))
+        assert cfg["runtime"]["security_profile"] == want, name

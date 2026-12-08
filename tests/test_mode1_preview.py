@@ -191,7 +191,8 @@ def test_unavailable_profiles_are_refused_not_downgraded(make_env, tmp_path, pro
 
 
 def test_profile_names_and_alias():
-    assert orch.security_profile({}) == "mode0"
+    assert orch.security_profile({}) == "restricted-workers"   # D138 (H1.2): Low by default
+    assert orch.security_profile({"security_profile": "mode0"}) == "mode0"
     assert orch.security_profile({"security_profile": "restricted-workers"}) == "restricted-workers"
     assert orch.security_profile({"security_profile": "mode1-preview"}) == "restricted-workers"
 

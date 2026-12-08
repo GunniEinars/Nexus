@@ -300,6 +300,16 @@
    "tests": [
     "tests/test_low_toolchain.py::test_the_low_path_is_an_explicit_allowlist"
    ]
+  },
+  {
+   "id": "low-not-the-default",
+   "guards": "workers run at Low by default (a missing profile is not Medium)",
+   "file": "src/command_center/orch.py",
+   "old": "    prof = str(cfg.get(\"security_profile\") or RESTRICTED_WORKERS)",
+   "new": "    prof = str(cfg.get(\"security_profile\") or \"mode0\")",
+   "tests": [
+    "tests/test_low_toolchain.py::test_workers_are_at_low_by_default_and_mode0_is_an_explicit_choice"
+   ]
   }
  ]
 }

@@ -238,6 +238,16 @@ def render_template(name: str, values: dict) -> str:
     return text
 
 
+def _adopted_agent_python() -> str | None:
+    """The newest provisioned dedicated agent runtime (D83) under ~/.nexus-tools/python, by version folder name."""
+    sys.path.insert(0, str(HERE))
+    import agentpython
+    root = agentpython.tools_root()
+    vers = sorted((p.name for p in root.glob("*") if (p / agentpython.MANIFEST).is_file()),
+                  key=lambda v: [int(x) if x.isdigit() else x for x in re.split(r"[.]", v)]) if root.is_dir() else []
+    return vers[-1] if vers else None
+
+
 def project_init(ns: argparse.Namespace) -> dict:
     refuse_inside_worker("register a project")
     if not ID_RE.match(ns.id):
@@ -277,7 +287,10 @@ def project_init(ns: argparse.Namespace) -> dict:
                     "enforce_write_scopes": True, "architect_stream_input": True,
                     "task_timeout_seconds": 14400, "stall_seconds": 1200,
                     "auth_route": {"claude": {"auth": "subscription"},
-                                   "kilo": {"providers": [ns.worker_model.split("/", 1)[0]]}}},
+                                   "kilo": {"providers": [ns.worker_model.split("/", 1)[0]]}},
+                    # D138 (H1.2): every new project's workers run at Low unless the owner chooses mode0
+                    "security_profile": ns.security_profile,
+                    **({"agent_python": _adopted_agent_python()} if _adopted_agent_python() else {})},
     }
     values = {"PROJECT_NAME": proj["name"], "PROJECT_ID": ns.id, "REPO": repo.as_posix(), "BASE_BRANCH": base,
               "ORCH_CMD": f'python "{(data_root() / "bin" / "dcc.py").as_posix()}" orch {ns.id}',
@@ -1254,6 +1267,8 @@ def main(argv: list[str] | None = None) -> int:
     pi.add_argument("--architect-model", required=True, help="e.g. opus or a full model id")
     pi.add_argument("--max-workers", type=int, default=2)
     pi.add_argument("--cargo", action="store_true", help="rotate CARGO_TARGET_DIR for Rust projects")
+    pi.add_argument("--security-profile", choices=["restricted-workers", "mode0"], default="restricted-workers",
+                    help="D138: workers at Low (default) or trusted development at Medium (explicit choice)")
     pl = pr.add_parser("list"); pl.add_argument("--json", action="store_true"); pl.add_argument("--all", action="store_true")
     pv = pr.add_parser("validate"); pv.add_argument("--repo", required=True); pv.add_argument("--id")
     pa = pr.add_parser("archive"); pa.add_argument("id")

@@ -1960,3 +1960,67 @@ principal activation.
   only the project's own `PAUSE` file; the supervisors' own status files were correct.
 - The fix reports the global switch as `paused: true, paused_by: "owner: all autonomy"`. It comes with a test and
   the catalogue entry `api-reports-global-pause`.
+
+## H1.2 qualification: workers at Low with the owner-project toolchain (2026-12-08 19:40–21:00 UTC, canonical principal)
+
+**Setup.**
+- **Medium baseline.** The AndroidControl clone built offline at Medium with the installed Gradle 8.11.1 and JDK
+  17.0.19: `BUILD SUCCESSFUL` in 2 min 39 s. `testDebugUnitTest` was NO-SOURCE (the project has no tests).
+- **Test path at Medium.** A throwaway worktree with one trivial JUnit test ran offline: 1 test, 0 failures. JUnit
+  4.13.2 and hamcrest are in the cache. The worktree was removed and the clone's `main` is unchanged.
+- **Projects** registered by CLI, qualification only:
+  - `nexus-low-qual`: a clone of canonical `integ/h12`; Node plus a read-only `node_modules` link.
+  - `androidcontrol`: `C:\Users\goe\Build\AndroidControl-nexus`, base `nexus/qualification`; JDK, Gradle, the
+    read-only cache, the SDK as environment.
+  - Both are `restricted-workers`, agent Python 3.14.10, no principal, one worker.
+  - Their supervisors ran on runtime snapshots of `integ/h12` (`288db813510f`, then `484af36ee229`). The promoted
+    runtime was unchanged.
+
+**Containment probe at Low** (androidcontrol sandbox; `whoami /groups` reports `Mandatory Label\Low`).
+- **PATH:** agent `bin`, `jdk17\bin`, `gradle-8.11.1\bin`, the agents' Git `2.52.0\cmd`, and System32 / Windows /
+  PowerShell.
+- **Refused:**
+  - listing `C:\Users\goe\.dcc\credentials` (WinError 5); no credential file is even visible;
+  - writing `C:\Users\goe\.gradle\…` and `C:\Users\goe\Android\…` (Errno 13);
+  - `adb version` by name and `shutil.which("adb")` (not found);
+  - `tailscale version` by name (not found). The absolute path is not installed on this host.
+- **Succeeded (D26):**
+  - `java -version` (17.0.19);
+  - `gradle --offline --version` (8.11.1);
+  - writing the agent's own Gradle home;
+  - reading SDK platform 34 and the read-only cache (`modules-2`);
+  - `git --version`, `python --version` (3.14.10).
+- **Disclosed:** `C:\Users\goe\Android\platform-tools\adb.exe version` by absolute path **ran** at Low (exit 0,
+  "Android Debug Bridge version 1.0.41"). See D150: a proposed no-read-up label, for the owner to decide.
+
+**Worker tasks** (real `deepseek/deepseek-flash` workers at Low; dispatched 19:50; host cap 2 workers).
+
+| Task | Worker | Result |
+|---|---|---|
+| Q-PY | `credit.provider_label` plus `tests/test_credit_label.py`; done 19:52; in scope | Principal rerun at Low on `3917efe`: **3 passed** |
+| Q-VT | `creditText.ts` plus its vitest test; done 19:54; in scope | Worker found the default config loader fails with EPERM on read-only `node_modules/.vite-temp`, which proves the link is read-only to Low. Principal rerun at Low on `3a2cef1` with `--configLoader runner`: **1 file, 2 tests passed** |
+| Q-AC | `QualificationTest.kt`; done 20:13; in scope | Worker's literal command failed (aapt2 path over 260 characters, from the qualification's long scratch `agents_root`); it passed only with an aapt2 override |
+
+**Q-AC, principal reruns of the literal command** (`gradle.bat --offline --no-daemon testDebugUnitTest
+assembleDebug`, at Low, on `2d0b0bc`):
+1. With the short `agents_root` `C:\Users\goe\.nexus-agents\androidcontrol-qual`, aapt2 is fixed, but
+   `validateSigningDebug` was AccessDenied on `C:\Users\goe\.android\debug.keystore.lock`. Java's home is the
+   Windows profile; Low was correctly refused.
+2. With the fix (`ANDROID_USER_HOME` in the agent folder, runtime `484af36ee229`): **`BUILD SUCCESSFUL` in 3 min
+   10 s**.
+   - `QualificationTest`: tests=1, failures=0, errors=0.
+   - `app-debug.apk` 5,571,179 bytes.
+   - The debug keystore was created in the agent's `home\.android`. The owner's `~/.android` files are unchanged
+     (last written 16:34).
+
+**After.**
+- Q-PY, Q-VT and Q-AC are set to `HOLD` ("qualification only: parked, never merged"). The qualification supervisors
+  are stopped.
+- AndroidControl clone: `main` and `nexus/qualification` are both still `b3680f1`; `origin/main` on GitHub is still
+  `b3680f1` (nothing pushed); `q-ac` is parked in `~/.dcc/projects/androidcontrol/worktrees/wt-q-ac`.
+
+**Findings fixed** (D150, each tested and catalogued):
+- the runner config loader for vitest;
+- `ANDROID_USER_HOME`;
+- sandbox runs under the host lane, with the marker passed to Low;
+- sandbox output on a cp1252 console.
