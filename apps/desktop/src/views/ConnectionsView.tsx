@@ -612,33 +612,41 @@ function HarnessDetailBlock({ view }: { view: HarnessView }) {
           <dd className="cv-detail-security"><ReportedOrMissing value={view.securityProfile} /></dd>
         </div>
       </dl>
-      {view.levels !== null && view.levels.length > 0 && (
-        <div className="cv-detail-block cv-detail-levels">
-          <h4 className="cv-subhead">Status levels</h4>
-          <div className="cv-table-wrap">
-            <table className="cv-table cv-harness-table">
-              <thead>
-                <tr>
-                  <th scope="col">Level</th>
-                  <th scope="col">State</th>
-                  <th scope="col">Detail</th>
+      <div className="cv-detail-block cv-detail-levels">
+        <h4 className="cv-subhead">Status levels</h4>
+        <div className="cv-table-wrap">
+          <table className="cv-table cv-harness-table">
+            <thead>
+              <tr>
+                <th scope="col">Level</th>
+                <th scope="col">State</th>
+                <th scope="col">Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.levels !== null && view.levels.length > 0 ? view.levels.map((level) => (
+                <tr key={level.key} data-level={level.key}>
+                  <th scope="row" className="cv-row-name">{level.label}</th>
+                  <td>
+                    <span className={`state-chip tone-${levelTone(level.state)}`}>{level.state}</span>
+                  </td>
+                  <td className="cv-level-detail">{level.detail}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {view.levels.map((level) => (
-                  <tr key={level.key} data-level={level.key}>
-                    <th scope="row" className="cv-row-name">{level.label}</th>
-                    <td>
-                      <span className={`state-chip tone-${levelTone(level.state)}`}>{level.state}</span>
-                    </td>
-                    <td className="cv-level-detail">{level.detail}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              )) : (
+                // R21A: a harness whose discovery reported no levels is stated, never silently omitted: the card must
+                // always say what it knows about its status levels.
+                <tr data-level="unknown">
+                  <th scope="row" className="cv-row-name">Levels</th>
+                  <td><span className="state-chip tone-slate">unknown</span></td>
+                  <td className="cv-level-detail">
+                    not probed: the last discovery reported no status levels for this harness
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
       <div className="cv-detail-block">
         <h4 className="cv-subhead">Quota</h4>
         {view.quota === null ? (

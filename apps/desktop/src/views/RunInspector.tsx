@@ -273,6 +273,7 @@ export function RunInspector(props: {
     { id: "changes", label: "Changes" },
     ...(run.task_id ? [{ id: "files" as const, label: "Files" }, { id: "previews" as const, label: "Previews" }] : []),
   ];
+  const needsRunEvents = tab === "timeline" || tab === "tools" || tab === "usage" || tab === "raw";
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     const i = tabs.findIndex((t) => t.id === tab);
@@ -338,32 +339,33 @@ export function RunInspector(props: {
         </dl>
       </section>
 
-      {error ? (
-        <p role="alert" className="error">{error}</p>
-      ) : events === null ? (
-        <p className="ri-loading"><span className="spinner" aria-hidden /> Loading run events…</p>
+      {error && <p role="alert" className="error">{error}</p>}
+      {moreEvents && events !== null && (
+        <p role="status" className="ri-truncated">showing first {events.length} events; more exist</p>
+      )}
+      {/* R21A: the tab bar renders as soon as the run header does, so a tab can be chosen while the run's events
+          are still loading. Files and Previews do not depend on those events. */}
+      <div className="ri-tabs" role="tablist" aria-label="Run evidence" onKeyDown={onTabKey}>
+        {tabs.map((t) => (
+          <button key={t.id} type="button" role="tab" id={`ri-tab-${t.id}`} data-tab={t.id} aria-selected={tab === t.id}
+                  aria-controls={`ri-panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1} className="ri-tab" onClick={() => setTab(t.id)}>
+            {t.label}
+            {events !== null && t.count !== undefined && <span className="ri-tab-count num">{t.count}</span>}
+          </button>
+        ))}
+      </div>
+
+      {needsRunEvents && events === null ? (
+        !error && <p className="ri-loading"><span className="spinner" aria-hidden /> Loading run events…</p>
       ) : (
         <>
-          {moreEvents && (
-            <p role="status" className="ri-truncated">showing first {events.length} events; more exist</p>
-          )}
-          <div className="ri-tabs" role="tablist" aria-label="Run evidence" onKeyDown={onTabKey}>
-            {tabs.map((t) => (
-              <button key={t.id} type="button" role="tab" id={`ri-tab-${t.id}`} data-tab={t.id} aria-selected={tab === t.id}
-                      aria-controls={`ri-panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1} className="ri-tab" onClick={() => setTab(t.id)}>
-                {t.label}
-                {t.count !== undefined && <span className="ri-tab-count num">{t.count}</span>}
-              </button>
-            ))}
-          </div>
-
           {tab === "timeline" && (
             <div className="ri-panel ri-timeline-grid" role="tabpanel" id="ri-panel-timeline" aria-labelledby="ri-tab-timeline">
               <div className="card ri-timeline">
                 <div className="card-head">
                   <div>
                     <div className="card-title">What happened</div>
-                    <div className="card-sub">Derived from {events.length} recorded events; routine steps are grouped and every entry keeps its evidence.</div>
+                    <div className="card-sub">Derived from {events?.length ?? 0} recorded events; routine steps are grouped and every entry keeps its evidence.</div>
                   </div>
                 </div>
                 {timeline.length === 0 ? (
@@ -525,7 +527,7 @@ export function RunInspector(props: {
                 <div className="card-sub">Every recorded event of this run in sequence order, with its provenance.</div>
               </div></div>
               <ol className="events ri-events">
-                {events.map((e) => (
+                {(events ?? []).map((e) => (
                   <li key={e.seq}>
                     <code>#{e.seq}</code> <span className="ri-ev-time">{e.observed_at_utc}</span> <b>{e.kind}</b>{" "}
                     <span className="muted">{e.provenance}</span>

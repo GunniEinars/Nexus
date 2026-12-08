@@ -396,7 +396,8 @@ export type CommandKind =
   | "cancel_task" | "cancel_principal" | "owner_message" | "approve" | "new_principal_session" | "set_execution"
   | "visual_capture" | "visual_feedback" | "visual_review"
   | "goal_create" | "goal_pause" | "goal_resume" | "goal_cancel" | "goal_edit" | "goal_review"
-  | "set_model" | "set_capacity" | "set_activation_allowance" | "checkpoint_create" | "set_runtime_settings";
+  | "set_model" | "set_capacity" | "set_activation_allowance" | "checkpoint_create" | "set_runtime_settings"
+  | "set_provider_policy";
 
 /** owner_message modes: chat (`message`), plan only, no dispatch (`plan`, D60), plan and execute (`mission`). */
 export type OwnerMessageMode = "message" | "plan" | "mission";
@@ -582,3 +583,86 @@ export interface ExecutionInfo {
   roles: { principal: ExecutionRole; worker: ExecutionRole };
   note: string;
 }
+
+// ---------------------------------------------------------------- owner runtime settings (R20A, D117)
+/** The control type of one registry entry (`runtime_settings.REGISTRY`). */
+export type RuntimeSettingType = "int" | "float" | "bool" | "int_list" | "host_map";
+/** A setting's JSON value. `int_list` is number[], `host_map` is provider -> host:port, `bool` is boolean. */
+export type RuntimeSettingValue = number | boolean | number[] | Record<string, string> | null;
+
+/**
+ * One entry of `GET /v1/projects/{id}/settings` (`runtime_settings.effective`): the registry spec with the
+ * effective value and the registry default. `min`/`max` bound `int`, `float` and each `int_list` element; `max_len`
+ * bounds `int_list` and `host_map`. The app renders the controls from this data and never hard-codes the list.
+ */
+export interface RuntimeSettingEntry {
+  key: string;
+  group: string;
+  type: RuntimeSettingType;
+  label: string;
+  value: RuntimeSettingValue;
+  default: RuntimeSettingValue;
+  min?: number;
+  max?: number;
+  max_len?: number;
+}
+
+export interface RuntimeSettingsInfo {
+  settings: RuntimeSettingEntry[];
+  /** Registry groups in display order (`recovery`, `autonomy`, `resources`). */
+  groups: string[];
+  applies: string;
+}
+
+/** The typed outcome of `set_runtime_settings`, resolved by the bridge and never rejected. */
+export type RuntimeSettingsApplyResult =
+  | { outcome: "applied"; before: Record<string, unknown>; after: Record<string, unknown>; applies: string }
+  | { outcome: "rejected" | "failed"; message: string };
+
+// ---------------------------------------------------------------- provider usage policy (R20A, D113)
+/** A usage mode (`provider_policy.MODES`); `legacy` means the provider has no policy entry. */
+export type ProviderMode = "disabled" | "free_only" | "paid_uncapped" | "paid_capped" | "legacy";
+/** How a provider actually charges (`provider_policy.MECHANISMS`). */
+export type ProviderMechanism = "free_tier" | "prepaid" | "pay_as_you_go" | "subscription" | "local";
+
+/** Owner budgets are estimates only; provider billing is authoritative. Amounts are positive numbers. */
+export interface ProviderBudgets {
+  per_task?: number;
+  daily?: number;
+  monthly?: number;
+}
+
+/** One row of `GET /v1/providers` (`Backend.providers`). Models are names only; the payload never carries keys. */
+export interface ProviderPolicyRow {
+  provider: string;
+  /** The mode in force now (`provider_policy.effective_mode`); `legacy` when there is no policy entry. */
+  mode: ProviderMode;
+  /** The stored mode from the entry, or null when the row has no configured mode. */
+  configured_mode: ProviderMode | null;
+  mechanism: ProviderMechanism | null;
+  budgets: ProviderBudgets;
+  models: string[];
+  problems: string[];
+  changed_utc?: string | null;
+}
+
+export interface ProvidersInfo {
+  providers: ProviderPolicyRow[];
+  /** The report's own sentence about providers without an entry (existing behaviour is unchanged). */
+  legacy: string;
+  modes: ProviderMode[];
+  mechanisms: ProviderMechanism[];
+}
+
+/** The editable fields of `set_provider_policy` (never keys or tokens: credentials stay in `dcc credentials`). */
+export interface ProviderPolicyEntry {
+  mode: ProviderMode;
+  mechanism: ProviderMechanism;
+  budgets?: ProviderBudgets;
+  free_allowance_confirmed?: boolean;
+}
+
+/** The typed outcome of `set_provider_policy`, resolved by the bridge and never rejected. */
+export type ProviderPolicyApplyResult =
+  | { outcome: "applied"; provider: string; before: string; after: string; note: string }
+  | { outcome: "rejected" | "failed"; message: string };
