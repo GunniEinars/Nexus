@@ -33,6 +33,11 @@ export interface Bridge {
   commandStatus(projectId: string, commandId: string): Promise<CommandRecord | null>;
   commands(projectId: string, limit?: number): Promise<CommandRecord[]>;
   conversation(projectId: string, after: number): Promise<ConversationPage>;
+  /** R25A/D134: the newest `limit` items (ascending), so the Principal view opens on the latest turns instead of
+   *  re-reading the whole history. `earlier` says whether older items exist; `first_seq` is the next older cursor. */
+  conversationLatest(projectId: string, limit?: number): Promise<ConversationPage>;
+  /** R25A/D134: the `limit` items just before `firstSeq` (ascending), for "Show earlier" and the session lookback. */
+  conversationBefore(projectId: string, firstSeq: number, limit?: number): Promise<ConversationPage>;
   /** Supervisor/API lifecycle through the DCC launcher (promoted runtime); resolves with the launcher's output. */
   control(action: ControlAction, projectId?: string): Promise<string>;
   /** R22A/D123: the services that take an owner key, with whether one is stored. Names and times only. */
@@ -592,6 +597,18 @@ export class TauriBridge implements Bridge {
       `/v1/projects/${assertProjectId(projectId)}/conversation?after=${a}&limit=${CONVERSATION_PAGE}`), after);
   }
 
+  /** R25A/D134: the newest page. `before` = the largest safe integer, so every stored item qualifies and the API
+   *  returns the last `limit` (ascending) rather than the first. */
+  conversationLatest(projectId: string, limit = 500): Promise<ConversationPage> {
+    return this.conversationBefore(projectId, Number.MAX_SAFE_INTEGER, limit);
+  }
+
+  /** R25A/D134: the page immediately older than `firstSeq` (the API's `first_seq` from the page above it). */
+  conversationBefore(projectId: string, firstSeq: number, limit = 500): Promise<ConversationPage> {
+    const q = new URLSearchParams({ before: String(firstSeq), limit: String(limit) });
+    return this.get<ConversationPage>(`/v1/projects/${assertProjectId(projectId)}/conversation?${q}`);
+  }
+
   async content(projectId: string, seq: number): Promise<EventContent | null> {
     try {
       return await this.get<EventContent>(`/v1/projects/${assertProjectId(projectId)}/events/${seq}/content`);
@@ -939,6 +956,24 @@ export class FakeBridge implements Bridge {
     const c = this.data.conversation?.[projectId] ?? { items: [], next_after: 0, messages: [] };
     const items = c.items.filter((i) => i.seq > after);
     return { items, next_after: items.length ? items[items.length - 1].seq : after, messages: c.messages };
+  }
+
+  /** R25A/D134: slice the seeded history the way `before=` does, so the view's latest-first loading is exercised. */
+  async conversationLatest(projectId: string, limit = 500): Promise<ConversationPage> {
+    return this.conversationBefore(projectId, Number.MAX_SAFE_INTEGER, limit);
+  }
+
+  async conversationBefore(projectId: string, firstSeq: number, limit = 500): Promise<ConversationPage> {
+    const c = this.data.conversation?.[projectId] ?? { items: [], next_after: 0, messages: [] };
+    const older = c.items.filter((i) => i.seq < firstSeq);
+    const items = older.slice(Math.max(0, older.length - limit));
+    return {
+      items,
+      next_after: items.length ? items[items.length - 1].seq : firstSeq,
+      messages: c.messages,
+      earlier: older.length > items.length,
+      first_seq: items.length ? items[0].seq : null,
+    };
   }
 
   private listeners: { projectId: string; after: number; onEvent: (e: DccEvent) => void }[] = [];
