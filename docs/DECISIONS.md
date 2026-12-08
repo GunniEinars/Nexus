@@ -2972,3 +2972,112 @@ Also the guard user-agent test. The Rust code compiles (`cargo check`).
 2. The principal designs the wizard and the link model from it, then splits the work: the protected backend
    (host links, project→link, runtime provisioning) to the principal, the wizard and pairing UI to workers.
 3. A qualification on a clean Windows user account or a second computer (HO2, owner action) proves the result.
+
+
+## D125 — The sign-in start stays on; one real sign-in qualifies it (DECIDE8 §1)
+
+- The owner keeps the D122/D123 sign-in start on: the Startup-folder shortcut running the keeper windowless.
+- The owner performs one real Windows sign-in. EVIDENCE records the result:
+  - no console window and no focus stealing (SILENT);
+  - the keeper running;
+  - the supervisors and the API restored.
+- Until then, the sign-in start is implemented and verified only against a running keeper.
+
+## D126 — Phone sync across networks is in scope (DECIDE8 §2; reverses the earlier v1 exclusion)
+
+**Decision.** The phone must stay in sync with the desktop when they are on different networks. This reverses the
+earlier position that internet remote access was out of version 1. The owner's hard requirements:
+- **Connections:** outbound-only from the desktop. No inbound port, no port forwarding, no UPnP. The local API stays
+  loopback-only.
+- **Encryption:** end to end. A relay or coordination service never sees content or credentials.
+- **Existing protections on top:** signed device requests, host proof, ES256 host-key pinning, rate limits.
+- **Phone scope unchanged:** owner verbs only. No key entry or secret reading on the phone.
+- **Free and open source first (POL1):** authenticity verified on GitHub; free tier only.
+- **No agent elevation:** an administrator install is the owner's, from written steps.
+- **Failure:** a lost connection is visible on both devices and queued safely, with no silent loss.
+
+**Process.**
+- Research comes first; then the owner approves the route; then NEXUS builds it.
+- The recommendation is `docs/research/mobile/CROSS_NETWORK_RECOMMENDATION.md`: primary route Tailscale Personal with
+  tailnet lock, Serve inside the tailnet only and port mapping off; fallback NetBird.
+- **No transport work starts before the owner's approval.**
+- The acceptance matrix gets a row for cross-network mobile sync.
+
+## D127 — PORTABLE items that block the release candidate (DECIDE8 §3)
+
+**Blocking:**
+- #1: no machine-specific paths;
+- #4: keys and billing owner-only (done: D113, D123);
+- #5: every service operable from the app (D123, with R22A finishing the screens);
+- #2: in minimal form, a first-run **checklist** screen;
+- #3: **detection only**, finding each tool and showing its status;
+- #6: phone pairing by QR code plus confirmation code, working across networks (D126).
+
+**Not blocking:** the full wizard, auto-configuring tools, the bundled runtime, the installer (still not authorized,
+C1).
+
+## D128 — Delivery order to the release candidate (DECIDE8 §4)
+
+1. R23 audit (done in dcc-auto as R23A; its gate is pending there).
+2. **dcc-auto workers default to Low (restricted-workers, mode1).**
+3. **DeepSeek through the inference guard**, so workers get a per-run token, never the key.
+4. The cross-network mobile route: research (done), owner approval, build.
+5. First-run checklist and tool detection.
+6. RC qualification.
+
+**Reason (owner).** Medium workers can decrypt the whole credential store (N1). Close that before keys and access
+spread across machines and networks. LIVE_PLAN carries this order.
+
+## D129 — Recorded write-scope acceptance; the principal has its own channel (DECIDE8 §5, owner-adopted proposal)
+
+**Rule.**
+- Any file outside a task's write scope is flagged (D72).
+- An acceptance counts at the canonical merge gate (`dcc integrate`) only when it:
+  - lists **exactly** the flagged files;
+  - names a numbered **DECISIONS entry (D###)** that exists in the target repository.
+- The owner accepts with `approve {scope: "scope:<task>", files, record}`.
+- The principal accepts with the separate command `accept_scope_principal {task, files, record, detail}`. It is refused
+  for any issuer except the principal and is stored with `role: "principal"`.
+- **The principal no longer uses owner-only commands under a general permission.**
+
+**Finding while adopting it.**
+- After the project merged a task, R19B's base (`merge-base(base, branch)`) equals the branch tip. The task's own
+  changes vanished, so every canonical integration after a dcc-auto merge was checked **vacuously** (R19C, R20A and
+  R20B showed 0 files).
+- `integrate.task_fork` now takes the fork from the project's merge commit (its first parent). The re-run dry runs
+  show 4, 10 and 10 files, all in scope.
+
+**Retroactive record: R21A.**
+- On 2026-12-07 the canonical principal accepted R21A's one out-of-scope file,
+  `apps/desktop/src/views/ConnectionsView.test.tsx`, through the owner command path (`approve scope:R21A`, command
+  `r21a-scope-ok`, issued by the CLI under PERMIT).
+- Reason: it is the existing test of the view R21A was assigned to change, and the brief omitted it.
+- Review: two assertions of the old behaviour (no level rows) were replaced by five assertions of the required
+  explicit "unknown" row; the unrelated measured-detail assertion was kept. No assertion was weakened beyond the
+  required behaviour change.
+- R21A entered canonical through the dcc-auto merge commit `3aca526`. After deployment, the principal re-records the
+  acceptance as `accept_scope_principal {task: R21A, record: D129}` so the task record names this entry.
+
+**Tests:**
+- `tests/test_integrate.py`: a record is required, a record missing from DECISIONS is refused, exact files are
+  required, the principal's recorded acceptance merges, and an already-merged task is checked against its own
+  changes;
+- `tests/test_security_d72.py`: the principal channel refuses wrong files, a missing record and the owner issuer, and
+  stores the role.
+
+## D130 — Adapter freeze for 1.0 (DECIDE8 §6)
+
+**Frozen for 1.0** (changes are only fixes, with tests and a DECISIONS entry):
+- **Kilo with DeepSeek**: `kilo run` JSON, and Kilo's ACP transport qualified in QACP1, normalizer `acp` v2;
+- **Claude Code** (the principal);
+- **Groq through the NEXUS inference guard** (D112, D113, D123).
+
+**Research-only until after 1.0:**
+- Codex (MXC, D100);
+- Antigravity (confined, D122);
+- local models (D61);
+- OmniRoute and other gateways;
+- Pi and other lightweight harnesses.
+
+**Also (DECIDE8 §7).** Inference-guard `allow` lines now carry the usage `mode` (test
+`test_allow_lines_record_the_policy_mode`).

@@ -20,6 +20,21 @@ no installer or distribution (C1).
 | **Visual acceptance** | 2026-12-06 packages | 2026-12-07 package after R20 (owner: visual acceptance) |
 | **Security review** | Addendum through D97 | Addendum D98–D118; independent review OP8 |
 
+### Delivery order to the release candidate (owner, DECIDE8 / D128; 2026-12-08)
+
+| # | Step | State |
+|---|---|---|
+| 1 | R23 portability audit (DeepSeek) | Merged in dcc-auto (`436551f`); dcc-auto gate pending; then canonical |
+| 2 | dcc-auto workers default to Low (restricted-workers) | Next (principal) |
+| 3 | DeepSeek through the inference guard (per-run token, no key in workers; closes N1 exposure for workers) | After 2 |
+| 4 | Cross-network phone route: research done (`docs/research/mobile/CROSS_NETWORK_RECOMMENDATION.md`), **owner approval**, then build | Awaiting owner |
+| 5 | First-run checklist and tool detection (D127 #2, #3) | After 4 |
+| 6 | RC qualification (refreshed ACCEPTANCE_MATRIX incl. cross-network row; D130 adapter freeze in force) | Last |
+
+RC-blocking PORTABLE items (D127): #1 no machine paths, #4 keys/billing owner-only (done), #5 services in the app,
+#2 checklist, #3 detection, #6 QR pairing across networks. Rules: no ungated commits in canonical (docs included);
+scope acceptances recorded (D129); every report names the repository of each merge.
+
 ### Working rules (LEAD)
 
 - **Delegation.** Workers (DeepSeek through dcc-auto) take every non-protected module, the UI and research. The
