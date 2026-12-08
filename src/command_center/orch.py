@@ -112,6 +112,7 @@ def ensure_dirs() -> None:
 OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
                                   "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python",
+                                  "low_toolchain",  # D138: what Low workers may execute is the owner's to list
                                   "agy_command", "agy_mode", "agy_task_allowlist", "agy_min_remaining_pct",
                                   "agy_mode0_allowed",
                                   "codex_command", "codex_task_allowlist", "codex_sandbox"})
@@ -556,12 +557,14 @@ def ensure_agent_clone(task: dict, cfg: dict) -> Path:
                 raise
             time.sleep(0.1 * (1 + i // 10))
     lowil.set_label(clone, "LW", no_write_up=True)  # propagates to the moved tree's children
+    link_ro(clone, cfg)  # D138: read-only junctions, made after the label (their targets are never relabelled)
     return ad
 
 
 LOW_BASH_DENY = ("winget *", "*winget install*", "choco *", "msiexec*", "*msiexec *", "*-Verb RunAs*", "*-verb runas*",
                  "npm install -g*", "npm i -g*", "*.msi *",
-                 "tailscale*", "*tailscale *", "*tailscale.exe*")  # D133: agents never run the tailscale CLI
+                 "tailscale*", "*tailscale *", "*tailscale.exe*",  # D133: agents never run the tailscale CLI
+                 "adb", "adb *", "*adb *", "*adb.exe*", "*fastboot*")  # D138: Low workers never talk to a device
 
 
 def mode1_kilo_config(model: str) -> dict:
@@ -663,6 +666,7 @@ def low_exec_checkout(name: str, commit: str, cfg: dict) -> Path:
                 raise
             time.sleep(0.1 * (1 + i // 10))
     lowil.set_label(ad, "LW", no_write_up=True)
+    link_ro(ad / "repo", cfg)  # D138: read-only junctions, made after the label
     return ad
 
 
@@ -670,11 +674,13 @@ def run_low(argv: list[str], ad: Path, cfg: dict, out, job) -> tuple:
     """D81: start argv at Low integrity in the agent folder's clone, inside `job`, with no provider credentials and
     the msys namespace guard held. Returns (process, guard); the caller closes the guard after the run."""
     import lowil
+    import shutil
     guard = lowil.MsysNamespaceGuard(owner_msys_dlls(cfg))
     try:
         env, _dropped = worker_env(child_env(), "", cfg)  # no model -> no route credential
         env = low_worker_env(env, ad)
-        proc = job.spawn_low([lowil.resolve_exe(argv[0]), *argv[1:]], cwd=str(ad / "repo"), env=env, stdout=out)
+        exe = shutil.which(argv[0], path=env.get("PATH")) or lowil.resolve_exe(argv[0])  # the Low PATH's program
+        proc = job.spawn_low([exe, *argv[1:]], cwd=str(ad / "repo"), env=env, stdout=out)
     except BaseException:
         guard.close()
         raise
@@ -862,10 +868,77 @@ def low_worker_env(env: dict, ad: Path) -> dict:
         except FileNotFoundError:
             pass
     shim = agent_python_shims(ad)
-    out["PATH"] = os.pathsep.join(S.extra_path + ([str(shim)] if shim else []) + path)
+    tc = low_toolchain(config())  # D138 (H1.2): only the owner's listed toolchain folders, never the owner's PATH
+    out["PATH"] = os.pathsep.join(S.extra_path + ([str(shim)] if shim else []) + tc["path_dirs"] + path)
+    out.update(tc["env"])
+    if tc["gradle"]:  # Gradle home inside the agent folder; the owner's dependency cache read-only; offline
+        gh = home / ".gradle"
+        (gh / "init.d").mkdir(parents=True, exist_ok=True)
+        (gh / "init.d" / "nexus-offline.gradle").write_text(
+            "// NEXUS (D138): Low workers build offline against the owner's read-only dependency cache.\n"
+            "gradle.startParameter.offline = true\n", encoding="utf-8")
+        out["GRADLE_USER_HOME"] = str(gh)
+    out["NEXUS_VITE_CACHE_DIR"] = str(ad / "xdg" / "cache" / "vite")  # vite.config.ts: never inside node_modules
     import agentpython
     out.update(agentpython.runtime_env(config()))  # D83: the adopted runtime's test site; no user site, no bytecode
     return out
+
+
+#: D138: a Low worker never gets a folder holding these (no device access, no tailnet), whatever the owner lists.
+LOW_PATH_FORBIDDEN = ("adb.exe", "tailscale.exe", "emulator.exe", "fastboot.exe")
+
+
+def low_toolchain(cfg: dict) -> dict:
+    """D138 (H1.2): the Low toolchain the owner configured (install `command_center.json` `runtime.low_toolchain`,
+    owner authority): `java_home`, `gradle_home` (an installed Gradle distribution), `gradle_ro_dep_cache`,
+    `android_sdk` (environment only: none of its folders goes on the PATH), `path_dirs` (e.g. Node) and `ro_links`
+    ({clone-relative path: absolute folder}, linked read-only). Folders that hold a forbidden executable are refused
+    and reported."""
+    tc = cfg.get("low_toolchain") or {}
+    exp = lambda p: Path(os.path.expandvars(os.path.expanduser(str(p))))
+    dirs: list[str] = []
+    env: dict = {}
+    refused: list[str] = []
+
+    def add(d: Path) -> None:
+        if any((d / x).exists() for x in LOW_PATH_FORBIDDEN):
+            refused.append(str(d))
+        elif d.is_dir() and str(d) not in dirs:
+            dirs.append(str(d))
+    if tc.get("java_home"):
+        env["JAVA_HOME"] = str(exp(tc["java_home"]))
+        add(exp(tc["java_home"]) / "bin")
+    if tc.get("gradle_home"):
+        add(exp(tc["gradle_home"]) / "bin")
+    if tc.get("gradle_ro_dep_cache"):
+        env["GRADLE_RO_DEP_CACHE"] = str(exp(tc["gradle_ro_dep_cache"]))
+    if tc.get("android_sdk"):
+        env["ANDROID_HOME"] = env["ANDROID_SDK_ROOT"] = str(exp(tc["android_sdk"]))
+    for d in tc.get("path_dirs") or []:
+        add(exp(d))
+    links = {}
+    for rel, src in (tc.get("ro_links") or {}).items():
+        rel_p = Path(str(rel))
+        if rel_p.is_absolute() or ".." in rel_p.parts or not exp(src).is_absolute():
+            refused.append(f"ro_link {rel}")
+        else:
+            links[str(rel_p)] = str(exp(src))
+    return {"path_dirs": dirs, "env": env, "refused": refused, "ro_links": links,
+            "gradle": bool(tc.get("gradle_home") or tc.get("gradle_ro_dep_cache"))}
+
+
+def link_ro(repo: Path, cfg: dict) -> list[str]:
+    """D138: junction the owner's listed folders (e.g. `apps/desktop/node_modules`) into a Low clone. Created after
+    the clone is labelled, so the target is never relabelled: it keeps its Medium label and stays read-only to Low."""
+    made = []
+    for rel, src in low_toolchain(cfg)["ro_links"].items():
+        target = repo / rel
+        if target.parent.is_dir() and not target.exists() and Path(src).is_dir():
+            subprocess.run([os.environ.get("ComSpec", "C:/Windows/System32/cmd.exe"), "/c", "mklink", "/J",
+                            str(target), src], capture_output=True, creationflags=0x08000000)
+            if target.exists():
+                made.append(rel)
+    return made
 
 
 WORKER_BROKER_VERBS = {"status", "report", "heavy_acquire", "heavy_release"}
