@@ -1,11 +1,13 @@
 # Acceptance matrix (live)
 
-> **Refreshed 2026-12-08 from EVIDENCE/DECISIONS by R24A (worker); principal review pending.**
+> **Refreshed 2026-12-08 by R24A; RC-blocking markers corrected against D126/D127/D130 by R24B (worker); principal review pending.**
 > Rows A01–A20 and V01–V14 were re-derived from `docs/operations/EVIDENCE.md`,
 > `docs/acceptance/OPERATIONAL_AUDIT_2026-12-05.md` (including its dated updates) and `docs/DECISIONS.md` up to D130.
 > The DCC-A0 table is unchanged by this refresh.
-> **RC-blocking** marks the rows that block the release candidate through D127's portability findings
-> (PORTABLE #1–#6 → A01, A18, A19 and A21). D130 freezes adapter work, so no adapter/link item is an RC blocker.
+> **RC-blocking** marks the rows that block the release candidate under D127's PORTABLE numbering: #1 no
+> machine-specific paths; #2 a first-run checklist (minimal form); #3 tool detection only; #4 keys/billing owner-only
+> (done); #5 services operable from the app (done except the unmounted Service keys panel); #6 cross-network phone
+> pairing. D130 freezes adapter work, so no adapter/link item is an RC blocker.
 
 Status of the plan's acceptance gates (§15) and the DCC-A0 operational-bootstrap gates. Levels:
 **REAL** = passed with real providers on the stated version (evidence linked) · **SYNTH** = passed with stub
@@ -42,7 +44,7 @@ Evidence index: `docs/operations/EVIDENCE.md`. Provider facts: `docs/operations/
 
 | ID | Gate | Level | Evidence (EVIDENCE heading or D###) and one-line rationale | RC-blocking |
 |---|---|---|---|---|
-| A01 | Fresh per-user setup | OPEN | R23A / `PORTABILITY_AUDIT` §5 #1–#3; D127: the app cannot bootstrap or promote a runtime, and Python/Git/pytest are assumed, so a fresh computer still needs a terminal first. | **yes** (#1–#3) |
+| A01 | Fresh per-user setup | OPEN | D127 #1–#3; R23A / `PORTABILITY_AUDIT`: a fresh computer still needs a terminal to bootstrap. Under D127 the block is minimal — #1 no machine-specific paths; #2, in minimal form, a first-run "checklist" screen; #3 detection only, finding each tool and showing its status. The full wizard, auto-configuring tools, the bundled runtime and the installer are not blocking (D127). | **yes** (#1–#3) |
 | A02 | Provider route (AUTH-1) | PART | EVIDENCE "Probes 2026-12-04" + A0-10; D25/D26/D105/D113: route is enforced and `apiKeySource` is checked on real runs, but an explicit requested-vs-applied mismatch check for workers is still not demonstrated; live network policy is D105. | — |
 | A03 | Standalone mission from UI | REAL (IDE-closed open) | EVIDENCE "Mission 03" (R5 sent from the desktop) and "R6" (independent project via the app); D42: a real mission was planned, dispatched and merged by the real principal and DeepSeek workers; the Trae-closed run is still the owner procedure (OP6). | — |
 | A04 | Live visibility | PART (REAL data) | EVIDENCE desktop smoke tests 2–3, "W3 UI native end-to-end", "Visual checkpoint, active/idle state, 2026-12-06"; audit Area 1: real tasks, runs, events and observed attribution are shown, but a recorded incremental principal-output stream in the workspace is missing. | — |
@@ -59,14 +61,36 @@ Evidence index: `docs/operations/EVIDENCE.md`. Provider facts: `docs/operations/
 | A15 | Evidence/release | OPEN | D8 (worker numbers verified, never trusted) and the EVIDENCE index: receipts and evidence exist, but no freeze candidate, artifact manifest or release gate is recorded. | — |
 | A16 | Professional UI | PART | EVIDENCE "Visual checkpoint, active state/idle state, 2026-12-06" (14 desktop screens each) and D32 (Signal 2): the NEXUS desktop runs on real data in dark and light; owner visual acceptance and some UX passes are open. | — |
 | A17 | Performance/soak | OPEN | Audit Areas 1/15 (V10/V11 `NOT-STARTED`); a windowed activity view exists but no long-history or soak run is recorded. | — |
-| A18 | Install/upgrade | PART | EVIDENCE "Attribution on real runs (D54) and a real runtime rollback (A0-15)" (promote older, restart, re-promote, workers uninterrupted); R23A / `PORTABILITY_AUDIT` §5 #2–#3; D127: snapshot/promotion and rollback are real, but there is no installer or bundled interpreter and first run is terminal-only. | **yes** (#2–#3) |
-| A19 | Portability | PART | EVIDENCE R1 (disposable repo), R6 (independent project) and "Multi-project concurrency…"; D59; R23A / `PORTABILITY_AUDIT` §5 #5–#6; D127/D130: activation and a second project need no source edits, but a second Windows computer, full host discovery and per-tool linking are not qualified; adapter work is frozen. | **yes** (#5–#6) |
+| A18 | Install/upgrade | PART | EVIDENCE "Attribution on real runs (D54) and a real runtime rollback (A0-15)" (promote older, restart, re-promote, workers uninterrupted); R23A / `PORTABILITY_AUDIT`: snapshot/promotion and rollback are real, but there is no installer or bundled interpreter. D127 excludes the installer and the bundled runtime from RC scope, and no D127 item maps to install/upgrade, so this row is not RC-blocking. | — |
+| A19 | Portability | PART | EVIDENCE R1 (disposable repo), R6 (independent project) and "Multi-project concurrency…"; D59; R23A / `PORTABILITY_AUDIT`: activation and a second project need no source edits, but a second Windows computer and per-tool detection are not qualified. D127 #1 no machine-specific paths; #3 detection only, finding each tool and showing its status (auto-configuring tools and per-tool linking are not blocking); D130 freezes adapter work. | **yes** (#1, #3) |
 | A20 | Owner UAT | OPEN | Audit Area 15 (UX9/A20 `OWNER-ACTION`) and EVIDENCE visual checkpoints ("owner visual acceptance remains open"): the screenshot pack exists but the owner has not accepted it or returned findings. | — |
-| A21 | Cross-network mobile sync | OPEN | D126; EVIDENCE "NEXUS Mobile path" (14/14), "Mobile path re-qualification with host identity" (17/17) and "…gateway re-qualification…" (18/18): loopback gateway, pairing and controls are qualified; a real phone on another network is not. | **yes** (#4) |
+| A21 | Cross-network mobile sync | OPEN | D126; EVIDENCE "NEXUS Mobile path" (14/14), "Mobile path re-qualification with host identity" (17/17) and "…gateway re-qualification…" (18/18): loopback gateway, pairing and controls are qualified; a real phone on another network is not. | **yes** (#6) |
 
-**A21 criteria (D126):** outbound-only; end-to-end encrypted; the existing protections on top; phone scope unchanged; visible failure and safe queueing; a real phone on another network.
+**A21 criteria (D126):** outbound-only from the desktop (no inbound port, port forwarding or UPnP; the local API
+stays loopback-only); end-to-end encrypted (a relay or coordination service never sees content or credentials); the
+existing protections on top (signed device requests, host proof, ES256 host-key pinning, rate limits); phone scope
+unchanged (owner verbs only; no key entry or secret reading on the phone); free and open source first (POL1:
+authenticity verified on GitHub, free tier only); no agent elevation (an administrator install is the owner's, from
+written steps); a lost connection visible on both devices and queued safely with no silent loss; a real phone on
+another network.
 
-**RC-blocking map (D127):** PORTABLE #1–#6 → A01 (#1–#3), A18 (#2–#3), A19 (#5–#6) and A21 (#4). The first-run/bootstrap, installer/runtime, host-discovery/link and cross-network-phone gaps are the release-candidate blockers. D130 freezes adapter work: no new harness adapter is in RC scope, so adapter-dependent portability/link work is frozen rather than blocking, and A21 uses the existing gateway contract.
+**RC-blocking map (D127):**
+- **#1 no machine-specific paths** → A01 and A19 (RC-blocking).
+- **#2 in minimal form, a first-run checklist screen** → A01 (RC-blocking). The full wizard is not blocking.
+- **#3 detection only, finding each tool and showing its status** → A01 and A19 (RC-blocking). Auto-configuring
+  tools and per-tool linking are not blocking.
+- **#4 keys and billing owner-only** → A11 (owner controls; the credential boundary is A14). Done (D113, D123), so
+  not a blocker.
+- **#5 every service operable from the app** → A11. Done (D123; R22A screens) except that the Settings → Service
+  keys panel is built (`apps/desktop/src/settings/ServiceKeys.tsx`) but not yet mounted in the app; not a blocker.
+- **#6 phone pairing by QR code plus confirmation code, working across networks** → A21 (RC-blocking; D126).
+
+A18 is not RC-blocking: D127 excludes the installer and the bundled runtime. The full wizard, auto-configuring tools
+and the bundled runtime are also not blocking. D130 freezes adapter work: **Kilo with DeepSeek**, **Claude Code** (the
+principal) and **Groq through the NEXUS inference guard** are frozen; Codex, Antigravity, local models, OmniRoute and
+other gateways, and Pi and other lightweight harnesses are research-only until after 1.0. No new harness adapter is in
+RC scope, so adapter-dependent portability/link work is frozen rather than blocking, and A21 uses the existing gateway
+contract.
 
 ## Visual and usability gates (docs/design/VISUAL_ACCEPTANCE.md)
 
