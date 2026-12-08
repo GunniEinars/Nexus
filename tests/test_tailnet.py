@@ -50,7 +50,8 @@ def test_the_approved_configuration_is_ok_and_each_drift_is_named():
 
 def test_not_installed_is_simply_unavailable(monkeypatch):
     monkeypatch.setattr(tailnet, "find_cli", lambda: None)
-    assert tailnet.check(8443) == {"state": "not_installed", "problems": []}
+    assert tailnet.check(8443) == {"state": "not_configured", "problems": [],
+                                   "message": "remote: not configured, local-only"}
 
 
 def test_drift_disables_the_mobile_path_until_the_owner_acknowledges(tmp_path):

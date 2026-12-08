@@ -1009,3 +1009,16 @@ def test_services_endpoint_reports_keeper_and_interpreter_read_only(served):
     assert body["python"] == {"path": "C:/x/python.exe", "selected": "dedicated"}
     code, _, _ = get(srv, "/v1/services", method="POST")
     assert code in (404, 405)                                                     # read-only route
+
+
+def test_autonomy_switch_is_reported_read_only(served):
+    """D139: GET /v1/autonomy reports the owner's switch; unreadable counts as paused; there is no write route."""
+    srv, s, state = served
+    root = state.parent.parent.parent
+    assert get(srv, "/v1/autonomy")[1] == {"paused": False, "since": None, "reason": None}
+    (root / "autonomy-paused.json").write_text(json.dumps({"paused": True, "since": "t1", "reason": "audit"}),
+                                               encoding="utf-8")
+    assert get(srv, "/v1/autonomy")[1] == {"paused": True, "since": "t1", "reason": "audit"}
+    (root / "autonomy-paused.json").write_text("{broken", encoding="utf-8")
+    assert get(srv, "/v1/autonomy")[1]["paused"] is True                    # fail closed
+    assert post(srv, "/v1/autonomy", {"paused": False})[0] in (404, 405)    # never set through the API

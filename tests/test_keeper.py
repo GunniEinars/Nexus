@@ -81,7 +81,8 @@ def test_keeper_tick_restarts_crashed_services_and_logs_without_content(tmp_path
     k = kp.Keeper(tmp_path, env)
     out = k.tick(1000.0)
     assert env.started == ["a"] and env.api_starts == 1                  # b was stopped on purpose; c is archived
-    assert out["supervisor:b"] == "ok" and out["supervisor:c"] == "ok"
+    assert out["supervisor:b"] == "stopped (by owner)" and out["supervisor:c"] == "archived"  # D140: never "ok" when down
+    assert out["supervisor:a"] == "restart"                                  # the restarted one reports the action
     log = [json.loads(x) for x in (tmp_path / "keeper" / "keeper.log").read_text().splitlines()]
     assert {(r["service"], r["action"]) for r in log} == {("supervisor:a", "restarted"), ("api", "restarted")}
 
@@ -155,7 +156,7 @@ def test_unexpected_supervisor_end_is_recovered_but_an_owner_stop_is_not(droot, 
     try:
         assert dcc.keeper_run(once=True) == 0
         assert not dcc.supervisor_info("proj")["running"]                # an intentional stop is respected
-        assert json.loads((kd / "status.json").read_text())["services"]["supervisor:proj"] == "ok"
+        assert json.loads((kd / "status.json").read_text())["services"]["supervisor:proj"] == "stopped (by owner)"  # D140
     finally:
         (kd / "enabled").unlink(missing_ok=True)
 

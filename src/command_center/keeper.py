@@ -117,8 +117,12 @@ class Keeper:
         for p in self.env.projects():
             info = self.env.supervisor_info(p["id"])
             reason = supervisor_needs_restart(info, self.env.started_before(p["id"]), bool(p.get("archived")))
-            out[f"supervisor:{p['id']}"] = self._service(f"supervisor:{p['id']}", reason,
-                                                         lambda pid=p["id"]: self.env.start_supervisor(pid), now)
+            verdict = self._service(f"supervisor:{p['id']}", reason,
+                                    lambda pid=p["id"]: self.env.start_supervisor(pid), now)
+            if verdict == "ok" and not info.get("running"):  # D140: say why it is down, never "ok"
+                verdict = ("archived" if p.get("archived") else "stopped (by owner)" if info.get("stop_requested")
+                           else "never started")
+            out[f"supervisor:{p['id']}"] = verdict
         reason = api_needs_restart(self.env.api_keep(), self.env.api_alive())
         out["api"] = self._service("api", reason, self.env.start_api, now)
         return out

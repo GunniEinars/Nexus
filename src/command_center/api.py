@@ -1123,6 +1123,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self.backend.services())
             if parts == ["v1", "providers"]:  # D113: provider usage policies (read-only)
                 return self._send(200, self.backend.providers())
+            if parts == ["v1", "autonomy"]:  # D139: the "Pause all autonomy" switch (read-only; set by the owner)
+                f = self.backend.root / "autonomy-paused.json"
+                try:
+                    st = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+                except (OSError, ValueError):
+                    st = {"paused": True, "reason": "unreadable switch file (fail closed)"}
+                return self._send(200, {"paused": bool(st), "since": (st or {}).get("since"),
+                                        "reason": (st or {}).get("reason")})
             if parts == ["v1", "projects"]:
                 return self._send(200, {"projects": self.backend.projects()})
             if parts == ["v1", "host"]:

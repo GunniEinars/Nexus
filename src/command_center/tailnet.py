@@ -57,11 +57,12 @@ def _local_port(proxy: str) -> int | None:
 
 
 def check(gateway_port: int | None, run=None, api_port: int = API_PORT_DEFAULT) -> dict:
-    """{state: not_installed|ok|drift|error, problems: [...]} - read-only."""
+    """{state: not_configured|ok|drift|error, problems: [...]} - read-only. Not installed is the normal
+    local-only state (D140): "remote: not configured, local-only"."""
     if run is None:
         cli = find_cli()
         if cli is None:
-            return {"state": "not_installed", "problems": []}
+            return {"state": "not_configured", "problems": [], "message": "remote: not configured, local-only"}
         run = _runner(cli)
     problems = []
     rc, out = run("serve", "status", "--json")

@@ -3292,3 +3292,30 @@ on its own.
   - When Tailscale is not installed, the drift check reports **"remote: not configured, local-only"** as a normal
     state. Code change in H1.0's batch.
 - **Reports** say which principal did what: the canonical principal (this session) or dcc-auto's headless principal.
+
+
+### Implementation of D139 and D140 (2026-12-08, canonical principal)
+
+**D139:**
+- **Switch file.** `<data root>/autonomy-paused.json`; changes are appended to `autonomy-audit.jsonl`.
+- **Owner control.** `dcc autonomy pause|resume|status`; pause and resume are refused inside agents. The desktop's
+  `dcc_control` gains `autonomy_pause` and `autonomy_resume`.
+- **What every supervisor checks each tick:**
+  - dispatch is skipped (`paused` also covers the global switch);
+  - `maybe_activate_architect` returns;
+  - `maybe_continue_goals` returns.
+  - Running work is untouched. An unreadable switch file counts as paused.
+- **API.** `GET /v1/autonomy` is read-only; there is no write route.
+- **App.** A rose banner on every screen ("All autonomy paused … Running work finishes") with a two-step Resume; the
+  command palette has "Pause all autonomy" with a confirmation.
+- **Tests:**
+  - `tests/test_autonomy_pause.py` (3): paused means no dispatch and no wake-up, and resuming dispatches; fail
+    closed; audited and refused for agents;
+  - `tests/test_api.py::test_autonomy_switch_is_reported_read_only`;
+  - `apps/desktop/src/shell/AutonomyBanner.test.tsx` (2).
+
+**D140:**
+- The keeper status reports `stopped (by owner)`, `archived` or `never started` for a supervisor that is down without
+  needing a restart, instead of `ok`.
+- The drift check reports `not_configured` with "remote: not configured, local-only" when Tailscale is not installed.
+- Tests: `tests/test_keeper.py`, `tests/test_tailnet.py`.

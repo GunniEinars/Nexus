@@ -2393,6 +2393,22 @@ def _branch_merged(task: dict) -> tuple[bool, str]:
     return r.returncode == 0, f"git merge-base --is-ancestor {branch} {base} -> exit {r.returncode}"
 
 
+def autonomy_paused() -> dict | None:
+    """D139 (H1DIR §4): the owner's "Pause all autonomy" switch, one file in the NEXUS data root shared by every
+    project's supervisor. While it exists no principal is woken, nothing is dispatched and no goal continues, for every
+    project; running work finishes (or is cancelled through owned cancellation). Unreadable = paused (fail closed)."""
+    root = _data_root()
+    if root is None:
+        return None
+    f = root / "autonomy-paused.json"
+    if not f.exists():
+        return None
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) or {"paused": True}
+    except (OSError, ValueError):
+        return {"paused": True, "reason": "unreadable switch file (fail closed)"}
+
+
 def maybe_continue_goals(cfg: dict) -> None:
     """D53 G3: when the operation would otherwise stop with an active goal unmet, wake the principal through the
     normal trigger path — at most one goal per tick, only when nothing is in flight or pending, after a cooldown,
@@ -2400,7 +2416,7 @@ def maybe_continue_goals(cfg: dict) -> None:
     blocked with a reason for the owner). Never changes effort, model, provider or spending."""
     if not cfg.get("goal_continuation") or not cfg["auto_architect"] or not lease_free(cfg):
         return
-    if (STATE / "PAUSE").exists() or (STATE / "AUTH_HOLD").exists():
+    if (STATE / "PAUSE").exists() or (STATE / "AUTH_HOLD").exists() or autonomy_paused():
         return
     if [e for e in pending_events() if e["kind"] in TRIGGER_KINDS]:
         return  # the principal will wake anyway; never a competing instruction
@@ -2953,7 +2969,7 @@ def tick(cfg: dict) -> None:
                 t["state"] = "CONTINUE"
                 t.setdefault("continue_prompt_file", t["prompt_file"])
         clear_orphan_heavy_lock(tasks)
-        paused = (STATE / "PAUSE").exists()
+        paused = (STATE / "PAUSE").exists() or autonomy_paused() is not None  # D139: the global owner switch
         if not paused:
             for tid, t in sorted(tasks.items(), key=lambda kv: kv[1].get("priority", 50)):
                 if running >= cfg["max_workers"]:
@@ -3148,6 +3164,8 @@ def housekeeping(cfg: dict) -> None:
 def maybe_activate_architect(cfg: dict) -> None:
     if not cfg["auto_architect"] or not lease_free(cfg):
         return
+    if autonomy_paused():
+        return  # D139: "Pause all autonomy" - no principal wake-up for any project
     if (STATE / "AUTH_HOLD").exists():
         return  # D25: a route mismatch stops further activations until the owner removes AUTH_HOLD
     real = [e for e in pending_events() if e["kind"] in TRIGGER_KINDS]

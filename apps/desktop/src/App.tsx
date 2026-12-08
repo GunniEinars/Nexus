@@ -1,3 +1,4 @@
+import { AutonomyBanner, useAutonomy } from "./shell/AutonomyBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, Gauge, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
   Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, SquareTerminal, Users, UsersRound, Waves } from "lucide-react";
@@ -73,6 +74,7 @@ export const SHORTCUTS: Shortcut[] = [
 ];
 
 export function App({ bridge }: { bridge: Bridge }) {
+  const [autonomy, refreshAutonomy] = useAutonomy(bridge);  // D139
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -184,6 +186,9 @@ export function App({ bridge }: { bridge: Bridge }) {
       else items.push({ id: "c-pause", group: "Operate", label: "Pause dispatch", hint: "running work continues", icon: <Pause size={15} aria-hidden />, run: () => void submit("pause") });
       items.push({ id: "c-drain", group: "Operate", label: "Drain", hint: "let running work finish", icon: <Waves size={15} aria-hidden />, run: () => void submit("drain") });
       items.push({ id: "c-stop", group: "Operate", label: "Stop supervisor", confirm: "Stop the supervisor after this tick?", icon: <Square size={14} aria-hidden />, run: () => void submit("stop") });
+      if (!autonomy?.paused) items.push({ id: "c-pause-all", group: "Operate", label: "Pause all autonomy",
+        hint: "every project and principal", confirm: "Pause all autonomy? No principal wake-ups, no new dispatch and no goal continuation in any project until you resume.",
+        icon: <Pause size={15} aria-hidden />, run: () => void bridge.control("autonomy_pause").then(() => refreshAutonomy()) });
       items.push({ id: "c-emergency", group: "Operate", label: "Emergency stop", confirm: "Cancel all running work and stop?", icon: <OctagonX size={15} aria-hidden />, run: () => void submit("emergency_stop") });
       if (principalWorking(snap)) items.push({ id: "c-cancel-principal", group: "Operate", label: "Stop the principal's activation", confirm: "Interrupt the principal now?",
         icon: <OctagonX size={15} aria-hidden />, run: () => void submit("cancel_principal", { reason: "owner stop from command palette" }) });
@@ -211,7 +216,7 @@ export function App({ bridge }: { bridge: Bridge }) {
     if (apiReachable === false) items.push({ id: "api", group: "Operate", label: "Start local API", icon: <Power size={15} aria-hidden />, run: () => void startApi() });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projects, selected, snap, theme, collapsed, apiReachable, autostart, submit, bridge, toggleTheme, setCollapsed]);
+  }, [projects, selected, snap, theme, collapsed, apiReachable, autostart, submit, bridge, toggleTheme, setCollapsed, autonomy, refreshAutonomy]);
 
   return (
     <div className={`shell2 ${collapsed ? "sb-collapsed" : ""}`}>
@@ -234,6 +239,7 @@ export function App({ bridge }: { bridge: Bridge }) {
             <StatusPill status={status} onClick={() => setOpsOpen(true)} />
           </div>
         </header>
+        <AutonomyBanner bridge={bridge} info={autonomy} onChanged={() => void refreshAutonomy()} />
         {snap?.auth_hold && (
           <div role="alert" className="banner banner-rose"><strong>Auth hold — principal activations halted:</strong> <span>{snap.auth_hold}</span>
             <button className="btn ghost" onClick={() => setOpsOpen(true)}>Diagnostics</button></div>

@@ -9,7 +9,11 @@ import type { ActivationInfo, CheckpointCreateResult, CheckpointRecord, Checkpoi
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
 /** Launcher actions (Tauri dcc_control). host_discover re-runs read-only discovery of this computer (D59). */
-export type ControlAction = "supervisor_start" | "supervisor_stop" | "api_start" | "api_restart" | "host_discover";
+export type ControlAction = "supervisor_start" | "supervisor_stop" | "api_start" | "api_restart" | "host_discover"
+  | "autonomy_pause" | "autonomy_resume";  // D139: the owner's "Pause all autonomy" switch
+
+/** D139: `GET /v1/autonomy` (read-only; the switch is set through the launcher). */
+export interface AutonomyInfo { paused: boolean; since: string | null; reason: string | null }
 
 export interface StreamStatus {
   state: "connecting" | "live" | "reconnecting" | "closed";
@@ -59,6 +63,8 @@ export interface Bridge {
   /** R13D: keeper health and the service interpreter (`GET /v1/services`). Read-only. An older API without the
    *  route resolves to null so the panel can say the data is not available. */
   services(): Promise<ServicesInfo | null>;
+  /** D139: whether the owner paused all autonomy (every project and principal). An older API resolves to null. */
+  autonomy(): Promise<AutonomyInfo | null>;
   /** R14F: the principal activation allowance report (`GET /v1/projects/{id}/activations`, D106). Read-only and
    *  content-free. An older API without the route resolves to null so the panel can say it is not available. */
   activations(projectId: string): Promise<ActivationInfo | null>;
@@ -298,6 +304,10 @@ export class TauriBridge implements Bridge {
   /** R13D: keeper/service health. An older API without the route answers 404, which `getOrNull` maps to null. */
   services(): Promise<ServicesInfo | null> {
     return this.getOrNull<ServicesInfo>("/v1/services");
+  }
+
+  autonomy(): Promise<AutonomyInfo | null> {
+    return this.getOrNull<AutonomyInfo>("/v1/autonomy");
   }
 
   /** R14F: the principal activation report. An older API without the route answers 404, mapped to null. */
@@ -597,6 +607,8 @@ export class FakeBridge implements Bridge {
                              previews?: Record<string, PreviewsInfo>;
                              /** R13D: the `GET /v1/services` payload; null/absent = old API without the route. */
                              servicesInfo?: ServicesInfo | null;
+                             /** D139: the autonomy switch; absent = old API without the route. */
+                             autonomyInfo?: AutonomyInfo | null;
                              /** R14B: checkpoint payloads keyed "<project>:<task>"; null/absent = old API. */
                              checkpointsInfo?: Record<string, CheckpointsInfo | null>;
                              /** R14F: activation reports keyed by project id; null/absent = old API without the route. */
@@ -647,6 +659,8 @@ export class FakeBridge implements Bridge {
     this.controls.push({ action, projectId });
     const error = this.controlErrors[action];
     if (error) throw new Error(error);
+    if (action === "autonomy_pause") this.data.autonomyInfo = { paused: true, since: "2026-12-08T10:00:00Z", reason: "owner" };
+    if (action === "autonomy_resume") this.data.autonomyInfo = { paused: false, since: null, reason: null };
     return `${action} ok`;
   }
   async execution(projectId: string): Promise<ExecutionInfo> {
@@ -680,6 +694,9 @@ export class FakeBridge implements Bridge {
   /** R13D: an old API without the route is seeded as null (the view's "not available" state). */
   async services(): Promise<ServicesInfo | null> {
     return this.data.servicesInfo ?? null;
+  }
+  async autonomy(): Promise<AutonomyInfo | null> {
+    return this.data.autonomyInfo ?? null;
   }
   /** R14F: an old API without the route is seeded as null (the panel's "not available" state). */
   async activations(projectId: string): Promise<ActivationInfo | null> {

@@ -552,6 +552,25 @@ def keeper_alive() -> bool:
         return False
 
 
+def autonomy(op: str, reason: str = "") -> dict:
+    """D139 (H1DIR §4): "Pause all autonomy" for every project and principal. The switch is one file in the data root
+    (read by every supervisor each tick); every change is appended to autonomy-audit.jsonl."""
+    f = data_root() / "autonomy-paused.json"
+    audit = data_root() / "autonomy-audit.jsonl"
+    if op in ("pause", "resume"):
+        rec = {"utc": now(), "op": op, "reason": reason[:300], "by": "owner"}
+        if op == "pause":
+            write_json(f, {"paused": True, "since": rec["utc"], "reason": reason[:300], "by": "owner"})
+        else:
+            f.unlink(missing_ok=True)
+        with open(audit, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec) + "\n")
+    state = read_json(f) if f.is_file() else None
+    return {"paused": bool(state), "since": (state or {}).get("since"), "reason": (state or {}).get("reason"),
+            "note": "running work finishes; nothing new is dispatched and no principal is woken" if state else
+            "autonomy running"}
+
+
 AUTOSTART_NAME = "NEXUS keeper.lnk"
 
 
@@ -945,6 +964,8 @@ def main(argv: list[str] | None = None) -> int:
     kpx = sub.add_parser("keeper", help="D99: health monitoring and bounded automatic recovery").add_subparsers(dest="op", required=True)
     kr = kpx.add_parser("run"); kr.add_argument("--once", action="store_true")
     kpx.add_parser("enable"); kpx.add_parser("disable"); kpx.add_parser("status")
+    aut = sub.add_parser("autonomy", help="D139: pause or resume all autonomy (every project and principal)")
+    aut.add_argument("op", choices=["pause", "resume", "status"]); aut.add_argument("--reason", default="")
     aux = svx.add_parser("autostart", help="D123: start the keeper (and through it NEXUS) at Windows sign-in")
     aux.add_argument("state", choices=["on", "off", "status"])
     crx = sub.add_parser("credentials", help="D112: owner-entered provider keys (DPAPI, no echo, never printed)").add_subparsers(dest="op", required=True)
@@ -1140,6 +1161,10 @@ def main(argv: list[str] | None = None) -> int:
             out = service_use(ns.op == "use-dedicated", getattr(ns, "version", None))
             install_launcher()  # launcher.json follows the selection
             print(json.dumps(out, indent=2))
+    elif ns.cmd == "autonomy":
+        if ns.op != "status":
+            refuse_inside_worker(f"{ns.op} all autonomy")  # D139: the owner's switch; agents never flip it
+        print(json.dumps(autonomy(ns.op, ns.reason), indent=2))
     elif ns.cmd == "keeper":
         kd = keeper_dir()
         if ns.op == "run":
