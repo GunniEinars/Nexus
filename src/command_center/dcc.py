@@ -640,6 +640,16 @@ def gates_waiting() -> list[dict]:
     return out
 
 
+SUMMARY_RE = re.compile(r"\b(passed|failed|test result|error)\b", re.I)
+
+
+def step_summary(tail: bytes) -> str:
+    """The last line of a step's output that reports counts (pytest, vitest, cargo), else its last line."""
+    lines = [l.strip() for l in tail.decode("utf-8", "replace").strip().splitlines() if l.strip()]
+    counts = [l for l in lines if SUMMARY_RE.search(l)]
+    return (counts or lines or [""])[-1][:300]
+
+
 def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: float, poll_s: float = 30.0,
              run_anyway: str | None = None) -> tuple[int, dict]:
     """D144 (BACKUP2 "TEST GATES", BUNDLE): the full gate, serially, under the host heavy lane. While another NEXUS
@@ -724,10 +734,8 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: f
                     code = None
                 except OSError as exc:
                     code, rec["error"] = None, f"{name}: {exc}"[:300]
-            tail = (out_dir / f"{name}.out").read_bytes()[-6000:].decode("utf-8", "replace").strip().splitlines()
-            counts = [l.strip() for l in tail if re.search(r"(passed|failed|test result|error)", l)]
             rec["steps"].append({"step": name, "exit_code": code, "duration_s": round(time.time() - t0, 1),
-                                 "summary": (counts or tail or [""])[-1][:300]})
+                                 "summary": step_summary((out_dir / f"{name}.out").read_bytes()[-6000:])})
             if code != 0:
                 break
     finally:

@@ -149,3 +149,15 @@ def test_the_owner_run_anyway_lets_a_cpu_waiting_gate_run_and_is_audited(tmp_pat
     audit = [json.loads(l) for l in (root / "gates" / "override-audit.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len(audit) == 1 and audit[0]["by"] == "owner" and audit[0]["waiting"] == [f"gate run {repo.name}"]
     assert not (root / "gates" / "run-anyway.json").exists()                # one override, not a standing waiver
+
+
+def test_a_gate_step_summary_is_its_count_line():
+    """D144: the gate record shows each step's counts, not a trailing hint (found in the first serial gates)."""
+    import dcc
+    vitest = (b" Test Files  86 passed (86)\n      Tests  1047 passed | 1 skipped (1048)\n   Duration  186s\n\n"
+              b"Environment  jsdom was created 85 times\n  at least ~100s faster with isolate: false\n")
+    assert dcc.step_summary(vitest) == "Tests  1047 passed | 1 skipped (1048)"
+    assert dcc.step_summary(b"....\n1882 passed in 1167.98s (0:19:27)\n") == "1882 passed in 1167.98s (0:19:27)"
+    assert dcc.step_summary(b"x\ntest result: ok. 15 passed; 0 failed\n") == "test result: ok. 15 passed; 0 failed"
+    assert dcc.step_summary(b"tsc printed nothing useful\n") == "tsc printed nothing useful"   # fallback: last line
+    assert dcc.step_summary(b"") == ""

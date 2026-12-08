@@ -951,8 +951,8 @@ REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
 
 - **Owner's report:** the owner updated the Antigravity application and signed in with a personal Google account.
   The application was still open during this check.
-- **The NEXUS binary is unchanged:** `~\.nexus-toolsgy.5.25gy.exe` still has SHA-512 `e1fed5a7…`. There is
-  no other CLI install (`%LOCALAPPDATA%gyin` absent).
+- **The NEXUS binary is unchanged:** `~\.nexus-tools\agy\1.5.25\agy.exe` still has SHA-512 `e1fed5a7…`. There is
+  no other CLI install (`%LOCALAPPDATA%\agy\bin` absent).
 - **`agy usage`:** auto-update disabled, no API-key or ADC variables, no inference. Exit 0. Output:
   `Gemini Models<TAB>Weekly Limit Remaining<TAB>100%<TAB>2026-12-13T17:37:53Z`. **The CLI recognises the owner's
   sign-in.**
@@ -1813,3 +1813,55 @@ R21A: files=8 out_of_scope=['apps/desktop/src/views/ConnectionsView.test.tsx'] f
     files unreported.
   - It is not a product defect.
 - **Remedy:** D144, a host heavy lane with serial gates and a bounded vitest pool and timeouts.
+
+## BACKUP2 execution: serial gates, promotion, the first off-site push and the bundle (2026-12-08, canonical principal)
+
+**Serial gates (D144, `dcc gate run`, host heavy lane).**
+- **`0a2854c`:** pytest 1881 passed, tsc clean, vitest 86/86 files (1047 passed, 1 skipped). The cargo step could not
+  start: Windows resolves the program with the parent's PATH, not the step's. The verdict was `failed`, correctly.
+  Fixed in `aedffd8`.
+- **`aedffd8`: passed.** Record: `~/.dcc/gates/20261208T123202+0000-aedffd8d807f/gate.json`.
+  - The gate waited about 0.5 min because the CPU was 71% busy, then started at 58.5%.
+  - pytest 1882 passed (19.5 min), tsc clean, vitest 86/86 files (1047 passed, 1 skipped), cargo 15 passed.
+  - Head and tracked tree were the same before and after.
+  - One second after the gate started, a pytest run outside NEXUS began (Store Python 3.12,
+    `tests/test_f1_sealed_history.py`, another project). This is the disclosed limit of the CPU check.
+- **Earlier refusal.** Promotion of `0323a16bb815` was refused: 1782 passed and 2 failed, the R22GO Tauri checks on a
+  snapshot without desktop sources. Fixed by D145.
+
+**Promotion and restart.**
+- `aedffd8d807f` was promoted at 12:57:57Z: 1793 passed, 18 skipped. It ran without `PYTHONPATH`; promotion now
+  finds the test site itself.
+- **Restarted:**
+  - the dcc-auto supervisor (pid 24972);
+  - the nexus-r6-units supervisor (pid 21528);
+  - the API, whose `/v1/health` reports serving `aedffd8d807f`, not stale; `/v1/gates` answers;
+  - the keeper, which reports enabled and running.
+
+**First off-site push (BACKUP2 one-time authorization).**
+- **Remote:** `backup` = `https://github.com/GunniEinars/Nexus.git`, private. It is named `backup`, not `origin`, so
+  nothing that assumes `origin` uses it.
+- **Command:** `git push backup refs/heads/main:refs/heads/main
+  refs/tags/baseline/extraction-cf7f226:refs/tags/baseline/extraction-cf7f226`. Exit 0, with no sign-in window
+  (Git Credential Manager was already signed in):
+  `* [new branch] main -> main`, `* [new tag] baseline/extraction-cf7f226 -> baseline/extraction-cf7f226`.
+- GitHub accepted the history as it is, including the `goe@verkis.is` author email.
+- **`git ls-remote backup`:**
+  - `HEAD` and `refs/heads/main` are `aedffd8d807f20f702ab66fed0fa452bd2b56305`, the same as local `main`;
+  - the tag `baseline/extraction-cf7f226` is object `f57d26e5…`, which peels to commit `cf7f226f…`.
+- Nothing else was pushed: no dcc-auto, no `integ/*` or other local branches, no `dccauto/*` refs.
+
+**Bundle (second copy, for the owner's external drive).**
+- **Path:** `C:\Users\goe\Backups\nexus\nexus-main-aedffd8-20261208.bundle` (the folder was created).
+- **Size:** 47,049,386 bytes. **SHA-256:** `3f7e3e6c61842441f16ea620cede86202d9c8736c758480b54889a3866d6829c`.
+- **`git bundle verify`:** "records a complete history", sha1, okay.
+- **Heads:** `refs/heads/main` `aedffd8d…` and `refs/tags/baseline/extraction-cf7f226`.
+
+**Escape-slip repair (found while fixing the gate summary).**
+- Patch scripts passed through shell heredocs had turned `\b`, `\a`, `\1` and `\3` into control characters in:
+  - `dcc.py`, the gate step-summary regex, so it showed a hint line instead of the counts;
+  - `tests/test_r22go_credentials.py`, the "no message is built from the key" regex, which matched nothing and passed
+    vacuously;
+  - EVIDENCE (the agy paths), MANDATES (the PYRT row) and CURRENT_STATE (the launcher path).
+- All are restored. The R22GO tests still pass with a working regex.
+- `tests/test_docs_integrity.py::test_no_control_characters_in_tracked_text` now guards every tracked text file.

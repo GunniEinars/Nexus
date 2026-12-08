@@ -33,3 +33,25 @@ def test_mandate_registry_keeps_every_mandate_and_its_verbatim_file():
         assert re.search(rf"^\| {mid} \|", reg, re.M), f"registry lost {mid}"
     for link in re.findall(r"\]\((mandates/[^)]+\.md)\)", reg):
         assert (DOCS / "product" / link).is_file(), f"missing verbatim mandate file {link}"
+
+
+def test_no_control_characters_in_tracked_text():
+    """2026-12-08: patch scripts written through shell heredocs turned `\b`, `\a`, `\1` and `\3` into control
+    characters in docs and in a test regex (which then matched nothing and passed vacuously). Text files must not
+    carry C0 control characters other than tab, newline and carriage return."""
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    if not (root / ".git").exists():
+        pytest.skip("not a Git checkout (runtime snapshot)")
+    names = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True,
+                           check=True).stdout.splitlines()
+    bad = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+    ext = (".py", ".md", ".ts", ".tsx", ".rs", ".json", ".toml", ".js", ".css", ".ps1", ".txt", ".yml", ".yaml")
+    hits = []
+    for n in names:
+        if n.endswith(ext) and (root / n).is_file():
+            for i, line in enumerate((root / n).read_text(encoding="utf-8", errors="replace").split("\n"), 1):
+                if bad.search(line):
+                    hits.append(f"{n}:{i}")
+    assert not hits, hits
+    assert bad.search("a\bb") and not bad.search("a\tb\r")                # the check itself bites (D26)

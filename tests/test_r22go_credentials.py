@@ -195,7 +195,7 @@ def test_the_launcher_gets_the_key_on_stdin_without_a_window_and_nothing_native_
     assert body.count(".arg(") == 1 and ".arg(&launcher)" in body
     assert "Stdio::piped()" in body and "stdin.write_all(key.as_bytes())" in body
     assert ".creation_flags(CREATE_NO_WINDOW)" in body
-    assert not re.search(r"format!\([^;]*(key|secret)", body)            # no message is built from the key
+    assert not re.search(r"format!\([^;]*\b(key|secret)\b", body)            # no message is built from the key
     for rs in (TAURI / "src").glob("*.rs"):
         src = rs.read_text(encoding="utf-8")
         code = src[:src.index("#[cfg(test)]")] if "#[cfg(test)]" in src else src
