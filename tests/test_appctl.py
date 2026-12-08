@@ -45,6 +45,15 @@ def test_a_saved_key_reaches_only_the_route_that_needs_it(tmp_path, monkeypatch)
     assert env["DEEPSEEK_API_KEY"] == SECRET                                           # the app's key wins
     other = {}
     assert orch.route_credentials(other, "ollama/qwen3") == [] and other == {}         # never to another route
+    # D146 (a catalogued mutation survived the checks above): with a second keyed route, the DeepSeek key never
+    # reaches it, and that route's own key goes only into its own variable.
+    monkeypatch.setattr(orch, "ROUTE_CREDENTIALS", {**orch.ROUTE_CREDENTIALS, "openrouter": ("OPENROUTER_API_KEY",)})
+    other = {}
+    assert orch.route_credentials(other, "openrouter/some-model") == [] and other == {}   # no key of its own: none
+    credstore.set_secret(tmp_path, "openrouter", "sk-or-synthetic-0000000000000000")
+    other = {}
+    assert orch.route_credentials(other, "openrouter/some-model") == ["OPENROUTER_API_KEY"]
+    assert other == {"OPENROUTER_API_KEY": "sk-or-synthetic-0000000000000000"}            # not DEEPSEEK_API_KEY
     monkeypatch.delenv("DCC_DATA_ROOT")
     assert orch.route_credentials({}, "deepseek/deepseek-flash") == []                 # no installation: unchanged
 
