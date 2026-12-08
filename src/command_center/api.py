@@ -222,7 +222,13 @@ class Backend:
     def supervisor(self, pid: str) -> dict:
         import orch  # liveness check (pid + creation time); importing does not configure anything
         state = self._pdir(pid) / "state"
-        info: dict = {"running": False, "pid": None, "last_tick": None, "paused": (state / "PAUSE").exists(),
+        # D139 (DEMO finding): the owner's global switch pauses every supervisor, so it is reported here too
+        # (an unreadable switch file counts as paused, as the supervisor itself treats it).
+        project_paused = (state / "PAUSE").exists()
+        everything_paused = (self.root / "autonomy-paused.json").exists()
+        info: dict = {"running": False, "pid": None, "last_tick": None, "paused": project_paused or everything_paused,
+                      "paused_by": ("owner: all autonomy" if everything_paused else "project") if
+                      (project_paused or everything_paused) else None,
                       "stop_requested": (state / "STOP").exists(), "runtime": None}
         try:
             spid, start = (state / "supervisor.pid").read_text().split()
@@ -1131,6 +1137,9 @@ class Handler(BaseHTTPRequestHandler):
                     st = {"paused": True, "reason": "unreadable switch file (fail closed)"}
                 return self._send(200, {"paused": bool(st), "since": (st or {}).get("since"),
                                         "reason": (st or {}).get("reason")})
+            if parts == ["v1", "provider-holds"]:  # D148: providers out of credit (read-only; resumed by the owner)
+                import credit
+                return self._send(200, {"holds": [h for h in credit.holds(self.backend.root) if h]})
             if parts == ["v1", "gates"]:  # D144: gates waiting for the host heavy lane or a quiet CPU (read-only)
                 import orch
                 waiting = []

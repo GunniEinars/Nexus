@@ -2046,8 +2046,10 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         pass
     if os.environ.get("ADCC_SLOT"):
         unlink_retry(Path(os.environ["ADCC_SLOT"]))  # D40: free the cross-project slot
+    import credit  # D148: a provider's "no credit" error in this run's own output (error lines only)
     rec.update(end=now(), end_epoch=time.time(), exit_code=code, session_id=session,
-               guard_loaded_advanced=(marker.stat().st_mtime if marker and marker.exists() else 0) > guard_before)
+               guard_loaded_advanced=(marker.stat().st_mtime if marker and marker.exists() else 0) > guard_before,
+               provider_refusal=credit.scan_log(log) if code not in (0, None) else None)
     write_json_atomic(Path(run_rec), rec)  # D109: readers never see a torn run record
 
 
@@ -2990,6 +2992,16 @@ def tick(cfg: dict) -> None:
                     history(t, f"write-scope violation: {len(viol)} file(s) outside the task's scope")
                     emit("scope_violation", tid, once=once_key, files=",".join(viol[:50]), count=len(viol))
                 record_test_receipts(tid, t, done, cfg)
+            elif str(rec.get("provider_refusal") or "").startswith("out_of_credit"):
+                # D148 (CREDIT): the provider refused for lack of credit. A retry can never succeed until the owner
+                # tops up: park the task (no retry, no backoff), hold the provider host-wide, alert the owner.
+                import credit
+                prov = credit.provider_of(t.get("model", cfg["model"])) or worker_provider(t)
+                h = credit.set_hold(_data_root() or STATE.parent, prov, project_id(), tid, rec["provider_refusal"])
+                t.update(state="HOLD", hold_reason=f"out_of_credit:{prov}")
+                history(t, f"{h['label']} refused for lack of credit; parked (no retry) until the owner tops up and "
+                           f"resumes")
+                emit("provider_out_of_credit", tid, once=once_key, provider=prov, message=h["message"], **info)
             elif rec.get("exit_code") not in (0, None) and dur < cfg["fast_fail_seconds"] \
                     and (host := probe_host_for(t, cfg)) and not reachable(host) \
                     and time.time() - float(t.get("network_wait_since") or time.time()) < cfg["network_wait_max_seconds"]:
@@ -3029,6 +3041,15 @@ def tick(cfg: dict) -> None:
                 t["state"] = "CONTINUE"
                 t.setdefault("continue_prompt_file", t["prompt_file"])
         clear_orphan_heavy_lock(tasks)
+        import credit  # D148: tasks parked for lack of credit return to READY once the owner resumes the provider
+        for tid, t in tasks.items():
+            reason = str(t.get("hold_reason") or "")
+            if t.get("state") == "HOLD" and reason.startswith("out_of_credit:") \
+                    and not credit.hold(_data_root() or STATE.parent, reason.split(":", 1)[1]):
+                t["state"] = "READY"
+                t.pop("hold_reason", None)
+                history(t, "provider credit resumed by the owner; back to READY")
+                emit("provider_credit_resumed", tid, provider=reason.split(":", 1)[1])
         paused = (STATE / "PAUSE").exists() or autonomy_paused() is not None  # D139: the global owner switch
         if not paused:
             for tid, t in sorted(tasks.items(), key=lambda kv: kv[1].get("priority", 50)):
@@ -3064,6 +3085,13 @@ def tick(cfg: dict) -> None:
                 if (STATE / "PAUSE").exists():  # a pause issued during this tick wins (pause race incident)
                     paused = True
                     break
+                ph = credit.hold(_data_root() or STATE.parent, credit.provider_of(t.get("model", cfg["model"])))
+                if ph:  # D148: no dispatch to a provider that is out of credit; other providers continue
+                    if t.get("credit_wait") != ph.get("since"):
+                        t["credit_wait"] = ph.get("since")
+                        emit("provider_hold_wait", tid, provider=ph.get("provider"))
+                    continue
+                t.pop("credit_wait", None)
                 import localroute  # D61: a local-model worker starts only on a verified local route; no fallback
                 model = t.get("model", cfg["model"])
                 try:

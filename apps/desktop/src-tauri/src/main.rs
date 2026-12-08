@@ -261,6 +261,11 @@ fn dcc_control(action: String, project_id: Option<String>) -> Result<String, Str
         "gate_run_anyway" => {
             vec!["gate".into(), "run-anyway".into(), "--reason".into(), "owner override from the app".into()]
         }
+        // D148 (CREDIT): after a top-up the owner releases the DeepSeek credit hold (audited by the launcher)
+        "provider_resume_deepseek" => {
+            vec!["provider".into(), "resume".into(), "deepseek".into(), "--reason".into(),
+                 "owner topped up (from the app)".into()]
+        }
         "autostart_on" | "autostart_off" | "autostart_status" => {
             vec!["service".into(), "autostart".into(), action.trim_start_matches("autostart_").into()]
         }

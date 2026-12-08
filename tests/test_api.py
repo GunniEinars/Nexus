@@ -1050,3 +1050,32 @@ def test_waiting_gates_are_reported_read_only(served):
     assert [x["who"] for x in w] == ["gate run repo"] and w[0]["kind"] == "cpu" and w[0]["waited_min"] == 4.0
     assert "pid" not in w[0]
     assert post(srv, "/v1/gates", {"run_anyway": True})[0] in (404, 405)   # never through the API
+
+
+def test_a_supervisor_reports_paused_while_all_autonomy_is_paused(served):
+    """D139 (DEMO finding): the app reads each supervisor's `paused`; the global owner switch must show there too."""
+    srv, s, state = served
+    root = state.parent.parent.parent
+    sup = get(srv, "/v1/projects/proj/snapshot")[1]["supervisor"]
+    assert sup["paused"] is False and sup["paused_by"] is None              # legitimate path: running
+    (root / "autonomy-paused.json").write_text(json.dumps({"paused": True, "since": "t", "reason": "demo"}),
+                                               encoding="utf-8")
+    sup = get(srv, "/v1/projects/proj/snapshot")[1]["supervisor"]
+    assert sup["paused"] is True and sup["paused_by"] == "owner: all autonomy"
+    (root / "autonomy-paused.json").unlink()
+    (state / "PAUSE").write_text("", encoding="utf-8")
+    sup = get(srv, "/v1/projects/proj/snapshot")[1]["supervisor"]
+    assert sup["paused"] is True and sup["paused_by"] == "project"
+    (state / "PAUSE").unlink()
+
+
+def test_provider_holds_are_reported_read_only(served):
+    """D148: the app's out-of-credit alert reads the provider holds; resuming is the owner's launcher command only."""
+    import credit
+    srv, s, state = served
+    root = state.parent.parent.parent
+    assert get(srv, "/v1/provider-holds")[1] == {"holds": []}
+    credit.set_hold(root, "deepseek", "proj", "T1", "out_of_credit: Insufficient Balance")
+    h = get(srv, "/v1/provider-holds")[1]["holds"]
+    assert len(h) == 1 and h[0]["message"] == "DeepSeek credit exhausted: top up to continue"
+    assert post(srv, "/v1/provider-holds", {"resume": "deepseek"})[0] in (404, 405)

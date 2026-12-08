@@ -1177,6 +1177,10 @@ def main(argv: list[str] | None = None) -> int:
     kpx = sub.add_parser("keeper", help="D99: health monitoring and bounded automatic recovery").add_subparsers(dest="op", required=True)
     kr = kpx.add_parser("run"); kr.add_argument("--once", action="store_true")
     kpx.add_parser("enable"); kpx.add_parser("disable"); kpx.add_parser("status")
+    pvx = sub.add_parser("provider", help="D148: provider holds (out of credit) and the owner's resume").add_subparsers(dest="op", required=True)
+    pvx.add_parser("holds")
+    pvr = pvx.add_parser("resume", help="owner only, audited: after a top-up, release the hold and the parked tasks")
+    pvr.add_argument("provider"); pvr.add_argument("--reason", default="owner topped up")
     aut = sub.add_parser("autonomy", help="D139: pause or resume all autonomy (every project and principal)")
     aut.add_argument("op", choices=["pause", "resume", "status"]); aut.add_argument("--reason", default="")
     gtx = sub.add_parser("gate", help="D144: the full test gate, serially, under the host heavy lane").add_subparsers(dest="op", required=True)
@@ -1415,6 +1419,17 @@ def main(argv: list[str] | None = None) -> int:
                              ns.run_anyway)
         print(json.dumps(rec, indent=2))
         return code
+    elif ns.cmd == "provider":
+        sys.path.insert(0, str(HERE))
+        import credit
+        if ns.op == "holds":
+            print(json.dumps({"holds": credit.holds(data_root())}, indent=2))
+            return 0
+        refuse_inside_worker("resume a provider")  # D148: the owner's action after a top-up
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", ns.provider):
+            raise SystemExit("invalid provider name")
+        print(json.dumps(credit.release(data_root(), ns.provider, ns.reason), indent=2))
+        return 0
     elif ns.cmd == "autonomy":
         if ns.op != "status":
             refuse_inside_worker(f"{ns.op} all autonomy")  # D139: the owner's switch; agents never flip it

@@ -72,6 +72,14 @@ if mode == "busy":  # silent but doing real CPU work: never a stall
 if mode == "fail":
     print(json.dumps({"type": "error", "message": "stub fast failure"}), flush=True)
     sys.exit(1)
+if mode == "nocredit":  # D148: the provider refuses for lack of credit (DeepSeek: HTTP 402 "Insufficient Balance")
+    print(json.dumps({"type": "error", "error": {"name": "APIError", "data": {
+        "message": "Insufficient Balance", "statusCode": 402}}}), flush=True)
+    sys.exit(1)
+if mode == "textcredit":  # D148: the agent's own text mentions it, but no provider error occurred
+    print(json.dumps({"type": "text", "part": {"type": "text", "text": "handle Insufficient Balance (402) in the UI"}}),
+          flush=True)
+    sys.exit(1)
 time.sleep(secs)
 if mode == "exit0":
     sys.exit(0)

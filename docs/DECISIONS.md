@@ -3570,3 +3570,45 @@ configuration and no hook refers to it.
 - **Dependency:** the key-exposure benefit is real only with workers at Low (H1.2). A Medium worker can call DPAPI as
   the owner.
 - **The cap benefit (item 5)** stands on its own, independent of Low.
+
+
+## D148 — The prepaid balance is today's spend cap; "out of credit" is a state, not a failure (owner mandate CREDIT)
+
+**Interim spending control (owner).**
+- **The cap.** DeepSeek is prepaid credit. When the balance reaches zero, requests stop until the owner tops up.
+  That owner-managed prepaid balance is the hard cap on worker spend until D147 step 3 makes BILLMODES caps bind on
+  worker requests.
+- **Records.** STATUS_AUDIT (BILLMODES) records it as the current control.
+- **Display.** Showing the DeepSeek balance in Connections remains planned.
+
+**Out-of-credit handling.**
+- **Detection (`credit.py`).**
+  - When a worker run exits with an error, the runner scans its own output for **provider error lines only**: Kilo
+    `{"type":"error"}`, or lines carrying an `error` object.
+  - An insufficient-balance, payment-required or "402 as status/code" text in such a line marks the run
+    `provider_refusal = out_of_credit: …`.
+  - The agent's own text (for example code that handles "Insufficient Balance (402)") never counts.
+- **Effect.** This is checked before the network-wait and fast-fail retry branches.
+  - The task is parked, `HOLD` with `hold_reason = out_of_credit:<provider>`. There is no retry and no backoff,
+    because it can never succeed until a top-up.
+  - A host-wide hold `<data root>/provider-holds/<provider>.json` pauses dispatch to that provider in every project
+    (`provider_hold_wait`); other providers continue.
+  - The owner alert event `provider_out_of_credit` is not a principal trigger, so no principal is woken to retry. The
+    app banner reads "DeepSeek credit exhausted: top up to continue".
+- **Resume, one owner action.**
+  - `dcc provider resume <provider>`, or the app's two-step "Resume DeepSeek" (`provider_resume_deepseek`).
+  - It is refused for agents and audited (`provider-holds/audit.jsonl`).
+  - Each supervisor then returns its parked tasks to READY (`provider_credit_resumed`).
+- **Reading the holds.** `GET /v1/provider-holds` and `dcc provider holds`, both read-only.
+- **Tests:**
+  - `tests/test_credit.py` (3):
+    - only provider errors reporting no credit count;
+    - the stubbed 402 `Insufficient Balance` parks with no retry, holds DeepSeek while another provider's task runs,
+      is refused for an agent, and one owner resume dispatches the parked and waiting work;
+    - other failures, even ones mentioning 402, keep auto-retry and set no hold.
+  - The API route test, the owner-only case, and `CreditBanner.test.tsx` (3).
+  - Catalogued mutations: `credit-refusal-retried`, `credit-hold-ignored-at-dispatch`.
+
+**Also in this batch (DEMO finding).** `supervisor.paused` in the API now includes the global "Pause all autonomy"
+switch, with `paused_by`: "owner: all autonomy" or "project". It comes with a test and the catalogued mutation
+`api-reports-global-pause`.

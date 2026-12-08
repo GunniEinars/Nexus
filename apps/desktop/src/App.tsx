@@ -1,5 +1,6 @@
 import { AutonomyBanner, useAutonomy } from "./shell/AutonomyBanner";
 import { GateBanner } from "./shell/GateBanner";
+import { CreditBanner } from "./shell/CreditBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, Gauge, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
   Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, SquareTerminal, Users, UsersRound, Waves } from "lucide-react";
@@ -242,6 +243,7 @@ export function App({ bridge }: { bridge: Bridge }) {
         </header>
         <AutonomyBanner bridge={bridge} info={autonomy} onChanged={() => void refreshAutonomy()} />
         <GateBanner bridge={bridge} />
+        <CreditBanner bridge={bridge} />
         {snap?.auth_hold && (
           <div role="alert" className="banner banner-rose"><strong>Auth hold — principal activations halted:</strong> <span>{snap.auth_hold}</span>
             <button className="btn ghost" onClick={() => setOpsOpen(true)}>Diagnostics</button></div>

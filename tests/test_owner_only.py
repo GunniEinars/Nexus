@@ -37,6 +37,7 @@ CASES = [
     (["credentials", "set", "groq", "--stdin"], "set a provider credential"),
     (["credentials", "remove", "groq"], "remove a provider credential"),
     (["integrate", "alpha", "T1"], "integrate a task"),
+    (["provider", "resume", "deepseek"], "resume a provider"),
 ]
 
 

@@ -200,6 +200,36 @@
    "tests": [
     "tests/test_r22go_credentials.py::test_credential_commands_are_granted_only_to_the_local_main_window"
    ]
+  },
+  {
+   "id": "api-reports-global-pause",
+   "guards": "the app shows every supervisor paused while all autonomy is paused",
+   "file": "src/command_center/api.py",
+   "old": "        everything_paused = (self.root / \"autonomy-paused.json\").exists()",
+   "new": "        everything_paused = False",
+   "tests": [
+    "tests/test_api.py::test_a_supervisor_reports_paused_while_all_autonomy_is_paused"
+   ]
+  },
+  {
+   "id": "credit-refusal-retried",
+   "guards": "an out-of-credit refusal parks the task instead of retrying it",
+   "file": "src/command_center/orch.py",
+   "old": "            elif str(rec.get(\"provider_refusal\") or \"\").startswith(\"out_of_credit\"):",
+   "new": "            elif False:",
+   "tests": [
+    "tests/test_credit.py::test_out_of_credit_parks_the_task_holds_the_provider_and_one_owner_action_resumes"
+   ]
+  },
+  {
+   "id": "credit-hold-ignored-at-dispatch",
+   "guards": "no dispatch to a provider that is out of credit",
+   "file": "src/command_center/orch.py",
+   "old": "                if ph:  # D148: no dispatch to a provider that is out of credit; other providers continue",
+   "new": "                if False:  # D148: no dispatch to a provider that is out of credit; other providers continue",
+   "tests": [
+    "tests/test_credit.py::test_out_of_credit_parks_the_task_holds_the_provider_and_one_owner_action_resumes"
+   ]
   }
  ]
 }

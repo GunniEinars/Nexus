@@ -1925,3 +1925,38 @@ baseline passed (exit 0).
 **Load-sensitive test (G24 class).** `tests/test_gateway.py::test_g6g_concurrent_appends_from_two_states_keep_a_contiguous_chain`
 failed once in an ad-hoc run, while an unrelated heavy job (the Formatting project) was running. It passed alone. It
 is recorded, not yet changed.
+
+## H1.0 live demonstration: "Pause all autonomy" on the real install (2026-12-08 14:38–14:46 UTC, owner mandate DEMO)
+
+Canonical principal. Runtime `aedffd8d807f`. Projects dcc-auto and nexus-r6-units. The owner approved one real
+principal activation.
+
+**Timeline (UTC).**
+
+| Time | What happened |
+|---|---|
+| 14:38:46 | **Baseline.** dcc-auto: 162 activations, last 03:24:44. nexus-r6-units: 12, last 21:13:54 the day before. Both supervisors on `aedffd8d807f`. |
+| 14:39:08 | `dcc autonomy pause --reason "H1.0 live qualification (owner mandate DEMO)"`. `/v1/autonomy` reports paused. |
+| 14:39:50 | nexus-r6-units `supervisor.json` reports `paused: true`. |
+| 14:39:58 | dcc-auto `supervisor.json` reports `paused: true`. |
+| 14:40:09 | One owner message accepted through the local API (`desktop-h10-demo-144008`, the app's command path). |
+| 14:40:21 | The supervisor records it as `owner_instruction`, a principal trigger. It stays pending; no activation. |
+| 14:41:31–14:42:45 | Both supervisors restarted while paused, with the launcher commands the app's Start/Stop buttons run (`dcc supervisor stop/start <id>`). |
+| 14:44:57 | The new processes (dcc-auto pid 25776, nexus-r6-units pid 2928) report `paused: true` on every tick: **the pause is persisted**. No new activation in either project (dcc-auto 162, nexus-r6-units 12). The trigger is still pending. |
+| 14:45:17 | `dcc autonomy resume`. |
+| 14:45:31 | **The pending trigger wakes the principal** (legitimate path): nexus-r6-units activation 13, events `["…owner_instruction-11"]`. |
+| 14:45:44 | The principal replies `H1.0 ack` (`message.final`, seq 1375). The message state is `answered`. |
+| 14:45:46 | `architect_run_ended`, exit 0, session `3b0de2a0-9eea-4880-b407-adb27b55129d`. |
+
+**Result.**
+- While paused: no principal wake-up despite a pending trigger, in either project, before and after a supervisor
+  restart.
+- Resuming woke the principal on exactly that trigger. dcc-auto recorded no activation in the window.
+- **H1.0 is qualified live.** It is also proven by the catalogued mutations `autonomy-pause-wake-up` and
+  `autonomy-pause-dispatch`, both killed (D146).
+
+**Gap found and fixed.**
+- During the pause, the API's per-project `supervisor.paused`, which the app shows, still read `false`. It reflected
+  only the project's own `PAUSE` file; the supervisors' own status files were correct.
+- The fix reports the global switch as `paused: true, paused_by: "owner: all autonomy"`. It comes with a test and
+  the catalogue entry `api-reports-global-pause`.
