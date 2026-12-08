@@ -23,7 +23,11 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "cancel_task": {"task": (str, True), "reason": (str, False)},
     "cancel_principal": {"reason": (str, False)},
     "owner_message": {"text": (str, True), "mode": (str, False)},
-    "approve": {"scope": (str, True), "detail": (str, False)},
+    "approve": {"scope": (str, True), "detail": (str, False), "files": (list, False), "record": (str, False)},
+    # D129 (DECIDE8 §5): the PRINCIPAL's own acceptance of a write-scope violation, recorded as such (never the owner
+    # channel under general permission). Needs the exact files and a numbered DECISIONS record.
+    "accept_scope_principal": {"task": (str, True), "files": (list, True), "record": (str, True),
+                               "detail": (str, True)},
     "new_principal_session": {"reason": (str, False)},
     # D50: project-level execution override per role; no "value" = Model default (the harness's own default)
     "set_execution": {"role": (str, True), "control": (str, True), "value": (str, False)},
@@ -373,6 +377,21 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         return orch.execute_goal_command(cmd)
     if kind.startswith("visual_"):
         return orch.execute_visual_command(cmd, tasks)
+    if kind == "accept_scope_principal":  # D129: the principal's own, recorded channel
+        if cmd.get("issued_by") != "principal":
+            return "rejected", {"error": "accept_scope_principal is the principal's command; the owner uses approve"}
+        t = tasks.get(a["task"])
+        if t is None or not t.get("scope_violation"):
+            return "rejected", {"error": "no recorded write-scope violation for that task"}
+        if {str(f) for f in a["files"]} != {str(f) for f in t["scope_violation"]}:
+            return "rejected", {"error": "files must be exactly the flagged files", "flagged": t["scope_violation"]}
+        if not re.fullmatch(r"D\d{1,4}", a["record"]):
+            return "rejected", {"error": "record must be a numbered DECISIONS entry (D###)"}
+        t["scope_violation_accepted"] = {"by": "principal", "role": "principal", "command_id": cmd["command_id"],
+                                         "files": list(a["files"]), "record": a["record"], "detail": a["detail"][:500]}
+        orch.history(t, f"write-scope violation accepted by the PRINCIPAL ({a['record']}): {', '.join(a['files'])}")
+        return "succeeded", {"task": a["task"], "accepted_files": len(a["files"]), "by": "principal",
+                             "record": a["record"]}
     if kind == "approve":
         if a["scope"].startswith("scope:"):  # D72 (G3): the owner accepts a write-scope violation explicitly
             if cmd.get("issued_by") in ("principal", "worker"):
@@ -380,7 +399,9 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
             t = tasks.get(a["scope"][6:])
             if t is None or not t.get("scope_violation"):
                 return "rejected", {"error": "no recorded write-scope violation for that task"}
-            t["scope_violation_accepted"] = {"by": cmd.get("issued_by"), "command_id": cmd["command_id"]}
+            t["scope_violation_accepted"] = {"by": cmd.get("issued_by"), "role": "owner", "command_id": cmd["command_id"],
+                                             "files": list(a.get("files") or t["scope_violation"]),
+                                             "record": a.get("record"), "detail": (a.get("detail") or "")[:500]}
             orch.history(t, f"write-scope violation accepted by the owner ({cmd.get('issued_by')})")
             return "succeeded", {"task": a["scope"][6:], "accepted_files": len(t["scope_violation"])}
         if a["scope"].startswith("plan:") and cmd.get("issued_by") in ("principal", "worker"):

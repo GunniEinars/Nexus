@@ -219,7 +219,7 @@ class Guard:
             usage.events.append((now, max(pt + ct, est)))  # conservative: the requested output budget counts
             if cost is not None:
                 usage.spend.append((now, cost, grant["task"]))
-        self.audit(decision="allow", estimate=est, prompt_tokens=pt, completion_tokens=ct,
+        self.audit(decision="allow", mode=self.pp.effective_mode(entry), estimate=est, prompt_tokens=pt, completion_tokens=ct,
                    cost_estimate_usd=round(cost, 6) if cost is not None else None, **base)
         return status, out, {}
 

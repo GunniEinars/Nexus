@@ -94,7 +94,7 @@ def test_out_of_scope_change_is_refused_before_any_merge(tmp_path):
 
 def test_the_owners_acceptance_of_exactly_that_file_lets_it_merge(tmp_path):
     tasks, project, target = _setup(tmp_path, {"src/feature.py": "ok\n", "README.md": "changed\n"},
-                                    scope_violation=["README.md"], scope_violation_accepted={"by": "cli"})
+                                    scope_violation=["README.md"], scope_violation_accepted={"by": "cli", "record": "D7", "files": ["README.md"]})
     out = ig.integrate(tasks, project, target, "T1")
     assert out["merged"] and (target / "README.md").read_text() == "changed\n"
 
@@ -105,7 +105,7 @@ def test_a_recorded_violation_without_acceptance_and_an_unlisted_file_are_both_r
     with pytest.raises(ig.Refused):
         ig.integrate(tasks, project, target, "T1")
     tasks2, project2, target2 = _setup(tmp_path / "b", {"src/feature.py": "ok\n", "src/app.py": "x = 2\n"},
-                                       scope_violation=["README.md"], scope_violation_accepted={"by": "cli"})
+                                       scope_violation=["README.md"], scope_violation_accepted={"by": "cli", "record": "D7", "files": ["README.md"]})
     with pytest.raises(ig.Refused, match="src/app.py"):                     # acceptance covers only listed files
         ig.integrate(tasks2, project2, target2, "T1")
 
@@ -132,3 +132,46 @@ def test_uncommitted_target_changes_to_merged_files_are_refused(tmp_path):
     git("add", "src/feature.py", cwd=target)
     with pytest.raises(ig.Refused, match="uncommitted"):
         ig.integrate(tasks, project, target, "T1")
+
+
+def _decisions(target, *entries):
+    (target / "docs").mkdir(exist_ok=True)
+    (target / "docs" / "DECISIONS.md").write_text("# Decisions\n\n" + "".join(f"## {e} — x\n\n" for e in entries), encoding="utf-8")
+    git("add", "docs/DECISIONS.md", cwd=target)
+    git(*GIT_ID, "commit", "-q", "-m", "decisions", cwd=target)
+
+
+def test_an_acceptance_needs_an_existing_decision_record_and_the_exact_files(tmp_path):
+    """D129 (DECIDE8 §5): owner or principal, an acceptance counts only with the exact flagged files and a numbered
+    DECISIONS entry present in the target; the legitimate recorded acceptance merges (D26)."""
+    files = {"src/feature.py": "ok\n", "README.md": "changed\n"}
+    cases = [({"by": "cli"}, "names no decision record"),
+             ({"by": "cli", "record": "D8", "files": ["README.md"]}, "not in the target"),
+             ({"by": "principal", "role": "principal", "record": "D7", "files": ["README.md", "x.md"]},
+              "exactly the flagged files")]
+    for i, (acc, why) in enumerate(cases):
+        tasks, project, target = _setup(tmp_path / f"c{i}", files, scope_violation=["README.md"],
+                                        scope_violation_accepted=acc)
+        _decisions(target, "D7")
+        with pytest.raises(ig.Refused, match=why):
+            ig.integrate(tasks, project, target, "T1")
+    tasks, project, target = _setup(tmp_path / "ok", files, scope_violation=["README.md"],
+                                    scope_violation_accepted={"by": "principal", "role": "principal",
+                                                              "record": "D7", "files": ["README.md"]})
+    _decisions(target, "D7")
+    assert ig.integrate(tasks, project, target, "T1")["merged"]
+
+
+
+def test_a_task_already_merged_in_the_project_is_still_checked_against_its_own_changes(tmp_path):
+    """D129 finding (2026-12-08): after the project merged a task, merge-base(base, branch) is the branch tip, so the
+    task's own changes vanished and the scope check passed vacuously. The fork now comes from the project's merge."""
+    tasks, project, target = _base_with_merged_task(tmp_path)
+    assert ig.task_fork(project, "main", "t1-branch") != git("rev-parse", "t1-branch", cwd=project).strip()
+    out = ig.integrate(tasks, project, target, "T1", dry_run=True)               # its own file, in scope
+    assert out["files"] == 1
+    data = json.loads(tasks.read_text())
+    data["T1"]["write_scope"] = ["src/feature.py"]                                 # now src/other.py is out of scope
+    tasks.write_text(json.dumps(data))
+    with pytest.raises(ig.Refused, match="src/other.py"):
+        ig.integrate(tasks, project, target, "T1", dry_run=True)

@@ -281,3 +281,31 @@ def test_g10c_non_ascii_authorization_is_a_clean_401(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_the_principal_has_its_own_recorded_acceptance_channel(make_env):
+    """D129 (DECIDE8 §5): `accept_scope_principal` is refused for the owner channel and requires the exact files and a
+    D### record; the principal's acceptance is stored as the principal's."""
+    import orch
+    e = make_env(extra=SQLITE)
+    e.add(e.task("SP", "done", state="HOLD"))
+    with orch.StateLock():
+        tasks = orch.load_tasks()
+        tasks["SP"].update(state="WORKER_DONE", scope_violation=["README.md"])
+        orch.save_tasks(tasks)
+    s = orch.event_store()
+    s.submit_command("c-p-bad", "accept_scope_principal",
+                     {"task": "SP", "files": ["README.md", "x"], "record": "D129", "detail": "d"}, "principal")
+    s.submit_command("c-p-norec", "accept_scope_principal",
+                     {"task": "SP", "files": ["README.md"], "record": "later", "detail": "d"}, "principal")
+    s.submit_command("c-o", "accept_scope_principal",
+                     {"task": "SP", "files": ["README.md"], "record": "D129", "detail": "d"}, "cli")
+    s.submit_command("c-p-ok", "accept_scope_principal",
+                     {"task": "SP", "files": ["README.md"], "record": "D129", "detail": "test of the assigned view"},
+                     "principal")
+    e.drive(lambda: all((orch.event_store().get_command(i) or {}).get("state") in ("succeeded", "rejected")
+                        for i in ("c-p-bad", "c-p-norec", "c-o", "c-p-ok")))
+    st = {i: orch.event_store().get_command(i)["state"] for i in ("c-p-bad", "c-p-norec", "c-o", "c-p-ok")}
+    assert st == {"c-p-bad": "rejected", "c-p-norec": "rejected", "c-o": "rejected", "c-p-ok": "succeeded"}
+    acc = orch.load_tasks()["SP"]["scope_violation_accepted"]
+    assert acc["role"] == "principal" and acc["record"] == "D129" and acc["files"] == ["README.md"]

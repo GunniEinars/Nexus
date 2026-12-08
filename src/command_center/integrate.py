@@ -18,6 +18,7 @@ Only then is the branch fetched from the project repository and merged with `--n
 from __future__ import annotations
 
 import fnmatch
+import re
 import json
 import subprocess
 from pathlib import Path
@@ -77,7 +78,50 @@ def project_base(project_repo: Path, task: dict, branch: str) -> str:
                   f"and master do not resolve)")
 
 
-def check(task: dict, tid: str, changed: list[str]) -> list[str]:
+RECORD_RE = re.compile(r"^D\d{1,4}$")
+
+
+def _is_ancestor(repo: Path, a: str, b: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", a, b], capture_output=True,
+                          creationflags=0x08000000).returncode == 0
+
+
+def task_fork(project_repo: Path, base_ref: str, branch: str) -> str:
+    """The commit the task's own changes are measured from (D129 finding, 2026-12-08).
+
+    Before the project merged the task this is `merge-base(base, branch)` (R19B). After the project merged it, that
+    merge-base IS the branch tip and the task's own changes vanish, so every later integration into canonical would be
+    checked vacuously. Then the fork is taken from the project's merge commit: the first merge on the ancestry path
+    whose second parent contains the branch and whose first parent does not; its first parent is the base the task
+    was merged onto."""
+    tip = _rev(project_repo, branch)
+    fork = _git(project_repo, "merge-base", base_ref, branch, check=False).strip()
+    if not tip or fork != tip:
+        return fork
+    merges = _git(project_repo, "rev-list", "--merges", "--ancestry-path", "--reverse", f"{tip}..{base_ref}",
+                  check=False).split()
+    for m in merges:
+        p1, p2 = _rev(project_repo, f"{m}^1"), _rev(project_repo, f"{m}^2")
+        if p2 and _is_ancestor(project_repo, tip, p2) and not _is_ancestor(project_repo, tip, p1):
+            return _git(project_repo, "merge-base", p1, branch, check=False).strip()
+    return fork
+
+
+def acceptance_record_problem(acc: dict, violations: list[str], decisions_text: str | None) -> str | None:
+    """D129 (DECIDE8 §5): an out-of-scope acceptance counts only when it names exactly the flagged files and a
+    numbered DECISIONS entry that exists in the target repository; who accepted (owner or principal) is part of it."""
+    rec = str(acc.get("record") or "")
+    if not RECORD_RE.match(rec):
+        return "the acceptance names no decision record (D###); record it, then accept with record=<D###>"
+    files = {_norm(f) for f in acc.get("files") or []}
+    if files != {_norm(f) for f in violations}:
+        return "the acceptance does not list exactly the flagged files"
+    if decisions_text is not None and not re.search(r"^##+ " + re.escape(rec) + r"(?![0-9])", decisions_text, re.M):
+        return f"decision record {rec} is not in the target's docs/DECISIONS.md"
+    return None
+
+
+def check(task: dict, tid: str, changed: list[str], decisions_text: str | None = None) -> list[str]:
     """Return the refusal reasons (empty = integrable)."""
     why = []
     if task.get("state") not in INTEGRABLE:
@@ -87,8 +131,14 @@ def check(task: dict, tid: str, changed: list[str]) -> list[str]:
         why.append(f"{tid} has no write_scope; a task branch without a declared scope is not integrated by this path")
         return why
     accepted = set()
-    if task.get("scope_violation_accepted"):
-        accepted = {_norm(f) for f in task.get("scope_violation") or []}
+    acc = task.get("scope_violation_accepted")
+    if acc:
+        problem = acceptance_record_problem(acc if isinstance(acc, dict) else {}, task.get("scope_violation") or [],
+                                            decisions_text)
+        if problem:
+            why.append(f"{tid}: write-scope acceptance not usable: {problem}")
+        else:
+            accepted = {_norm(f) for f in task.get("scope_violation") or []}
     report = _norm(f"reports/{tid}.md")
     out = [f for f in changed if not in_scope(f, patterns) and _norm(f) != report and _norm(f) not in accepted]
     if out:
@@ -109,13 +159,14 @@ def integrate(tasks_file: Path, project_repo: Path, target: Path, tid: str, *, d
     if not _rev(project_repo, branch):
         raise Refused(f"{tid} branch {branch} does not exist in the project repository")
     base_ref = base or project_base(project_repo, task, branch)
-    fork = _git(project_repo, "merge-base", base_ref, branch, check=False).strip()
+    fork = task_fork(project_repo, base_ref, branch)
     if not fork:
         raise Refused(f"no common history between the project base {base_ref} and {branch}")
     ref = f"refs/integrate/{branch}"
     _git(target, "fetch", "-q", str(project_repo), f"+{branch}:{ref}")
     changed = [l for l in _git(target, "diff", "--name-only", f"{fork}..{ref}").splitlines() if l.strip()]
-    why = check(task, tid, changed)
+    dec = target / "docs" / "DECISIONS.md"
+    why = check(task, tid, changed, dec.read_text(encoding="utf-8") if dec.is_file() else None)
     dirty = {_norm(l[3:]) for l in _git(target, "status", "--porcelain").splitlines() if len(l) > 3}
     clash = [f for f in changed if _norm(f) in dirty]
     if clash:
