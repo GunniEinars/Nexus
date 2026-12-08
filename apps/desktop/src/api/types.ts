@@ -444,6 +444,65 @@ export interface ConversationPage {
   messages: OwnerMessage[];
 }
 
+// ---------------------------------------------------------------- service keys (R22A, D123)
+/** One service that takes an owner-entered key (`credstore.SERVICES`). Names, labels, times and the create URL
+ *  only; the stored ciphertext and the key itself never leave the launcher. */
+export interface CredentialService {
+  name: string;                 // credential name accepted by `dcc credentials set` (e.g. "deepseek")
+  label: string;                // display label
+  used_by: string;              // what NEXUS uses the key for (untrusted display text only)
+  env: string | null;           // worker environment variable the key is injected into for its route, if any
+  url: string;                  // where the owner creates the key
+  present: boolean;             // a key is stored for this service
+  set_utc: string | null;       // when the stored key was saved; null when absent
+}
+
+/** `credential_services()`: every known service with whether a key is stored. */
+export interface CredentialServicesInfo {
+  services: CredentialService[];
+}
+
+/** `credential_set({name, secret})`: the launcher stored the key (it is never echoed back). */
+export interface CredentialSetResult {
+  name: string;
+  stored: boolean;
+}
+
+/** `credential_remove({name})`: whether a stored key was removed. */
+export interface CredentialRemoveResult {
+  name: string;
+  removed: boolean;
+}
+
+// ---------------------------------------------------------------- NEXUS service control (R22A, D123)
+/** The `dcc_control` service actions the Settings panel uses, plus the local API lifecycle it also exposes.
+ *  These sit beside the existing `supervisor_*`, `api_start`, `api_restart` and `host_discover` actions. */
+export type ServiceControlAction =
+  | "keeper_enable" | "keeper_disable" | "keeper_status"
+  | "autostart_on" | "autostart_off" | "autostart_status"
+  | "api_start" | "api_restart";
+
+/** The parsed `dcc_control` answer. The launcher prints JSON for the keeper and sign-in actions (fields depend on
+ *  the action); `api_start`/`api_restart` print a plain sentence, which the bridge carries in `message`. */
+export interface ServiceControlResult {
+  // keeper_status / keeper_enable / keeper_disable
+  enabled?: boolean;
+  running?: boolean;
+  started?: boolean;
+  utc?: string | null;
+  pid?: number | null;
+  services?: Record<string, string>;
+  // autostart_status / autostart_on / autostart_off
+  autostart?: boolean;
+  shortcut?: string;
+  program?: string;
+  arguments?: string;
+  keeper_enabled?: boolean;
+  keeper_running?: boolean;
+  // plain-text answer from api_start / api_restart
+  message?: string;
+}
+
 // ---------------------------------------------------------------- service health (R13D, CONSOL §6/§33)
 /** One service's recovery state, as the keeper reports it. An unknown future string is never treated as "ok". */
 export type ServiceState = "ok" | "wait" | "restart" | "blocked";

@@ -7,7 +7,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 import { invoke } from "@tauri-apps/api/core";
 import { FakeBridge, TauriBridge } from "./bridge";
 import type {
-  GoalTreeInfo, PendingDevice, PreviewStatus, PreviewsInfo, ProvidersInfo, RuntimeSettingsInfo,
+  CredentialService, GoalTreeInfo, PendingDevice, PreviewStatus, PreviewsInfo, ProvidersInfo, RuntimeSettingsInfo,
 } from "./types";
 
 const DEVICE: PendingDevice = {
@@ -433,5 +433,72 @@ describe("R20A provider policy bridge", () => {
       args: { provider: "deepseek", entry, reason: "raise cap" } });
     const report = await bridge.providers();
     expect(report?.providers[0].budgets).toEqual({ daily: 9 });
+  });
+});
+
+describe("R22A service keys and NEXUS services bridge", () => {
+  const DEEPSEEK: CredentialService = {
+    name: "deepseek", label: "DeepSeek API", used_by: "Kilo workers on deepseek/* models",
+    env: "DEEPSEEK_API_KEY", url: "https://platform.deepseek.com/api_keys",
+    present: false, set_utc: null,
+  };
+
+  it("credentialServices invokes credential_services and parses the services", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify({ services: [DEEPSEEK] }));
+    await expect(new TauriBridge().credentialServices()).resolves.toEqual([DEEPSEEK]);
+    expect(invoke).toHaveBeenCalledWith("credential_services");
+  });
+
+  it("setCredential passes name and secret to credential_set and keeps only the stored result", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify({ name: "deepseek", stored: true }));
+    await expect(new TauriBridge().setCredential("deepseek", "sk-secret"))
+      .resolves.toEqual({ name: "deepseek", stored: true });
+    expect(invoke).toHaveBeenCalledWith("credential_set", { name: "deepseek", secret: "sk-secret" });
+  });
+
+  it("removeCredential invokes credential_remove and parses the result", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify({ name: "deepseek", removed: true }));
+    await expect(new TauriBridge().removeCredential("deepseek")).resolves.toEqual({ name: "deepseek", removed: true });
+    expect(invoke).toHaveBeenCalledWith("credential_remove", { name: "deepseek" });
+  });
+
+  it("serviceControl invokes dcc_control with no project and parses JSON status", async () => {
+    vi.mocked(invoke).mockResolvedValue(JSON.stringify({ enabled: true, running: true, services: { api: "ok" } }));
+    await expect(new TauriBridge().serviceControl("keeper_status"))
+      .resolves.toEqual({ enabled: true, running: true, services: { api: "ok" } });
+    expect(invoke).toHaveBeenCalledWith("dcc_control", { action: "keeper_status", projectId: null });
+  });
+
+  it("serviceControl carries a plain-text API answer in message", async () => {
+    vi.mocked(invoke).mockResolvedValue("API starting");
+    await expect(new TauriBridge().serviceControl("api_start")).resolves.toEqual({ message: "API starting" });
+    expect(invoke).toHaveBeenCalledWith("dcc_control", { action: "api_start", projectId: null });
+  });
+
+  it("propagates a launcher failure", async () => {
+    vi.mocked(invoke).mockRejectedValue("no promoted DCC runtime (bin/launcher.json missing)");
+    await expect(new TauriBridge().setCredential("deepseek", "sk-secret"))
+      .rejects.toBe("no promoted DCC runtime (bin/launcher.json missing)");
+  });
+
+  it("FakeBridge records key calls, updates presence and drives the service state", async () => {
+    const bridge = new FakeBridge({
+      projects: [], snapshots: {}, events: {}, credentialServicesInfo: [{ ...DEEPSEEK }],
+      keeperInfo: { enabled: false, running: false }, autostartInfo: false,
+    });
+    await expect(bridge.setCredential("deepseek", "sk-secret")).resolves.toEqual({ name: "deepseek", stored: true });
+    expect(bridge.setCredentialCalls).toEqual([{ name: "deepseek", secret: "sk-secret" }]);
+    await expect(bridge.credentialServices()).resolves.toMatchObject([{ name: "deepseek", present: true }]);
+    await expect(bridge.removeCredential("deepseek")).resolves.toEqual({ name: "deepseek", removed: true });
+    expect(bridge.removeCredentialCalls).toEqual(["deepseek"]);
+    await expect(bridge.credentialServices()).resolves.toMatchObject([{ name: "deepseek", present: false }]);
+
+    await expect(bridge.serviceControl("keeper_enable")).resolves.toEqual({ enabled: true, started: true });
+    await expect(bridge.serviceControl("keeper_status")).resolves.toMatchObject({ enabled: true, running: true });
+    await expect(bridge.serviceControl("autostart_on")).resolves.toEqual({ autostart: true });
+    await expect(bridge.serviceControl("autostart_status")).resolves.toEqual({ autostart: true });
+    expect(bridge.serviceControlCalls).toEqual([
+      "keeper_enable", "keeper_status", "autostart_on", "autostart_status",
+    ]);
   });
 });
