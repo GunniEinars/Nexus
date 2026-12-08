@@ -1865,3 +1865,63 @@ R21A: files=8 out_of_scope=['apps/desktop/src/views/ConnectionsView.test.tsx'] f
   - EVIDENCE (the agy paths), MANDATES (the PYRT row) and CURRENT_STATE (the launcher path).
 - All are restored. The R22GO tests still pass with a working regex.
 - `tests/test_docs_integrity.py::test_no_control_characters_in_tracked_text` now guards every tracked text file.
+
+## BACKUP: the owner's second copy of the bundle (2026-12-08, owner)
+
+- The owner copied `nexus-main-aedffd8-20261208.bundle` to an external USB drive (`D:\Forritun\Nexus bundle copy\`).
+- The owner verified it with `Get-FileHash`: the SHA-256 matches
+  `3f7e3e6c61842441f16ea620cede86202d9c8736c758480b54889a3866d6829c`.
+
+## D146 mutation run: survivor report (2026-12-08, canonical principal, `dcc gate mutate`)
+
+**Full catalogue on `f0b92c96fa37`.** Record: `~/.dcc/gates/20261208T141413+0000-mutate-f0b92c96fa37/mutate.json`.
+Run in a throwaway worktree under the host lane: **18 killed, 1 survived**, 0 baseline failures, 0 invalid. Every
+baseline passed (exit 0).
+
+| Mutation | Verdict | Mutated run |
+|---|---|---|
+| privacy-guard-fail-open | killed | 1 failed |
+| scope-check-ignores-out-of-scope | killed | 1 failed |
+| merge-gate-head-moved-during-run | killed | 1 failed, 6 passed |
+| merge-gate-exit-code | killed | 1 failed, 1 passed |
+| **credential-route-leak (as first written)** | **survived** | 4 passed |
+| credential-stored-in-clear | killed | 1 failed |
+| owner-only-integrate | killed | 1 failed, 22 passed |
+| owner-only-archive | killed | 1 failed |
+| owner-only-gate-override | killed | 1 failed, 15 passed |
+| path-boundary-fail-open | killed | 1 failed |
+| path-boundary-tailscale-exe | killed | 1 failed |
+| low-worker-tailscale-deny | killed | 1 failed, 3 passed |
+| autonomy-pause-dispatch | killed | 1 failed |
+| autonomy-pause-wake-up (H1.0) | killed | 1 failed |
+| api-host-check | killed | 1 failed |
+| gateway-signature-omits-body | killed | 1 failed, 49 passed |
+| worktree-profile-root | killed | 1 failed, 13 passed |
+| host-lane-ignores-project-lanes | killed | 1 failed |
+| tauri-extra-permission | killed | 1 failed |
+
+**The survivor.**
+- The mutation gave every route DeepSeek's variable names. The test's only other route (`ollama`) has no saved key,
+  so nothing changed and the test still passed.
+- The test never covered a second keyed provider, which is where misrouting shows.
+- **Fixed in `2a3f42c`:**
+  - The test registers a second route (`openrouter`). With only a DeepSeek key saved, that route receives nothing;
+    with its own key, the key goes only into `OPENROUTER_API_KEY`.
+  - The catalogue splits the case into `credential-route-misnamed` and a real cross-provider leak,
+    `credential-route-leak` (any route fetching DeepSeek's key).
+- **Rerun on `2a3f42cffb5f`:** both killed
+  (`~/.dcc/gates/20261208T143215+0000-mutate-2a3f42cffb5f/mutate.json`).
+
+**State.**
+- **All 20 catalogued safety areas killed.** Between `f0b92c9` and `2a3f42c` only the credential test and the
+  catalogue changed, so the other 18 verdicts stand.
+- A full catalogue run is repeated at the release gate.
+
+**Not catalogued, and why:**
+- `inference_guard.py`: no production path (D147).
+- The content-free-guard template: removed as dead (D146).
+- The owner's global Kilo plugin: belongs to another project.
+
+**Load-sensitive test (G24 class).** `tests/test_gateway.py::test_g6g_concurrent_appends_from_two_states_keep_a_contiguous_chain`
+failed once in an ad-hoc run, while an unrelated heavy job (the Formatting project) was running. It passed alone. It
+is recorded, not yet changed.
