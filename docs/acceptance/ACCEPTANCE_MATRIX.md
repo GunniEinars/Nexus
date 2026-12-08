@@ -1,9 +1,16 @@
 # Acceptance matrix (live)
 
+> **Refreshed 2026-12-08 from EVIDENCE/DECISIONS by R24A (worker); principal review pending.**
+> Rows A01–A20 and V01–V14 were re-derived from `docs/operations/EVIDENCE.md`,
+> `docs/acceptance/OPERATIONAL_AUDIT_2026-12-05.md` (including its dated updates) and `docs/DECISIONS.md` up to D130.
+> The DCC-A0 table is unchanged by this refresh.
+> **RC-blocking** marks the rows that block the release candidate through D127's portability findings
+> (PORTABLE #1–#6 → A01, A18, A19 and A21). D130 freezes adapter work, so no adapter/link item is an RC blocker.
+
 Status of the plan's acceptance gates (§15) and the DCC-A0 operational-bootstrap gates. Levels:
 **REAL** = passed with real providers on the stated version (evidence linked) · **SYNTH** = passed with stub
-workers/architect only · **PART** = partly shown · **OPEN** = not executed · **BLOCKED** = needs an owner
-decision. Synthetic evidence never counts as provider qualification.
+workers/architect only · **PART** = partly shown · **OPEN** = not executed · **PASS** = automated/unit gate passed ·
+**BLOCKED** = needs an owner decision. Synthetic evidence never counts as provider qualification.
 
 Evidence index: `docs/operations/EVIDENCE.md`. Provider facts: `docs/operations/PROVIDER_CAPABILITIES.md`.
 
@@ -33,42 +40,47 @@ Evidence index: `docs/operations/EVIDENCE.md`. Provider facts: `docs/operations/
 
 ## Plan §15 gates
 
-| ID | Gate | Level | Notes |
-|---|---|---|---|
-| A01 | Fresh per-user setup | OPEN | no packaged app (DCC-10) |
-| A02 | Provider route (AUTH-1) | PART | see A0-6/A0-10; mismatch detection not implemented |
-| A03 | Standalone mission from UI | REAL (Trae still open) | R5: mission sent from the native app, executed autonomously by the real principal and DeepSeek workers; IDE-closed run pending owner procedure (`docs/operations/IDE_CLOSED_QUALIFICATION.md`) |
-| A04 | Live visibility | PART (REAL data) | desktop app shows real tasks, runs with observed model/session, live event stream; message text behind explicit action. Owner chat absent |
-| A05 | Review loop with seeded defect | REAL (CLI) | R1: headless principal rejected seeded defect, worker corrected in resumed session, merged, dependant then dispatched. Not yet from a UI |
-| A06 | Parallel safety (4 workers, overlap blocking) | PART | 3 concurrent real workers (R3/R4), scope overlap enforced (SYNTH + R4), dependency gating real; 4-worker run not done |
-| A07 | UI closed | OPEN | no UI; supervisor is independent of any terminal (detached) |
-| A08 | Recovery at transition points | SYNTH | stale locks, dead runners; no crash-injection suite |
-| A09 | Principal takeover / fencing | PART | lease + dead-pid takeover (SYNTH); no fencing tokens |
-| A10 | Retry/budget | SYNTH | retry cap; no budget enforcement |
-| A11 | Owner controls | REAL (core) | desktop pause/resume, mission and messages, owner decision; real worker cancellation (owned job, D34); emergency stop and drain implemented (SYNTH); per-task cancel button in the UI missing |
-| A12 | Process lifecycle | SYNTH | native lifecycle never exercised here |
-| A13 | Project isolation | PART | per-project database/state/worktrees; three projects registered, real runs in two; API project-scoped; hostile-path tests partial |
-| A14 | Security | PART | privacy guard unit tests; no injection/IPC tests |
-| A15 | Evidence/release | OPEN | |
-| A16 | Professional UI | PART | first operational desktop (Tauri) with Dashboard/Plan/Runs/Activity over real data; dark theme screenshots; full UX review, light theme, 1280×800 check pending |
-| A17 | Performance/soak | OPEN | |
-| A18 | Install/upgrade | PART | runtime snapshot/promotion is the seed of upgrade/rollback |
-| A19 | Portability | PART | activation needs no source edits; second stack OPEN |
-| A20 | Owner UAT | OPEN | |
+| ID | Gate | Level | Evidence (EVIDENCE heading or D###) and one-line rationale | RC-blocking |
+|---|---|---|---|---|
+| A01 | Fresh per-user setup | OPEN | R23A / `PORTABILITY_AUDIT` §5 #1–#3; D127: the app cannot bootstrap or promote a runtime, and Python/Git/pytest are assumed, so a fresh computer still needs a terminal first. | **yes** (#1–#3) |
+| A02 | Provider route (AUTH-1) | PART | EVIDENCE "Probes 2026-12-04" + A0-10; D25/D26/D105/D113: route is enforced and `apiKeySource` is checked on real runs, but an explicit requested-vs-applied mismatch check for workers is still not demonstrated; live network policy is D105. | — |
+| A03 | Standalone mission from UI | REAL (IDE-closed open) | EVIDENCE "Mission 03" (R5 sent from the desktop) and "R6" (independent project via the app); D42: a real mission was planned, dispatched and merged by the real principal and DeepSeek workers; the Trae-closed run is still the owner procedure (OP6). | — |
+| A04 | Live visibility | PART (REAL data) | EVIDENCE desktop smoke tests 2–3, "W3 UI native end-to-end", "Visual checkpoint, active/idle state, 2026-12-06"; audit Area 1: real tasks, runs, events and observed attribution are shown, but a recorded incremental principal-output stream in the workspace is missing. | — |
+| A05 | Review loop with seeded defect | REAL (CLI; UI open) | EVIDENCE R1 (seeded defect), R2 (S1 rejected), R3 (N1/N2 rejected), R5 (Q3 rejected); D55: rejection → correction in the same worker session → merge is repeatedly shown; a diff-note correction driven from the UI is not recorded (WS1/A05-UI). | — |
+| A06 | Parallel safety (4 workers, overlap blocking) | PART | EVIDENCE R3/R4 (3 concurrent DeepSeek workers) and "Multi-project concurrency and the global worker cap" (peak 2, cap enforced); D25/D40: a 4-worker run and a recorded real overlapping-pair refusal are missing (global cap stays 2 on this workstation). | — |
+| A07 | UI closed | OPEN | Audit Area 3 (A07 `IMPLEMENTED-NEEDS-EVIDENCE`); D2/D16: the supervisor is detached, but closing and reopening the desktop mid-mission with state restored is not recorded (no owner action needed). | — |
+| A08 | Recovery at transition points | PART | D86 (crash-injection, exactly-once dispatch/completion), D91 and D120; EVIDENCE 2026-12-06 crash-recovery (20/20 loaded runs, promotion 680 passed): real supervisor kills now recover exactly-once; principal process-loss remains untested (A0-8). | — |
+| A09 | Principal takeover / fencing | PART | D12/D93/D105; audit Area 4: lease, dead-pid takeover and keeper restart exist, but there are no fencing tokens and a second-principal takeover is not recorded. | — |
+| A10 | Retry/budget | PART | D105 (network retry/backoff) and D106 (owner activation allowance); EVIDENCE 2026-12-07 (the headless principal exhausted all 40 activations): a real daily budget is enforced; the retry cap itself remains stub-tested. | — |
+| A11 | Owner controls | REAL (core) | EVIDENCE "Mission 03" (desktop pause/resume, mission/messages, owner decision, D34 owned cancellation) and D117 (settings from the apps): core controls are real; a per-task cancel from the UI and emergency stop/drain remain partial. | — |
+| A12 | Process lifecycle | PART | D2/D34/D80/D93 (owned jobs, keeper, hidden consoles); audit update 2026-12-07 ("A12 native lifecycle not exercised"): owned-job and keeper lifecycle are shown, but the A12 native desktop process-lifecycle run is not recorded. | — |
+| A13 | Project isolation | REAL | EVIDENCE "R6" isolation negative controls (separate stores, API 404s, `../` 404, per-project worktrees) and "Multi-project concurrency…" (two projects concurrent); D40: data separation is verified with positive and negative controls. | — |
+| A14 | Security | PART | D99 (G21: 287/287 paths readable before, 0 after), D114/D116/D118 (boundary, lane locks, cwd validation); audit Area 9: many controls are implemented and tested, but the independent security/architecture review (OP8) is still owner-action. | — |
+| A15 | Evidence/release | OPEN | D8 (worker numbers verified, never trusted) and the EVIDENCE index: receipts and evidence exist, but no freeze candidate, artifact manifest or release gate is recorded. | — |
+| A16 | Professional UI | PART | EVIDENCE "Visual checkpoint, active state/idle state, 2026-12-06" (14 desktop screens each) and D32 (Signal 2): the NEXUS desktop runs on real data in dark and light; owner visual acceptance and some UX passes are open. | — |
+| A17 | Performance/soak | OPEN | Audit Areas 1/15 (V10/V11 `NOT-STARTED`); a windowed activity view exists but no long-history or soak run is recorded. | — |
+| A18 | Install/upgrade | PART | EVIDENCE "Attribution on real runs (D54) and a real runtime rollback (A0-15)" (promote older, restart, re-promote, workers uninterrupted); R23A / `PORTABILITY_AUDIT` §5 #2–#3; D127: snapshot/promotion and rollback are real, but there is no installer or bundled interpreter and first run is terminal-only. | **yes** (#2–#3) |
+| A19 | Portability | PART | EVIDENCE R1 (disposable repo), R6 (independent project) and "Multi-project concurrency…"; D59; R23A / `PORTABILITY_AUDIT` §5 #5–#6; D127/D130: activation and a second project need no source edits, but a second Windows computer, full host discovery and per-tool linking are not qualified; adapter work is frozen. | **yes** (#5–#6) |
+| A20 | Owner UAT | OPEN | Audit Area 15 (UX9/A20 `OWNER-ACTION`) and EVIDENCE visual checkpoints ("owner visual acceptance remains open"): the screenshot pack exists but the owner has not accepted it or returned findings. | — |
+| A21 | Cross-network mobile sync | OPEN | D126; EVIDENCE "NEXUS Mobile path" (14/14), "Mobile path re-qualification with host identity" (17/17) and "…gateway re-qualification…" (18/18): loopback gateway, pairing and controls are qualified; a real phone on another network is not. | **yes** (#4) |
+
+**A21 criteria (D126):** outbound-only; end-to-end encrypted; the existing protections on top; phone scope unchanged; visible failure and safe queueing; a real phone on another network.
+
+**RC-blocking map (D127):** PORTABLE #1–#6 → A01 (#1–#3), A18 (#2–#3), A19 (#5–#6) and A21 (#4). The first-run/bootstrap, installer/runtime, host-discovery/link and cross-network-phone gaps are the release-candidate blockers. D130 freezes adapter work: no new harness adapter is in RC scope, so adapter-dependent portability/link work is frozen rather than blocking, and A21 uses the existing gateway contract.
 
 ## Visual and usability gates (docs/design/VISUAL_ACCEPTANCE.md)
 
-| ID | Level (2026-12-04) | Evidence |
-|---|---|---|
-| V01 tokens only | PASS (automated) | vitest gate over all source files |
-| V02 state language | PASS (unit) + native | `stateVisual` tests; screenshots |
-| V03/V04 typography, layout, clipping | PART | three clipping defects found natively and fixed (F1B); 1280×800 not yet captured |
-| V05 dark + light | PART | both captured on live data; contrast not yet measured |
-| V06 high-DPI | OPEN | owner monitors |
-| V07 empty/loading/error/disconnected | PART | empty states and API-unreachable flow implemented; disconnected screenshot not yet taken |
-| V08 keyboard | PART | Alt+1..9, Ctrl+Shift+L, Ctrl+Enter; command palette not yet built |
-| V09 reduced motion | PASS (unit) | live-only highlight, motion preference |
-| V10/V11 large data, long sessions | OPEN | windowed activity view; no soak yet |
-| V12 graphs | PART | Team graph defect found and fixed natively; interaction tests pending |
-| V13 native Windows | PART | runs via native.py; window state persistence not yet added |
-| V14 final screenshot pack | PART | principal workspace, mission control, team, quality, settings captured; agent inspector, planning, projects pending |
+| ID | Level (2026-12-08) | Evidence | RC-blocking |
+|---|---|---|---|
+| V01 tokens only | PASS (automated) | vitest gate over all source files; D51 measured contrast gate | — |
+| V02 state language | PASS (unit) + native | `stateVisual` tests; EVIDENCE 2026-12-06 active/idle screenshots | — |
+| V03/V04 typography, layout, clipping | PART | three clipping defects found natively and fixed (F1B, EVIDENCE "R5 outcome"); 1280×800 captured for three views only (audit Area 1) | — |
+| V05 dark + light | PART | both captured on live data (EVIDENCE "Mission 03", visual checkpoints); native-pixel contrast is not measured (D51 is a token gate) | — |
+| V06 high-DPI | OPEN | owner monitors (audit Area 1, V06 `OWNER-ACTION`) | — |
+| V07 empty/loading/error/disconnected | PART | API-unreachable → "Start local API" → recovered 5/5 (EVIDENCE "Operational qualifications, 2026-12-05 (LQC priorities 1–4)" §3); empty/loading/error states are implemented but not all captured | — |
+| V08 keyboard | PART | Alt+1..9, Ctrl+Shift+L, Ctrl+Enter; command palette and Ctrl+, (D42/D63); no native keyboard pass recorded | — |
+| V09 reduced motion | PASS (unit) | live-only highlight and motion-preference tests | — |
+| V10/V11 large data, long sessions | OPEN | windowed activity view; no soak (audit Areas 1/15) | — |
+| V12 graphs | PART | Team graph defect found and fixed natively (EVIDENCE "R5 outcome"); Team Builder native 8/8 (W5); interaction tests pending | — |
+| V13 native Windows | PART | runs via `native.py` (EVIDENCE W3/G4/terminal native); window state persistence not yet added | — |
+| V14 final screenshot pack | PART | 14-screen active and idle desktop sets + 7 mobile screens (EVIDENCE 2026-12-06); owner acceptance open (A20) | — |
