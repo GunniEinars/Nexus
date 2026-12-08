@@ -230,6 +230,26 @@
    "tests": [
     "tests/test_credit.py::test_out_of_credit_parks_the_task_holds_the_provider_and_one_owner_action_resumes"
    ]
+  },
+  {
+   "id": "gate-rerun-failure-counted-as-pass",
+   "guards": "a test that fails again in isolation is a real gate failure",
+   "file": "src/command_center/dcc.py",
+   "old": "                    if rr == 0:",
+   "new": "                    if True:",
+   "tests": [
+    "tests/test_hostlane.py::test_a_test_that_fails_again_in_isolation_is_a_real_failure"
+   ]
+  },
+  {
+   "id": "gate-no-isolated-rerun",
+   "guards": "a test that fails only under load is rerun once in isolation before it counts",
+   "file": "src/command_center/dcc.py",
+   "old": "                if failing and len(failing) <= RERUN_MAX:",
+   "new": "                if False:",
+   "tests": [
+    "tests/test_hostlane.py::test_a_test_that_fails_once_passes_after_an_isolated_rerun_and_is_reported_load_related"
+   ]
   }
  ]
 }

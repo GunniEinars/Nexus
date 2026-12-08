@@ -607,10 +607,11 @@ def cpu_busy_percent(seconds: float = 2.0) -> float | None:
 
 
 def gate_settings() -> dict:
-    """D144: `<data root>/config.json` `gate_max_wait_min` (default 30) and `gate_max_cpu` (default 60 %)."""
+    """D144/D149: `<data root>/config.json` `gate_max_wait_min` (default 30) and `gate_max_cpu` (opt-in CPU wait; default none)."""
     f = data_root() / "config.json"
     cfg = read_json(f) if f.is_file() else {}
-    return {"max_wait_min": float(cfg.get("gate_max_wait_min", 30)), "max_cpu": float(cfg.get("gate_max_cpu", 60))}
+    mc = cfg.get("gate_max_cpu")  # D149: waiting for a quiet CPU is opt-in; by default the gate adapts to load
+    return {"max_wait_min": float(cfg.get("gate_max_wait_min", 30)), "max_cpu": float(mc) if mc is not None else None}
 
 
 def gate_override(reason: str) -> dict:
@@ -682,20 +683,97 @@ def gate_mutate(repo: Path, only: list[str] | None, max_wait_min: float) -> int:
     return 0 if rec["verdict"] == "passed" else 1
 
 
-def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: float, poll_s: float = 30.0,
+LOAD_PROFILES = (  # D149 (LOADGATE): (upper CPU %, profile). Fewer vitest workers and longer budgets under load.
+    (60.0, {"tier": "normal", "vitest_workers": 6, "test_timeout_ms": 15000, "hook_timeout_ms": 30000}),
+    (85.0, {"tier": "busy", "vitest_workers": 3, "test_timeout_ms": 30000, "hook_timeout_ms": 60000}),
+    (101.0, {"tier": "heavy", "vitest_workers": 2, "test_timeout_ms": 45000, "hook_timeout_ms": 90000}),
+)
+RERUN_MAX = 25  # more failures than this are not "a few flaky tests": no rerun, a real failure
+
+
+def load_profile(load: float | None) -> dict:
+    """The gate settings for a host CPU load (unknown load: the busy profile, the safe middle)."""
+    if load is None:
+        return dict(LOAD_PROFILES[1][1])
+    for upper, prof in LOAD_PROFILES:
+        if load < upper:
+            return dict(prof)
+    return dict(LOAD_PROFILES[-1][1])
+
+
+def pytest_failures(text: str) -> list[str]:
+    """Node ids from pytest's short summary (`FAILED a.py::t - ...`, `ERROR a.py::t`); [] if none are named."""
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^(FAILED|ERROR) (\S+?\.py(?:::\S+)?)(?: - |$)", line.strip())
+        if m and m.group(2) not in out:
+            out.append(m.group(2))
+    return out
+
+
+def vitest_failures(report: dict | None, all_files: list[str]) -> list[str] | None:
+    """Test files that failed or never reported (a worker that could not start), from vitest's JSON report;
+    None when there is no usable report (then no rerun: a real failure)."""
+    if not isinstance(report, dict) or not isinstance(report.get("testResults"), list):
+        return None
+    norm = lambda p: str(p).replace("\\", "/").lower()
+    seen, failed = set(), []
+    for f in report["testResults"]:
+        name = norm(f.get("name", ""))
+        seen.add(name)
+        if f.get("status") == "failed" or any(a.get("status") == "failed" for a in f.get("assertionResults", [])):
+            failed.append(f["name"])
+    failed += [f for f in all_files if norm(f) not in seen]
+    return failed
+
+
+class _LoadSampler:
+    """Samples host CPU every `every` seconds in a thread while a step runs (average and peak)."""
+
+    def __init__(self, every: float = 20.0):
+        import threading
+        self.every, self.samples, self.stop = every, [], threading.Event()
+        self.t = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self.stop.wait(self.every):
+            v = cpu_busy_percent(1.0)
+            if v is not None:
+                self.samples.append(v)
+
+    def __enter__(self):
+        self.t.start()
+        return self
+
+    def __exit__(self, *a):
+        self.stop.set()
+        self.t.join(timeout=5)
+
+    def summary(self) -> dict:
+        s = self.samples
+        return {"samples": len(s), "avg": round(sum(s) / len(s), 1) if s else None, "max": max(s) if s else None}
+
+
+def gate_run(repo: Path, only: list[str] | None, max_cpu: float | None, max_wait_min: float, poll_s: float = 30.0,
              run_anyway: str | None = None) -> tuple[int, dict]:
-    """D144 (BACKUP2 "TEST GATES", BUNDLE): the full gate, serially, under the host heavy lane. While another NEXUS
-    heavy job holds a lane or the host CPU is busy, the gate waits, shows why (`gates/waiting/`, read by the app),
-    and gives up after `max_wait_min`, reporting why. The owner's audited "run anyway" waives the CPU check only.
-    The result is bound to the head and a clean tracked tree."""
+    """D144/D149: the full gate, serially, under the host heavy lane, on a busy machine.
+
+    * It waits only for other NEXUS heavy jobs (the host lane); never for the owner's own work. Waiting for a quiet
+      CPU is opt-in (`max_cpu`, `gate_max_cpu`), with the owner's audited "run anyway" (D144).
+    * It adapts instead (LOADGATE): the CPU load at the start picks the profile (vitest workers and test/hook
+      timeouts); the load, the profile and the settings used are recorded, with load samples during each step.
+    * A pytest or vitest failure is rerun once in isolation (only the failing tests or files; vitest on one
+      worker). Passing then, it is reported as load-related (with the load when it failed) and does not fail the
+      gate; failing again, or not identifiable, it is a real failure.
+    The result is bound to the head and a clean checkout (untracked files included, D146)."""
     import hostlane
     sys.path.insert(0, str(HERE))
     import orch
     root = data_root()
     head = git("rev-parse", "HEAD", cwd=repo)
-    # D146: untracked files count too (pytest would collect an untracked test file the commit does not contain)
     tree = lambda: "clean" if not git("status", "--porcelain", cwd=repo).strip() else "dirty"
-    rec = {"repo": str(repo), "head": head, "tree_before": tree(), "started": now(), "steps": []}
+    rec = {"repo": str(repo), "head": head, "tree_before": tree(), "started": now(), "steps": [],
+           "load_related": []}
     who = f"gate run {repo.name}"
     wfile = root / "gates" / "waiting" / f"gate-run-{os.getpid()}.json"
     override_file = root / "gates" / "run-anyway.json"
@@ -705,7 +783,7 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: f
     try:
         while True:
             why, kind = hostlane.busy_reason(root), "lane"
-            if why is None:
+            if why is None and max_cpu is not None:  # opt-in: wait for a quiet CPU (D144)
                 waived = bool(run_anyway) or override_file.exists()
                 load = None if waived else cpu_busy_percent()
                 if waived and "override" not in rec:
@@ -730,7 +808,9 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: f
         wfile.unlink(missing_ok=True)
     if override_file.exists():
         override_file.unlink(missing_ok=True)  # one override admits the gates waiting now, not later ones
-    rec["cpu_percent"] = load
+    load = cpu_busy_percent() if load is None else load
+    prof = load_profile(load)
+    rec["load"] = {"cpu_percent_at_start": load, "profile": prof}
     out_dir = root / "gates" / f"{now().replace(':', '').replace('-', '')}-{head[:12]}"
     out_dir.mkdir(parents=True, exist_ok=True)
     desktop = repo / "apps" / "desktop"
@@ -743,34 +823,73 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: f
     cargo_env = dict(os.environ)
     extra = [str(p) for p in (Path.home() / ".cargo" / "bin", Path("C:/msys64/mingw64/bin")) if p.is_dir()]
     cargo_env["PATH"] = os.pathsep.join(extra + [cargo_env.get("PATH", "")])  # windres for build.rs re-runs
-    plan = {"pytest": ([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], repo, py_env, 5400),
+    vitest_json = out_dir / "vitest.json"
+    vitest_settings = [f"--maxWorkers={prof['vitest_workers']}", f"--testTimeout={prof['test_timeout_ms']}",
+                       f"--hookTimeout={prof['hook_timeout_ms']}"]
+    plan = {"pytest": ([sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider"], repo, py_env, 5400),
             "tsc": ([npx, "tsc", "--noEmit"], desktop, None, 900),
-            "vitest": ([npx, "vitest", "run"], desktop, None, 1800),
+            "vitest": ([npx, "vitest", "run", *vitest_settings, "--reporter=default", "--reporter=json",
+                        f"--outputFile={vitest_json}"], desktop, None, 2700),
             "cargo": (["cargo", "test"], desktop / "src-tauri", cargo_env, 2700)}
+
+    def run(argv, cwd, env, limit, out_name):
+        exe = shutil.which(argv[0], path=(env or os.environ).get("PATH"))  # resolve with the step's PATH (D144)
+        argv = [exe or argv[0], *argv[1:]]
+        with open(out_dir / out_name, "wb") as out:
+            try:
+                return subprocess.run(argv, cwd=str(cwd), env=env, stdout=out, stderr=subprocess.STDOUT,
+                                      stdin=subprocess.DEVNULL, timeout=limit).returncode
+            except subprocess.TimeoutExpired:
+                return None
+            except OSError as exc:
+                rec["error"] = f"{out_name}: {exc}"[:300]
+                return None
+
     try:
         for name in GATE_STEPS:
             if only and name not in only:
                 continue
             argv, cwd, env, limit = plan[name]
-            # Windows resolves the program with this process's PATH, not the child's: resolve it with the step's
-            # PATH (cargo lives in ~/.cargo/bin; found by the first D144 gate, 2026-12-08)
-            exe = shutil.which(argv[0], path=(env or os.environ).get("PATH"))
-            argv = [exe or argv[0], *argv[1:]]
             if not cwd.is_dir():
                 rec["steps"].append({"step": name, "skipped": f"{cwd} not present"})
                 continue
             t0 = time.time()
-            with open(out_dir / f"{name}.out", "wb") as out:
-                try:
-                    code = subprocess.run(argv, cwd=str(cwd), env=env, stdout=out, stderr=subprocess.STDOUT,
-                                          stdin=subprocess.DEVNULL, timeout=limit).returncode
-                except subprocess.TimeoutExpired:
-                    code = None
-                except OSError as exc:
-                    code, rec["error"] = None, f"{name}: {exc}"[:300]
-            rec["steps"].append({"step": name, "exit_code": code, "duration_s": round(time.time() - t0, 1),
-                                 "summary": step_summary((out_dir / f"{name}.out").read_bytes()[-6000:])})
-            if code != 0:
+            with _LoadSampler() as sampler:
+                code = run(argv, cwd, env, limit, f"{name}.out")
+            step = {"step": name, "exit_code": code, "duration_s": round(time.time() - t0, 1),
+                    "summary": step_summary((out_dir / f"{name}.out").read_bytes()[-6000:]),
+                    "settings": vitest_settings if name == "vitest" else [], "load": sampler.summary()}
+            if code not in (0, None) and name in ("pytest", "vitest"):
+                text = (out_dir / f"{name}.out").read_text(encoding="utf-8", errors="replace")
+                if name == "pytest":
+                    failing = pytest_failures(text)
+                    rerun = [sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider", *failing]
+                else:
+                    try:
+                        report = json.loads(vitest_json.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        report = None
+                    files = sorted(str(p) for p in (desktop / "src").rglob("*.test.ts*"))
+                    failing = vitest_failures(report, files) or []
+                    rerun = [npx, "vitest", "run", "--maxWorkers=1", f"--testTimeout={prof['test_timeout_ms']}",
+                             f"--hookTimeout={prof['hook_timeout_ms']}", *failing]
+                if failing and len(failing) <= RERUN_MAX:
+                    rr = run(rerun, cwd, env, limit, f"{name}.rerun.out")
+                    step["isolated_rerun"] = {"tests": failing, "exit_code": rr,
+                                              "summary": step_summary((out_dir / f"{name}.rerun.out")
+                                                                      .read_bytes()[-6000:])}
+                    if rr == 0:
+                        step["exit_code_first_run"], step["exit_code"] = code, 0
+                        step["verdict"] = "passed after an isolated rerun (load-related)"
+                        rec["load_related"] += [{"step": name, "test": t, "cpu_at_start": load,
+                                                 "step_load": step["load"]} for t in failing]
+                    else:
+                        step["verdict"] = "real failure (failed again in isolation)"
+                else:
+                    step["verdict"] = ("real failure (no identifiable failing tests)" if not failing else
+                                       f"real failure ({len(failing)} failing, more than {RERUN_MAX}: not rerun)")
+            rec["steps"].append(step)
+            if step["exit_code"] != 0:
                 break
     finally:
         hostlane.release(root, f"gate run {repo.name}")
@@ -1186,7 +1305,7 @@ def main(argv: list[str] | None = None) -> int:
     gtx = sub.add_parser("gate", help="D144: the full test gate, serially, under the host heavy lane").add_subparsers(dest="op", required=True)
     gr = gtx.add_parser("run"); gr.add_argument("--repo", default=".")
     gr.add_argument("--only", action="append", choices=list(GATE_STEPS), help="run only these steps (repeatable)")
-    gr.add_argument("--max-cpu", type=float, help="wait while the host CPU use is above this (%%; default 60)")
+    gr.add_argument("--max-cpu", type=float, help="opt-in: wait while the host CPU use is above this (%%); by default the gate adapts to load (D149)")
     gr.add_argument("--max-wait-min", type=float, help="give up after waiting this long (default 30)")
     gr.add_argument("--poll-s", type=float, default=30.0)
     gr.add_argument("--run-anyway", metavar="REASON", help="owner only, audited: do not wait for a busy CPU")

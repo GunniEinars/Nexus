@@ -3612,3 +3612,45 @@ configuration and no hook refers to it.
 **Also in this batch (DEMO finding).** `supervisor.paused` in the API now includes the global "Pause all autonomy"
 switch, with `paused_by`: "owner: all autonomy" or "project". It comes with a test and the catalogued mutation
 `api-reports-global-pause`.
+
+## D149 — Gates make progress on a busy machine without hiding real failures (owner mandate LOADGATE)
+
+**Finding.**
+- The owner develops on this machine all day, so the host CPU is often above 60%.
+- D144's CPU wait gave up after 30 minutes (2026-12-08 15:03Z, while another session ran `cargo build`). Gates could
+  not run.
+
+**Decision.**
+- **Adapt, do not wait.**
+  - A gate waits only for other NEXUS heavy jobs (the host lane, D144), never for the owner's own work.
+  - The CPU load at the start picks a profile:
+
+    | Load | Profile | vitest workers | Test / hook timeouts |
+    |---|---|---|---|
+    | below 60% | normal | 6 | 15 s / 30 s |
+    | 60–85% | busy | 3 | 30 s / 60 s |
+    | above 85% | heavy | 2 | 45 s / 90 s |
+
+    An unknown load uses the busy profile.
+  - Waiting for a quiet CPU is now opt-in (`--max-cpu`, or `gate_max_cpu` in the data-root `config.json`). The
+    owner's audited "run anyway" stays as the override for that mode, and is not needed in normal use.
+- **Recorded in every gate result:**
+  - `load.cpu_percent_at_start` and `load.profile`;
+  - each step's `settings` (the vitest flags actually passed);
+  - `load`, with samples every 20 s during the step (count, average, peak).
+- **Load-related versus real failures.**
+  - A pytest or vitest failure is rerun **once in isolation**: only the failing tests (pytest node ids from the short
+    summary) or files (vitest's JSON report, including files that never reported), with vitest on one worker.
+  - **Passing then:** the step passes. The tests are listed in `load_related`, with the load when they failed, and the
+    step records `exit_code_first_run`.
+  - **Failing again:** "real failure (failed again in isolation)".
+  - **No identifiable failing tests** (a collection error, for example), **or more than 25:** a real failure, with no
+    rerun.
+  - tsc and cargo are deterministic and are not rerun.
+- **Tests (`tests/test_hostlane.py`):**
+  - the load profiles;
+  - parsing the failing tests;
+  - a test that fails once passes after the isolated rerun and is reported load-related, with the load and settings
+    recorded;
+  - a test that fails again is a real failure.
+  - Catalogued mutations: `gate-rerun-failure-counted-as-pass`, `gate-no-isolated-rerun`.

@@ -185,3 +185,70 @@ def test_an_ad_hoc_test_session_waits_while_another_process_holds_the_lane(tmp_p
         holder.wait()
     r = subprocess.run(one, capture_output=True, text=True, timeout=180, env={**env, "DCC_DATA_ROOT": str(root)})
     assert r.returncode == 0, r.stdout[-500:]                              # the holder is gone: reclaimed, runs
+
+
+# D149 (owner mandate LOADGATE): gates make progress on a busy machine without hiding real failures --------------
+
+def test_the_load_picks_fewer_workers_and_longer_budgets():
+    import dcc
+    assert dcc.load_profile(20)["tier"] == "normal" and dcc.load_profile(20)["vitest_workers"] == 6
+    busy, heavy = dcc.load_profile(70), dcc.load_profile(95)
+    assert busy["tier"] == "busy" and busy["vitest_workers"] == 3 and busy["test_timeout_ms"] == 30000
+    assert heavy["tier"] == "heavy" and heavy["vitest_workers"] == 2 and heavy["hook_timeout_ms"] == 90000
+    assert dcc.load_profile(None)["tier"] == "busy"                       # unknown load: the safe middle
+
+
+def test_failing_tests_are_identified_for_the_isolated_rerun():
+    import dcc
+    out = ("..F.\n=== short test summary info ===\nFAILED tests/test_a.py::test_x - AssertionError: boom\n"
+           "ERROR tests/test_b.py::test_y\nFAILED tests/test_a.py::test_x - again\n2 failed")
+    assert dcc.pytest_failures(out) == ["tests/test_a.py::test_x", "tests/test_b.py::test_y"]
+    assert dcc.pytest_failures("ERROR collecting tests/test_c.py\n1 error") == []   # unidentifiable: no rerun
+    report = {"testResults": [{"name": "C:/r/src/a.test.ts", "status": "passed", "assertionResults": []},
+                              {"name": "C:/r/src/b.test.ts", "status": "failed", "assertionResults": []}]}
+    files = ["C:/r/src/a.test.ts", "C:/r/src/b.test.ts", "C:/r/src/c.test.tsx"]
+    assert dcc.vitest_failures(report, files) == ["C:/r/src/b.test.ts", "C:/r/src/c.test.tsx"]   # c never reported
+    assert dcc.vitest_failures(None, files) is None
+
+
+def _repo_with(tmp_path, body: str) -> Path:
+    repo = tmp_path / "r2"
+    repo.mkdir()
+    (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    (repo / "test_t.py").write_text(body, encoding="utf-8")
+    for a in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit",
+                                             "-q", "-m", "init"]):
+        subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    return repo
+
+
+def test_a_test_that_fails_once_passes_after_an_isolated_rerun_and_is_reported_load_related(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    marker = (tmp_path / "first-run-done").as_posix()
+    repo = _repo_with(tmp_path, "import os\n\ndef test_steady():\n    assert True\n\n"
+                                "def test_flaky():\n"
+                                f"    if not os.path.exists({marker!r}):\n"
+                                f"        open({marker!r}, 'w').close()\n"
+                                "        assert False, 'starved'\n")
+    r = _gate(root, repo, "--only", "pytest")
+    assert r.returncode == 0, r.stdout[-800:]
+    out = json.loads(r.stdout)
+    step = out["steps"][0]
+    assert out["verdict"] == "passed" and step["exit_code_first_run"] != 0 and step["exit_code"] == 0
+    assert step["isolated_rerun"]["tests"] == ["test_t.py::test_flaky"] and step["isolated_rerun"]["exit_code"] == 0
+    assert [x["test"] for x in out["load_related"]] == ["test_t.py::test_flaky"]
+    assert out["load"]["profile"]["tier"] in ("normal", "busy", "heavy") and "cpu_percent_at_start" in out["load"]
+    assert "load" in step and "settings" in step                           # the settings and load actually used
+
+
+def test_a_test_that_fails_again_in_isolation_is_a_real_failure(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    repo = _repo_with(tmp_path, "def test_broken():\n    assert 1 == 2\n")
+    r = _gate(root, repo, "--only", "pytest")
+    assert r.returncode == 1
+    out = json.loads(r.stdout)
+    step = out["steps"][0]
+    assert out["verdict"] == "failed" and step["verdict"].startswith("real failure (failed again in isolation)")
+    assert step["isolated_rerun"]["exit_code"] != 0 and out["load_related"] == []
