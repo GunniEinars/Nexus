@@ -6,7 +6,7 @@
 > The DCC-A0 table is unchanged by this refresh.
 > **RC-blocking** marks the rows that block the release candidate under D127's PORTABLE numbering: #1 no
 > machine-specific paths; #2 a first-run checklist (minimal form); #3 tool detection only; #4 keys/billing owner-only
-> (done); #5 services operable from the app (done except the unmounted Service keys panel); #6 cross-network phone
+> (done); #5 services operable from the app (open: the Service keys panel is not mounted yet); #6 cross-network phone
 > pairing. D130 freezes adapter work, so no adapter/link item is an RC blocker.
 
 Status of the plan's acceptance gates (§15) and the DCC-A0 operational-bootstrap gates. Levels:
@@ -54,7 +54,7 @@ Evidence index: `docs/operations/EVIDENCE.md`. Provider facts: `docs/operations/
 | A08 | Recovery at transition points | PART | D86 (crash-injection, exactly-once dispatch/completion), D91 and D120; EVIDENCE 2026-12-06 crash-recovery (20/20 loaded runs, promotion 680 passed): real supervisor kills now recover exactly-once; principal process-loss remains untested (A0-8). | — |
 | A09 | Principal takeover / fencing | PART | D12/D93/D105; audit Area 4: lease, dead-pid takeover and keeper restart exist, but there are no fencing tokens and a second-principal takeover is not recorded. | — |
 | A10 | Retry/budget | PART | D105 (network retry/backoff) and D106 (owner activation allowance); EVIDENCE 2026-12-07 (the headless principal exhausted all 40 activations): a real daily budget is enforced; the retry cap itself remains stub-tested. | — |
-| A11 | Owner controls | REAL (core) | EVIDENCE "Mission 03" (desktop pause/resume, mission/messages, owner decision, D34 owned cancellation) and D117 (settings from the apps): core controls are real; a per-task cancel from the UI and emergency stop/drain remain partial. | — |
+| A11 | Owner controls | REAL (core) | EVIDENCE "Mission 03" (desktop pause/resume, mission/messages, owner decision, D34 owned cancellation) and D117 (settings from the apps): core controls are real; a per-task cancel from the UI and emergency stop/drain remain partial. D127 #5: the Settings → Service keys panel is built but not mounted in the app yet, so #5 stays open. | **yes** (#5) |
 | A12 | Process lifecycle | PART | D2/D34/D80/D93 (owned jobs, keeper, hidden consoles); audit update 2026-12-07 ("A12 native lifecycle not exercised"): owned-job and keeper lifecycle are shown, but the A12 native desktop process-lifecycle run is not recorded. | — |
 | A13 | Project isolation | REAL | EVIDENCE "R6" isolation negative controls (separate stores, API 404s, `../` 404, per-project worktrees) and "Multi-project concurrency…" (two projects concurrent); D40: data separation is verified with positive and negative controls. | — |
 | A14 | Security | PART | D99 (G21: 287/287 paths readable before, 0 after), D114/D116/D118 (boundary, lane locks, cwd validation); audit Area 9: many controls are implemented and tested, but the independent security/architecture review (OP8) is still owner-action. | — |
@@ -81,8 +81,9 @@ another network.
   tools and per-tool linking are not blocking.
 - **#4 keys and billing owner-only** → A11 (owner controls; the credential boundary is A14). Done (D113, D123), so
   not a blocker.
-- **#5 every service operable from the app** → A11. Done (D123; R22A screens) except that the Settings → Service
-  keys panel is built (`apps/desktop/src/settings/ServiceKeys.tsx`) but not yet mounted in the app; not a blocker.
+- **#5 every service operable from the app** → A11. RC-blocking until the Settings → Service keys panel
+  (`apps/desktop/src/settings/ServiceKeys.tsx`) is mounted; the other D123 controls (keeper, sign-in start, local API)
+  are live in Service health.
 - **#6 phone pairing by QR code plus confirmation code, working across networks** → A21 (RC-blocking; D126).
 
 A18 is not RC-blocking: D127 excludes the installer and the bundled runtime. The full wizard, auto-configuring tools
