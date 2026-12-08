@@ -236,7 +236,8 @@ file or lock path), which is why D114:2558-2559 deferred it. Adopt the list toge
     (`:162-169,209-214`). A relative `..` is judged only for recursive commands (`:215-223`).
   - It is an in-process text/shape check, not an OS boundary; the module says so
     (`nexus-path-boundary.js:25-27`).
-- **Content-free guard (CFG)** is a Kilo plugin (installed template `templates/hooks/content-free-guard.js`)
+- **Content-free guard (CFG)** is a Kilo plugin (correction, D146: NEXUS never installed its template, now removed; the
+  live global `~/.config/kilo/plugin/content-free-guard.js` is the owner's installation from another project)
   backed by `privacy/content_free.py`; it refuses protected locations and broad user-folder enumeration and
   can inspect a script the command runs. Its rules are in `privacy/privacy_rules.py`: recursive markers
   (`:77-96`), home shorthand (`:105-110`), user roots (`:331-366`), script inspection (`:399-450`) and listing

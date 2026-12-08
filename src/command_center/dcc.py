@@ -398,6 +398,7 @@ def runtime_promote(rid: str, skip_tests: str | None) -> None:
         site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
         if site.is_dir() and not env.get("PYTHONPATH"):  # the service interpreter's test site (pytest), as gates
             env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+        env["NEXUS_IN_HOST_LANE"] = "1"
         t0 = time.time()
         try:
             r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=str(d), capture_output=True, text=True,
@@ -650,6 +651,37 @@ def step_summary(tail: bytes) -> str:
     return (counts or lines or [""])[-1][:300]
 
 
+def gate_mutate(repo: Path, only: list[str] | None, max_wait_min: float) -> int:
+    """D146 (MUTATE): run the mutation catalogue under the host heavy lane (waiting like a gate, D144)."""
+    import hostlane
+    import mutation
+    root = data_root()
+    who, t0 = f"gate mutate {repo.name}", time.time()
+    while True:
+        taken, why = hostlane.acquire(root, who, "mutation catalogue")
+        if taken:
+            break
+        if (time.time() - t0) / 60 >= max_wait_min:
+            print(json.dumps({"verdict": "gave_up", "reason": why}, indent=2))
+            return 3
+        time.sleep(30)
+    try:
+        head = git("rev-parse", "HEAD", cwd=repo)
+        out_dir = root / "gates" / f"{now().replace(':', '').replace('-', '')}-mutate-{head[:12]}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ADCC_", "DCC_")) and k != "KILO_CONFIG"}
+        site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
+        if site.is_dir():
+            env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+        env["NEXUS_IN_HOST_LANE"] = "1"
+        rec = mutation.run(repo, out_dir, env, only)
+    finally:
+        hostlane.release(root, who)
+    write_json(out_dir / "mutate.json", rec)
+    print(json.dumps({**rec, "output": str(out_dir)}, indent=2))
+    return 0 if rec["verdict"] == "passed" else 1
+
+
 def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: float, poll_s: float = 30.0,
              run_anyway: str | None = None) -> tuple[int, dict]:
     """D144 (BACKUP2 "TEST GATES", BUNDLE): the full gate, serially, under the host heavy lane. While another NEXUS
@@ -661,7 +693,8 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: f
     import orch
     root = data_root()
     head = git("rev-parse", "HEAD", cwd=repo)
-    tree = lambda: "clean" if not git("status", "--porcelain", "--untracked-files=no", cwd=repo).strip() else "dirty"
+    # D146: untracked files count too (pytest would collect an untracked test file the commit does not contain)
+    tree = lambda: "clean" if not git("status", "--porcelain", cwd=repo).strip() else "dirty"
     rec = {"repo": str(repo), "head": head, "tree_before": tree(), "started": now(), "steps": []}
     who = f"gate run {repo.name}"
     wfile = root / "gates" / "waiting" / f"gate-run-{os.getpid()}.json"
@@ -706,6 +739,7 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: f
     site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
     if site.is_dir():
         py_env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+    py_env["NEXUS_IN_HOST_LANE"] = "1"  # D146: this run holds the lane (conftest lets only lane holders run)
     cargo_env = dict(os.environ)
     extra = [str(p) for p in (Path.home() / ".cargo" / "bin", Path("C:/msys64/mingw64/bin")) if p.is_dir()]
     cargo_env["PATH"] = os.pathsep.join(extra + [cargo_env.get("PATH", "")])  # windres for build.rs re-runs
@@ -1156,6 +1190,9 @@ def main(argv: list[str] | None = None) -> int:
     gtx.add_parser("status", help="gates waiting, and why")
     gra = gtx.add_parser("run-anyway", help="owner only, audited: let the gates waiting on a busy CPU start")
     gra.add_argument("--reason", required=True)
+    gmu = gtx.add_parser("mutate", help="D146: show each catalogued safety check FAILS against a broken implementation")
+    gmu.add_argument("--repo", default="."); gmu.add_argument("--only", action="append")
+    gmu.add_argument("--max-wait-min", type=float)
     aux = svx.add_parser("autostart", help="D123: start the keeper (and through it NEXUS) at Windows sign-in")
     aux.add_argument("state", choices=["on", "off", "status"])
     crx = sub.add_parser("credentials", help="D112: owner-entered provider keys (DPAPI, no echo, never printed)").add_subparsers(dest="op", required=True)
@@ -1361,6 +1398,10 @@ def main(argv: list[str] | None = None) -> int:
         if ns.op == "status":
             print(json.dumps({"waiting": gates_waiting(), **gate_settings()}, indent=2))
             return 0
+        if ns.op == "mutate":
+            return gate_mutate(Path(git("rev-parse", "--show-toplevel", cwd=Path(ns.repo).resolve())).resolve(),
+                               ns.only, ns.max_wait_min if ns.max_wait_min is not None else
+                               gate_settings()["max_wait_min"])
         if ns.op == "run-anyway":
             refuse_inside_worker("override a waiting gate")  # D144: the owner's override; agents never use it
             print(json.dumps(gate_override(ns.reason), indent=2))

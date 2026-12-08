@@ -1,0 +1,195 @@
+{
+ "_comment": "D146 (owner mandate MUTATE): each safety check with one deliberate breakage its tests must catch. `old` must occur exactly once in `file` (tests/test_mutation_catalogue.py). Run: dcc gate mutate.",
+ "mutations": [
+  {
+   "id": "privacy-guard-fail-open",
+   "guards": "the content-free guard refuses commands that reference protected material",
+   "file": "privacy/content_free.py",
+   "old": "        if not hit:\n            return True, \"\"\n        how = HOW_APP",
+   "new": "        return True, \"\"\n        how = HOW_APP",
+   "tests": [
+    "tests/test_privacy.py"
+   ]
+  },
+  {
+   "id": "scope-check-ignores-out-of-scope",
+   "guards": "integration refuses a task whose changes leave its write scope",
+   "file": "src/command_center/integrate.py",
+   "old": "if not in_scope(f, patterns) and",
+   "new": "if False and",
+   "tests": [
+    "tests/test_integrate.py"
+   ]
+  },
+  {
+   "id": "merge-gate-head-moved-during-run",
+   "guards": "a merge gate whose base head moved during the run is invalidated",
+   "file": "src/command_center/orch.py",
+   "old": "    if rec.get(\"head_after\") != rec.get(\"head_before\"):\n        return \"invalidated\", \"the base head moved during the run",
+   "new": "    if False:\n        return \"invalidated\", \"the base head moved during the run",
+   "tests": [
+    "tests/test_merge_gate.py"
+   ]
+  },
+  {
+   "id": "merge-gate-exit-code",
+   "guards": "a merge gate with a failing suite fails",
+   "file": "src/command_center/orch.py",
+   "old": "    if rec.get(\"exit_code\") != 0:\n        return \"failed\", f\"exit code",
+   "new": "    if rec.get(\"exit_code\") not in (0, 1):\n        return \"failed\", f\"exit code",
+   "tests": [
+    "tests/test_merge_gate.py"
+   ]
+  },
+  {
+   "id": "credential-route-leak",
+   "guards": "a saved key reaches only the worker route that needs it",
+   "file": "src/command_center/orch.py",
+   "old": "names = ROUTE_CREDENTIALS.get(prov, ())",
+   "new": "names = ROUTE_CREDENTIALS.get(\"deepseek\", ())",
+   "tests": [
+    "tests/test_appctl.py"
+   ]
+  },
+  {
+   "id": "credential-stored-in-clear",
+   "guards": "a saved key is encrypted at rest; no file under the data folder holds it",
+   "file": "src/command_center/credstore.py",
+   "old": "tmp.write_bytes(_dpapi(secret.strip().encode(\"utf-8\"), True))",
+   "new": "tmp.write_bytes(secret.strip().encode(\"utf-8\"))",
+   "tests": [
+    "tests/test_r22go_credentials.py::test_after_a_save_no_file_under_the_data_folder_holds_the_key"
+   ]
+  },
+  {
+   "id": "owner-only-integrate",
+   "guards": "an agent cannot integrate a task (owner-only command)",
+   "file": "src/command_center/dcc.py",
+   "old": "        refuse_inside_worker(\"integrate a task\")",
+   "new": "        pass",
+   "tests": [
+    "tests/test_owner_only.py"
+   ]
+  },
+  {
+   "id": "owner-only-archive",
+   "guards": "an agent cannot archive a project (owner-only command)",
+   "file": "src/command_center/dcc.py",
+   "old": "    refuse_inside_worker(\"archive a project\")",
+   "new": "    pass",
+   "tests": [
+    "tests/test_owner_only.py"
+   ]
+  },
+  {
+   "id": "owner-only-gate-override",
+   "guards": "an agent cannot waive a gate's CPU wait",
+   "file": "src/command_center/dcc.py",
+   "old": "            refuse_inside_worker(\"override a waiting gate\")",
+   "new": "            pass",
+   "tests": [
+    "tests/test_owner_only.py"
+   ]
+  },
+  {
+   "id": "path-boundary-fail-open",
+   "guards": "the Kilo path boundary refuses on an internal error (fail closed)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "      why = `NEXUS path boundary: internal error (${e?.message ?? e}); refusing (fail closed).`",
+   "new": "      why = null",
+   "tests": [
+    "tests/test_path_boundary.py::test_an_internal_error_fails_closed"
+   ]
+  },
+  {
+   "id": "path-boundary-tailscale-exe",
+   "guards": "agents may not run tailscale.exe by its full path",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "tailscale(?:\\.exe)?(?=[\\s\"';&|)]|$)/i.test(cmd)",
+   "new": "tailscale(?=[\\s\"';&|)]|$)/i.test(cmd)",
+   "tests": [
+    "tests/test_path_boundary.py::test_d133_agents_may_not_run_the_tailscale_cli"
+   ]
+  },
+  {
+   "id": "low-worker-tailscale-deny",
+   "guards": "Low workers' Kilo bash permission denies the tailscale CLI mid-command",
+   "file": "src/command_center/orch.py",
+   "old": "\"tailscale*\", \"*tailscale *\", \"*tailscale.exe*\")",
+   "new": "\"tailscale*\", \"*tailscale.exe*\")",
+   "tests": [
+    "tests/test_tailnet.py"
+   ]
+  },
+  {
+   "id": "autonomy-pause-dispatch",
+   "guards": "while all autonomy is paused nothing is dispatched",
+   "file": "src/command_center/orch.py",
+   "old": "paused = (STATE / \"PAUSE\").exists() or autonomy_paused() is not None",
+   "new": "paused = (STATE / \"PAUSE\").exists()",
+   "tests": [
+    "tests/test_autonomy_pause.py"
+   ]
+  },
+  {
+   "id": "autonomy-pause-wake-up",
+   "guards": "while all autonomy is paused no principal is woken, even with pending triggers (H1.0)",
+   "file": "src/command_center/orch.py",
+   "old": "    if autonomy_paused():\n        return  # D139: \"Pause all autonomy\" - no principal wake-up for any project",
+   "new": "    if False:\n        return  # D139: \"Pause all autonomy\" - no principal wake-up for any project",
+   "tests": [
+    "tests/test_autonomy_pause.py::test_paused_means_no_principal_wake_up_on_pending_triggers_and_resume_wakes_it"
+   ]
+  },
+  {
+   "id": "api-host-check",
+   "guards": "the local API refuses a foreign Host header (DNS rebinding)",
+   "file": "src/command_center/api.py",
+   "old": "if host not in (\"127.0.0.1\", \"localhost\"):",
+   "new": "if False:",
+   "tests": [
+    "tests/test_api.py::test_authentication_host_and_origin_enforced"
+   ]
+  },
+  {
+   "id": "gateway-signature-omits-body",
+   "guards": "a remote device's signature covers the request body",
+   "file": "src/command_center/gateway.py",
+   "old": "msg = \"\\n\".join([method.upper(), path, str(ts_ms), nonce, hashlib.sha256(body).hexdigest()]).encode()",
+   "new": "msg = \"\\n\".join([method.upper(), path, str(ts_ms), nonce]).encode()",
+   "tests": [
+    "tests/test_gateway.py"
+   ]
+  },
+  {
+   "id": "worktree-profile-root",
+   "guards": "a worktree at the user profile root is refused",
+   "file": "src/command_center/orch.py",
+   "old": "    if s == home:\n        return \"worktree_not_confined: the profile root\"",
+   "new": "    if False:\n        return \"worktree_not_confined: the profile root\"",
+   "tests": [
+    "tests/test_worktree_validation.py"
+   ]
+  },
+  {
+   "id": "host-lane-ignores-project-lanes",
+   "guards": "a gate does not start while a project heavy lane is held",
+   "file": "src/command_center/hostlane.py",
+   "old": "    p = project_heavy_holders(root)",
+   "new": "    p = []",
+   "tests": [
+    "tests/test_hostlane.py::test_a_held_project_heavy_lane_blocks_a_gate"
+   ]
+  },
+  {
+   "id": "tauri-extra-permission",
+   "guards": "the desktop main window grants only NEXUS's own commands (no shell)",
+   "file": "apps/desktop/src-tauri/capabilities/default.json",
+   "old": "    \"core:default\",",
+   "new": "    \"core:default\",\n    \"shell:default\",",
+   "tests": [
+    "tests/test_r22go_credentials.py::test_credential_commands_are_granted_only_to_the_local_main_window"
+   ]
+  }
+ ]
+}

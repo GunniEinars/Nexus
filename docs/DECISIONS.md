@@ -3467,3 +3467,106 @@ Both passed when run alone. The machine was also running an unrelated heavy test
     (The owner's note asked that the gate tell the difference; the manifest is the existing, exact signal.)
   - **G25.** The owner-only refusals are cooperative at Medium (N1 class). The principal at Low closes it, together
     with G23 (LIVE_PLAN security track item 3).
+
+
+## D146 — A safety check is evidence only once it has been shown to fail (owner mandates MUTATE, MUTATE2)
+
+**Standard (owner).** No safety check counts as evidence until it has been shown to **fail** against a deliberately
+broken input or implementation, as D131 did for the merge check. This applies to the existing safety tests too.
+
+**Mechanism.**
+- **The catalogue, `tests/mutations.json`.** For each safety check it records one deliberate breakage (`file`, an
+  exact `old` → `new` replacement) and the tests that must then fail.
+- **`dcc gate mutate`.** It runs under the host heavy lane, in a throwaway detached worktree of HEAD. For each entry:
+  - the listed tests must pass on the unbroken code (the legitimate path);
+  - they must fail with the breakage applied, which is a **killed** mutation.
+  - A **survivor** means that check is not evidence. The run fails, and the report is written to
+    `<data root>/gates/<utc>-mutate-<head>/mutate.json`.
+- **Every gate** runs `tests/test_mutation_catalogue.py`, which checks that each `old` still occurs exactly once (a
+  stale entry fails) and that the harness tells a killed mutation from a survivor.
+- **Cadence.**
+  - A catalogue run on every change to a catalogued safety file, and before every release gate.
+  - Every catalogued safety area must be killed before the RC.
+  - The latest survivor report goes into EVIDENCE.
+
+**Checks found vacuous or never proven (the inventory, each verified by the principal), and fixed:**
+- **Path boundary, "fails closed on an internal error":** the input never raised an error (the plugin simply allowed
+  it), and the assertion accepted that. Now a session directory that cannot be turned into text really throws, is
+  refused, and the same call with a normal directory runs.
+- **Path boundary, `tailscale.exe`:** the test's `"...\Tailscale\tailscale.exe"` was not a raw string, so `\t` became
+  a TAB and the case passed only on the folder name. It is now a raw string, plus an `.exe` case outside a Tailscale
+  folder. `zip()` result truncation is now asserted against.
+- **Credentials CLI:** `assert ... is None or True` (always true), and a refusal that accepted any exit. Both now
+  assert the outcome and the exact refusal.
+- **Owner-only commands:** 13 of 22 refusals had no test. `tests/test_owner_only.py` covers all 23 commands as a
+  principal and as a worker: the exact reason and no effect on the data folder. Four safe owner paths are checked.
+- **Merge gate, "head moved during the run":** never reached by any test. `_gate_verdict` is now tested for each
+  outcome.
+- **Gateway request signature:** the tests signed with the same `gw.sign` they tested. An independent
+  implementation of the documented format (D52) now pins it, and every field is shown to change the signature.
+- **Low workers' tailscale denial:** the test only checked that the word occurs in the deny list. It now matches the
+  patterns against real command forms, with legitimate commands not denied.
+- **Autonomy pause, "no principal wake-up" (H1.0):** it had only been backed by an unrelated error (no prompt file).
+  It is now a real activation path (prompt and stub architect) with a pending `worker_done`: no wake-up while
+  paused, a wake-up after resume. It is catalogued.
+- **Tampered task record:** it accepted any failure state. It now asserts the `worktree_not_confined` reason.
+- **The R22GO "no message is built from the key" regex** held control characters (found earlier, D145 batch). It is
+  now a guarded working regex.
+
+**Removed (dead).** `templates/hooks/content-free-guard.js` was never installed by NEXUS: no installer path, no NEXUS
+configuration and no hook refers to it.
+- The live global Kilo plugin `~/.config/kilo/plugin/content-free-guard.js` is the owner's installation from the
+  Formatting project, delegating to that project's `content_free.py`.
+- It also loads in NEXUS Medium Kilo workers. NEXUS's own boundary for its workers is `nexus-path-boundary.js`
+  (D114), which is tested and catalogued.
+- `guard_loaded_marker` still reports the owner's plugin. A backup named `…bak-20261208-guardfix3` shows that plugin
+  was changed on 2026-12-08, outside this session.
+
+**Process fix found on the way (G24 follow-up).**
+- The `76e20d0` serial gate's vitest failed to start 4 suite workers. During that gate the principal had run ad-hoc
+  pytest that did not take the lane.
+- Ad-hoc pytest sessions now exit (code 4) while another process holds the host lane (`tests/conftest.py`). Runs
+  started by the lane holder carry `NEXUS_IN_HOST_LANE=1`: gate steps, merge gates, promotion and mutation runs.
+- `dcc gate run` now requires a fully clean checkout, **untracked files included**, because pytest would collect an
+  untracked test file that the commit does not contain.
+
+## D147 — The inference guard's real reach (correction, D8) and what "DeepSeek through the guard" involves (MUTATE2)
+
+**Correction.** Earlier text overstated where the guard is used.
+- **No production path goes through `inference_guard.py` today.** No module imports it and no service starts it
+  (STATUS_AUDIT §B already noted "the guard service command is not built").
+- **The one live Groq request (D123, 2026-12-07 23:19) was the principal calling the guard in-process**, with the
+  owner's key and policy. No worker and no NEXUS route was involved.
+- **BILLMODES limits and caps (`provider_policy.admit`) are enforced only on direct guard calls, never on worker
+  dispatch.**
+  - DeepSeek workers receive `DEEPSEEK_API_KEY` in their environment (`orch.route_credentials`, D123) and call
+    DeepSeek directly.
+  - Their spend is bounded only by task timeouts and DeepSeek's own account balance and limits.
+- **Corrected entries:**
+  - D130's "Groq through the NEXUS inference guard" freezes a **library** (admission, attribution and audit, tested
+    with a mock upstream, plus one live in-process request), not a route.
+  - The addendum to D113 ("admits every upstream call") is true of the guard's own calls only.
+  - The STATUS_AUDIT rows "Groq via the guard" and "Billing modes" are corrected in place, with a note.
+
+**Step 3, "DeepSeek through the guard": what it really involves.** Size L.
+1. **Guard service.** `dcc guard serve` on loopback, kept by the keeper like the API, owner-only to start and stop,
+   with a content-free audit.
+2. **Per-run tokens.** The supervisor mints a token at dispatch, bound to provider, model, run id and expiry, and
+   revokes it at run end. `route_credentials` gives the worker the guard's base URL and that token, never the key.
+3. **Kilo pointed at the guard.** An OpenAI-compatible provider entry in the worker's Kilo config with
+   `baseURL = http://127.0.0.1:<guard>/v1`. To verify on Kilo 7.8.40: it is honoured for `deepseek/*` model ids, and
+   no built-in DeepSeek provider bypasses it.
+4. **Streaming.** Kilo streams, but the guard forces `stream: false` to check attribution and usage on the full
+   response.
+   - Needed: SSE pass-through, with attribution checked on the first chunk and usage taken from the final chunk
+     (`stream_options.include_usage`).
+   - Reserve-then-reconcile against the caps.
+5. **Caps that bind.** DeepSeek is paid, so its `providers.json` entry needs a BILLMODES budget mode with owner-set
+   per-day caps, enforced by the guard on every worker request.
+6. **Fail closed.** No key injection for guarded routes. If the guard is down, dispatch fails with "inference guard
+   not running"; it never falls back to the key.
+7. **Evidence.** Tests and catalogued mutations (token scope, caps, no key in the worker environment, fail closed),
+   then one bounded live DeepSeek worker task through the guard, recorded.
+- **Dependency:** the key-exposure benefit is real only with workers at Low (H1.2). A Medium worker can call DPAPI as
+  the owner.
+- **The cap benefit (item 5)** stands on its own, independent of Low.

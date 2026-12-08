@@ -42,4 +42,6 @@ def test_a_tampered_task_record_is_refused_at_launch(env):
     (env.state / "tasks.json").write_text(json.dumps(tasks, indent=2), encoding="utf-8")
     env.drive(lambda: env.state_of("W3") not in ("READY", "RUNNING"))
     assert env.state_of("W3") in ("DISPATCH_FAILED", "FAILED", "BLOCKED", "RETRY_WAIT")
+    reasons = [json.dumps(ev) for ev in env.events(task="W3") if ev["kind"] in ("dispatch_failed", "worker_failed")]
+    assert any("worktree_not_confined" in r for r in reasons), reasons       # D146: refused for this reason
     env.wait_runners_gone()

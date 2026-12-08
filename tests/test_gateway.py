@@ -897,3 +897,21 @@ def test_g6e_owner_controls_device_days_and_renewal(remote):
     state.renew(dev.id)
     assert state.load()["devices"][dev.id]["expires_utc"] > exp1
     assert dev.call("GET", "/r/v1/projects")[0] == 200
+
+
+def test_the_request_signature_covers_every_documented_field():
+    """D146: an independent implementation of the documented signature (D52): HMAC-SHA256 over method, path,
+    timestamp, nonce and the body's SHA-256, newline-joined, URL-safe base64. Changing any field changes it."""
+    import base64
+    import hmac
+    key, body = b"k" * 32, b'{"kind":"pause"}'
+    msg = chr(10).join(["POST", "/r/v1/projects/alpha/commands", "1765000000000", "n0nce",
+                      hashlib.sha256(body).hexdigest()]).encode()
+    expected = base64.urlsafe_b64encode(hmac.new(key, msg, hashlib.sha256).digest()).decode().rstrip("=")
+    got = gw.sign(key, "post", "/r/v1/projects/alpha/commands", 1765000000000, "n0nce", body)
+    assert got.rstrip("=") == expected
+    base = ("POST", "/r/v1/projects/alpha/commands", 1765000000000, "n0nce", body)
+    for i, other in enumerate(("GET", "/r/v1/projects/beta/commands", 1765000000001, "n0ncf", b'{"kind":"resume"}')):
+        changed = list(base)
+        changed[i] = other
+        assert gw.sign(key, *changed) != got, i

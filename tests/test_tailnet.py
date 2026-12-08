@@ -85,7 +85,11 @@ def test_agents_cannot_run_the_cli_but_the_keepers_own_check_still_works(tmp_pat
         assert not ok and "tailscale CLI" in why, cmd
     assert cf.guard("Bash", {"command": "git status"})[0]                               # unrelated commands pass
     import orch
-    assert any("tailscale" in p for p in orch.LOW_BASH_DENY)
+    import fnmatch
+    denied = lambda c: any(fnmatch.fnmatchcase(c, p) for p in orch.LOW_BASH_DENY)
+    for c in ("tailscale up", "npm test && tailscale up", "C:/tools/tailscale.exe funnel 443 on"):
+        assert denied(c), c                                               # D146: each form is denied by a pattern
+    assert not denied("git status") and not denied("cat docs/tailscale.md")   # legitimate commands run
     # The keeper's own check runs the CLI directly (no agent guard in the path): a stub tailscale answers.
     stub = tmp_path / "stub.py"
     stub.write_text("import sys, json\na = sys.argv[1:3]\n"

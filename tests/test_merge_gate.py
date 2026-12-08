@@ -123,3 +123,14 @@ def test_a_gate_waiting_for_the_lane_is_visible_and_gives_up_with_the_reason(mak
         assert not e.events("gate_started")
     finally:
         hostlane.release(root, "gate run canonical")
+
+
+def test_a_head_that_moved_during_the_run_invalidates_a_passing_suite():
+    """D146: the verdict branch for a head that moved while the suite ran (unreached by the end-to-end tests)."""
+    ok = {"head_before": "a" * 40, "head_after": "a" * 40, "tree_before": "clean", "tree_after": "clean",
+          "exit_code": 0}
+    assert orch._gate_verdict(ok)[0] == "passed"                          # legitimate path (D26)
+    verdict, why = orch._gate_verdict({**ok, "head_after": "b" * 40})
+    assert verdict == "invalidated" and "moved during the run" in why
+    assert orch._gate_verdict({**ok, "exit_code": 1})[0] == "failed"
+    assert orch._gate_verdict({**ok, "tree_after": "dirty:abc"})[0] == "invalidated"

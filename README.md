@@ -99,7 +99,7 @@ synthetic git repository in a temporary directory.
 src/command_center/   orch.py (supervisor/CLI), adcc_settings.py, make_task.py, janitor.py, native.py, orphans.py
 config/               command_center.example.json, state_config.example.json
 templates/prompts/    _preamble.md (worker contract), architect_prompt.md, architect_prompt_synthetic.md
-templates/hooks/      claude_settings_hooks.example.json, content-free-guard.js (Kilo plugin)
+templates/hooks/      claude_settings_hooks.example.json
 privacy/              content_free.py, privacy_rules.py, kilo_session_purge.py, *.example.json
 docs/                 ARCHITECTURE.md, CURRENT_STATE.md, DECISIONS.md
 tests/                pytest suite + stubs

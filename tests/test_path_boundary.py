@@ -69,6 +69,7 @@ def test_the_incident_and_its_variants_are_refused(tmp_path):
         ("lsp", {"filePath": f"{PROFILE}/Desktop/x.py"}, str(proj)),
     ]
     out = run([{"tool": t, "args": a, "directory": d} for t, a, d in cases], tmp=tmp_path)
+    assert len(out) == len(cases)
     for (t, a, d), why in zip(cases, out):
         assert why and why.startswith("NEXUS path boundary"), (t, a, d, why)
 
@@ -113,6 +114,7 @@ def test_legitimate_project_work_passes(tmp_path):
         ("grep", {"pattern": "x", "path": f"{PROFILE}/Build/OneDriveSync-notes"}, str(proj)),  # name only in a project
     ]
     out = run([{"tool": t, "args": a, "directory": d} for t, a, d in cases], tmp=tmp_path)
+    assert len(out) == len(cases)
     for (t, a, d), why in zip(cases, out):
         assert why is None, (t, a, d, why)
 
@@ -139,9 +141,14 @@ def test_owner_authorized_external_path_and_unauthorizable_roots(tmp_path):
 
 
 def test_an_internal_error_fails_closed(tmp_path):
-    out = run([{"tool": "grep", "args": {"pattern": "x", "path": {"toString": None}}, "directory": str(tmp_path)}],
-              tmp=tmp_path)
-    assert out[0] is None or out[0].startswith("NEXUS path boundary")
+    """D146: an input that really throws inside the plugin (a session directory that cannot be turned into text) is
+    refused; the same call with a normal directory runs. (Before D146 the input was simply allowed and the assertion
+    accepted that, so the fail-closed branch was never exercised.)"""
+    out = run([{"tool": "grep", "args": {"pattern": "x", "path": "src"}, "directory": {"toString": None}},
+               {"tool": "grep", "args": {"pattern": "x", "path": "src"}, "directory": str(tmp_path)}], tmp=tmp_path)
+    assert len(out) == 2
+    assert out[0] is not None and out[0].startswith("NEXUS path boundary: internal error") and "fail closed" in out[0]
+    assert out[1] is None                                                 # legitimate path (D26)
 
 
 def test_every_nexus_kilo_worker_config_carries_the_boundary(tmp_path):
@@ -183,10 +190,12 @@ def test_d133_agents_may_not_run_the_tailscale_cli(tmp_path):
     proj = tmp_path / "proj"
     proj.mkdir()
     cases = [("bash", {"command": "tailscale serve status"}, True),
-             ("bash", {"command": '"C:\Program Files\Tailscale\tailscale.exe" funnel 443 on'}, True),
+             ("bash", {"command": r'"C:\Program Files\Tailscale\tailscale.exe" funnel 443 on'}, True),
+             ("bash", {"command": r'C:\tools\tailscale.exe up'}, True),        # the .exe form, outside a Tailscale folder
              ("bash", {"command": "npm test && tailscale up"}, True),
              ("bash", {"command": "git status"}, False),
              ("bash", {"command": "cat docs/tailscale.md"}, False)]
     out = run([{"tool": t, "args": a, "directory": str(proj)} for t, a, _ in cases], tmp=tmp_path)
+    assert len(out) == len(cases)
     for (t, a, refused), why in zip(cases, out):
         assert (why is not None and "tailscale CLI" in why) if refused else why is None, (a, why)

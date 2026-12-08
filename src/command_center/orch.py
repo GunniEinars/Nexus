@@ -2595,6 +2595,7 @@ def gate_env() -> dict:
     site = Path(PY).parent.parent / f"{Path(PY).parent.name}-test"
     if site.is_dir():
         env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+    env["NEXUS_IN_HOST_LANE"] = "1"  # D146: the gate runner holds the host heavy lane (D144)
     return env
 
 

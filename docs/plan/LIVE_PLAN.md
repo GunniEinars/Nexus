@@ -40,7 +40,7 @@ Deferred until H1 is qualified: the phone route and Tailscale, PORTABLE, DeepSee
 |---|---|---|
 | 1 | R23 portability audit (DeepSeek) | Merged in dcc-auto (`436551f`); dcc-auto gate pending; then canonical |
 | 2 | dcc-auto workers default to Low (restricted-workers) | Next (principal) |
-| 3 | DeepSeek through the inference guard (per-run token, no key in workers; closes N1 exposure for workers) | After 2 |
+| 3 | DeepSeek through the inference guard: guard service, per-run tokens, Kilo pointed at the guard, SSE streaming, binding caps, fail closed (D147, size L). Today no production path uses the guard and caps are not enforced on worker dispatch | After 2 |
 | 4 | Cross-network phone route: research done (`docs/research/mobile/CROSS_NETWORK_RECOMMENDATION.md`), **owner approval**, then build | Awaiting owner |
 | 5 | First-run checklist and tool detection (D127 #2, #3) | After 4 |
 | 6 | RC qualification (refreshed ACCEPTANCE_MATRIX incl. cross-network row; D130 adapter freeze in force) | Last |

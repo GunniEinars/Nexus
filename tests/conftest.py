@@ -59,6 +59,24 @@ def pytest_configure(config):
         "markers",
         "real_home(reason): run this test against the real user home instead of the per-test temporary home; "
         "a non-empty reason string is required")
+    _wait_for_no_gate()
+
+
+def _wait_for_no_gate() -> None:
+    """D144/D146: an ad-hoc test session never runs while a gate, a promotion or a mutation run holds the host heavy
+    lane (2026-12-08: the principal's ad-hoc runs starved a gate's vitest). Runs started by the lane holder carry
+    NEXUS_IN_HOST_LANE=1. The lane is read from the real data root, before any test redirects DCC_DATA_ROOT."""
+    if os.environ.get("NEXUS_IN_HOST_LANE") == "1":
+        return
+    import hostlane
+    root = Path(os.environ.get("DCC_DATA_ROOT") or (Path.home() / ".dcc"))
+    try:
+        held = hostlane.holder(root)
+    except Exception:  # noqa: BLE001 - an unreadable lane must not hide the suite; the gate itself is authoritative
+        return
+    if held and held.get("pid") != os.getpid():
+        pytest.exit(f"the host heavy lane is held by {held.get('holder')} (pid {held.get('pid')}); ad-hoc tests "
+                    f"wait for it (D144). Check with `dcc gate lane`.", returncode=4)
 
 
 def _real_home_marker_reason(request) -> str | None:

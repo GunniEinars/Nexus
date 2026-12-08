@@ -69,3 +69,30 @@ def test_the_owner_switch_is_audited_and_refused_for_agents(tmp_path):
     assert r.returncode == 0 and json.loads(r.stdout)["paused"] is False
     audit = [json.loads(l) for l in (tmp_path / "autonomy-audit.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [a["op"] for a in audit] == ["pause", "resume"] and audit[0]["reason"] == "freeze for the audit"
+
+
+def test_paused_means_no_principal_wake_up_on_pending_triggers_and_resume_wakes_it(make_env, tmp_path, monkeypatch):
+    """D146 (MUTATE2, H1.0): with a real activation path (prompt present, stub architect), a pending trigger
+    (worker_done) wakes no principal while all autonomy is paused; resuming wakes it (legitimate path, D26)."""
+    import time
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    monkeypatch.setenv("CLAUDECODE", "1")                                # as the stub-architect test (D13)
+    e = make_env(runtime={"auto_architect": True, "architect_advisor": "stub-advisor",
+                          "architect_extra_args": ["--strict-mcp-config"]})
+    (e.state / "architect_prompt.md").write_text("synthetic architect prompt\n", encoding="utf-8")
+    acts = e.state / "architect-activations.json"
+    orch.emit("worker_done", "PX")                                       # a pending principal trigger
+    switch(root, True)
+    for _ in range(4):
+        orch.tick(orch.config())
+        time.sleep(0.2)
+    assert not acts.exists()                                             # paused: no wake-up despite the trigger
+    switch(root, False)
+    e.drive(lambda: acts.exists())                                        # resumed: the same trigger wakes it
+    assert any("worker_done" in x for x in json.loads(acts.read_text(encoding="utf-8"))[0]["events"])
+    end = time.time() + 30
+    while time.time() < end and not e.events("architect_run_ended"):
+        time.sleep(0.2)
+    orch.ack(["all"])

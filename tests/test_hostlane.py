@@ -76,6 +76,7 @@ def _tiny_repo(tmp_path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")  # as the real repository (D146 clean tree)
     for a in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit",
                                              "-q", "-m", "init"]):
         subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
@@ -161,3 +162,26 @@ def test_a_gate_step_summary_is_its_count_line():
     assert dcc.step_summary(b"x\ntest result: ok. 15 passed; 0 failed\n") == "test result: ok. 15 passed; 0 failed"
     assert dcc.step_summary(b"tsc printed nothing useful\n") == "tsc printed nothing useful"   # fallback: last line
     assert dcc.step_summary(b"") == ""
+
+
+def test_an_ad_hoc_test_session_waits_while_another_process_holds_the_lane(tmp_path):
+    """D146: an ad-hoc pytest session exits (code 4) while another process holds the host lane; a run started by the
+    lane holder (NEXUS_IN_HOST_LANE=1) proceeds, and so does an ad-hoc run once the lane is free (D26)."""
+    root = tmp_path / "data"
+    root.mkdir()
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    try:
+        assert hostlane.acquire(root, "gate run other", "full gate", pid=holder.pid)[0]
+        one = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+               str(Path(__file__).resolve()) + "::test_a_gate_step_summary_is_its_count_line"]
+        env = {k: v for k, v in os.environ.items() if k != "NEXUS_IN_HOST_LANE"}
+        r = subprocess.run(one, capture_output=True, text=True, timeout=180, env={**env, "DCC_DATA_ROOT": str(root)})
+        assert r.returncode == 4 and "host heavy lane is held by gate run other" in r.stdout + r.stderr
+        r = subprocess.run(one, capture_output=True, text=True, timeout=180,
+                           env={**env, "DCC_DATA_ROOT": str(root), "NEXUS_IN_HOST_LANE": "1"})
+        assert r.returncode == 0, r.stdout[-500:]
+    finally:
+        holder.kill()
+        holder.wait()
+    r = subprocess.run(one, capture_output=True, text=True, timeout=180, env={**env, "DCC_DATA_ROOT": str(root)})
+    assert r.returncode == 0, r.stdout[-500:]                              # the holder is gone: reclaimed, runs
