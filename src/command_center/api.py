@@ -547,9 +547,12 @@ class Backend:
         finally:
             db.close()
 
-    def conversation(self, pid: str, after: int, limit: int) -> dict:
+    def conversation(self, pid: str, after: int, limit: int, before: int | None = None) -> dict:
         """Owner messages and principal activity in order. Text is included inline (owner UI only) and marked
-        untrusted; tool inputs are never included (the store does not hold them)."""
+        untrusted; tool inputs are never included (the store does not hold them).
+        DECIDE9 §4: `before` returns the LAST `limit` items with seq < before (in ascending order), so the app opens
+        on the latest page (`before` = a very large number) and fetches earlier pages on demand; `earlier` says
+        whether older items exist. `after` paging (incremental polling) is unchanged."""
         db = self._db(pid)
         if db is None:
             return {"items": [], "next_after": after, "messages": []}
@@ -557,12 +560,19 @@ class Backend:
             db.close()
             return {"items": [], "next_after": after, "messages": [], "note": "database schema older than v3"}
         try:
-            rows = db.execute(
-                "SELECT e.*, c.text AS content FROM events e LEFT JOIN event_content c ON c.event_id = e.event_id "
-                "WHERE e.seq > ? AND e.event_id NOT IN (SELECT original_event_id FROM event_supersessions) "
-                "AND (e.actor_role IN ('principal', 'owner') OR e.kind IN ('legacy.architect_run_ended', "
-                "'message.delivery', 'command.state', 'legacy.cancel_state')) ORDER BY e.seq LIMIT ?",
-                (after, limit)).fetchall()
+            where = ("e.event_id NOT IN (SELECT original_event_id FROM event_supersessions) "
+                     "AND (e.actor_role IN ('principal', 'owner') OR e.kind IN ('legacy.architect_run_ended', "
+                     "'message.delivery', 'command.state', 'legacy.cancel_state'))")
+            sel = "SELECT e.*, c.text AS content FROM events e LEFT JOIN event_content c ON c.event_id = e.event_id "
+            earlier = None
+            if before is not None:
+                rows = list(reversed(db.execute(sel + f"WHERE e.seq < ? AND {where} ORDER BY e.seq DESC LIMIT ?",
+                                                (before, limit)).fetchall()))
+                first = rows[0]["seq"] if rows else before
+                earlier = db.execute(f"SELECT 1 FROM events e WHERE e.seq < ? AND {where} LIMIT 1",
+                                     (first,)).fetchone() is not None
+            else:
+                rows = db.execute(sel + f"WHERE e.seq > ? AND {where} ORDER BY e.seq LIMIT ?", (after, limit)).fetchall()
             items = []
             for r in rows:
                 d = dict(r)
@@ -573,7 +583,11 @@ class Backend:
             msgs = []
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='owner_messages'").fetchone():
                 msgs = [dict(r) for r in db.execute("SELECT * FROM owner_messages ORDER BY created_utc")]
-            return {"items": items, "next_after": items[-1]["seq"] if items else after, "messages": msgs}
+            out = {"items": items, "next_after": items[-1]["seq"] if items else after, "messages": msgs}
+            if before is not None:
+                out["earlier"] = earlier
+                out["first_seq"] = items[0]["seq"] if items else None
+            return out
         finally:
             db.close()
 
@@ -1170,8 +1184,9 @@ class Handler(BaseHTTPRequestHandler):
                     c = self.backend.commands(pid, rest[1], 1)
                     return self._send(200, c) if c else self._send(404, {"error": "unknown command"})
                 if rest == ["conversation"]:
-                    return self._send(200, self.backend.conversation(pid, int(q.get("after", 0)),
-                                                                     max(1, min(int(q.get("limit", 500)), 2000))))
+                    return self._send(200, self.backend.conversation(
+                        pid, int(q.get("after", 0)), max(1, min(int(q.get("limit", 500)), 2000)),
+                        int(q["before"]) if "before" in q else None))  # DECIDE9 §4: latest page first
             return self._send(404, {"error": "not found"})
         except KeyError:
             return self._send(404, {"error": "unknown project"})

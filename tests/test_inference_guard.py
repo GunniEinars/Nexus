@@ -170,3 +170,12 @@ def test_upstream_requests_identify_as_nexus_not_python_urllib(tmp_path):
     tok = g.issue("Q1", "groq", MODEL)
     assert g.decide("POST", "/v1/chat/completions", f"Bearer {tok}", _body())[0] == 200
     assert seen["ua"] == ig.USER_AGENT and "urllib" not in seen["ua"].lower()
+
+
+def test_allow_lines_record_the_policy_mode(tmp_path):
+    """DECIDE8 §7: every admitted call's audit line names the usage mode it was admitted under (free-only here)."""
+    g, _ = _guard(tmp_path)
+    tok = g.issue("Q1", "groq", MODEL)
+    assert g.decide("POST", "/v1/chat/completions", f"Bearer {tok}", _body())[0] == 200
+    allow = [json.loads(l) for l in _audit(tmp_path).splitlines() if '"allow"' in l]
+    assert allow and allow[-1]["mode"] == "free_only"

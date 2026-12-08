@@ -66,3 +66,15 @@ def test_sign_in_start_is_created_and_removed_with_installation_paths(tmp_path, 
     assert (tmp_path / "data" / "keeper" / "enabled").exists()
     assert d.autostart("status")["autostart"] is True
     assert d.autostart("off")["autostart"] is False and not (startup / d.AUTOSTART_NAME).exists()
+
+
+def test_d135_a_path_like_runtime_id_is_refused(tmp_path):
+    """D135: `runtime promote cc6d0ac2077c/` was accepted and written into current.json (2026-12-08)."""
+    root = tmp_path / "data"
+    (root / "runtime" / "abcdef012345").mkdir(parents=True)
+    (root / "runtime" / "abcdef012345" / "MANIFEST.json").write_text("{}", encoding="utf-8")
+    for bad in ("abcdef012345/", "abcdef012345\\", "../abcdef012345", "ABCDEF012345"):
+        r = dcc(root, "runtime", "verify", bad)
+        assert r.returncode != 0 and "invalid runtime id" in (r.stdout + r.stderr), bad
+    r = dcc(root, "runtime", "verify", "abcdef012345")
+    assert "invalid runtime id" not in (r.stdout + r.stderr)                       # a proper id gets past the check

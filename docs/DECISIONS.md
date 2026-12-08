@@ -2923,3 +2923,281 @@ explicit opt-in.
   start stubbed.
 
 Also the guard user-agent test. The Rust code compiles (`cargo check`).
+
+
+## D124 — Architecture direction for a self-sufficient, multi-device NEXUS (PORTABLE)
+
+**Owner mandate PORTABLE (permanent, 2026-12-07 23:40Z).** NEXUS is for many computers, not this one:
+- it sets itself up after installation;
+- the user configures it their way, enters keys in the app, and links or syncs with their tools (Kilo, Trae, others);
+- a phone with the mobile app pairs and syncs with the desktop;
+- all of it is user-friendly.
+
+**Principles. Every new or changed feature must satisfy them; review rejects work that does not.**
+1. **Nothing machine-specific in code or committed config.** User names, absolute paths, tool install locations,
+   ports and interpreter aliases come from:
+   - discovery (D59 host profile);
+   - a setting with a safe default;
+   - or a guided step.
+
+   Paths are derived from the installation, as with the D123 sign-in start. R23A inventories every current
+   violation.
+2. **A first-run wizard in the desktop app.**
+   - The steps: runtime check, data root, tool discovery and linking, service keys (D123), first project, services
+     and the start at sign-in, phone pairing.
+   - Each step detects state first, offers one action, and explains a failure in plain words.
+   - Every step is re-runnable from Settings. No terminal step remains for a normal user.
+3. **Linking, not assuming.**
+   - Harnesses (Kilo, Claude Code, Codex, Antigravity, local runtimes) are found by bounded discovery of known
+     per-user locations and PATH, never a profile-wide search (RGSEARCH).
+   - The chosen binary, version and sign-in or key status are stored per host.
+   - Projects refer to a linked harness, not a path. The Kilo path inside a Trae extension, for example, becomes a
+     discovered link.
+4. **Keys and spending stay owner-only.**
+   - Keys are entered in the app, travel on stdin, and are stored with DPAPI (D123).
+   - Billing modes (D113) need the owner's explicit choice on each installation. A fresh installation starts with
+     every billed route disabled (D14).
+5. **Every service is operable from the app:** keeper, API, supervisors, sign-in start (D123), runtime updates
+   (snapshot and promote as an app action), and diagnostics.
+6. **Phone pairing as a user flow.**
+   - Install the mobile app, scan a QR code shown by the desktop, compare the device code (D84), sync.
+   - The network path (LAN, Tailscale Serve, or another tunnel) is a choice the owner makes once in the app, with
+     its security trade-offs shown. Remote access stays off until chosen (D52).
+7. **The runtime travels with the product.** Today the dedicated Python under `~/.nexus-tools` was set up on this
+   computer (D99). A distributable NEXUS bundles or provisions its runtime itself. The **installer and distribution
+   remain unauthorized (C1)** until the owner decides; this design keeps them a packaging step, not a rewrite.
+
+**Plan.**
+1. R23A (DeepSeek, read-only): portability and first-run audit, with a gap list ranked by user impact.
+2. The principal designs the wizard and the link model from it, then splits the work: the protected backend
+   (host links, project→link, runtime provisioning) to the principal, the wizard and pairing UI to workers.
+3. A qualification on a clean Windows user account or a second computer (HO2, owner action) proves the result.
+
+
+## D125 — The sign-in start stays on; one real sign-in qualifies it (DECIDE8 §1)
+
+- The owner keeps the D122/D123 sign-in start on: the Startup-folder shortcut running the keeper windowless.
+- The owner performs one real Windows sign-in. EVIDENCE records the result:
+  - no console window and no focus stealing (SILENT);
+  - the keeper running;
+  - the supervisors and the API restored.
+- Until then, the sign-in start is implemented and verified only against a running keeper.
+
+## D126 — Phone sync across networks is in scope (DECIDE8 §2; reverses the earlier v1 exclusion)
+
+**Decision.** The phone must stay in sync with the desktop when they are on different networks. This reverses the
+earlier position that internet remote access was out of version 1. The owner's hard requirements:
+- **Connections:** outbound-only from the desktop. No inbound port, no port forwarding, no UPnP. The local API stays
+  loopback-only.
+- **Encryption:** end to end. A relay or coordination service never sees content or credentials.
+- **Existing protections on top:** signed device requests, host proof, ES256 host-key pinning, rate limits.
+- **Phone scope unchanged:** owner verbs only. No key entry or secret reading on the phone.
+- **Free and open source first (POL1):** authenticity verified on GitHub; free tier only.
+- **No agent elevation:** an administrator install is the owner's, from written steps.
+- **Failure:** a lost connection is visible on both devices and queued safely, with no silent loss.
+
+**Process.**
+- Research comes first; then the owner approves the route; then NEXUS builds it.
+- The recommendation is `docs/research/mobile/CROSS_NETWORK_RECOMMENDATION.md`: primary route Tailscale Personal with
+  tailnet lock, Serve inside the tailnet only and port mapping off; fallback NetBird.
+- **No transport work starts before the owner's approval.**
+- The acceptance matrix gets a row for cross-network mobile sync.
+
+## D127 — PORTABLE items that block the release candidate (DECIDE8 §3)
+
+**Blocking:**
+- #1: no machine-specific paths;
+- #4: keys and billing owner-only (done: D113, D123);
+- #5: every service operable from the app (D123, with R22A finishing the screens);
+- #2: in minimal form, a first-run **checklist** screen;
+- #3: **detection only**, finding each tool and showing its status;
+- #6: phone pairing by QR code plus confirmation code, working across networks (D126).
+
+**Not blocking:** the full wizard, auto-configuring tools, the bundled runtime, the installer (still not authorized,
+C1).
+
+## D128 — Delivery order to the release candidate (DECIDE8 §4)
+
+1. R23 audit (done in dcc-auto as R23A; its gate is pending there).
+2. **dcc-auto workers default to Low (restricted-workers, mode1).**
+3. **DeepSeek through the inference guard**, so workers get a per-run token, never the key.
+4. The cross-network mobile route: research (done), owner approval, build.
+5. First-run checklist and tool detection.
+6. RC qualification.
+
+**Reason (owner).** Medium workers can decrypt the whole credential store (N1). Close that before keys and access
+spread across machines and networks. LIVE_PLAN carries this order.
+
+## D129 — Recorded write-scope acceptance; the principal has its own channel (DECIDE8 §5, owner-adopted proposal)
+
+**Rule.**
+- Any file outside a task's write scope is flagged (D72).
+- An acceptance counts at the canonical merge gate (`dcc integrate`) only when it:
+  - lists **exactly** the flagged files;
+  - names a numbered **DECISIONS entry (D###)** that exists in the target repository.
+- The owner accepts with `approve {scope: "scope:<task>", files, record}`.
+- The principal accepts with the separate command `accept_scope_principal {task, files, record, detail}`. It is refused
+  for any issuer except the principal and is stored with `role: "principal"`.
+- **The principal no longer uses owner-only commands under a general permission.**
+
+**Finding while adopting it.**
+- After the project merged a task, R19B's base (`merge-base(base, branch)`) equals the branch tip. The task's own
+  changes vanished, so every canonical integration after a dcc-auto merge was checked **vacuously** (R19C, R20A and
+  R20B showed 0 files).
+- `integrate.task_fork` now takes the fork from the project's merge commit (its first parent). The re-run dry runs
+  show 4, 10 and 10 files, all in scope.
+
+**Retroactive record: R21A.**
+- On 2026-12-07 the canonical principal accepted R21A's one out-of-scope file,
+  `apps/desktop/src/views/ConnectionsView.test.tsx`, through the owner command path (`approve scope:R21A`, command
+  `r21a-scope-ok`, issued by the CLI under PERMIT).
+- Reason: it is the existing test of the view R21A was assigned to change, and the brief omitted it.
+- Review: two assertions of the old behaviour (no level rows) were replaced by five assertions of the required
+  explicit "unknown" row; the unrelated measured-detail assertion was kept. No assertion was weakened beyond the
+  required behaviour change.
+- R21A entered canonical through the dcc-auto merge commit `3aca526`. After deployment, the principal re-records the
+  acceptance as `accept_scope_principal {task: R21A, record: D129}` so the task record names this entry.
+
+**Tests:**
+- `tests/test_integrate.py`: a record is required, a record missing from DECISIONS is refused, exact files are
+  required, the principal's recorded acceptance merges, and an already-merged task is checked against its own
+  changes;
+- `tests/test_security_d72.py`: the principal channel refuses wrong files, a missing record and the owner issuer, and
+  stores the role.
+
+## D130 — Adapter freeze for 1.0 (DECIDE8 §6)
+
+**Frozen for 1.0** (changes are only fixes, with tests and a DECISIONS entry):
+- **Kilo with DeepSeek**: `kilo run` JSON, and Kilo's ACP transport qualified in QACP1, normalizer `acp` v2;
+- **Claude Code** (the principal);
+- **Groq through the NEXUS inference guard** (D112, D113, D123).
+
+**Research-only until after 1.0:**
+- Codex (MXC, D100);
+- Antigravity (confined, D122);
+- local models (D61);
+- OmniRoute and other gateways;
+- Pi and other lightweight harnesses.
+
+**Also (DECIDE8 §7).** Inference-guard `allow` lines now carry the usage `mode` (test
+`test_allow_lines_record_the_policy_mode`).
+
+
+## D131 — Merge-check audit after the vacuous-pass bug, and its regression test (DECIDE9 §1–§2)
+
+**Audit.**
+- The scope check was re-run with the fixed fork logic (D129) over **every task merged into canonical** since the
+  principal took charge: R15A–R21A, which covers both canonical merges made after R19B introduced the bug.
+- Per task: files, out-of-scope files, flagged files, acceptance.
+- Result: **no unaccepted out-of-scope file.** The only out-of-scope file is R21A's
+  `apps/desktop/src/views/ConnectionsView.test.tsx`, accepted by the **principal** with record D129.
+- The full table is in EVIDENCE.md ("DECIDE9: merge-check audit").
+
+**Regression.**
+- `tests/test_integrate.py::test_d131_a_project_merged_task_with_an_out_of_scope_file_is_flagged_and_an_in_scope_one_passes`:
+  - bad path: a task merged in the project with `README.md` outside its scope is refused at canonical integration;
+  - legitimate path: an in-scope merged task merges with 1 file.
+- **Mutation check:** with the old fork logic (`merge-base(base, branch)`) swapped back in, the test fails
+  ("DID NOT RAISE Refused"), so it would have caught the bug.
+
+## D132 — Cross-network route approved: Tailscale Personal, free plan (DECIDE9 §5)
+
+**Decision.**
+- The owner approved the route in `docs/research/mobile/CROSS_NETWORK_RECOMMENDATION.md`: Tailscale Personal, free
+  plan.
+- **Non-commercial use confirmed by the owner:** NEXUS is the owner's personal project. **If that ever changes, this
+  route must be re-decided before continued use.**
+- No paid plan, no payment method.
+- The owner performs the one-time administrator install from `docs/operations/TAILSCALE_OWNER_SETUP.md`, which
+  includes the Authenticode publisher check `O=Tailscale Inc.` with status `Valid`.
+- Agents never elevate and never run the tailscale CLI (D133).
+
+**Still to build** (RC-blocking per D127 #6):
+- the fixed gateway port;
+- connectivity shown on both devices;
+- the phone outbox with safe queueing;
+- the QR pairing screen;
+- a real-phone qualification across networks;
+- review question 26.
+
+## D133 — Required hardening of the Tailscale route (DECIDE9 §6–§7)
+
+**Owner-side** (the setup steps):
+- tailnet lock on, with the desktop as signing node;
+- **key expiry on**;
+- port mapping off (`TS_DISABLE_PORTMAPPER=true`);
+- **Funnel never**, with **no `funnel` nodeAttr** in the policy; only the owner edits the policy;
+- ACL: the owner's devices → desktop:443 only;
+- Serve forwards **only** to the mobile gateway port (`dcc remote tailnet-expect --port N`; the local API port is
+  refused).
+
+**NEXUS-side** (`src/command_center/tailnet.py`):
+- `check` reads `tailscale serve status`, `lock status` and `status` (JSON, read-only). It flags:
+  - Funnel anywhere;
+  - any exposed port but 443;
+  - raw TCP forwards;
+  - non-proxy handlers or paths other than `/`;
+  - Serve to the local API port or to any port other than the approved gateway port;
+  - tailnet lock off;
+  - key expiry off.
+- `enforce` writes an owner alert and **disables the mobile path**; `dcc remote enable` is refused while the alert is
+  open; the owner acknowledges with `dcc remote tailnet-ack`.
+- The keeper runs the check **at start and every 5 minutes**. `dcc remote tailnet-check` runs it on demand.
+- Not installed means remote is unavailable, with no alert.
+- Port mapping and the policy cannot be read by the CLI. They are listed as owner-verified, not assumed.
+
+**Agents may not run the tailscale CLI:**
+- `privacy_rules.TAILSCALE_CLI`, applied by `content_free.guard`; it cannot be wrapped;
+- the path-boundary plugin shell rule, in every NEXUS Kilo worker and the owner's global copy;
+- `LOW_BASH_DENY` and `LEAN_BASH_DENY`.
+
+NEXUS's own check runs in the owner's keeper and CLI, outside any agent guard, and keeps working (test with a stub
+CLI). The mobile protections stay unchanged on top.
+
+**Threat model:** `docs/security/THREAT_MODEL.md` §7. **Re-review:** addendum in
+`SECURITY_REREVIEW_PACKAGE_2026-12-06.md`.
+
+**Tests:**
+- `tests/test_tailnet.py` (4): approved configuration ok; every drift named; not installed; disable, alert, refused
+  enable, acknowledge and the legitimate enable; agents refused while the keeper's check works with a stub;
+- `tests/test_path_boundary.py::test_d133_agents_may_not_run_the_tailscale_cli`.
+
+## D134 — The Principal conversation opens on the latest page (DECIDE9 §3–§4)
+
+**Finding.**
+- The desktop loaded the whole conversation, 9,000+ items in 1,000-item pages, before the first render: about 20 s in
+  the real build.
+- The visual driver reported "did not render" for Chat, Plan and Goal because its waits were not awaited.
+
+**Decision.**
+- `GET /v1/projects/{id}/conversation?before=<seq>&limit=N` returns the **latest** N items with seq < before, in
+  ascending order, plus `earlier` and `first_seq` for backward paging. `after` polling is unchanged.
+- The desktop opens on `before=<large>` and pages backwards on "Show earlier". That UI change is delegated as
+  mission R25A.
+- The driver gains a documented self-test switch, `NEXUS_DRIVER_SELFTEST=break-principal`, which removes the
+  composer and the goal form in the page.
+
+**Proof** (EVIDENCE):
+- with the broken fixture, the three principal-mode checks **fail**;
+- on the real screen, they **pass** (64 of 64).
+
+**Tests:** `tests/test_api.py::test_conversation_opens_on_the_latest_page_and_pages_backwards`.
+
+
+## D135 — Runtime ids are validated (finding during DECIDE9 deployment)
+
+**Finding.**
+- `dcc runtime promote cc6d0ac2077c/` was accepted. The id came with a trailing slash from a directory listing in the
+  principal's shell.
+- `resolve_runtime_id` only checked that `<runtime>/<id>/MANIFEST.json` resolves, so the promotion succeeded and wrote
+  `"runtime": "cc6d0ac2077c/"` into `current.json`.
+- The snapshot was correct (1773 passed, 16 skipped).
+
+**Decision.**
+- A runtime id or prefix must be lowercase hex (`[0-9a-f]{4,40}`); anything else is refused before any path is used.
+- `current.json` was repaired in place to the same snapshot id, with an evidence note `repaired`.
+- Principal practice: snapshot ids are read from the snapshot command's output, never typed. Two earlier wrong-id
+  attempts today failed safely with "unknown runtime".
+
+**Test:** `tests/test_appctl.py::test_d135_a_path_like_runtime_id_is_refused`. It refuses a trailing slash, a
+backslash, `..` and uppercase; a proper id passes the check.

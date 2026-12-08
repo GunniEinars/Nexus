@@ -1599,3 +1599,90 @@ their tests now passing, and the legitimate paths kept:
 **After.** Both tasks were set CANCELLED; their branches are unmerged. Next:
 - restore nexus-r6-units `auto_architect` and its promoted runtime;
 - enable `kilo_external_allowlist` for dcc-auto after the fix is promoted.
+
+
+## DECIDE8 execution (2026-12-08 00:21–01:45 UTC)
+
+**Canonical integration.** Repository: **canonical**, `integ/decide8` fast-forwarded to main `7f4563a`.
+- It contains the DECIDE8 code:
+  - recorded scope acceptance (D129);
+  - the task-fork fix;
+  - the guard allow-line mode (D130);
+  - decisions D125–D130;
+  - the LIVE_PLAN order;
+  - the mobile route recommendation.
+- It also contains the merge of **dcc-auto** main up to `3aca526`, which includes:
+  - **R19C**, merged in dcc-auto `12413ce`;
+  - **R20A**, `b7ecb1a`;
+  - **R20B**, `df8cc96`;
+  - **R21A**, `3aca526`.
+- Scope-gate dry runs (after the task-fork fix): R19C 4 files, R20A 10, R20B 10, all in scope.
+- R21A was refused under D129 until the principal re-recorded its acceptance (`accept_scope_principal`,
+  `r21a-principal-d129`, issued by the principal, record D129). It then passed with 8 files.
+- **Gate on the candidate:**
+  - `python -m pytest`: 1853 passed, exit 0;
+  - `tsc --noEmit`: exit 0;
+  - `vitest run`: 1014 passed, 1 skipped, exit 0;
+  - `cargo test`: 15 passed, exit 0.
+- Runtime `7f4563ad70fe` was promoted (1766 passed, 16 skipped). The first promote call used a wrong id ("unknown
+  runtime") and was repeated correctly.
+- Supervisors and the API were restarted on it.
+
+**Finding (D129).** After a dcc-auto merge, R19B's fork point equalled the branch tip, so every canonical integration
+of an already-merged task was checked vacuously (0 files). Fixed (`integrate.task_fork`) and regression-tested.
+
+**Visual checkpoint on the promoted canonical runtime.**
+- Release build of `7f4563a`: vite, the mobile bundle, `cargo build --release` (5 min 55 s).
+- `qualify_w3_ui.py dcc-auto … gallery_drive.mjs`: 26 screenshots in
+  `docs/design/screenshots/2026-12-08/checkpoint-rc-path/`.
+- The first runs failed 3 checks (Principal Chat, Plan and Goal).
+- **Cause 1, in the driver.** Since R14D its waits were not awaited (`wanted.ok` read a pending Promise), so those
+  checks could never pass. Fixed.
+- **Cause 2, in the app** (read-only probe inside the real build).
+  - `/v1/projects/dcc-auto/conversation` returns 9 pages of 1,000 items, about 0.8 MB each.
+  - After about 20 s the view renders the conversation (21,587 characters, session `92eae73a`, model
+    `claude-opus-5-5`, 1,654 older entries behind "Show earlier").
+  - The first render is therefore correct but slow. Follow-up: a tail-first API (latest N) plus UI.
+- With the fixed driver: **64 of 64 checks pass**, the instance closed and the lane was released.
+- R21A's fixes are confirmed in the real build: the Codex card level rows and the Files tab now pass.
+
+**Delegated in dcc-auto:**
+- R24A (acceptance matrix refresh from evidence, with the A21 cross-network row) is queued;
+- R22A (app keys and services screens) and R23A (portability audit) are merged in **dcc-auto** but **not yet in
+  canonical**.
+
+
+## DECIDE9: merge-check audit, driver self-test, conversation paging (2026-12-08 01:40–)
+
+**Merge-check audit (D131).**
+- Fixed fork logic over every task merged into **canonical** since LEAD.
+- Project repository: **dcc-auto** `~/.dcc/work/dcc-auto`.
+- Columns: changed files of the task's own commits, out-of-scope files (task report excluded), flagged at worker done,
+  acceptance.
+
+```
+R15A: files=3 out_of_scope=- flagged=- accepted=- in_canonical=True
+R15B: files=5 out_of_scope=- flagged=- accepted=- in_canonical=True
+R16A: files=4 out_of_scope=- flagged=- accepted=- in_canonical=True
+R16B: files=2 out_of_scope=- flagged=- accepted=- in_canonical=True
+R17A: files=2 out_of_scope=- flagged=- accepted=- in_canonical=True
+R18A: files=2 out_of_scope=- flagged=- accepted=- in_canonical=True
+R19A: files=3 out_of_scope=- flagged=- accepted=- in_canonical=True
+R19B: files=3 out_of_scope=- flagged=- accepted=- in_canonical=True
+R19C: files=4 out_of_scope=- flagged=- accepted=- in_canonical=True
+R20A: files=10 out_of_scope=- flagged=- accepted=- in_canonical=True
+R20B: files=10 out_of_scope=- flagged=- accepted=- in_canonical=True
+R21A: files=8 out_of_scope=['apps/desktop/src/views/ConnectionsView.test.tsx'] flagged=['apps/desktop/src/views/ConnectionsView.test.tsx'] accepted={'by': 'principal', 'role': 'principal', 'record': 'D129'} in_canonical=True
+```
+
+- **Result:** no unaccepted out-of-scope file. R20A and R20B touch disjoint files (settings/connections/api versus
+  mobile).
+- **Mutation:** `test_d131_…` under the old fork logic fails with "DID NOT RAISE Refused".
+
+**Screenshot-driver self-test (D134 proof).**
+- The promoted runtime `7f4563ad70fe` and the release build of `7f4563a` (same desktop source) were used.
+- `NEXUS_DRIVER_SELFTEST=break-principal`: 65 checks, 4 failed. These were `principal mode Chat`, `principal mode
+  Plan`, `principal mode Goal` ("did not render") and `goal form limits visible` (it depends on the removed goal form).
+- The fixture-armed check passed.
+- The normal run on the real screen: 64 checks, 0 failed; the three principal-mode checks passed.
+- Both runs closed their instance gracefully and released the lane.

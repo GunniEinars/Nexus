@@ -195,6 +195,9 @@ function decide(tool, args, directory) {
   const a = args ?? {}
   if (shell) {
     const cmd = String(a.command ?? a.cmd ?? "")
+    if (/(?:^|[\s;&|("'/\\])tailscale(?:\.exe)?(?=[\s"';&|)]|$)/i.test(cmd)) {
+      return "NEXUS: agents may not run the tailscale CLI (D133); the owner configures Tailscale and NEXUS verifies it."
+    }
     const wd = a.workdir ?? a.cwd
     const wdBase = wd ? resolve(base, expandHome(wd)) : base
     if (wd) {

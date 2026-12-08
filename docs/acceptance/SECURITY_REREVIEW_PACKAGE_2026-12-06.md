@@ -133,3 +133,21 @@ Repository state at preparation:
 - G6h desktop UI (T9).
 - Real development-session-end survival (SD7).
 - **The independent review itself.**
+
+## Addendum 2026-12-08: cross-network mobile route (D126, D132, D133)
+
+For the independent reviewer.
+- **What to review:**
+  - the threat-model rows in `docs/security/THREAT_MODEL.md` §7;
+  - `src/command_center/tailnet.py`, the drift check: Serve only to the approved gateway port; Funnel, API-port
+    forwards, TCP forwards, tailnet lock off and key expiry off all flagged; the mobile path disabled with an owner
+    alert until `dcc remote tailnet-ack`;
+  - the keeper's 5-minute check (`dcc.py keeper_run`);
+  - the agent CLI refusals: `privacy_rules.TAILSCALE_CLI` with `content_free.guard`, the path-boundary plugin shell
+    rule, `LOW_BASH_DENY` and `LEAN_BASH_DENY`;
+  - the owner setup steps `docs/operations/TAILSCALE_OWNER_SETUP.md`, which include the Authenticode publisher check.
+- **Questions:**
+  - Is the 5-minute drift window acceptable, given same-user agents (mitigated by the CLI refusals and by Low workers)?
+  - Should NEXUS refuse to enable the mobile path when tailnet lock cannot be confirmed (current: drift)?
+  - Review question 26 (asymmetric device keys) before the route goes live.
+- **Tests:** `tests/test_tailnet.py` and `tests/test_path_boundary.py::test_d133_agents_may_not_run_the_tailscale_cli`.

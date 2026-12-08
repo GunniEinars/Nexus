@@ -192,6 +192,9 @@ def guard(tool: str, args: dict, cwd: str | None = None) -> tuple[bool, str]:
     if tool_l in {"bash", "powershell", "shell"}:
         command = args.get("command") or ""
         workdir = args.get("workdir") or args.get("cwd") or cwd
+        if privacy_rules.TAILSCALE_CLI.search(command):  # D133: agents never run the tailscale CLI (no wrapping)
+            return False, ("NEXUS: agents may not run the tailscale CLI (D133). The owner configures Tailscale; "
+                           "NEXUS verifies it with `dcc remote tailnet-check` from the owner's keeper.")
         user_ops = privacy_rules.recursive_enumeration_hit(command, workdir)
         user_ops = user_ops or privacy_rules.copy_hit(command, workdir)
         user_ops = user_ops or privacy_rules.scripts_user_folder_operations(command, workdir)

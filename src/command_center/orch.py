@@ -560,7 +560,8 @@ def ensure_agent_clone(task: dict, cfg: dict) -> Path:
 
 
 LOW_BASH_DENY = ("winget *", "*winget install*", "choco *", "msiexec*", "*msiexec *", "*-Verb RunAs*", "*-verb runas*",
-                 "npm install -g*", "npm i -g*", "*.msi *")
+                 "npm install -g*", "npm i -g*", "*.msi *",
+                 "tailscale*", "*tailscale *", "*tailscale.exe*")  # D133: agents never run the tailscale CLI
 
 
 def mode1_kilo_config(model: str) -> dict:

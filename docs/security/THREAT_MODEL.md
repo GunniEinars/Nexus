@@ -123,3 +123,22 @@ the reason.
 **Product gate (SEC §13):** owner authority, provider authorization, protected supervisor state and remote access
 security are mandatory acceptance gates. No production-readiness claim is made while a Critical finding is open. A
 security-sensitive capability may be implemented without being security-qualified, and is labelled so.
+
+## 7. Cross-network mobile route: Tailscale Personal (D126, D132, D133; added 2026-12-08)
+
+**New parties and paths.**
+- Tailscale Inc. runs a closed-source coordination server and DERP relays.
+- The owner's phone reaches the desktop through the tailnet. Tailscale Serve terminates TLS on the desktop and forwards
+  to the loopback mobile gateway.
+
+| Threat | Exposure | Control | Residual |
+|---|---|---|---|
+| Coordination server sees metadata | Device names, tailnet IPs, public keys, connection timing, endpoint IPs | Neutral machine names; only the owner's two devices | **Accepted** (owner, D132). Content is not visible: WireGuard end to end, and TLS terminated on the desktop. |
+| Coordination server (or its compromise) adds a node | A rogue node could try to reach desktop:443 | **Tailnet lock** (owner-signed nodes), device approval, ACL owner → desktop:443 only | The NEXUS gateway still requires signed device requests, host proof and ES256 pinning (D52, D84). A rogue node without a paired device key gets refused requests. |
+| DERP relay reads traffic | None: relays forward ciphertext | WireGuard | — |
+| Public exposure through Funnel | Would publish the gateway to the internet | Funnel never enabled; no `funnel` nodeAttr; **NEXUS drift check** disables the mobile path and alerts (D133) | The policy file is checked by the owner, not by NEXUS (the CLI cannot read it). |
+| Serve pointed at the local API or another port | Would expose the owner API (51800) or arbitrary services | Drift check: only `/` → the approved gateway port; API port and TCP forwards flagged | — |
+| Same-user agent runs the tailscale CLI (enable Funnel, change Serve) | Agents run as the owner's user (Medium in mode0) | CLI refused by the path-boundary plugin, the privacy rules and the Kilo bash deny lists (D133); drift check within 5 minutes; mobile path disabled until the owner acknowledges | An obfuscated invocation can evade text rules (an in-process guard, D114). The drift check is the backstop. Low workers (D128 step 2) cannot reach the tailscaled service pipe at all. |
+| Port mapping opens an inbound path on the router | UPnP, NAT-PMP or PCP | `TS_DISABLE_PORTMAPPER=true` (owner, at install) | Verified by the owner (`tailscale netcheck`), not by NEXUS. |
+| Lost or stolen phone | Holds the device key and the tailnet membership | NEXUS device revoke + remove the device in the tailnet; key expiry on | Until revoked, the phone can use its owner verbs (restricted tier needs re-pairing; R5 passkey step-up is post-RC). |
+| Provider terms | Free plan is "non-commercial use" | Owner confirmed a personal project (D132) | Re-decide if the use changes. |

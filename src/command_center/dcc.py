@@ -348,7 +348,11 @@ def runtime_snapshot(source: Path, ref: str) -> Path:
 
 
 def resolve_runtime_id(rid: str) -> str:
-    """A runtime id or any unique prefix of one (at least 4 characters)."""
+    """A runtime id or any unique prefix of one (at least 4 characters). D135: only lowercase hex is an id; a path-like
+    value (`cc6d0ac2077c/` from a directory listing, 2026-12-08) was accepted because the manifest path still
+    resolved, and was written into current.json."""
+    if not re.fullmatch(r"[0-9a-f]{4,40}", rid or ""):
+        raise SystemExit(f"invalid runtime id {rid!r}: lowercase hex only")
     if (runtime_root() / rid / "MANIFEST.json").is_file():
         return rid
     hits = [p.parent.name for p in runtime_root().glob("*/MANIFEST.json") if p.parent.name.startswith(rid)] \
@@ -591,7 +595,14 @@ def autostart(state: str) -> dict:
             raise SystemExit(f"could not create the sign-in shortcut: {r.stderr.strip()[-300:]}")
         keeper_ensure()
     elif state == "off":
-        lnk.unlink(missing_ok=True)
+        for i in range(40):  # a fresh shortcut is briefly held by Explorer or the virus scanner (sharing violation)
+            try:
+                lnk.unlink(missing_ok=True)
+                break
+            except PermissionError:
+                if i == 39:
+                    raise
+                time.sleep(0.25)
     return {"autostart": lnk.is_file(), "shortcut": str(lnk), "program": prog, "arguments": args,
             "keeper_enabled": (keeper_dir() / "enabled").exists(), "keeper_running": keeper_alive()}
 
@@ -645,11 +656,23 @@ def keeper_run(once: bool = False) -> int:
     pidf.write_text(f"{os.getpid()} {orch.proc_start(os.getpid())}")
     k = kp.Keeper(data_root(), _KeeperEnv())
     k.log(service="keeper", action="started", pid=os.getpid(), python=sys.executable)
+    import tailnet
+    import gateway
+    last_route_check = 0.0
     try:
         while True:
             if (kd / "STOP").exists() or not (kd / "enabled").exists():
                 k.log(service="keeper", action="stopped")
                 return 0
+            if time.time() - last_route_check >= 300:  # D133: at start and every 5 minutes
+                last_route_check = time.time()
+                try:
+                    res = tailnet.check(tailnet.expected_port(data_root()))
+                    act = tailnet.enforce(data_root(), res, gateway.RemoteState(data_root()))
+                    if act["action"] != "none":
+                        k.log(service="tailnet", action=act["action"], problems=res["problems"][:10])
+                except Exception as exc:  # noqa: BLE001 - a route check never stops the keeper; it is logged
+                    k.log(service="tailnet", action="check_failed", error=type(exc).__name__)
             status = k.tick()
             write_json(kd / "status.json", {"utc": now(), "pid": os.getpid(), "services": status})
             if once:
@@ -903,6 +926,10 @@ def main(argv: list[str] | None = None) -> int:
     rdd = rmx.add_parser("device-days", help="device-session lifetime in days, 1..365 (G6e)"); rdd.add_argument("days", type=int)
     rp3 = rmx.add_parser("revoke"); rp3.add_argument("device")
     rp4 = rmx.add_parser("serve"); rp4.add_argument("--port", type=int, default=0); rp4.add_argument("--max-seconds", type=float, default=None)
+    rmx.add_parser("tailnet-check", help="D133: verify the approved Tailscale route (read-only; disables on drift)")
+    rmx.add_parser("tailnet-ack", help="D133: the owner acknowledges a route drift alert")
+    rte = rmx.add_parser("tailnet-expect", help="D133: the approved mobile gateway port Serve must forward to")
+    rte.add_argument("--port", type=int, required=True)
     rp4.add_argument("--static", default=None, help="directory of the built mobile web app (served at /app/)")
     rp4.add_argument("--host", action="append", default=[],
                      help="additional allowed Host name, e.g. the Tailscale Serve name <device>.<tailnet>.ts.net (D56)")
@@ -1031,10 +1058,26 @@ def main(argv: list[str] | None = None) -> int:
     elif ns.cmd == "remote":
         import gateway
         rs = gateway.RemoteState(data_root())
-        if ns.op in ("enable", "disable", "pair", "confirm", "revoke", "renew", "device-days"):
+        import tailnet
+        if ns.op in ("enable", "disable", "pair", "confirm", "revoke", "renew", "device-days", "tailnet-ack",
+                     "tailnet-expect"):
             refuse_inside_worker(f"remote {ns.op}")  # D72 (review G2): agents cannot pair or enable devices
+        if ns.op == "enable" and tailnet.alert(data_root()):
+            raise SystemExit("refused: a Tailscale route drift alert is open (D133); review it with "
+                             "`dcc remote tailnet-check`, fix the route, then `dcc remote tailnet-ack`")
         if ns.op in ("enable", "disable"):
             print(json.dumps(rs.set_enabled(ns.op == "enable")))
+        elif ns.op == "tailnet-check":
+            res = tailnet.check(tailnet.expected_port(data_root()))
+            act = tailnet.enforce(data_root(), res, rs)
+            print(json.dumps({**res, **act, "alert": tailnet.alert(data_root()),
+                              "owner_verified_at_install": ["TS_DISABLE_PORTMAPPER=true for tailscaled",
+                                                            "tailnet policy: phone -> desktop tcp:443 only; no funnel "
+                                                            "nodeAttr; only the owner edits the policy"]}, indent=2))
+        elif ns.op == "tailnet-ack":
+            print(json.dumps({"acknowledged": tailnet.acknowledge(data_root())}))
+        elif ns.op == "tailnet-expect":
+            print(json.dumps(tailnet.set_expected_port(data_root(), ns.port)))
         elif ns.op == "status":
             st_ = rs.load()
             print(json.dumps({"enabled": st_.get("enabled", False), "devices": rs.devices(),
