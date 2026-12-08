@@ -1733,3 +1733,83 @@ R21A: files=8 out_of_scope=['apps/desktop/src/views/ConnectionsView.test.tsx'] f
   `C:/Users/goe/Build` is not in OneDrive.
 - The copy was then done with Python `shutil.copytree` from the exact source path.
 - **Rule kept:** no recursive listing without an explicit root that has been checked to exist.
+
+## AndroidControl-nexus: first commit and the one-time first push (2026-12-08, owner mandates GITID, PUSH1)
+
+- **Identity (GITID).** The global Git identity is `GunniEinars` / `194919830+GunniEinars@users.noreply.github.com`,
+  set by the canonical principal on the owner's instruction. The NEXUS repositories are unaffected: canonical passes
+  its identity per commit, and dcc-auto has its own local agent identity.
+- **First commit (the owner's).** `b3680f15bac9b98f67bd6675006517c386a59787`, "Initial import of AndroidControl
+  (NEXUS working copy)".
+  - Author and committer are the owner identity; there is no NEXUS author.
+  - It has 29 files and a clean working tree.
+  - Secrets scan of the staged blobs, read through Git: 28 text files scanned, `gradle-wrapper.jar` skipped as
+    binary. The only hits are the two `.gitignore` keystore exclusions.
+  - `gradle-wrapper.jar` SHA-256 is `498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17`
+    (Gradle 8.11.1). It has not been compared with Gradle's published checksum, which needs the network.
+- **Push (PUSH1, one-time).**
+  - The owner authorized this single push and confirmed it in their own words at 2026-12-08T10:55:46Z. It is not a
+    standing permission; later pushes stay owner actions (the Push button, H1.4).
+  - The principal ran `git -C C:\Users\goe\Build\AndroidControl-nexus push -u origin main` once. It exited 0 with no
+    sign-in window: Git Credential Manager was already signed in. Output:
+    `To https://github.com/GunniEinars/AndroidControl.git / * [new branch] main -> main / branch 'main' set up to
+    track 'origin/main'.`
+  - `git ls-remote origin` shows `refs/heads/main` and `HEAD` at `b3680f15bac9b98f67bd6675006517c386a59787`. Local
+    `main...origin/main` is in sync.
+  - NEXUS stores no token; authentication went through Git Credential Manager.
+
+
+## BACKUP1: full-history scan of canonical before an off-site backup (2026-12-08, canonical principal, read-only)
+
+- **Remotes:** canonical has none. dcc-auto's only remote is canonical on this disk.
+- **Repository facts:**
+  - SHA-1 objects.
+  - main has 688 commits; 702 commits are reachable from all refs.
+  - `.git` is 73 MB on disk (60 MB of it loose objects, 1.6 MB packed).
+- **Scan scope:**
+  - 2,353 blobs, about 96 MB uncompressed, under 1,003 paths, every blob reachable from any ref.
+  - Matches were printed masked.
+  - The guard's real `protected_roots.json` is not configured on this host, so only the built-in patterns were used.
+- **Credentials:** none.
+  - Every `sk-…` and assigned-secret hit is a synthetic test value, for example `sk-live-must-never-be-returned` in
+    `tests/test_codex_adapter.py`.
+  - No private keys, AWS, GitHub, Groq, Google or Slack tokens, or JWTs.
+- **Never-commit files:** none, in any commit:
+  - `privacy/protected_roots.json`, `authorized_corpora.json`, `identifier_vocab.json`;
+  - a real `command_center.json`;
+  - state or data folders, logs, `arch-logs`, databases or key files.
+- **Documents and large files:**
+  - 190 images: app icons, brand art and NEXUS UI screenshots. Samples show only NEXUS's own projects and local paths.
+  - No PDF, Office or CAD files.
+  - The largest blob is 1.2 MB (a brand PNG).
+- **Disclosed to the owner, and accepted for a private repository (D143):**
+  - `Gunnar Örn Einarsson <goe@verkis.is>` is author on 322 commits and committer on 326;
+  - "Verkís" appears once, in the RGSEARCH verbatim mandate;
+  - "Teikningayfirferð" appears in `IMPLEMENTATION_BASELINE.md`;
+  - `C:\Users\goe` paths appear in about 40 reports and docs;
+  - the Claude provider fixtures carry old session ids (up to 10 each).
+- **Identities:**
+  - `DCC managed agent <agent@dcc.invalid>`: 377;
+  - `NEXUS principal <principal@nexus.invalid>`: 1;
+  - `test <test@example.invalid>`: 1;
+  - `Command Center extraction <owner@localhost.invalid>`: 1.
+
+## G24: vitest starved when run alongside pytest (2026-12-08, canonical principal)
+
+- **Run 1** (vitest in parallel with pytest, while an unrelated heavy test job was running outside NEXUS):
+  - exit 1;
+  - 72 of 85 files reported, with 765 tests and 0 failed;
+  - 13 never reported: `App`, `CheckpointsPanel`, `GoalForm`, `conversationLoad`, `TerminalView`, `ActivityView`,
+    `ConnectionsView`, `PrincipalWorkspace`, `QualityView`, `RunInspector`, `SettingsView`, `TeamBuilder`,
+    `TeamView` (the heavy full-view jsdom suites).
+- **Run 2** (in parallel with pytest): exit 1, 1042 passed and 1 failed.
+  - `App.test.tsx` › "sends an owner message from the principal workspace as a command": `findByText("Needs
+    attention")` timed out after testing-library's default 1 s.
+- **Alone on `0323a16`:** 85 of 85 files, 1043 passed and 1 skipped, exit 0. tsc clean.
+- **Cause:**
+  - CPU starvation. Vitest's default pool uses all 14 cores for jsdom environments (about 60% of tracked time) while
+    pytest and an outside job ran.
+  - Lookups with a 1 s budget time out, and workers that cannot start or finish within vitest's limits leave their
+    files unreported.
+  - It is not a product defect.
+- **Remedy:** D144, a host heavy lane with serial gates and a bounded vitest pool and timeouts.

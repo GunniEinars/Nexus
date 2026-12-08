@@ -12,10 +12,18 @@ export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
 /** Launcher actions (Tauri dcc_control). host_discover re-runs read-only discovery of this computer (D59). */
 export type ControlAction = "supervisor_start" | "supervisor_stop" | "api_start" | "api_restart" | "host_discover"
-  | "autonomy_pause" | "autonomy_resume";  // D139: the owner's "Pause all autonomy" switch
+  | "autonomy_pause" | "autonomy_resume"  // D139: the owner's "Pause all autonomy" switch
+  | "gate_run_anyway";  // D144: the owner's audited override for gates waiting on a busy CPU
 
 /** D139: `GET /v1/autonomy` (read-only; the switch is set through the launcher). */
 export interface AutonomyInfo { paused: boolean; since: string | null; reason: string | null }
+
+/** D144: a test gate waiting for the host heavy lane ("lane") or a quiet CPU ("cpu"); `GET /v1/gates` (read-only). */
+export interface GateWaiting {
+  who: string; kind: "lane" | "cpu"; reason: string | null; head: string | null; since: string | null;
+  waited_min: number | null; max_wait_min: number | null; can_run_anyway: boolean | null;
+}
+export interface GatesInfo { waiting: GateWaiting[] }
 
 export interface StreamStatus {
   state: "connecting" | "live" | "reconnecting" | "closed";
@@ -82,6 +90,8 @@ export interface Bridge {
   services(): Promise<ServicesInfo | null>;
   /** D139: whether the owner paused all autonomy (every project and principal). An older API resolves to null. */
   autonomy(): Promise<AutonomyInfo | null>;
+  /** D144: test gates waiting for the host heavy lane or a quiet CPU. An older API resolves to null. */
+  gates(): Promise<GatesInfo | null>;
   /** R14F: the principal activation allowance report (`GET /v1/projects/{id}/activations`, D106). Read-only and
    *  content-free. An older API without the route resolves to null so the panel can say it is not available. */
   activations(projectId: string): Promise<ActivationInfo | null>;
@@ -361,6 +371,10 @@ export class TauriBridge implements Bridge {
 
   autonomy(): Promise<AutonomyInfo | null> {
     return this.getOrNull<AutonomyInfo>("/v1/autonomy");
+  }
+
+  gates(): Promise<GatesInfo | null> {
+    return this.getOrNull<GatesInfo>("/v1/gates");
   }
 
   /** R14F: the principal activation report. An older API without the route answers 404, mapped to null. */
@@ -674,6 +688,8 @@ export class FakeBridge implements Bridge {
                              servicesInfo?: ServicesInfo | null;
                              /** D139: the autonomy switch; absent = old API without the route. */
                              autonomyInfo?: AutonomyInfo | null;
+                             /** D144: waiting gates; absent = old API without the route. */
+                             gatesInfo?: GatesInfo | null;
                              /** R14B: checkpoint payloads keyed "<project>:<task>"; null/absent = old API. */
                              checkpointsInfo?: Record<string, CheckpointsInfo | null>;
                              /** R14F: activation reports keyed by project id; null/absent = old API without the route. */
@@ -734,6 +750,9 @@ export class FakeBridge implements Bridge {
     if (error) throw new Error(error);
     if (action === "autonomy_pause") this.data.autonomyInfo = { paused: true, since: "2026-12-08T10:00:00Z", reason: "owner" };
     if (action === "autonomy_resume") this.data.autonomyInfo = { paused: false, since: null, reason: null };
+    if (action === "gate_run_anyway" && this.data.gatesInfo) {
+      this.data.gatesInfo = { waiting: this.data.gatesInfo.waiting.filter((w) => w.kind !== "cpu") };
+    }
     return `${action} ok`;
   }
 
@@ -841,6 +860,9 @@ export class FakeBridge implements Bridge {
   }
   async autonomy(): Promise<AutonomyInfo | null> {
     return this.data.autonomyInfo ?? null;
+  }
+  async gates(): Promise<GatesInfo | null> {
+    return this.data.gatesInfo ?? null;
   }
   /** R14F: an old API without the route is seeded as null (the panel's "not available" state). */
   async activations(projectId: string): Promise<ActivationInfo | null> {

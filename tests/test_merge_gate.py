@@ -76,3 +76,50 @@ def test_the_gate_environment_is_hermetic_and_never_from_the_request(make_env, m
     spec, why = orch.gate_spec({})
     assert why is None and spec["argv"][:3] == [orch.PY, "-m", "pytest"]
     assert orch.gate_spec({"merge_gate": {"argv": "rm -rf /"}})[0] is None        # no shell strings
+
+
+def test_a_gate_waits_for_the_host_heavy_lane_and_then_runs(make_env, tmp_path, monkeypatch):
+    """D144: gates never run concurrently on this host; a held host lane defers the gate, a free one runs it."""
+    import hostlane
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    e = gate_env(make_env)
+    assert hostlane.acquire(root, "gate run canonical", "full gate")[0]
+    orch.request_gate("T9")
+    for _ in range(4):
+        orch.tick(orch.config())
+    assert not e.events("gate_started") and not e.events("gate_finished")  # deferred, not failed
+    hostlane.release(root, "gate run canonical")
+    ev = finished(e)                                                      # legitimate path (D26)
+    assert ev["verdict"] == "passed"
+    e.wait_runners_gone()
+    assert hostlane.holder(root) is None                                 # the runner released the lane
+
+
+def test_a_gate_waiting_for_the_lane_is_visible_and_gives_up_with_the_reason(make_env, tmp_path, monkeypatch):
+    """D144 (BUNDLE): a deferred gate never stalls silently: it shows that it waits, then gives up and says why."""
+    import json
+    import time
+    import hostlane
+    root = tmp_path / "data"
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"gate_max_wait_min": 0.02}), encoding="utf-8")
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    e = gate_env(make_env)
+    assert hostlane.acquire(root, "gate run canonical", "full gate")[0]
+    try:
+        orch.request_gate("T8")
+        orch.tick(orch.config())
+        waiting = list((root / "gates" / "waiting").glob("merge-*.json"))
+        assert len(waiting) == 1
+        w = json.loads(waiting[0].read_text(encoding="utf-8"))
+        assert w["kind"] == "lane" and "gate run canonical" in w["reason"] and w["can_run_anyway"] is False
+        time.sleep(1.5)
+        orch.tick(orch.config())
+        ev = finished(e)
+        assert ev["verdict"] == "gave_up" and "host heavy lane" in ev["reason"] and "gate run canonical" in ev["reason"]
+        assert not list((root / "gates" / "waiting").glob("*.json"))
+        assert not e.events("gate_started")
+    finally:
+        hostlane.release(root, "gate run canonical")

@@ -101,6 +101,7 @@ body { background: var(--bg-canvas); font-size: var(--t-body); }
 .banner { display: flex; align-items: center; gap: var(--s-3); margin: 0 var(--s-7) var(--s-3); padding: var(--s-2) var(--s-4);
           border-radius: var(--r-md); font-size: var(--t-small); }
 .banner-rose { background: var(--rose-soft); color: var(--rose); border: 1px solid color-mix(in srgb, var(--rose) 45%, transparent); }
+.banner-amber { background: var(--amber-soft); color: var(--amber); border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); flex-wrap: wrap; }
 .banner .btn { margin-left: auto; }
 
 /* ---------- drawer, toasts ---------- */

@@ -3351,3 +3351,99 @@ on its own.
   repository (dcc-auto → canonical) keeps its existing procedure.
 - **Flakiness.** Tests that fail only under CPU contention (vitest alongside pytest) are recorded as findings and do
   not block a gate that passes when rerun on its own.
+
+
+## D143 — NEXUS ownership; the private off-site backup and its one scoped push exception (owner mandates BACKUP1, BACKUP2)
+
+**Ownership (owner decision).**
+- NEXUS is the owner's own personal tool, conceived and built by the owner for their own use. It is not a Verkís
+  project and was not commissioned.
+- It is private, all rights reserved, with no licence granted and not for distribution. `NOTICE.md` records this.
+- The extraction notice's "do not push before confirmation" condition is satisfied **for a private repository only**.
+
+**Off-site route: Option A.**
+- **Remote:** `https://github.com/GunniEinars/Nexus.git` (private, SHA-1), with full history.
+- **Pushed:** canonical `main` and the tag `baseline/extraction-cf7f226` only.
+- **Never pushed:**
+  - dcc-auto;
+  - `integ/*` and the other local branches;
+  - the `dccauto/*` refs;
+  - `~/.dcc`;
+  - gitignored files.
+- **History stays as it is.** Option B (rewriting the author email) was rejected because it breaks cited commit ids.
+  If GitHub refuses a push over the email in history, the principal stops and tells the owner; it never changes
+  history.
+
+**Pushes.**
+- **First push:** a one-time authorization for the principal, once the gate is green.
+- **Standing permission, the only exception to "NEXUS never pushes":** afterwards, the principal may push canonical
+  `main` to this one remote, and only after a full green gate.
+- It does not cover any other repository, branch or remote, and never a force-push.
+- It never applies to the owner's own projects; those stay owner Push only (D137).
+
+**Second copy.** One full-history bundle (`git bundle create … main baseline/extraction-cf7f226`, then `git bundle
+verify`), written to a folder the owner names, for the owner's external drive.
+
+**Scan before the first push (BACKUP1, EVIDENCE).**
+- No credentials and no never-commit files anywhere in history.
+- Disclosed and accepted for a private repository:
+  - `goe@verkis.is` as author or committer on about 322 commits;
+  - "Verkís" once, in a verbatim mandate;
+  - "Teikningayfirferð" in IMPLEMENTATION_BASELINE;
+  - local profile paths in reports and screenshots;
+  - old session ids in three provider fixtures.
+
+## D144 — Test gates never run concurrently: a host-wide heavy lane (owner mandate BACKUP2, "TEST GATES")
+
+**Finding (FINDINGS G24, EVIDENCE).** On 2026-12-08, vitest run alongside pytest was starved:
+- in one run, 13 full-view suites never reported and the run exited 1;
+- in a rerun, one `findBy…` lookup (default 1 s) timed out in `App.test.tsx`.
+
+Both passed when run alone. The machine was also running an unrelated heavy test job outside NEXUS.
+
+**Decision.**
+- **One host heavy lane.** `<data root>/locks/HOST-HEAVY.lock` is held for the whole of every NEXUS heavy test job:
+  - the principal's `dcc gate run` (pytest → tsc → vitest → cargo, serially);
+  - a supervisor merge gate (D115);
+  - the promotion tests of `dcc runtime promote`.
+- **Holder record.** The lock records the holder, its pid and the pid's creation time. A lock left by a process that
+  has gone is reclaimed.
+- **Waiting, never silently (owner mandate BUNDLE).**
+  - A gate does not start while the host lane or any project's heavy lane is held. `dcc gate run` also waits while
+    the host CPU is above a threshold (default 60%, `gate_max_cpu`), because jobs outside NEXUS are not seen by the
+    lane.
+  - **Visible.** A waiting gate writes its status to `<data root>/gates/waiting/`: who it is, lane or CPU, the
+    reason, the minutes waited and the limit.
+    - `GET /v1/gates` serves it read-only.
+    - The app shows "gate waiting: CPU busy, n min" or "gate waiting: heavy lane busy, n min".
+    - `dcc gate status` prints it.
+  - **Gives up.** A gate gives up after `gate_max_wait_min` (data-root `config.json`, default 30 min) and reports
+    why. `dcc gate run` exits 3 with verdict `gave_up`; a merge gate emits `gate_finished` with verdict `gave_up`.
+  - **Owner override, "Run anyway".**
+    - Available as `dcc gate run-anyway --reason …`, from the app banner in two steps, or as
+      `dcc gate run --run-anyway REASON`.
+    - It is owner-only (refused inside a worker or principal session) and audited to
+      `gates/override-audit.jsonl`.
+    - It waives the CPU check for the gates waiting at that moment only. It never lets two NEXUS heavy jobs overlap,
+      so a lane wait has no override.
+  - A worker's project `heavy_acquire` is refused while the host lane is held.
+- **Result binding.** A `dcc gate run` result is bound to the head and a clean tracked tree, before and after. It is
+  written to `<data root>/gates/<utc>-<head>/gate.json`.
+- **vitest, sized for this host (14 cores):**
+  - `pool: "forks"`, `maxWorkers: 6`;
+  - `testTimeout` 15 s, `hookTimeout` 30 s;
+  - testing-library `asyncUtilTimeout` 5 s (`src/test/setup.ts`).
+- **Promotion and pytest.** Promotion now finds the service interpreter's test site itself. Earlier in this session,
+  a promotion run without `PYTHONPATH` was refused with "No module named pytest".
+- **Tests:**
+  - `tests/test_hostlane.py` (7): exclusive, dead-holder reclaim, project-lane block, worker lane, a gate that
+    waits for the lane then gives up and later passes;
+  - `tests/test_merge_gate.py`: waits for the host heavy lane and then runs; waits visibly, then gives up with the
+    reason;
+  - `tests/test_hostlane.py`: a CPU wait times out and reports; the owner override lets the waiting gate run, is
+    audited and is refused for agents;
+  - `tests/test_api.py::test_waiting_gates_are_reported_read_only`;
+  - `apps/desktop/src/shell/GateBanner.test.tsx` (4).
+- **Promotion fix.** The two R22GO Tauri source checks skip in a runtime snapshot, which carries no desktop sources;
+  the repository gate runs them. Promotion of `0323a16bb815` was refused on exactly these two tests
+  (1782 passed, 2 failed).

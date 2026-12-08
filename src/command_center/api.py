@@ -1131,6 +1131,20 @@ class Handler(BaseHTTPRequestHandler):
                     st = {"paused": True, "reason": "unreadable switch file (fail closed)"}
                 return self._send(200, {"paused": bool(st), "since": (st or {}).get("since"),
                                         "reason": (st or {}).get("reason")})
+            if parts == ["v1", "gates"]:  # D144: gates waiting for the host heavy lane or a quiet CPU (read-only)
+                import orch
+                waiting = []
+                for f in sorted((self.backend.root / "gates" / "waiting").glob("*.json")):
+                    try:
+                        w = json.loads(f.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    st = w.get("pid_start")
+                    if w.get("pid") and not orch.alive(int(w["pid"]), None if st in (None, "None") else int(st)):
+                        continue  # its gate process is gone
+                    waiting.append({k: w.get(k) for k in ("who", "kind", "reason", "head", "since", "waited_min",
+                                                          "max_wait_min", "can_run_anyway")})
+                return self._send(200, {"waiting": waiting})
             if parts == ["v1", "projects"]:
                 return self._send(200, {"projects": self.backend.projects()})
             if parts == ["v1", "host"]:

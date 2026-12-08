@@ -16,12 +16,15 @@ import sys
 from pathlib import Path
 
 import commands
+import pytest
 from test_api import get, post, served  # noqa: F401 - fixture
 from test_gateway import pair, remote  # noqa: F401 - fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "command_center"
 TAURI = ROOT / "apps" / "desktop" / "src-tauri"
+# The runtime snapshot carries no desktop sources; these checks run in the repository gate (dcc gate run).
+NEEDS_TAURI = pytest.mark.skipif(not (TAURI / "tauri.conf.json").is_file(), reason="no desktop sources (runtime snapshot)")
 SECRET = "sk-synthetic-r22go-not-a-real-key-9876543210"
 
 CREDENTIAL_PATHS = ["credentials", "credential", "keys", "secrets", "settings/keys", "settings/credentials",
@@ -125,6 +128,7 @@ def _handlers() -> list[str]:
     return [h.strip() for h in m.group(1).split(",") if h.strip()]
 
 
+@NEEDS_TAURI
 def test_credential_commands_are_granted_only_to_the_local_main_window():
     conf = json.loads((TAURI / "tauri.conf.json").read_text(encoding="utf-8"))
     assert [w["label"] for w in conf["app"]["windows"]] == ["main"]
@@ -144,6 +148,7 @@ def test_credential_commands_are_granted_only_to_the_local_main_window():
     assert sorted("allow-" + h.replace("_", "-") for h in handlers) == sorted(p for p in perms if p != "core:default")
 
 
+@NEEDS_TAURI
 def test_the_launcher_gets_the_key_on_stdin_without_a_window_and_nothing_native_logs_it():
     main = (TAURI / "src" / "main.rs").read_text(encoding="utf-8")
     body = main[main.index("fn credential_set("):]

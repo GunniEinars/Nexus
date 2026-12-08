@@ -389,9 +389,21 @@ def runtime_promote(rid: str, skip_tests: str | None) -> None:
     if skip_tests:
         rec["tests"] = f"skipped: {skip_tests}"
     else:
+        sys.path.insert(0, str(HERE))
+        import hostlane  # D144: the promotion suite is a heavy job; never alongside a gate or another promotion
+        taken, why = hostlane.acquire(data_root(), f"promote {rid}", f"promotion tests of runtime {rid}")
+        if not taken:
+            raise SystemExit(f"runtime {rid} not promoted: {why}")
+        env = _clean_env()
+        site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
+        if site.is_dir() and not env.get("PYTHONPATH"):  # the service interpreter's test site (pytest), as gates
+            env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
         t0 = time.time()
-        r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=str(d), capture_output=True, text=True,
-                           env=_clean_env())
+        try:
+            r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=str(d), capture_output=True, text=True,
+                               env=env)
+        finally:
+            hostlane.release(data_root(), f"promote {rid}")
         tail = (r.stdout.strip().splitlines() or [""])[-1]
         log = runtime_root() / "promotion-logs" / f"{rid}-{datetime.now().strftime('%Y%m%dT%H%M%S')}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -569,6 +581,160 @@ def autonomy(op: str, reason: str = "") -> dict:
     return {"paused": bool(state), "since": (state or {}).get("since"), "reason": (state or {}).get("reason"),
             "note": "running work finishes; nothing new is dispatched and no principal is woken" if state else
             "autonomy running"}
+
+
+GATE_STEPS = ("pytest", "tsc", "vitest", "cargo")
+
+
+def cpu_busy_percent(seconds: float = 2.0) -> float | None:
+    """Host CPU use over a short window (GetSystemTimes), or None where unavailable."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    def sample():
+        i, k, u = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(i), ctypes.byref(k), ctypes.byref(u))
+        v = lambda f: (f.dwHighDateTime << 32) | f.dwLowDateTime
+        return v(i), v(k), v(u)
+    i0, k0, u0 = sample()
+    time.sleep(seconds)
+    i1, k1, u1 = sample()
+    total = (k1 - k0) + (u1 - u0)  # kernel time includes idle
+    return round(100.0 * (total - (i1 - i0)) / total, 1) if total else None
+
+
+def gate_settings() -> dict:
+    """D144: `<data root>/config.json` `gate_max_wait_min` (default 30) and `gate_max_cpu` (default 60 %)."""
+    f = data_root() / "config.json"
+    cfg = read_json(f) if f.is_file() else {}
+    return {"max_wait_min": float(cfg.get("gate_max_wait_min", 30)), "max_cpu": float(cfg.get("gate_max_cpu", 60))}
+
+
+def gate_override(reason: str) -> dict:
+    """D144 (BUNDLE): the owner's audited "run anyway" for gates waiting on a busy CPU. It never lets two NEXUS heavy
+    jobs overlap (the host lane still applies); it only waives the CPU check, which sees jobs outside NEXUS."""
+    gd = data_root() / "gates"
+    gd.mkdir(parents=True, exist_ok=True)
+    rec = {"utc": now(), "op": "run_anyway", "reason": reason[:300], "by": "owner",
+           "waiting": [w.get("who") for w in gates_waiting()]}
+    write_json(gd / "run-anyway.json", rec)
+    with open(gd / "override-audit.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec) + chr(10))
+    return rec
+
+
+def gates_waiting() -> list[dict]:
+    """Every gate waiting for the host heavy lane or a quiet CPU, for the app (read-only)."""
+    out = []
+    for f in sorted((data_root() / "gates" / "waiting").glob("*.json")):
+        try:
+            w = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if w.get("pid") and not _alive(int(w["pid"]), w.get("pid_start")):
+            f.unlink(missing_ok=True)  # its gate process is gone
+            continue
+        out.append(w)
+    return out
+
+
+def gate_run(repo: Path, only: list[str] | None, max_cpu: float, max_wait_min: float, poll_s: float = 30.0,
+             run_anyway: str | None = None) -> tuple[int, dict]:
+    """D144 (BACKUP2 "TEST GATES", BUNDLE): the full gate, serially, under the host heavy lane. While another NEXUS
+    heavy job holds a lane or the host CPU is busy, the gate waits, shows why (`gates/waiting/`, read by the app),
+    and gives up after `max_wait_min`, reporting why. The owner's audited "run anyway" waives the CPU check only.
+    The result is bound to the head and a clean tracked tree."""
+    import hostlane
+    sys.path.insert(0, str(HERE))
+    import orch
+    root = data_root()
+    head = git("rev-parse", "HEAD", cwd=repo)
+    tree = lambda: "clean" if not git("status", "--porcelain", "--untracked-files=no", cwd=repo).strip() else "dirty"
+    rec = {"repo": str(repo), "head": head, "tree_before": tree(), "started": now(), "steps": []}
+    who = f"gate run {repo.name}"
+    wfile = root / "gates" / "waiting" / f"gate-run-{os.getpid()}.json"
+    override_file = root / "gates" / "run-anyway.json"
+    if run_anyway:
+        rec["override"] = gate_override(run_anyway)
+    t_wait, load = time.time(), None
+    try:
+        while True:
+            why, kind = hostlane.busy_reason(root), "lane"
+            if why is None:
+                waived = bool(run_anyway) or override_file.exists()
+                load = None if waived else cpu_busy_percent()
+                if waived and "override" not in rec:
+                    rec["override"] = read_json(override_file)
+                if load is not None and load > max_cpu:
+                    why, kind = f"the host CPU is {load}% busy (limit {max_cpu:g}%); a heavy job outside NEXUS", "cpu"
+            if why is None:
+                taken, why = hostlane.acquire(root, who, f"full gate of {head[:12]}")
+                if taken:
+                    break
+            waited = (time.time() - t_wait) / 60
+            if waited >= max_wait_min:
+                return 3, {**rec, "verdict": "gave_up", "cpu_percent": load, "waited_min": round(waited, 2),
+                           "reason": f"waited {waited:.1f} min (limit {max_wait_min:g}) for the "
+                                     f"{'CPU' if kind == 'cpu' else 'host heavy lane'}: {why}"}
+            write_json(wfile, {"who": who, "kind": kind, "reason": why, "head": head, "repo": str(repo),
+                               "since": rec["started"], "waited_min": round(waited, 1), "max_wait_min": max_wait_min,
+                               "pid": os.getpid(), "pid_start": orch.proc_start(os.getpid()),
+                               "can_run_anyway": kind == "cpu"})
+            time.sleep(poll_s)
+    finally:
+        wfile.unlink(missing_ok=True)
+    if override_file.exists():
+        override_file.unlink(missing_ok=True)  # one override admits the gates waiting now, not later ones
+    rec["cpu_percent"] = load
+    out_dir = root / "gates" / f"{now().replace(':', '').replace('-', '')}-{head[:12]}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    desktop = repo / "apps" / "desktop"
+    npx = shutil.which("npx") or "npx"
+    py_env = {k: v for k, v in os.environ.items() if not k.startswith(("ADCC_", "DCC_")) and k != "KILO_CONFIG"}
+    site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
+    if site.is_dir():
+        py_env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+    cargo_env = dict(os.environ)
+    extra = [str(p) for p in (Path.home() / ".cargo" / "bin", Path("C:/msys64/mingw64/bin")) if p.is_dir()]
+    cargo_env["PATH"] = os.pathsep.join(extra + [cargo_env.get("PATH", "")])  # windres for build.rs re-runs
+    plan = {"pytest": ([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], repo, py_env, 5400),
+            "tsc": ([npx, "tsc", "--noEmit"], desktop, None, 900),
+            "vitest": ([npx, "vitest", "run"], desktop, None, 1800),
+            "cargo": (["cargo", "test"], desktop / "src-tauri", cargo_env, 2700)}
+    try:
+        for name in GATE_STEPS:
+            if only and name not in only:
+                continue
+            argv, cwd, env, limit = plan[name]
+            if not cwd.is_dir():
+                rec["steps"].append({"step": name, "skipped": f"{cwd} not present"})
+                continue
+            t0 = time.time()
+            with open(out_dir / f"{name}.out", "wb") as out:
+                try:
+                    code = subprocess.run(argv, cwd=str(cwd), env=env, stdout=out, stderr=subprocess.STDOUT,
+                                          stdin=subprocess.DEVNULL, timeout=limit).returncode
+                except subprocess.TimeoutExpired:
+                    code = None
+                except OSError as exc:
+                    code, rec["error"] = None, f"{name}: {exc}"[:300]
+            tail = (out_dir / f"{name}.out").read_bytes()[-2000:].decode("utf-8", "replace").strip().splitlines()
+            rec["steps"].append({"step": name, "exit_code": code, "duration_s": round(time.time() - t0, 1),
+                                 "summary": tail[-1][:300] if tail else ""})
+            if code != 0:
+                break
+    finally:
+        hostlane.release(root, f"gate run {repo.name}")
+    rec.update(head_after=git("rev-parse", "HEAD", cwd=repo), tree_after=tree(), ended=now(), output=str(out_dir))
+    ran = [s for s in rec["steps"] if "exit_code" in s]
+    if rec["head_after"] != head or rec["tree_before"] != "clean" or rec["tree_after"] != "clean":
+        rec["verdict"] = "invalidated"
+    else:
+        rec["verdict"] = "passed" if ran and all(s["exit_code"] == 0 for s in ran) else "failed"
+    write_json(out_dir / "gate.json", rec)
+    return (0 if rec["verdict"] == "passed" else 1), rec
 
 
 AUTOSTART_NAME = "NEXUS keeper.lnk"
@@ -966,6 +1132,17 @@ def main(argv: list[str] | None = None) -> int:
     kpx.add_parser("enable"); kpx.add_parser("disable"); kpx.add_parser("status")
     aut = sub.add_parser("autonomy", help="D139: pause or resume all autonomy (every project and principal)")
     aut.add_argument("op", choices=["pause", "resume", "status"]); aut.add_argument("--reason", default="")
+    gtx = sub.add_parser("gate", help="D144: the full test gate, serially, under the host heavy lane").add_subparsers(dest="op", required=True)
+    gr = gtx.add_parser("run"); gr.add_argument("--repo", default=".")
+    gr.add_argument("--only", action="append", choices=list(GATE_STEPS), help="run only these steps (repeatable)")
+    gr.add_argument("--max-cpu", type=float, help="wait while the host CPU use is above this (%%; default 60)")
+    gr.add_argument("--max-wait-min", type=float, help="give up after waiting this long (default 30)")
+    gr.add_argument("--poll-s", type=float, default=30.0)
+    gr.add_argument("--run-anyway", metavar="REASON", help="owner only, audited: do not wait for a busy CPU")
+    gtx.add_parser("lane", help="who holds the host heavy lane and the project heavy lanes")
+    gtx.add_parser("status", help="gates waiting, and why")
+    gra = gtx.add_parser("run-anyway", help="owner only, audited: let the gates waiting on a busy CPU start")
+    gra.add_argument("--reason", required=True)
     aux = svx.add_parser("autostart", help="D123: start the keeper (and through it NEXUS) at Windows sign-in")
     aux.add_argument("state", choices=["on", "off", "status"])
     crx = sub.add_parser("credentials", help="D112: owner-entered provider keys (DPAPI, no echo, never printed)").add_subparsers(dest="op", required=True)
@@ -1161,6 +1338,29 @@ def main(argv: list[str] | None = None) -> int:
             out = service_use(ns.op == "use-dedicated", getattr(ns, "version", None))
             install_launcher()  # launcher.json follows the selection
             print(json.dumps(out, indent=2))
+    elif ns.cmd == "gate":
+        sys.path.insert(0, str(HERE))
+        if ns.op == "lane":
+            import hostlane
+            print(json.dumps({"host": hostlane.holder(data_root()),
+                              "projects": hostlane.project_heavy_holders(data_root())}, indent=2))
+            return 0
+        if ns.op == "status":
+            print(json.dumps({"waiting": gates_waiting(), **gate_settings()}, indent=2))
+            return 0
+        if ns.op == "run-anyway":
+            refuse_inside_worker("override a waiting gate")  # D144: the owner's override; agents never use it
+            print(json.dumps(gate_override(ns.reason), indent=2))
+            return 0
+        if ns.run_anyway:
+            refuse_inside_worker("run a gate on a busy host")
+        st = gate_settings()
+        repo = Path(git("rev-parse", "--show-toplevel", cwd=Path(ns.repo).resolve())).resolve()
+        code, rec = gate_run(repo, ns.only, ns.max_cpu if ns.max_cpu is not None else st["max_cpu"],
+                             ns.max_wait_min if ns.max_wait_min is not None else st["max_wait_min"], ns.poll_s,
+                             ns.run_anyway)
+        print(json.dumps(rec, indent=2))
+        return code
     elif ns.cmd == "autonomy":
         if ns.op != "status":
             refuse_inside_worker(f"{ns.op} all autonomy")  # D139: the owner's switch; agents never flip it

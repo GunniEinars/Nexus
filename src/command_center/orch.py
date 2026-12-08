@@ -1290,6 +1290,11 @@ def _lane_queue_done(package: str, lock: Path) -> None:
 def heavy_acquire(package: str, summary: str, pid: int, lock: Path | None = None) -> bool:
     lock = lock or lane_file("heavy")
     lock.parent.mkdir(parents=True, exist_ok=True)
+    root = _data_root()
+    if root is not None:  # D144: no project heavy job while a host-wide gate or promotion holds the host lane
+        import hostlane
+        if hostlane.holder(root):
+            return False
     if not _lane_queue_admits(package, lock):
         return False
     if not create_exclusive(lock, f"{package} {now()} {summary}\npid={pid} pid_start={proc_start(pid)}\n"):
@@ -2628,6 +2633,31 @@ def _gate_verdict(rec: dict) -> tuple[str, str]:
     return "passed", "exit 0 on the recorded head with a clean checkout"
 
 
+def _gate_wait(root: Path, req: Path, r: dict, gid: str, task: str, why: str) -> None:
+    """D144 (BUNDLE): a merge gate deferred for the host heavy lane is visible while it waits (`gates/waiting/`, read
+    by the app) and gives up after `gate_max_wait_min` (data-root config.json, default 30), reporting why."""
+    try:
+        limit = float(json.loads((root / "config.json").read_text(encoding="utf-8")).get("gate_max_wait_min", 30))
+    except (OSError, ValueError):
+        limit = 30.0
+    if "deferred_since" not in r:
+        r = {**r, "deferred_since": time.time()}
+        write_json_atomic(req, r)
+    waited = (time.time() - float(r["deferred_since"])) / 60
+    wfile = root / "gates" / "waiting" / f"merge-{project_id()}-{gid}.json"
+    if waited >= limit:
+        wfile.unlink(missing_ok=True)
+        emit("gate_finished", task, gate=gid, verdict="gave_up", head_before=r.get("head"), note=r.get("note"),
+             reason=f"waited {waited:.1f} min (limit {limit:g}) for the host heavy lane: {why}"[:400])
+        req.unlink(missing_ok=True)
+        return
+    wfile.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(wfile, {"who": f"merge gate {project_id()} {gid}", "kind": "lane", "reason": why,
+                              "head": r.get("head"), "since": r.get("requested"), "waited_min": round(waited, 1),
+                              "max_wait_min": limit, "pid": os.getpid(), "pid_start": proc_start(os.getpid()),
+                              "can_run_anyway": False})
+
+
 def merge_gates(cfg: dict) -> None:
     """Start requested gates (one verification at a time per project) and report finished ones exactly once."""
     for req in sorted(_vdir().glob(f"{GATE_PREFIX}*.request")):
@@ -2666,6 +2696,14 @@ def merge_gates(cfg: dict) -> None:
                 break
         if busy:
             return
+        root = _data_root()
+        if root is not None:  # D144: gates never run concurrently on this host; wait for the host heavy lane
+            import hostlane
+            why = hostlane.busy_reason(root)
+            if why:
+                _gate_wait(root, req, r, gid, task, why)
+                return
+            (root / "gates" / "waiting" / f"merge-{project_id()}-{gid}.json").unlink(missing_ok=True)
         head = _base_head()
         if head != r.get("head"):
             emit("gate_finished", task, gate=gid, verdict="invalidated",
@@ -2684,7 +2722,6 @@ def merge_gates(cfg: dict) -> None:
 def runverify(cid: str, name: str) -> None:
     """Detached runner: one allow-listed verification in an owned Job Object, bounded by its timeout, cancellable
     through <state>/verify/CANCEL-<criterion>. Writes the result record; never decides the criterion itself."""
-    import ownedjob
     cfg = config()
     rec_file = _vdir() / f"{cid}.json"
     rec = json.loads(rec_file.read_text(encoding="utf-8")) if rec_file.exists() else {"criterion": cid, "name": name}
@@ -2697,6 +2734,28 @@ def runverify(cid: str, name: str) -> None:
     out_file = _vdir() / f"{cid}.out"
     flag = _vdir() / f"CANCEL-{cid}"
     flag.unlink(missing_ok=True)
+    lane_root, lane_who = (_data_root() if gate else None), f"gate {project_id()} {cid}"
+    if lane_root is not None:  # D144: hold the host heavy lane for the whole gate (wait briefly for a race)
+        import hostlane
+        deadline = time.time() + 600
+        while True:
+            taken, why = hostlane.acquire(lane_root, lane_who, f"merge gate {cid}")
+            if taken:
+                break
+            if time.time() > deadline or flag.exists():
+                write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": None,
+                                             "ended_by": f"host heavy lane busy: {why}"[:300]})
+                return
+            time.sleep(5)
+    try:
+        _runverify_body(rec, rec_file, out_file, flag, spec, cfg, gate, cid, start)
+    finally:
+        if lane_root is not None:
+            hostlane.release(lane_root, lane_who)
+
+
+def _runverify_body(rec, rec_file, out_file, flag, spec, cfg, gate, cid, start) -> None:
+    import ownedjob
     job = ownedjob.OwnedJob()
     ended_by = None
     guard = None

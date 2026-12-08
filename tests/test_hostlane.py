@@ -1,0 +1,151 @@
+"""D144 (owner mandate BACKUP2, "TEST GATES"): gates never run concurrently on this host. The host heavy lane is
+exclusive and reclaims a dead holder; a gate refuses while any NEXUS heavy lane is held; a worker cannot take a
+project heavy lane while the host lane is held; and each legitimate path still works (D26)."""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import hostlane
+import orch
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "command_center"
+
+
+def dead_pid() -> int:
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def test_the_host_lane_is_exclusive_and_released_by_its_holder(tmp_path):
+    ok, why = hostlane.acquire(tmp_path, "gate run A", "full gate")
+    assert ok and why is None
+    ok, why = hostlane.acquire(tmp_path, "gate run B", "full gate")
+    assert not ok and "gate run A" in why                                  # refused, and says by whom
+    assert hostlane.release(tmp_path, "gate run B") is False               # only the holder releases
+    assert hostlane.release(tmp_path, "gate run A") is True
+    assert hostlane.acquire(tmp_path, "gate run B", "full gate")[0]        # legitimate path afterwards
+    hostlane.release(tmp_path, "gate run B")
+
+
+def test_a_lane_left_by_a_dead_process_is_reclaimed(tmp_path):
+    f = hostlane.lock_path(tmp_path)
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps({"holder": "crashed gate", "pid": dead_pid(), "pid_start": 1}), encoding="utf-8")
+    assert hostlane.holder(tmp_path) is None and not f.exists()
+    assert hostlane.acquire(tmp_path, "gate run", "x")[0]
+    hostlane.release(tmp_path, "gate run")
+
+
+def test_a_held_project_heavy_lane_blocks_a_gate(tmp_path):
+    lock = tmp_path / "projects" / "alpha" / "locks" / "HEAVY.lock"
+    lock.parent.mkdir(parents=True)
+    lock.write_text(f"T1 now cargo build\npid={os.getpid()} pid_start={orch.proc_start(os.getpid())}\n",
+                    encoding="utf-8")
+    ok, why = hostlane.acquire(tmp_path, "gate run", "x")
+    assert not ok and "alpha" in why
+    lock.write_text(f"T1 now cargo build\npid={dead_pid()} pid_start=1\n", encoding="utf-8")   # its holder is gone
+    assert hostlane.acquire(tmp_path, "gate run", "x")[0]
+    hostlane.release(tmp_path, "gate run")
+
+
+def test_a_worker_heavy_lane_waits_while_the_host_lane_is_held(make_env, tmp_path, monkeypatch):
+    make_env()
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    lock = orch.lane_file("heavy")
+    assert hostlane.acquire(root, "gate run", "x")[0]
+    assert orch.heavy_acquire("T1", "cargo build", os.getpid(), lock) is False
+    hostlane.release(root, "gate run")
+    assert orch.heavy_acquire("T1", "cargo build", os.getpid(), lock) is True     # legitimate path
+    lock.unlink()
+
+
+def _gate(root, repo, *extra):
+    env = {k: v for k, v in os.environ.items() if k not in ("ADCC_ROLE", "ADCC_TASK_ID")}
+    env["DCC_DATA_ROOT"] = str(root)
+    return subprocess.run([sys.executable, str(SRC / "dcc.py"), "gate", "run", "--repo", str(repo), *extra],
+                          capture_output=True, text=True, env=env, timeout=300)
+
+
+def _tiny_repo(tmp_path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    for a in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit",
+                                             "-q", "-m", "init"]):
+        subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    return repo
+
+
+def test_a_gate_waits_for_a_held_lane_gives_up_with_the_reason_and_runs_when_it_is_free(tmp_path):
+    root, repo = tmp_path / "data", _tiny_repo(tmp_path)
+    root.mkdir()
+    assert hostlane.acquire(root, "promote abc123", "promotion tests")[0]
+    r = _gate(root, repo, "--only", "pytest", "--max-cpu", "100", "--max-wait-min", "0.03", "--poll-s", "0.3")
+    assert r.returncode == 3, r.stderr
+    out = json.loads(r.stdout)
+    assert out["verdict"] == "gave_up" and "host heavy lane" in out["reason"] and "promote abc123" in out["reason"]
+    assert not list((root / "gates" / "waiting").glob("*.json"))          # no stale "waiting" left for the app
+    hostlane.release(root, "promote abc123")
+    r = _gate(root, repo, "--only", "pytest", "--max-cpu", "100")          # legitimate path: serial, then released
+    assert r.returncode == 0, r.stdout + r.stderr
+    out = json.loads(r.stdout)
+    assert out["verdict"] == "passed" and [s["step"] for s in out["steps"]] == ["pytest"]
+    assert out["head"] == out["head_after"] and out["tree_before"] == out["tree_after"] == "clean"
+    assert hostlane.holder(root) is None
+    assert (Path(out["output"]) / "gate.json").is_file()
+
+
+def test_a_gate_waiting_on_a_busy_cpu_times_out_and_reports_why(tmp_path):
+    root, repo = tmp_path / "data", _tiny_repo(tmp_path)
+    root.mkdir()
+    r = _gate(root, repo, "--only", "pytest", "--max-cpu", "-1", "--max-wait-min", "0.05", "--poll-s", "0.5")
+    assert r.returncode == 3, r.stderr
+    out = json.loads(r.stdout)
+    assert out["verdict"] == "gave_up" and "CPU" in out["reason"] and out["waited_min"] >= 0.05
+    assert not out["steps"] and hostlane.holder(root) is None               # nothing ran, nothing held
+
+
+def _env(root, **kw):
+    env = {k: v for k, v in os.environ.items() if k not in ("ADCC_ROLE", "ADCC_TASK_ID")}
+    return {**env, "DCC_DATA_ROOT": str(root), **kw}
+
+
+def test_the_owner_run_anyway_lets_a_cpu_waiting_gate_run_and_is_audited(tmp_path):
+    root, repo = tmp_path / "data", _tiny_repo(tmp_path)
+    root.mkdir()
+    p = subprocess.Popen([sys.executable, str(SRC / "dcc.py"), "gate", "run", "--repo", str(repo), "--only", "pytest",
+                          "--max-cpu", "-1", "--max-wait-min", "5", "--poll-s", "0.5"],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_env(root))
+    try:
+        deadline = time.time() + 60
+        while time.time() < deadline:                                      # the app sees it waiting, and why
+            st = json.loads(subprocess.run([sys.executable, str(SRC / "dcc.py"), "gate", "status"], capture_output=True,
+                                           text=True, env=_env(root), timeout=60).stdout)
+            if st["waiting"]:
+                break
+            time.sleep(0.5)
+        w = st["waiting"][0]
+        assert w["kind"] == "cpu" and w["can_run_anyway"] is True and "CPU" in w["reason"]
+        assert st["max_wait_min"] == 30                                    # the default limit
+        r = subprocess.run([sys.executable, str(SRC / "dcc.py"), "gate", "run-anyway", "--reason", "agent"],
+                           capture_output=True, text=True, env=_env(root, ADCC_ROLE="principal"), timeout=60)
+        assert r.returncode != 0 and not (root / "gates" / "run-anyway.json").exists()   # owner only
+        r = subprocess.run([sys.executable, str(SRC / "dcc.py"), "gate", "run-anyway", "--reason", "owner: known load"],
+                           capture_output=True, text=True, env=_env(root), timeout=60)
+        assert r.returncode == 0, r.stderr
+        out_s, err = p.communicate(timeout=180)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode == 0, out_s + err                                  # legitimate path (D26)
+    out = json.loads(out_s)
+    assert out["verdict"] == "passed" and out["override"]["reason"] == "owner: known load"
+    audit = [json.loads(l) for l in (root / "gates" / "override-audit.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(audit) == 1 and audit[0]["by"] == "owner" and audit[0]["waiting"] == [f"gate run {repo.name}"]
+    assert not (root / "gates" / "run-anyway.json").exists()                # one override, not a standing waiver
