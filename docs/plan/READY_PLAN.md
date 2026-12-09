@@ -21,9 +21,27 @@ Each scenario passes on the owner's machine with real providers.
 
 CP8 records that no interactive session was running during the run (process list).
 
+**Only the app needed (owner, 2026-12-09).** At "ready" the owner never has to leave NEXUS. The list below
+names everything that still makes the owner leave it; it must be **empty** at CP11, and every check-in shows it.
+
+| Reason to leave NEXUS today | Where it gets fixed |
+|---|---|
+| Register or create a project (terminal `dcc project init`, `git init`, GitHub website for a new repository) | CP2, R1c |
+| Approve, merge and push the team's work (the principal merges by hand; Push only from a terminal) | CP3 |
+| Write tasks and watch them (the principal registers tasks and polls from a terminal) | CP2/CP3, R16 |
+| An interactive Claude Code session as the principal (tonight's lead engineer) | R16, CP14 |
+| Sign an Android build (apksigner by hand) | CP13 |
+| Edit a project's own rules file by hand (`CLAUDE.md` lines) | later: in-app owner edits |
+| Install an APK on the head unit (USB, KDE Connect, the head unit's file manager) | outside NEXUS by design (the device route) |
+| See Claude usage against the limits, or DeepSeek's balance (claude.ai / DeepSeek website) | CP12, CP17 |
+
+**Honest UI (owner, 2026-12-09).** Anything that does not work end to end from the installed app is clearly marked
+"coming soon" or disabled. Nothing may look finished when it is not (APP_AUDIT_2026-12-09 lists the cases).
+
 | # | Scenario (the owner, in the app) | Passes when |
 |---|---|---|
 | R1 | **Register a project:** (a) an existing local repository; (b) a clone from a URL. Configure autonomy, the worker tool and model, build and test commands, and the integration branch (default `nexus/integration`) | The project card shows Git state (branch, dirty files, remote, ahead/behind). Workers run at Low by default. A dirty checkout or missing tool is reported in plain words |
+| **R1c** | *(owner, 2026-12-09)* **Create a brand-new project from scratch in the app:** a new folder, `git init`, a starter `.gitignore`, and optionally a new private GitHub repository through the owner's Git sign-in (Git Credential Manager; no stored token); then straight into the first goal with the principal | The project exists locally (and on GitHub when chosen), the app shows it, and the first goal is accepted, with no terminal and no browser |
 | R2 | **Mission → plan → Low workers → principal review → owner approval → local merge to main → owner Push** | The diff is reviewed in the app. Approve merges `nexus/integration` → `main` locally. Push shows the commits and destination, asks for confirmation, is audited, and goes through Git Credential Manager. *(COST)* The mission shows its cost: DeepSeek tokens and spend per task and in total, and the principal's Claude usage, each figure marked **measured** or **estimated** |
 | R3 | **Reject and rework:** the owner rejects with a note | The principal gets the note, rework happens, and the reworked change is approved and merged |
 | R4 | **Pause all autonomy, then resume** | Nothing new starts while paused, including after a supervisor restart; work resumes after |
@@ -65,6 +83,7 @@ The critical path is marked **CP**.
 | **CP15** | **Long-run reliability (VISION 3):** stall detection with a reason and automatic cancel/retry (R11); Claude usage limits (R15): on either Claude account (a 5-hour rolling window and a weekly cap, shared with the owner's own Claude chats) reaching a limit is a **normal state**: the principal parks cleanly, the reset time is recorded, it resumes automatically, with no lost work and no retry loops, while DeepSeek workers keep building; sleep and network loss (R14); budgets that bind (principal activations, worker hours, DeepSeek spend) per goal; clean parking with reasons | NOT STARTED | M | CP1 | Principal (wiring); workers (UI, tests) |
 | **CP16** | **Model mix per role (VISION 4, PROLIMITS, decided):** Opus only for planning and hard decisions, Sonnet for routine reviews, Haiku for triage and small checks; configurable per project; as much work as is safe shifted to DeepSeek, which keeps building while the principal waits for a reset; the routing shown in the morning report | NOT STARTED | S–M | CP12 | Principal |
 | **CP17** | **Claude accounts (ACCOUNTS, with the owner's correction):** the owner has two Claude subscriptions, personal Pro and corporate Team (higher limits), each with a 5-hour rolling window and a weekly cap shared with normal chat use, and may use either on any project. A one-click switch in the app chooses the principal's account: global, with an optional per-project default the owner can change any time, and a per-mission override. The active account is always shown: in the header, on each mission and on its cost record. A switch applies to new principal activations and never disrupts a running one. No automatic jumping between accounts when one reaches a limit: the run waits for the account it uses (R15). Each account's usage against both limits is shown so the owner can pick the one with room before an overnight run. Each account has its own isolated principal configuration (the principal-at-Low config work, brought forward), with its sign-in files labelled no-read-up so no worker can read them | NOT STARTED | M | CP12 | Principal (security, wiring); workers (UI) |
+| **CP18** | **Getting Started and honest providers (owner, 2026-12-09):** a short in-app guide (first steps, writing good goals, overnight runs and limits, what to check in the morning); Connections shows what is live (Claude Code, DeepSeek through Kilo) and what comes later (Antigravity, Codex, OpenRouter); every not-yet-working feature is marked or disabled (honest UI) | STARTED (guide: task G1) | S | — | Workers (UI), principal (review) |
 | CP6 | Second project type (Python or web) through R1–R3 | NOT STARTED | S | CP5 | Owner |
 | CP7 | Guarded-project scenario R9 on a Teikningayfirferð clone or a synthetic repository with project guards | IMPLEMENTED (D152–D154) | S | CP0, CP2 | Principal, then owner |
 | **CP8** | **Real-provider qualification run** of R1–R15, recorded in EVIDENCE, with no interactive Claude Code session running (READY2 A), and each mission's cost figures (CP12) | NOT STARTED | M | CP2–CP7 | Principal (headless only) |

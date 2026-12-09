@@ -569,7 +569,27 @@
    "old": "    return rid is not None and rid < 0x2000\n",
    "new": "    return True\n",
    "tests": [
-    "tests/test_needs_medium.py::test_the_canonical_suite_runs_at_medium_and_skips_nothing"
+    "tests/test_needs_medium.py::test_the_low_rule_matches_the_real_integrity_of_this_process"
+   ]
+  },
+  {
+   "id": "principal-woken-during-limit",
+   "guards": "a principal parked on a Claude usage limit is not woken before the reset: no retry loop, pending work kept (D159, R15)",
+   "file": "src/command_center/orch.py",
+   "old": "        if not limit_resume_due(lim, cfg):\n            return\n",
+   "new": "        if False:\n            return\n",
+   "tests": [
+    "tests/test_principal_limit.py::test_a_parked_principal_is_not_woken_before_the_reset"
+   ]
+  },
+  {
+   "id": "weekly-reserve-ignored",
+   "guards": "an overnight run parks the principal at the weekly reserve so the owner's shared weekly Claude cap is not exhausted (D159)",
+   "file": "src/command_center/orch.py",
+   "old": "                    if weekly_reserve and not found and isinstance(used, (int, float)) and used >= weekly_reserve:\n",
+   "new": "                    if False and not found and isinstance(used, (int, float)) and used >= weekly_reserve:\n",
+   "tests": [
+    "tests/test_principal_limit.py::test_the_weekly_reserve_parks_before_the_shared_weekly_cap_is_exhausted"
    ]
   }
  ],

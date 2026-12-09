@@ -4000,3 +4000,24 @@ execution cannot proceed because WebView2Loader.dll was not found."
 - Guarded by the mutation `needs-medium-skipped-everywhere`.
 - A Low merge gate in dcc-auto therefore checks everything a Low process can check. The Medium-only checks happen
   before anything reaches `main`.
+
+## D159 — A Claude usage limit is a normal parked state for the principal (R15, CP15; owner ACCOUNTS)
+
+- **Detection.** After each principal run, the supervisor reads the run's own stream (arch-logs, never worker logs)
+  for Claude Code's statement that a limit stopped it:
+  - a `rate_limit_event` with status `rejected`, which carries the limit type and `resetsAt`;
+  - or a `result` flagged `is_error` that mentions a limit, even when its subtype says success (a known Claude Code
+    bug).
+- **Park.**
+  - It writes `<state>/PRINCIPAL_LIMIT` with the type, the reset time and since when.
+  - It emits `principal_limit_parked` and raises an owner alert: "the principal is parked and resumes by itself at
+    HH:MM; workers keep going".
+  - While parked, the principal is not woken. Pending work stays queued, so nothing loops and nothing is lost.
+- **Resume.**
+  - At the reset plus a margin (`principal_limit_jitter_s`, default 120 s), the file is removed, the alert cleared, and
+    `principal_limit_resumed` (a trigger) wakes the principal on its existing session.
+  - With no reset time reported, it re-checks every 30 minutes; one activation parks again if the limit still holds.
+- **The account.** The account the project uses is the one it waits for; there is no automatic switch (CP17).
+- **Tests.** Park, then resume, with a stub principal that reports a limit once; not woken before the reset, with the
+  work kept; a normal run does not park; parsing of Claude Code's own events.
+- **Mutation.** `principal-woken-during-limit`.
