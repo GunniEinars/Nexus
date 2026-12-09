@@ -135,8 +135,18 @@ it):
 - **Cost:** about a day of principal time, partly delegated.
 - **Proof stays separate:** the H1.6 from-the-app proof (CP5) uses a different small mission.
 - **Not started until the owner says so.**
+- **Status (PRIORITY, 2026-12-09):** finished quickly, no extra polish. M1-A (`d5f7e31`), M1-B (`e0efbdb`) and the
+  owner's `CLAUDE.md` line (`23d4de2`) are on `nexus/integration`; the APK is handed over for the owner's smoke test.
+
+**Mission 2 (AndroidControl Bluetooth audio stutter and mic check, mandate MISSION2F) is a planned CP9 trial
+mission** (PRIORITY 2): deferred, no research or code before then; the owner runs it from the app. Its text and
+the owner's answers are kept in `docs/product/mandates/2026-12-09-MISSION2F-androidcontrol-bluetooth-audio-mic-final.md`.
 
 ## 6. Scope discipline
+
+**PRIORITY (owner mandate, 2026-12-09): NEXUS comes first.** All principal time goes to the critical path: CP4,
+then CP2 → CP3, with CP12 (cost) and the R13–R15 work fitted in. DeepSeek workers run in parallel wherever possible
+(LEAD); the principal keeps wiring, security and review.
 
 - From here to "ready", no new side work unless it is a safety problem or blocks the critical path.
 - Anything else goes on the later list above.
@@ -145,6 +155,8 @@ it):
 ## 7. Check-ins
 
 After each CP milestone, a short report:
+- **the progress meter (PRIORITY 6):** how many R-scenarios pass in the CP1 harness, as "R1–R15: n passing,
+  m expected-fail";
 - done, and the evidence;
 - test counts (pytest, vitest, tsc, cargo, catalogue);
 - which repository and commit;
