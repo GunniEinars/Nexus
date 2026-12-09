@@ -1140,6 +1140,9 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["v1", "alerts"]:  # D152/D154: owner alerts (read-only; they clear themselves)
                 import alerts
                 return self._send(200, {"alerts": alerts.active(self.backend.root)})
+            if parts == ["v1", "update"]:  # CP4: Update NEXUS progress and versions (read-only; started by the owner)
+                import nexusupdate
+                return self._send(200, nexusupdate.info(self.backend.root))
             if parts == ["v1", "provider-holds"]:  # D148: providers out of credit (read-only; resumed by the owner)
                 import credit
                 return self._send(200, {"holds": [h for h in credit.holds(self.backend.root) if h]})

@@ -266,6 +266,10 @@ fn dcc_control(action: String, project_id: Option<String>) -> Result<String, Str
             vec!["provider".into(), "resume".into(), "deepseek".into(), "--reason".into(),
                  "owner topped up (from the app)".into()]
         }
+        // CP4 (READY R6): Update NEXUS / Roll back. The launcher starts the work detached and returns at once; the
+        // app follows progress through GET /v1/update.
+        "nexus_update" => vec!["runtime".into(), "update".into(), "--background".into()],
+        "nexus_rollback" => vec!["runtime".into(), "rollback".into(), "--background".into()],
         "autostart_on" | "autostart_off" | "autostart_status" => {
             vec!["service".into(), "autostart".into(), action.trim_start_matches("autostart_").into()]
         }
