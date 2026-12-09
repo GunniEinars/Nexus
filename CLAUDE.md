@@ -17,6 +17,9 @@ first, then `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`.
   and `mandates/` are history). A change to real behaviour or a safety rule gets a DECISIONS entry; a plan change goes
   into READY_PLAN. The product's purpose is stated in D155: judge work against it.
 
+- **Done means run the way the owner runs it (D157):** never report anything done until it has been run exactly as
+  the owner will run it (the installed app from its shortcut, the APK on the device route, the command from the app).
+  The owner must never be the first to try something.
 - Run tests with `python -m pytest` (≈1 min; stub workers only). Never point tests at real `kilo`/`claude`.
 - Real-provider runs go through `src/command_center/dcc.py` against a registered project; keep them bounded and
   record them in `docs/operations/EVIDENCE.md` with exact commits, session ids and results. Never call a stub run

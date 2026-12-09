@@ -541,6 +541,26 @@
    "tests": [
     "tests/test_appinstall.py::test_a_low_process_cannot_replace_the_installed_app_or_its_shortcut"
    ]
+  },
+  {
+   "id": "update-app-start-check-skipped",
+   "guards": "an update is done only when the installed app, launched as the shortcut does, opens and works; otherwise it rolls back by itself (D157, APPSMOKE)",
+   "file": "src/command_center/dcc.py",
+   "old": "        ok, detail = appinstall.smoke(root)\n        if ok:\n            return detail\n",
+   "new": "        ok, detail = True, \"not checked\"\n        if ok:\n            return detail\n",
+   "tests": [
+    "tests/test_nexusupdate.py::test_a_failed_app_start_check_rolls_the_update_back_by_itself"
+   ]
+  },
+  {
+   "id": "install-ignores-missing-dlls",
+   "guards": "an install that lacks a DLL the program imports (the first CP4 install's WebView2Loader.dll) is refused before it becomes current (D157)",
+   "file": "src/command_center/appinstall.py",
+   "old": "    missing = missing_dependencies(dest)\n    if missing:\n        raise ValueError(f\"the app would not start",
+   "new": "    missing = []\n    if missing:\n        raise ValueError(f\"the app would not start",
+   "tests": [
+    "tests/test_appinstall.py::test_an_install_without_the_programs_dlls_is_refused_and_with_them_it_works"
+   ]
   }
  ],
  "_equivalent": [

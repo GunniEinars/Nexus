@@ -628,6 +628,26 @@ fn terminal_list(window: tauri::Window, terms: State<'_, terminal::Terminals>)
     Ok(terms.list())
 }
 
+/// D157 (owner rule APPSMOKE): once per start, the app reports that its window, webview and code loaded and the
+/// local API answered. The updater launches the installed app the way the shortcut does and waits for this file
+/// before an update counts as done. Main window only; a fixed location; numbers only.
+#[tauri::command]
+fn app_heartbeat(window: tauri::Window, api_ok: bool, projects: u32) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("main window only".into());
+    }
+    let dir = data_root().join("app").join("heartbeats");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    let utc = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let body = serde_json::json!({"pid": std::process::id(), "exe": exe, "api_ok": api_ok, "projects": projects,
+                                  "unix_time": utc});
+    let pid = std::process::id();
+    let tmp = dir.join(format!(".{pid}.tmp"));
+    std::fs::write(&tmp, body.to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join(format!("{pid}.json"))).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Streams::default())
@@ -637,7 +657,7 @@ fn main() {
                 window.app_handle().state::<terminal::Terminals>().close_where(None, None);
             }
         })
-        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, credential_services, credential_set, credential_remove, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list])
+        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, credential_services, credential_set, credential_remove, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list, app_heartbeat])
         .run(tauri::generate_context!())
         .expect("error while running the Development Command Center");
 }

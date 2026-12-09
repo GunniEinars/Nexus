@@ -591,6 +591,7 @@ def update_steps(action: str):
     root = data_root()
 
     def check(ctx):
+        ctx["from_runtime"] = runtime_current()
         if action == "update":
             src = ctx["source"] = nexus_source()
             ctx["commit"], ctx["label"] = _version_of(src, "main")
@@ -650,7 +651,11 @@ def update_steps(action: str):
                 raise nu.Skipped("No new app was built; the current app stays.")
             if appinstall._sha256(ctx["exe"]) != ctx.get("exe_sha256"):
                 raise nu.StepFailed("The built program changed after it was built; it was not installed.")
-            appinstall.install(ctx["exe"], root, ctx["commit"][:12], ctx["label"])
+            # D157: every DLL the program imports that the build put beside it (WebView2Loader.dll with the GNU
+            # toolchain: the first install shipped NEXUS.exe alone and could not start)
+            exe = ctx["exe"]
+            companions = [exe.parent / n for n in appinstall.pe_imports(exe) if (exe.parent / n).is_file()]
+            appinstall.install(exe, root, ctx["commit"][:12], ctx["label"], companions)
         else:
             try:
                 appinstall.select(root, ctx["commit12"])
@@ -661,8 +666,38 @@ def update_steps(action: str):
         bad = [k for k, v in sc.items() if not v.get("ok")]
         return "Start-menu and desktop shortcuts updated" if not bad else f"Shortcut not updated: {', '.join(bad)}"
 
+    def verify_app(ctx):
+        """D157 (owner rule APPSMOKE): an update is done only when the INSTALLED app, launched as the shortcut does,
+        opens, loads and reaches the API, and closes cleanly. If not, the update rolls back by itself."""
+        import appinstall
+        ok, detail = appinstall.smoke(root)
+        if ok:
+            return detail
+        if action != "update":
+            raise nu.StepFailed(f"The app does not start correctly after the rollback: {detail}.")
+        undone = []
+        prev_app = (appinstall.current(root) or {}).get("previous")
+        try:
+            if prev_app:
+                appinstall.select(root, prev_app)
+                appinstall.ensure_shortcuts(root)
+                undone.append("the app")
+        except ValueError:
+            pass  # the previous app is incomplete; the runtime is still rolled back
+        if ctx.get("from_runtime"):
+            try:
+                runtime_promote(ctx["from_runtime"], "automatic rollback: the installed app failed its start check")
+                undone.append("NEXUS services")
+                _restart_services(ctx)
+            except (SystemExit, nu.StepFailed) as e:
+                raise nu.StepFailed(f"The installed app did not start correctly ({detail}), and the automatic "
+                                    f"rollback failed: {str(e)[:200]}. Use Roll back.")
+        raise nu.StepFailed(f"The installed app did not start correctly ({detail}). "
+                            + (f"Rolled back automatically: {' and '.join(undone)} are back on the previous version."
+                               if undone else "Nothing could be rolled back automatically; use Roll back."))
+
     return nu.Steps(check=check, gate=gate, snapshot=snapshot, promote=promote, build_app=build_app,
-                    install_app=install_app, restart=_restart_services)
+                    install_app=install_app, restart=_restart_services, verify_app=verify_app)
 
 
 def install_launcher() -> Path:

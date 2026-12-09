@@ -2131,3 +2131,5 @@ clean, cargo 15.
 - The app folder's label is `S:AI(ML;OICI;NW;;;ME)`.
 - dcc-auto, nexus-r6-units and androidcontrol all run `b2ca272246d7`.
 - Not yet observed: opening the app from a shortcut (the owner's first launch) and a real rollback.
+
+**Correction (21:30 UTC):** CP4 was not done. The owner's first launch from the desktop shortcut failed: "WebView2Loader.dll was not found". The install had copied `NEXUS.exe` alone (the GNU toolchain links the WebView2 loader as a DLL beside the exe). The import check now names it: the installed `b2ca272246d7` folder is missing `WebView2Loader.dll`, and every other import is a Windows system DLL. CP4 was reopened (D157).

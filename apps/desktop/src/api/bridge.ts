@@ -29,7 +29,8 @@ export interface GatesInfo { waiting: GateWaiting[] }
 
 /** CP4: the plain-language outcome of updating NEXUS; `GET /v1/update` (read-only). Never carries commit or
  *  snapshot ids: the owner sees labels and words, never a hash. */
-export type UpdateStepName = "check" | "gate" | "snapshot" | "promote" | "build_app" | "install_app" | "restart";
+export type UpdateStepName = "check" | "gate" | "snapshot" | "promote" | "build_app" | "install_app" | "restart"
+  | "verify_app";  // D157: the installed app is launched as the shortcut does and must open and work
 export interface UpdateStep {
   name: UpdateStepName; label: string;
   state: "pending" | "running" | "done" | "failed" | "skipped";

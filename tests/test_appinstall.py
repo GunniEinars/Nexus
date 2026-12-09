@@ -16,8 +16,18 @@ import appinstall
 V1, V2, V3, V4, V5 = (f"{n:012x}" for n in range(1, 6))
 
 
-def make_exe(path: Path, payload: bytes = b"MZ synthetic NEXUS build") -> Path:
-    path.write_bytes(payload)
+def pe_bytes(payload: bytes = b"synthetic NEXUS build") -> bytes:
+    """A minimal valid 64-bit Windows program header with no DLL imports (D157: install checks that the program can
+    start, so a test 'program' must at least be one), followed by a payload that makes each build distinct."""
+    import struct
+    dos = b"MZ" + bytes(0x3A) + struct.pack("<I", 0x40)
+    coff = struct.pack("<HHIIIHH", 0x8664, 0, 0, 0, 0, 240, 0x22)
+    opt = struct.pack("<H", 0x20B) + bytes(238)
+    return dos + b"PE" + bytes(2) + coff + opt + payload
+
+
+def make_exe(path: Path, payload: bytes = b"synthetic NEXUS build") -> Path:
+    path.write_bytes(pe_bytes(payload))
     return path
 
 
@@ -268,7 +278,7 @@ def test_a_low_process_cannot_replace_the_installed_app_or_its_shortcut(tmp_path
     assert (control / "low.txt").is_file()                   # the probe really writes where Low may write
 
     exe = tmp_path / "built.exe"
-    exe.write_bytes(b"MZ owner build")
+    exe.write_bytes(pe_bytes(b"owner build"))
     info = appinstall.install(exe, root, "0123456789ab", "owner build")
     dirs = {"start_menu": tmp_path / "start", "desktop": tmp_path / "desk"}
     for d in dirs.values():
@@ -283,10 +293,100 @@ def test_a_low_process_cannot_replace_the_installed_app_or_its_shortcut(tmp_path
     low(f'echo evil> {appinstall.app_root(root) / "evil.txt"}')
     low(f'echo evil> {appinstall.app_root(root) / "current.json"}')
     low(f'echo evil> {lnk}')
-    assert target.read_bytes() == b"MZ owner build"
+    assert target.read_bytes() == pe_bytes(b"owner build")
     assert not (target.parent / "evil.dll").exists() and not (appinstall.app_root(root) / "evil.txt").exists()
     assert json.loads((appinstall.app_root(root) / "current.json").read_text(encoding="utf-8"))["version"] == "0123456789ab"
     assert lnk.read_bytes() == lnk_before
 
-    exe.write_bytes(b"MZ owner build 2")                      # the legitimate path: the owner installs again
+    exe.write_bytes(pe_bytes(b"owner build 2"))                      # the legitimate path: the owner installs again
     assert appinstall.install(exe, root, "ba9876543210", "owner build 2")["previous"] == "0123456789ab"
+
+
+# D157 (owner rule APPSMOKE): the first CP4 install copied NEXUS.exe without WebView2Loader.dll, and the app could not
+# start. An install now carries every DLL the program imports that is not part of Windows, refuses an incomplete
+# version, and the installed app is launched and checked before an update counts as done.
+STANDIN = r'''
+import json, os, sys, tkinter
+root = tkinter.Tk()
+root.title("stand-in NEXUS")
+def beat():
+    d = os.path.join(os.environ["DCC_DATA_ROOT"], "app", "heartbeats")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, f"{os.getpid()}.json"), "w") as f:
+        json.dump({"pid": os.getpid(), "api_ok": sys.argv[1] == "ok", "projects": 3}, f)
+if sys.argv[1] != "silent":
+    root.after(300, beat)
+root.mainloop()
+'''
+
+
+def _python_app(tmp_path, with_dlls=True):
+    """A real Windows program with non-system DLL imports: a copy of this Python, named NEXUS.exe."""
+    src = Path(sys.executable)
+    comps = [src.parent / n for n in appinstall.pe_imports(src) if (src.parent / n).is_file()]
+    exe = tmp_path / "build" / "NEXUS.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(src.read_bytes())
+    return exe, (comps if with_dlls else [])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows programs")
+def test_the_import_table_names_the_dlls_a_program_needs():
+    names = [n.lower() for n in appinstall.pe_imports(Path(sys.executable))]
+    assert "kernel32.dll" in names and any(n.startswith("python3") for n in names)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows programs")
+def test_an_install_without_the_programs_dlls_is_refused_and_with_them_it_works(tmp_path):
+    root = tmp_path / "data"
+    exe, comps = _python_app(tmp_path)
+    with pytest.raises(ValueError, match="would not start: missing .*python3"):
+        appinstall.install(exe, root, "0123456789ab", "incomplete", [])
+    assert appinstall.current(root) is None                          # never became current
+    info = appinstall.install(exe, root, "0123456789ab", "complete", comps)
+    assert appinstall.missing_dependencies(Path(info["path"])) == []
+    rec = json.loads((appinstall.app_root(root) / "0123456789ab" / "version.json").read_text(encoding="utf-8"))
+    assert set(rec["files"]) == {c.name for c in comps}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows programs")
+def test_rollback_refuses_an_incomplete_version(tmp_path):
+    root = tmp_path / "data"
+    exe, comps = _python_app(tmp_path)
+    appinstall.install(exe, root, "0123456789ab", "good", comps)
+    bad = appinstall.app_root(root) / "ba9876543210"
+    bad.mkdir()
+    (bad / "NEXUS.exe").write_bytes(exe.read_bytes())                  # like the first CP4 install: exe alone
+    with pytest.raises(ValueError, match="incomplete"):
+        appinstall.select(root, "ba9876543210")
+    assert appinstall.current(root)["version"] == "0123456789ab"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows GUI")
+def test_the_smoke_check_opens_the_installed_app_waits_for_it_to_load_and_closes_it(tmp_path):
+    root = tmp_path / "data"
+    exe, comps = _python_app(tmp_path)
+    appinstall.install(exe, root, "0123456789ab", "app", comps)
+    script = tmp_path / "standin.py"
+    script.write_text(STANDIN, encoding="utf-8")
+    ok, detail = appinstall.smoke(root, timeout=60, argv=[sys.executable, str(script), "ok"])
+    assert ok, detail                                                   # the legitimate path (D26)
+    assert "closed cleanly" in detail and "3 projects" in detail
+    assert not list((appinstall.app_root(root) / "heartbeats").glob("*.json"))
+    ok, detail = appinstall.smoke(root, timeout=8, argv=[sys.executable, str(script), "silent"])
+    assert not ok and "did not report" in detail                        # window, but never loaded
+    ok, detail = appinstall.smoke(root, timeout=60, argv=[sys.executable, str(script), "noapi"])
+    assert not ok and "could not reach the local API" in detail
+    ok, detail = appinstall.smoke(root, timeout=30, argv=[sys.executable, "-c", "raise SystemExit(3)"])
+    assert not ok and "closed by itself" in detail                      # like a missing DLL at start
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows programs")
+def test_the_smoke_check_refuses_an_install_that_cannot_start(tmp_path):
+    root = tmp_path / "data"
+    exe, comps = _python_app(tmp_path)
+    appinstall.install(exe, root, "0123456789ab", "app", comps)
+    for c in comps:
+        (appinstall.app_root(root) / "0123456789ab" / c.name).unlink()  # the first CP4 install's state
+    ok, detail = appinstall.smoke(root)
+    assert not ok and "cannot start: missing" in detail

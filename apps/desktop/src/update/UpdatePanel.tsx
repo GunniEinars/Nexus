@@ -12,7 +12,8 @@ export const UPDATE_POLL_IDLE_MS = 30000;
 /** Shown when the API has no `/v1/update` route (an older NEXUS). */
 export const UPDATE_UNAVAILABLE = "Updating from the app needs a newer NEXUS";
 
-const STEP_ORDER: UpdateStepName[] = ["check", "gate", "snapshot", "promote", "build_app", "install_app", "restart"];
+const STEP_ORDER: UpdateStepName[] = ["check", "gate", "snapshot", "promote", "build_app", "install_app", "restart",
+  "verify_app"];
 const STEP_MARKER: Record<UpdateStep["state"], string> = {
   pending: "○", running: "◐", done: "●", failed: "✕", skipped: "—",
 };

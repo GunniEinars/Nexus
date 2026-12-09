@@ -99,12 +99,161 @@ def protect(path: Path) -> None:
     lowil.set_label(path, "ME", no_write_up=True)
 
 
+def _copy_verified(src: Path, dest: Path) -> str:
+    sha = _sha256(src)
+    if dest.is_file() and _sha256(dest) == sha:
+        return sha
+    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copyfile(src, tmp)
+        if _sha256(tmp) != sha:
+            raise ValueError(f"the copied {src.name} does not match the build")
+        os.replace(tmp, dest)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return sha
+
+
+# ------------------------------------------------------------------------- D157: will the program start at all?
+def pe_imports(path: Path) -> list[str]:
+    """The DLL names a Windows program imports (its PE import table); standard library only."""
+    import struct
+    data = Path(path).read_bytes()
+    if data[:2] != b"MZ":
+        raise ValueError(f"{path} is not a Windows program")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError(f"{path} is not a Windows program")
+    nsec = struct.unpack_from("<H", data, pe + 6)[0]
+    opt_size = struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    ddir = opt + (112 if magic == 0x20B else 96)
+    imp_rva = struct.unpack_from("<I", data, ddir + 8)[0]
+    sections = []
+    for i in range(nsec):
+        vsize, va, rsize, raw = struct.unpack_from("<IIII", data, opt + opt_size + 40 * i + 8)
+        sections.append((va, max(vsize, rsize), raw))
+
+    def off(rva: int) -> int:
+        for va, size, raw in sections:
+            if va <= rva < va + size:
+                return raw + rva - va
+        raise ValueError("import table outside the sections")
+
+    names = []
+    o = off(imp_rva) if imp_rva else None
+    while o is not None:
+        name_rva = struct.unpack_from("<I", data, o + 12)[0]
+        if not name_rva:
+            break
+        n = off(name_rva)
+        names.append(data[n:data.index(b"\0", n)].decode("ascii", "replace"))
+        o += 20
+    return names
+
+
+def missing_dependencies(exe: Path) -> list[str]:
+    """Imported DLLs that are neither beside ``exe`` nor part of Windows (System32 or an API set)."""
+    exe = Path(exe)
+    if sys.platform != "win32" or not exe.is_file():
+        return []
+    sys32 = Path(os.environ.get("SystemRoot", "C:\\Windows")) / "System32"
+    beside = {p.name.lower() for p in exe.parent.iterdir()}
+    out = []
+    for name in pe_imports(exe):
+        low = name.lower()
+        if low.startswith(("api-ms-", "ext-ms-")) or low in beside or (sys32 / name).is_file():
+            continue
+        out.append(name)
+    return out
+
+
+def smoke(data_root: Path, timeout: float = 120.0, argv: list[str] | None = None) -> tuple[bool, str]:
+    """D157 (owner rule APPSMOKE): launch the INSTALLED app the way its shortcut does (the current version's
+    NEXUS.exe, started in its own folder), wait until it reports that its window, webview and code loaded and the
+    local API answered (the heartbeat), then close it gracefully (WM_CLOSE to its windows). ``argv`` runs a stand-in
+    app in tests."""
+    import subprocess as sp
+    cur = current(data_root)
+    if not cur or not isinstance(cur.get("version"), str):
+        return False, "no app is installed"
+    exe = app_root(data_root) / cur["version"] / "NEXUS.exe"
+    if not exe.is_file():
+        return False, "the installed program is missing"
+    missing = missing_dependencies(exe)
+    if missing:
+        return False, f"the installed app cannot start: missing {', '.join(missing)}"
+    hb_dir = app_root(data_root) / "heartbeats"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ADCC_", "NEXUS_IN_HOST_LANE"))}
+    env["DCC_DATA_ROOT"] = str(data_root)
+    t0 = time.time()
+    proc = sp.Popen(argv or [str(exe)], cwd=str(exe.parent), env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL,
+                    stderr=sp.DEVNULL)
+    hb = hb_dir / f"{proc.pid}.json"
+    beat = None
+    try:
+        while time.time() - t0 < timeout:
+            if proc.poll() is not None:
+                return False, f"the app closed by itself after {time.time() - t0:.0f} s (exit code {proc.returncode})"
+            if hb.is_file():
+                try:
+                    beat = _read_json(hb)
+                except (OSError, ValueError):
+                    beat = None
+                if beat:
+                    break
+            time.sleep(0.5)
+        if not beat:
+            return False, f"the app did not report that it loaded within {timeout:.0f} s"
+        if not beat.get("api_ok"):
+            return False, "the app started but could not reach the local API"
+        took = time.time() - t0
+        closed = _close_windows(proc.pid)
+        if not closed:
+            return False, "the app loaded but showed no window"
+        try:
+            proc.wait(20)
+        except sp.TimeoutExpired:
+            return False, "the app started and loaded, but did not close when asked"
+        return True, (f"opened, loaded and reached the local API ({beat.get('projects', 0)} projects) in "
+                      f"{took:.0f} s, then closed cleanly")
+    finally:
+        if proc.poll() is None:
+            proc.kill()  # our own child only (D34)
+            proc.wait(10)
+        hb.unlink(missing_ok=True)
+
+
+def _close_windows(pid: int) -> int:
+    """Post WM_CLOSE to the visible top-level windows of ``pid``; returns how many."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    found = []
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+    user32.EnumWindows(proto(cb), 0)
+    for h in found:
+        user32.PostMessageW(h, 0x0010, 0, 0)  # WM_CLOSE
+    return len(found)
+
+
 # ------------------------------------------------------------------------------------------ install core
-def install(exe: Path, data_root: Path, version: str, label: str) -> dict:
-    """Install ``exe`` as ``<data root>/app/<version>/NEXUS.exe`` and make that version current.
+def install(exe: Path, data_root: Path, version: str, label: str, companions: list[Path] | tuple = ()) -> dict:
+    """Install ``exe`` as ``<data root>/app/<version>/NEXUS.exe``, with the files it needs beside it (``companions``,
+    e.g. WebView2Loader.dll), and make that version current.
 
     Re-installing a version is allowed and idempotent: when the destination already has the same sha256 it is not
-    copied again and its original ``installed_utc`` is kept.
+    copied again and its original ``installed_utc`` is kept. D157: a version whose program would not start, because a
+    DLL it imports is neither beside it nor part of Windows, is refused before it becomes current.
     """
     version = _check_version(version)
     label = _clean_label(label)
@@ -139,8 +288,17 @@ def install(exe: Path, data_root: Path, version: str, label: str) -> dict:
                 tmp.unlink()
         installed_utc = _now()
 
+    files = {}
+    for comp in companions:
+        comp = Path(comp)
+        if comp.name.lower() != "nexus.exe":
+            files[comp.name] = _copy_verified(comp, vdir / comp.name)
+    missing = missing_dependencies(dest)
+    if missing:
+        raise ValueError(f"the app would not start: missing {', '.join(missing)}")
+
     _write_json_atomic(version_json, {"version": version, "label": label,
-                                      "installed_utc": installed_utc, "sha256": src_sha})
+                                      "installed_utc": installed_utc, "sha256": src_sha, "files": files})
 
     current_json = root / "current.json"
     cur = _read_json(current_json) if current_json.is_file() else {}
@@ -160,6 +318,9 @@ def select(data_root: Path, version: str) -> dict:
     dest = root / version / "NEXUS.exe"
     if not dest.is_file():
         raise ValueError(f"version not installed: {version}")
+    missing = missing_dependencies(dest)
+    if missing:  # D157: e.g. the first CP4 install, which lacked WebView2Loader.dll
+        raise ValueError(f"version {version} is incomplete (missing {', '.join(missing)})")
 
     current_json = root / "current.json"
     cur = _read_json(current_json) if current_json.is_file() else {}

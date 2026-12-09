@@ -3948,3 +3948,38 @@ only build its own where nothing fits."
 - The first research round covers: Claude usage against the limits, per-mission cost and model routing, long runs,
   stall detection and limit resets, the approve/merge/push and diff-review flow, Claude Code's own features, and
   multi-agent tools for ideas (`docs/research/CRITICAL_PATH_REUSE.md`).
+
+
+## D157 — Run it the way the owner will before calling it done; the installed app's start check (owner, APPSMOKE)
+
+**What happened.** CP4 was reported done at 21:06 UTC on 2026-12-09 after the update had installed the app and its
+shortcuts. Nobody had opened the installed app. The owner's first click on the desktop shortcut failed with "The code
+execution cannot proceed because WebView2Loader.dll was not found."
+- **Cause.** With the GNU Rust toolchain, the WebView2 loader is a DLL that the build places beside the exe. The
+  installer copied `NEXUS.exe` alone.
+- **Whose failure.** Mine: the evidence entry even listed "opening the app from a shortcut" as not yet observed, and
+  CP4 was still marked done.
+
+**Decision.**
+1. **The general rule (the owner's words):** "nothing is reported 'done' until it has been run the way I will run it.
+   I must never be the first to try something." This applies to every checkpoint, mission and handover, not only
+   updates.
+2. **Every file the program needs is installed, and checked.**
+   - `install` reads the exe's import table and copies each imported DLL that the build put beside it.
+   - It refuses a version before it becomes current if an imported DLL is neither beside it nor part of Windows.
+   - Rollback refuses an incomplete version.
+   - The frontend, icons and resources are embedded in the exe; WebView2 itself is part of Windows.
+3. **An update is done only when the installed app passes its start check** (the new last step, "Check that the
+   installed app starts").
+   - The updater launches the current version's `NEXUS.exe` in its own folder, as the shortcut does.
+   - It waits for the app's heartbeat: a main-window command that the frontend calls once the window, the webview
+     and the code have loaded and the local API answered with the project list.
+   - It then closes the app gracefully (WM_CLOSE) and requires a clean exit.
+4. **If the check fails, the update rolls back by itself:** the previous app (if complete) and the previous runtime,
+   then a restart of the services. The owner's message says, in plain words, what failed and what was rolled back.
+   A rollback ends with the same check.
+5. **Tests and mutations.**
+   - A stand-in app with a real window covers each case: it loads and closes, never loads, cannot reach the API,
+     or exits at start.
+   - Two more cases: an install missing a DLL is refused, and a failed check rolls back.
+   - Mutations: `update-app-start-check-skipped`, `install-ignores-missing-dlls`.

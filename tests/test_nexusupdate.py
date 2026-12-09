@@ -160,3 +160,45 @@ def test_a_worker_cannot_start_an_update(tmp_path):
     r = subprocess.run([sys.executable, str(SRC / "dcc.py"), "runtime", "update"], capture_output=True, text=True,
                        env=env, timeout=60)
     assert r.returncode != 0 and not (tmp_path / "update" / "status.json").exists()
+
+
+# D157 (owner rule APPSMOKE): an update is done only when the installed app opens and works; otherwise it rolls back
+# app and runtime by itself and says so in plain words.
+def _dcc():
+    sys.path.insert(0, str(SRC))
+    import dcc
+    return dcc
+
+
+def test_a_failed_app_start_check_rolls_the_update_back_by_itself(tmp_path, monkeypatch):
+    dcc = _dcc()
+    import appinstall
+    monkeypatch.setenv("DCC_DATA_ROOT", str(tmp_path))
+    calls = []
+    monkeypatch.setattr(appinstall, "smoke", lambda root, **k: (False, "the app closed by itself after 1 s"))
+    monkeypatch.setattr(appinstall, "current", lambda root: {"version": "b" * 12, "previous": "a" * 12})
+    monkeypatch.setattr(appinstall, "select", lambda root, v: calls.append(("select", v)))
+    monkeypatch.setattr(appinstall, "ensure_shortcuts", lambda root, dirs=None: calls.append(("shortcuts",)))
+    monkeypatch.setattr(dcc, "runtime_promote", lambda rid, skip: calls.append(("promote", rid, bool(skip))))
+    monkeypatch.setattr(dcc, "_restart_services", lambda ctx: calls.append(("restart",)))
+    steps = dcc.update_steps("update")
+    with pytest.raises(nu.StepFailed) as e:
+        steps.verify_app({"from_runtime": "r1old"})
+    assert ("select", "a" * 12) in calls and ("promote", "r1old", True) in calls and ("restart",) in calls
+    assert "did not start correctly" in str(e.value) and "Rolled back automatically" in str(e.value)
+
+
+def test_a_passing_app_start_check_completes_the_update(tmp_path, monkeypatch):
+    dcc = _dcc()
+    import appinstall
+    monkeypatch.setenv("DCC_DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(appinstall, "smoke", lambda root, **k: (True, "opened ... closed cleanly"))
+    monkeypatch.setattr(dcc, "runtime_promote", lambda *a: pytest.fail("no rollback on success"))
+    assert dcc.update_steps("update").verify_app({"from_runtime": "r1old"}) == "opened ... closed cleanly"
+
+
+def test_the_start_check_failure_is_the_owners_message(tmp_path):
+    calls = []
+    st = nu.run(tmp_path, "update", steps(calls, fail="verify_app"))
+    assert st["state"] == "failed" and st["message"] == "verify_app broke"
+    assert calls[-1] == "verify_app"

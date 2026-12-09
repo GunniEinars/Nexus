@@ -24,6 +24,7 @@
     "allow-terminal-close",
     "allow-terminal-close-project",
     "allow-terminal-close-all",
-    "allow-terminal-list"
+    "allow-terminal-list",
+    "allow-app-heartbeat"
   ]
 }

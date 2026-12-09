@@ -32,13 +32,14 @@ from typing import Callable
 UPDATE_STEPS = [("check", "Check the approved version"), ("gate", "Run the tests"),
                 ("snapshot", "Prepare the new version"), ("promote", "Switch to the new version"),
                 ("build_app", "Build the app"), ("install_app", "Install the app and its shortcuts"),
-                ("restart", "Restart NEXUS services")]
+                ("restart", "Restart NEXUS services"), ("verify_app", "Check that the installed app starts")]
 ROLLBACK_STEPS = [("check", "Check the previous version"), ("promote", "Switch back"),
-                  ("install_app", "Select the previous app"), ("restart", "Restart NEXUS services")]
+                  ("install_app", "Select the previous app"), ("restart", "Restart NEXUS services"),
+                  ("verify_app", "Check that the installed app starts")]
 #: a gate counts as evidence only when every step ran (a partial `--only` gate does not)
 FULL_GATE = {"pytest", "tsc", "vitest", "cargo"}
 #: steps after which the running NEXUS has changed (a failure from here on is not "nothing changed")
-CHANGING = {"promote", "build_app", "install_app", "restart"}
+CHANGING = {"promote", "build_app", "install_app", "restart", "verify_app"}
 
 
 class StepFailed(Exception):
@@ -59,6 +60,8 @@ class Steps:
     build_app: Callable[[dict], str | None]
     install_app: Callable[[dict], str | None]
     restart: Callable[[dict], str | None]
+    #: D157: launch the installed app as the shortcut does; on an update, a failure rolls back app and runtime
+    verify_app: Callable[[dict], str | None] = lambda ctx: None
 
 
 def _now() -> str:
@@ -195,8 +198,11 @@ def _finish(root: Path, st: dict, ok: bool, failed: str | None) -> dict:
         if s["state"] == "pending":
             s["state"] = "skipped"
     if ok:
-        st["message"] = ("NEXUS was updated. Reopen the app to use the new version." if st["action"] == "update"
-                         else "NEXUS was rolled back. Reopen the app to use that version.")
+        st["message"] = ("NEXUS was updated and the installed app was checked: it opens and works. Reopen the app "
+                         "to use the new version." if st["action"] == "update" else
+                         "NEXUS was rolled back and the installed app was checked: it opens and works.")
+    elif failed == "verify_app":  # D157: the step's own words say what happened and what was rolled back
+        st["message"] = next(s["detail"] for s in st["steps"] if s["name"] == "verify_app")
     elif failed not in CHANGING:
         st["message"] = f"{_label(st, failed)} failed. Nothing was changed: NEXUS keeps running the current version."
     else:
