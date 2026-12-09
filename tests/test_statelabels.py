@@ -33,6 +33,7 @@ def fake_root(tmp_path):
     return root
 
 
+@pytest.mark.needs_medium
 def test_apply_denies_low_reads_and_keeps_medium_access_then_rollback_restores(tmp_path):
     root = fake_root(tmp_path)
     assert statelabels.verify(root, tmp_path / "s1")["exposed"]                   # baseline: Low can read today
@@ -53,6 +54,7 @@ def test_apply_denies_low_reads_and_keeps_medium_access_then_rollback_restores(t
     assert len(statelabels.verify(root, tmp_path / "s4")["exposed"]) >= 7         # access restored
 
 
+@pytest.mark.needs_medium
 def test_apply_refuses_twice_and_rollback_needs_a_manifest(tmp_path):
     root = fake_root(tmp_path)
     with pytest.raises(RuntimeError):
@@ -63,6 +65,7 @@ def test_apply_refuses_twice_and_rollback_needs_a_manifest(tmp_path):
     statelabels.rollback(root)
 
 
+@pytest.mark.needs_medium
 def test_supervisor_and_low_worker_on_a_labelled_data_root(make_env, tmp_path):
     """mode1-preview with labelled state: the Medium supervisor dispatches, integrates and records as before; the Low
     worker cannot read the state (task registry, owner config) and its legitimate work is still integrated."""
@@ -89,6 +92,7 @@ def test_supervisor_and_low_worker_on_a_labelled_data_root(make_env, tmp_path):
         statelabels.rollback(e.ws)
 
 
+@pytest.mark.needs_medium
 def test_mode0_supervisor_unaffected_by_labels(make_env):
     e = make_env()
     statelabels.apply(e.ws)

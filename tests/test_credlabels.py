@@ -36,6 +36,7 @@ def _owner_env(monkeypatch):
     monkeypatch.delenv("ADCC_ROLE", raising=False)
 
 
+@pytest.mark.needs_medium
 def test_apply_closes_folders_to_low_keeps_owner_and_refresh_then_rollback_restores(tmp_path):
     home = fake_home(tmp_path)
     base = credlabels.verify(home, tmp_path / "s0")
@@ -66,6 +67,7 @@ def test_apply_closes_folders_to_low_keeps_owner_and_refresh_then_rollback_resto
     assert any(p.endswith("auth.json") for p in again["exposed"])            # rollback really restores access
 
 
+@pytest.mark.needs_medium
 def test_apply_refuses_twice_and_inside_agents_and_rollback_needs_a_manifest(tmp_path, monkeypatch):
     home = fake_home(tmp_path)
     with pytest.raises(RuntimeError, match="nothing to roll back"):
@@ -80,6 +82,7 @@ def test_apply_refuses_twice_and_inside_agents_and_rollback_needs_a_manifest(tmp
     assert credlabels.rollback(home)["restored"] == [".codex"]
 
 
+@pytest.mark.needs_medium
 def test_only_selected_targets_are_labelled_and_explicit_children_are_reported(tmp_path):
     home = fake_home(tmp_path)
     low_child = home / ".claude" / "lowdir"

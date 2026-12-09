@@ -561,6 +561,16 @@
    "tests": [
     "tests/test_appinstall.py::test_an_install_without_the_programs_dlls_is_refused_and_with_them_it_works"
    ]
+  },
+  {
+   "id": "needs-medium-skipped-everywhere",
+   "guards": "Medium-only tests are skipped only in a Low suite; the canonical gate at Medium runs them all (D158)",
+   "file": "tests/conftest.py",
+   "old": "    return rid is not None and rid < 0x2000\n",
+   "new": "    return True\n",
+   "tests": [
+    "tests/test_needs_medium.py::test_the_canonical_suite_runs_at_medium_and_skips_nothing"
+   ]
   }
  ],
  "_equivalent": [

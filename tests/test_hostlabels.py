@@ -35,6 +35,7 @@ def configured(tmp_path: Path, roots) -> Path:
     return data
 
 
+@pytest.mark.needs_medium
 def test_a_protected_root_becomes_unreadable_at_low_and_stays_readable_for_the_owner(tmp_path):
     client = tmp_path / "ClientDelta"
     client.mkdir()
@@ -58,6 +59,7 @@ def test_a_protected_root_becomes_unreadable_at_low_and_stays_readable_for_the_o
     assert not hostlabels.has_nr(lowil.label_of(client))
 
 
+@pytest.mark.needs_medium
 def test_adb_by_full_path_is_refused_at_low_and_still_runs_for_the_owner(tmp_path):
     home = tmp_path / "home"
     pt = home / "Android" / "platform-tools"
@@ -84,6 +86,7 @@ def test_adb_by_full_path_is_refused_at_low_and_still_runs_for_the_owner(tmp_pat
     assert hostlabels.ensure("android", data, home)["applied"] == 1 and hostlabels.has_nr(lowil.label_of(pt))
 
 
+@pytest.mark.needs_medium
 def test_a_label_that_cannot_be_applied_raises_an_owner_alert_that_clears(tmp_path, monkeypatch):
     client = tmp_path / "ClientEcho"
     client.mkdir()

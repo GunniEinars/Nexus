@@ -88,6 +88,7 @@ def test_kilo_bash_denies_adb_but_not_ordinary_commands():
         assert not denied(c), c
 
 
+@pytest.mark.needs_medium
 def test_node_modules_is_linked_read_only_and_never_relabelled(make_env, tmp_path):
     import lowil
     nm = tmp_path / "main" / "node_modules"

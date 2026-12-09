@@ -257,6 +257,7 @@ def test_status_reports_versions_with_labels_and_shortcut_state(tmp_path):
 
 # Owner mandate SIGN 4: a Low-integrity process (a worker) cannot write where the owner's app lives, so it cannot
 # replace the program the owner launches or repoint its shortcut; the owner's own install still works (D26).
+@pytest.mark.needs_medium
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows integrity levels")
 def test_a_low_process_cannot_replace_the_installed_app_or_its_shortcut(tmp_path):
     import lowil

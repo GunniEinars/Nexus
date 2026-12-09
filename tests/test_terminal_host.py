@@ -31,6 +31,7 @@ def git(cwd, *a):
     subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True)
 
 
+@pytest.mark.needs_medium
 def test_task_sandbox_shell_runs_low_in_a_clone(tmp_path, monkeypatch):
     wt = tmp_path / "wt"
     wt.mkdir()

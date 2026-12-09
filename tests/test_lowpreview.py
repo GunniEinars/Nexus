@@ -36,6 +36,7 @@ def git(cwd, *a):
     subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True)
 
 
+@pytest.mark.needs_medium
 def test_preview_runs_at_low_from_a_clone_and_terminates(tmp_path):
     wt = tmp_path / "worktree"
     wt.mkdir()

@@ -3983,3 +3983,20 @@ execution cannot proceed because WebView2Loader.dll was not found."
      or exits at start.
    - Two more cases: an install missing a DLL is refused, and a failed check rolls back.
    - Mutations: `update-app-start-check-skipped`, `install-ignores-missing-dlls`.
+
+## D158 — Medium-only tests in a Low verification suite (dcc-auto's merge gate)
+
+**Found 2026-12-09.**
+- Since D150, dcc-auto's merge gate runs the worker's code, and so the test suite, at Low integrity.
+- 41 tests need Medium: they set integrity labels (Windows error 1299 at Low), or prove a Low boundary from Medium.
+- They failed in every merge gate (GATE-88313843802e, C4B), so the autonomous NEXUS-on-NEXUS pipeline could not merge
+  anything.
+
+**Decision.**
+- Those tests carry `@pytest.mark.needs_medium`. The conftest skips them only when the test process itself runs below
+  Medium, and gives the reason.
+- The canonical gate (and promotion) runs at Medium and runs them all.
+- Guarded by tests: the canonical suite is Medium and skips nothing; a real Low process is recognised as Low.
+- Guarded by the mutation `needs-medium-skipped-everywhere`.
+- A Low merge gate in dcc-auto therefore checks everything a Low process can check. The Medium-only checks happen
+  before anything reaches `main`.

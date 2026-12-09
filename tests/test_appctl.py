@@ -20,6 +20,7 @@ def dcc(root, *args, stdin=None):
                           env=env, timeout=120)
 
 
+@pytest.mark.needs_medium
 def test_a_key_piped_from_the_app_is_stored_and_never_echoed(tmp_path):
     root = tmp_path / "data"
     root.mkdir()
@@ -35,6 +36,7 @@ def test_a_key_piped_from_the_app_is_stored_and_never_echoed(tmp_path):
     assert json.loads(dcc(root, "credentials", "remove", "deepseek").stdout)["removed"] is True
 
 
+@pytest.mark.needs_medium
 def test_a_saved_key_reaches_only_the_route_that_needs_it(tmp_path, monkeypatch):
     import credstore
     import orch

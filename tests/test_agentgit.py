@@ -39,6 +39,7 @@ def low_write(tmp_path, target):
     return out.read_text(errors="replace")
 
 
+@pytest.mark.needs_medium
 def test_provision_copies_verifies_labels_and_reuses(fake_git, tmp_path):
     src, tools = fake_git
     before = agentgit.manifest_of(src)
@@ -56,6 +57,7 @@ def test_provision_copies_verifies_labels_and_reuses(fake_git, tmp_path):
     assert agentgit.verify(dest, full=True)["ok"]
 
 
+@pytest.mark.needs_medium
 def test_tampering_is_detected(fake_git):
     src, tools = fake_git
     dest = Path(agentgit.provision(src, tools)["dest"])
@@ -66,6 +68,7 @@ def test_tampering_is_detected(fake_git):
     assert any("unexpected file" in p for p in agentgit.verify(dest, full=True)["problems"])
 
 
+@pytest.mark.needs_medium
 def test_existing_unverifiable_copy_is_not_reused(fake_git):
     src, tools = fake_git
     dest = Path(agentgit.provision(src, tools)["dest"])
@@ -74,6 +77,7 @@ def test_existing_unverifiable_copy_is_not_reused(fake_git):
         agentgit.provision(src, tools)
 
 
+@pytest.mark.needs_medium
 def test_prune_removes_only_other_copies(fake_git, tmp_path, monkeypatch):
     src, tools = fake_git
     agentgit.provision(src, tools)
