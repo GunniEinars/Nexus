@@ -3913,11 +3913,13 @@ review (READY_PLAN §1). The goals engine and guarded continuation are core, and
 path (CP14, CP15). A model mix per role (CP16) stretches the owner's Claude subscription. A fast path for small
 changes is a later nice-to-have.
 
-**Claude Pro is a core design constraint (owner, PROLIMITS):** the owner is on Claude Pro, whose usage is shared with the owner's own Claude chats: a 5-hour rolling window and a weekly cap. DeepSeek is pay-per-use credit. So:
+**Accounts and limits are a core design constraint (owner, ACCOUNTS, as corrected):** the owner has two Claude subscriptions, personal Pro and corporate Team (higher limits). Each has a 5-hour rolling window and a weekly cap shared with normal chat use, and the owner may use either on any project. DeepSeek and OpenRouter are pay-per-use credit; the OpenRouter adapter comes after "ready". So:
+- the principal's account is chosen in the app with one click: global, with an optional per-project default, and a per-mission override. The active account is always shown (header, mission, cost record). A switch applies to new activations only. There is no automatic jumping between accounts at a limit (CP17);
 - reaching a Claude limit is a normal state in a long run: the principal parks cleanly, the reset time is recorded, and it resumes automatically, with no lost work and no retry loops (R15, CP15);
 - the model mix is Opus only for planning and hard decisions, Sonnet for routine reviews and Haiku for triage and small checks, configurable per project; as much work as is safe goes to DeepSeek, which keeps building while the principal waits (CP16);
 - the app shows Claude usage against both limits and, before an overnight goal starts, estimates whether it is realistic (CP12);
-- R16 must pass on Pro: an overnight run that pauses for the limits and resumes by itself.
+- each account's usage is shown against both limits;
+- R16 must pass on a Pro account: an overnight run that pauses for the limits and resumes by itself.
 
 **Less paperwork (the owner's decision; it supersedes D47 for new instructions):**
 - Owner instructions are no longer each saved verbatim. `docs/product/MANDATES.md` and `docs/product/mandates/` are
@@ -3928,3 +3930,21 @@ changes is a later nice-to-have.
 
 **Why.** Both the lead engineer's verdict and the independent review (`docs/plan/PRODUCT_VERDICT.md`) found the
 recording overhead far beyond what a one-person tool needs.
+
+
+## D156 — Standing principle: don't reinvent the wheel (owner, with PRINCIPLE)
+
+**The principle, in the owner's words (2026-12-09):** "don't reinvent the wheel. Before building any remaining piece,
+research the best existing open-source solutions (GitHub repos, libraries, the tools' own features) and build on them
+where they're genuinely better. NEXUS should combine the best available options into something more effective, and
+only build its own where nothing fits."
+
+- It sharpens D57 (POL1/POL2: research first, open-source first, repository authenticity, a reuse decision) into a
+  gate on every remaining critical-path item: no CP item is built before its research note names the candidates, their
+  licence, maintenance and authenticity, and the decision (adopt / borrow ideas / build our own) with the reason.
+- **Research targets what is still to be built.** Working parts are not replaced before "ready" unless the gain is
+  large and argued.
+- **No new paid service without the owner's approval** (D14).
+- The first research round covers: Claude usage against the limits, per-mission cost and model routing, long runs,
+  stall detection and limit resets, the approve/merge/push and diff-review flow, Claude Code's own features, and
+  multi-agent tools for ideas (`docs/research/CRITICAL_PATH_REUSE.md`).

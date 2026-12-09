@@ -2099,3 +2099,35 @@ printed):
   its own Low shell. The label also carries NX, as a second layer.
 - **`git status` reports untracked folders as a single entry** (`?? .claude/`); the copied-guard filter now lists
   untracked files one by one (`-uall`).
+
+
+## CP4: Update NEXUS from the launcher, for real (2026-12-09, canonical principal)
+
+**Run 1 (20:20–20:33 UTC, target `86d48dd`).**
+- Steps: check ✓; gate ✓ (reused the passing full gate of that exact commit); snapshot ✓; promote ✓ (the suite
+  passed).
+- **Build the app failed:** `FileNotFoundError`, because `cargo` was not on the updater's own PATH (a bare program
+  name is looked up on the parent's PATH).
+- Install and restart were skipped, and the status said so in plain words. The services kept running the previous
+  runtime until run 2.
+
+**Fix `b2ca272`:** npx and cargo are resolved on the build's own PATH, and a missing tool is reported as a plain
+failure. Full gate passed: pytest 1992 passed plus 9 strict expected failures, vitest 1061 passed and 1 skipped, tsc
+clean, cargo 15.
+
+**Run 2 (20:49:38–21:06:02 UTC, target `b2ca272`): succeeded.**
+
+| Step | Result |
+|---|---|
+| check | `9 Dec 20:35 - CP4 fix: ...` (a label, no id) |
+| gate | already passed on 9 Dec 20:49 (the evidence was reused) |
+| snapshot, promote | done; runtime `b2ca272246d7` is current |
+| build the app | vite and `cargo build --release` in the source checkout |
+| install the app | `<data root>\app\b2ca272246d7\NEXUS.exe`, sha256 `31331d9a...62b4a1`; Start-menu and desktop shortcuts created |
+| restart | 3 project supervisors and the local API restarted on `b2ca272246d7`; the keeper re-enabled |
+
+**Checked afterwards:**
+- Both shortcuts exist and point at the current exe.
+- The app folder's label is `S:AI(ML;OICI;NW;;;ME)`.
+- dcc-auto, nexus-r6-units and androidcontrol all run `b2ca272246d7`.
+- Not yet observed: opening the app from a shortcut (the owner's first launch) and a real rollback.
