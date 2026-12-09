@@ -1,0 +1,163 @@
+"""CP1 (owner mandates READY, READY2): the "ready for daily use" scenarios as automated acceptance tests, driven
+through the same local API and launcher (`dcc`) commands the desktop app uses, with stub providers.
+
+A scenario that works today is a required test. A scenario that cannot pass yet is a STRICT expected failure
+(`xfail(strict=True)`): it fails now for the stated reason, and the gate turns red the moment it starts passing, so it
+is promoted to a required test in the same change that makes it work. READY_PLAN §1 lists R1-R15."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import credit
+import orch
+from conftest import git
+from test_api import get, post, served  # noqa: F401 - fixture
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "command_center"
+NOT_YET = "not built yet (READY_PLAN critical path); promote to a required test when it passes"
+
+
+def dcc(root: Path, *args, **env_extra) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k not in ("ADCC_ROLE", "ADCC_TASK_ID")}
+    env.update(DCC_DATA_ROOT=str(root), **env_extra)
+    return subprocess.run([sys.executable, str(SRC / "dcc.py"), *args], capture_output=True, text=True, env=env,
+                          timeout=180)
+
+
+def new_repo(path: Path) -> Path:
+    path.mkdir(parents=True)
+    git("init", "-q", "-b", "main", str(path))
+    (path / "README.md").write_text("owner project\n", encoding="utf-8")
+    git("add", "README.md", cwd=path)
+    git("-c", "user.name=owner", "-c", "user.email=o@example.invalid", "commit", "-q", "-m", "init", cwd=path)
+    return path
+
+
+# R1 -------------------------------------------------------------------------------------------------------------
+
+def test_r1_register_a_local_repository_with_workers_at_low(tmp_path):
+    root, repo = tmp_path / "data", new_repo(tmp_path / "owner-repo")
+    r = dcc(root, "project", "init", "--id", "ownerp", "--repo", str(repo), "--worker-model", "deepseek/deepseek-flash",
+            "--architect-model", "opus", "--worker-command", "w.exe", "--architect-command", "a.exe")
+    assert r.returncode == 0, r.stderr
+    cfg = json.loads((root / "projects" / "ownerp" / "command_center.json").read_text(encoding="utf-8"))
+    assert cfg["runtime"]["security_profile"] == "restricted-workers"            # Low by default (D150)
+
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (H1.3: clone from a URL)")
+def test_r1_register_by_cloning_a_url(tmp_path):
+    root, origin = tmp_path / "data", new_repo(tmp_path / "remote-origin")
+    r = dcc(root, "project", "init", "--id", "cloned", "--clone-url", origin.as_uri(), "--worker-model",
+            "deepseek/deepseek-flash", "--architect-model", "opus", "--worker-command", "w.exe",
+            "--architect-command", "a.exe")
+    assert r.returncode == 0 and (root / "projects" / "cloned" / "command_center.json").is_file(), r.stderr
+
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (H1.3: integration branch, build/test commands, Git state)")
+def test_r1_configuration_and_git_state_in_the_app(served):  # noqa: F811
+    srv, s, state = served
+    snap = get(srv, "/v1/projects/proj/snapshot")[1]
+    assert snap["git"]["integration_branch"] == "nexus/integration"
+    assert {"branch", "dirty", "remote", "ahead", "behind"} <= set(snap["git"])
+    assert "build_command" in snap and "test_command" in snap
+
+
+# R2, R3 -----------------------------------------------------------------------------------------------------------
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (H1.4: owner approval, local merge to main, owner Push)")
+def test_r2_owner_approval_merges_locally_and_push_needs_confirmation(served):  # noqa: F811
+    srv, s, state = served
+    code, body = post(srv, "/v1/projects/proj/commands",
+                      {"command_id": "desktop-approve-0001", "kind": "owner_approve_merge", "args": {"task": "T1"}})
+    assert code == 202, body
+    code, body = post(srv, "/v1/projects/proj/commands",
+                      {"command_id": "desktop-push-0001", "kind": "owner_push", "args": {"confirmed": False}})
+    assert code == 400 and "confirm" in json.dumps(body)                      # never without confirmation
+
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (H1.4: reject with a note, rework)")
+def test_r3_a_rejection_with_a_note_reaches_the_principal(served):  # noqa: F811
+    srv, s, state = served
+    code, body = post(srv, "/v1/projects/proj/commands",
+                      {"command_id": "desktop-reject-0001", "kind": "owner_reject",
+                       "args": {"task": "T1", "note": "keep the old export name"}})
+    assert code == 202, body
+
+
+# R4 (works today) -------------------------------------------------------------------------------------------------
+
+def test_r4_pause_all_autonomy_holds_and_resume_restores(make_env, tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    e = make_env()
+    assert dcc(root, "autonomy", "pause", "--reason", "scenario R4").returncode == 0     # the app's launcher command
+    e.add(e.task("S4", "done"))
+    for _ in range(4):
+        orch.tick(orch.config())
+    assert e.state_of("S4") == "READY"
+    assert dcc(root, "autonomy", "resume").returncode == 0
+    e.drive(lambda: e.state_of("S4") == "WORKER_DONE")
+    e.wait_runners_gone()
+
+
+# R5 (works today) -------------------------------------------------------------------------------------------------
+
+def test_r5_out_of_credit_alert_and_one_action_resume(make_env, tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    e = make_env(runtime={"max_workers": 1})
+    e.add(e.task("S5", "nocredit", model="deepseek/deepseek-flash"))
+    e.drive(lambda: e.state_of("S5") == "HOLD")
+    holds = json.loads(dcc(root, "provider", "holds").stdout)["holds"]
+    assert holds and holds[0]["message"] == "DeepSeek credit exhausted: top up to continue"
+    assert dcc(root, "provider", "resume", "deepseek", "--reason", "topped up").returncode == 0
+    assert credit.hold(root, "deepseek") is None
+    e.wait_runners_gone()
+
+
+# R6 ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (H1.7: Update NEXUS from the app, no ids)")
+def test_r6_update_nexus_from_the_app_without_ids(tmp_path):
+    r = dcc(tmp_path / "data", "runtime", "update", "--dry-run")
+    assert r.returncode == 0 and "snapshot" in r.stdout and "gate" in r.stdout
+
+
+# R13, R14, R15 ----------------------------------------------------------------------------------------------------
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R13: owner commits to main during a mission)")
+def test_r13_owner_work_on_main_is_detected_before_approval(served):  # noqa: F811
+    srv, s, state = served
+    snap = get(srv, "/v1/projects/proj/snapshot")[1]
+    assert "integration_conflict" in snap["git"]
+
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R14: sleep or network loss mid-run is shown and parked cleanly)")
+def test_r14_sleep_or_network_loss_parks_with_the_reason_shown(make_env):
+    make_env()
+    assert hasattr(orch, "host_resume_check")
+
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R15: Claude usage limit handled like out of credit)")
+def test_r15_claude_usage_limit_raises_an_alert_and_resumes(tmp_path):
+    import alerts
+    assert hasattr(orch, "principal_usage_limit_hold")
+    assert alerts.active(tmp_path) is not None
+
+
+# R12 (works today) ------------------------------------------------------------------------------------------------
+
+def test_r12_owner_alerts_are_served_to_the_app_and_clear(served):  # noqa: F811
+    import alerts
+    srv, s, state = served
+    root = state.parent.parent.parent
+    alerts.raise_alert(root, "protected-list", "The protected-locations list cannot be read (scenario R12).")
+    assert [a["id"] for a in get(srv, "/v1/alerts")[1]["alerts"]] == ["protected-list"]
+    alerts.clear(root, "protected-list")
+    assert get(srv, "/v1/alerts")[1]["alerts"] == []

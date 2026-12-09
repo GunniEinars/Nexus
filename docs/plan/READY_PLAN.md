@@ -8,12 +8,18 @@ M one to three days, L more). "Workers" means DeepSeek workers at Low, directed 
 
 ## 1. Definition of Done: "NEXUS ready for daily use"
 
-Every scenario is performed **by the owner, from the Start-menu app**:
+Every scenario is performed **by the owner, from the Start-menu or desktop shortcut**:
 - not a development build;
 - no console window, no terminal, no principal in the loop;
 - no hand-editing of files.
 
 Each scenario passes on the owner's machine with real providers.
+
+**"No principal in the loop"** (READY2 A) means **no interactive Claude Code session is open**:
+- the owner writes missions in the app's Principal view;
+- NEXUS starts the headless principal itself.
+
+CP8 records that no interactive session was running during the run (process list).
 
 | # | Scenario (the owner, in the app) | Passes when |
 |---|---|---|
@@ -29,6 +35,9 @@ Each scenario passes on the owner's machine with real providers.
 | R10 | *(added)* **Keys and services from the app:** set or rotate the DeepSeek key; start or stop services | No key appears anywhere (R22GO tests); services react |
 | R11 | *(added)* **A stuck or failed worker:** see why, cancel, retry | From the app; nothing outside NEXUS is touched |
 | R12 | *(added)* **Owner alerts are visible and clear themselves** (protected list unreadable, a label failed, gate waiting) | Banner shown, then gone |
+| R13 | *(READY2 B)* **Parallel owner work:** the owner commits to `main` while a mission runs | The conflict between `nexus/integration` and `main` is detected and shown in plain words, and resolved before approval: the principal updates the integration branch, or offers the owner the choice. Never a silent overwrite |
+| R14 | *(READY2 C)* **Laptop sleep or network loss mid-run** | On wake or reconnect, work resumes or is cleanly parked with the reason shown. Nothing is half-merged; no task is falsely reported done |
+| R15 | *(READY2 D)* **Claude usage limit reached** for the headless principal | Handled like R5: a clear alert, nothing lost, nothing looping; resumes when the limit resets (automatically, or with one action) |
 
 **Non-functional, in every scenario:**
 - no console windows (SILENT);
@@ -44,15 +53,15 @@ The critical path is marked **CP**.
 | ID | Work | Status today | Size (estimate) | Depends on | Who |
 |---|---|---|---|---|---|
 | **CP0** | Deploy the guards batch (D151–D154), the live protected-list check (counts only), Android labels and the adb check | Gate running | S | — | Principal |
-| **CP1** | **Scenario harness first:** an automated end-to-end test with stub providers that drives R1–R7 through the API and launcher commands the app uses, written to fail until each feature exists (acceptance tests first) | NOT STARTED | M | CP0 | Principal (harness); workers (fixtures) |
-| **CP2** | **H1.3 project setup in the app:** register local or clone-from-URL, Git panel (branch, dirty, remote, ahead/behind, fetch/pull), autonomy, worker, build/test commands, integration branch, guards detected (D153) | PARTIAL (R6 wizard, stale) | L | CP1 | Workers (UI, vitest); principal (`dcc` wiring, Git, protected modules) |
+| **CP1** | **Scenario harness first:** an automated end-to-end test with stub providers that drives R1–R7 and R13–R15 through the API and launcher commands the app uses. A scenario that cannot pass yet is a **strict expected failure**: it fails the gate the moment it starts passing, until it is promoted to a required test | DONE (2026-12-09: `tests/test_ready_scenarios.py`, 4 required, 8 strict expected failures; R7 reboot is covered by the keeper tests, not yet by this harness) | M | CP0 | Principal (harness); workers (fixtures) |
+| **CP2** | **H1.3 project setup in the app** (after CP4, READY2 scheduling): register local or clone-from-URL, Git panel (branch, dirty, remote, ahead/behind, fetch/pull), autonomy, worker, build/test commands, integration branch, guards detected (D153) | PARTIAL (R6 wizard, stale) | L | CP1 | Workers (UI, vitest); principal (`dcc` wiring, Git, protected modules) |
 | **CP3** | **H1.4 approval and merge:** diff → approve/reject with a note (to the principal); merge `nexus/integration` → `main` locally, refusing a dirty checkout; owner Push button (commits and destination shown, confirmed, audited, never by an agent) | NOT STARTED | M–L | CP2 | Principal (merge, push, security); workers (UI) |
-| **CP4** | **H1.5 + H1.7 stable app and updates:** a built app outside the repository with a Start-menu shortcut; "Update NEXUS" runs snapshot → gate → promote → restart with progress, no ids; rollback | PARTIAL | M | CP1 | Principal (launcher, Tauri); workers (UI) |
+| **CP4** | **H1.5 + H1.7 stable app and updates** (**moved ahead of CP2**): a built app outside the repository with **Start-menu and desktop shortcuts**; "Update NEXUS" runs snapshot → gate → promote → restart with progress, no ids; rollback | PARTIAL | M | CP1 | Principal (launcher, Tauri); workers (UI) |
 | **CP5** | **H1.6 from the app:** AndroidControl registered by the owner from the app; a small mission through R2 (not Mission 1, see §5) | NOT STARTED | S–M | CP2, CP3, CP4 | Owner, watched by the principal |
 | CP6 | Second project type (Python or web) through R1–R3 | NOT STARTED | S | CP5 | Owner |
 | CP7 | Guarded-project scenario R9 on a Teikningayfirferð clone or a synthetic repository with project guards | IMPLEMENTED (D152–D154) | S | CP0, CP2 | Principal, then owner |
-| **CP8** | **Real-provider qualification run** of R1–R12, recorded in EVIDENCE | NOT STARTED | M | CP2–CP7 | Principal |
-| **CP9** | **Owner trial** for a few days on real projects, with a friction log | NOT STARTED | (owner time) | CP8 | Owner |
+| **CP8** | **Real-provider qualification run** of R1–R15, recorded in EVIDENCE, with no interactive Claude Code session running (READY2 A) | NOT STARTED | M | CP2–CP7 | Principal (headless only) |
+| **CP9** | **Owner trial (READY2 E, measurable):** at least 5 real missions over at least 3 days, on at least 2 projects, at least one of them work the owner would otherwise do by hand. Each mission shows its measured cost: DeepSeek spend and tokens; Claude usage as far as it can be measured honestly, otherwise "not measured". Friction log | NOT STARTED | (owner time) | CP8 | Owner |
 | **CP10** | **Must-fix items** from the friction log | — | unknown | CP9 | Principal and workers |
 | **CP11** | **"Ready" decision:** STATUS_AUDIT updated, DoD evidence | — | S | CP10 | Principal, owner decides |
 | N1 | Re-qualify the stale items (STATUS_AUDIT v2 §C): Medium workers and D119 under isolation, the sign-in check, the visual checkpoint, goals and modes, broker, ACP | STALE | S–M | CP0 | Principal (inside CP8 where possible) |
@@ -89,12 +98,29 @@ then make pass.
 - **Why:** it pins the finish line in code, keeps the UI work honest (D8), and gives workers concrete targets.
 - **Cost:** about a day before visible features.
 
-Otherwise the order stays: CP0 → CP1 → CP2 → CP3 and CP4 (in parallel where workers allow) → CP5–CP7 → CP8 → CP9 →
-CP10 → CP11.
+**Approved order (READY2, with the owner's scheduling change):** CP0 → CP1 → **CP4** (built app on Start-menu and
+desktop shortcuts, Update NEXUS) → CP2 → CP3 → CP5–CP7 → CP8 → CP9 → CP10 → CP11.
+
+**Estimated dates** (estimates, from the pace of 2026-12-07 to 12-09; the owner trial takes the days the owner gives
+it):
+
+| Milestone | Estimate | Range |
+|---|---|---|
+| App on Start-menu and desktop shortcuts (after CP1 and CP4) | ~2026-12-12 | 12-11 to 12-15 |
+| "Ready" (CP11) | ~2026-12-30 | 2026-12-23 to 2027-01-08; holidays and the must-fix list are the main unknowns |
+| Mobile app on the owner's real phone, if it follows right after "ready" | ~2027-01-08 | 1 to 2 weeks after ready |
+
+**The mobile app today** is a web app (PWA), not a native app.
+- It is served by the NEXUS remote gateway on the owner's PC and installed by opening its address in the phone's
+  browser and choosing "Add to Home Screen". There is no app store.
+- Pairing is by a QR code from the desktop app, with a per-device signing key and a confirmation code.
+- It has been tested end to end only on loopback, with a headless browser "phone". On a real phone it needs the
+  Tailscale route (deferred until after "ready", D132), so the phone reaches the gateway over HTTPS on the owner's
+  tailnet.
 
 ## 5. Early use: AndroidControl Mission 1 now (advisor's proposal)
 
-**Recommended, once CP0 is live,** under these conditions:
+**Approved and started 2026-12-09 (READY2),** under these conditions:
 1. **Branches.** In the AndroidControl clone, a branch `nexus/integration` is created from `main`. Merges go only
    there: never `main`, no push.
 2. **Principal.** The canonical principal directs (the owner through the principal); no headless principal for that
