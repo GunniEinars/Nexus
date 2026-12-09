@@ -22,6 +22,17 @@ def out(obj):
     print(json.dumps(obj), flush=True)
 
 
+limit_once = os.environ.get("ADCC_STUB_ARCH_LIMIT_ONCE")  # D159: report a Claude usage limit on the first run only
+if not streaming and limit_once and not os.path.exists(limit_once):
+    prompt = sys.stdin.read()
+    open(limit_once, "w").write("limited")
+    out({"type": "system", "subtype": "init", "session_id": "stub-architect-session", "apiKeySource": key_source})
+    out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour",
+                                                         "resetsAt": int(time.time()) + 3}})
+    out({"type": "result", "subtype": "success", "is_error": True, "result": "You've hit your limit",
+         "session_id": "stub-architect-session"})
+    sys.exit(0)
+
 if not streaming:
     prompt = sys.stdin.read()
     out({"type": "system", "subtype": "init", "session_id": "stub-architect-session", "apiKeySource": key_source})

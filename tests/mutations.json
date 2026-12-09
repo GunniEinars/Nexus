@@ -571,6 +571,16 @@
    "tests": [
     "tests/test_needs_medium.py::test_the_canonical_suite_runs_at_medium_and_skips_nothing"
    ]
+  },
+  {
+   "id": "principal-woken-during-limit",
+   "guards": "a principal parked on a Claude usage limit is not woken before the reset: no retry loop, pending work kept (D159, R15)",
+   "file": "src/command_center/orch.py",
+   "old": "        if not limit_resume_due(lim, cfg):\n            return\n",
+   "new": "        if False:\n            return\n",
+   "tests": [
+    "tests/test_principal_limit.py::test_a_parked_principal_is_not_woken_before_the_reset"
+   ]
   }
  ],
  "_equivalent": [
