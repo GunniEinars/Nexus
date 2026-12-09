@@ -531,6 +531,16 @@
    "tests": [
     "tests/test_nexusupdate.py::test_one_update_at_a_time"
    ]
+  },
+  {
+   "id": "app-folder-writable-by-low",
+   "guards": "a Low process cannot replace the installed NEXUS app or its shortcuts (owner mandate SIGN 4, CP4)",
+   "file": "src/command_center/appinstall.py",
+   "old": "    lowil.set_label(path, \"ME\", no_write_up=True)",
+   "new": "    lowil.set_label(path, \"LW\", no_write_up=True)",
+   "tests": [
+    "tests/test_appinstall.py::test_a_low_process_cannot_replace_the_installed_app_or_its_shortcut"
+   ]
   }
  ],
  "_equivalent": [

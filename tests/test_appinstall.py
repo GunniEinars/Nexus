@@ -243,3 +243,50 @@ def test_status_reports_versions_with_labels_and_shortcut_state(tmp_path):
     assert labels == {V1: "one", V2: "two"}
     assert st["shortcuts"]["start_menu"]["exists"] is False
     assert st["shortcuts"]["start_menu"]["points_at_current"] is False
+
+
+# Owner mandate SIGN 4: a Low-integrity process (a worker) cannot write where the owner's app lives, so it cannot
+# replace the program the owner launches or repoint its shortcut; the owner's own install still works (D26).
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows integrity levels")
+def test_a_low_process_cannot_replace_the_installed_app_or_its_shortcut(tmp_path):
+    import lowil
+    cmd = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe")
+
+    def low(command):  # paths unquoted: list2cmdline's \" escapes are not cmd syntax (tmp paths have no spaces)
+        p = lowil.spawn_low([cmd, "/c", command], cwd=str(tmp_path), env=dict(os.environ))
+        try:
+            p.wait(60)
+        finally:
+            p.close()
+
+    root = tmp_path / "data"
+    root.mkdir()
+    lowil.set_label(root, "LW", no_write_up=True)          # worst case: the data root itself is writable by Low
+    control = root / "control"
+    control.mkdir()
+    low(f'echo probe> {control / "low.txt"}')
+    assert (control / "low.txt").is_file()                   # the probe really writes where Low may write
+
+    exe = tmp_path / "built.exe"
+    exe.write_bytes(b"MZ owner build")
+    info = appinstall.install(exe, root, "0123456789ab", "owner build")
+    dirs = {"start_menu": tmp_path / "start", "desktop": tmp_path / "desk"}
+    for d in dirs.values():
+        d.mkdir()
+    assert all(v["ok"] for v in appinstall.ensure_shortcuts(root, dirs).values())
+    target = Path(info["path"])
+    lnk = dirs["desktop"] / "NEXUS.lnk"
+    lnk_before = lnk.read_bytes()
+
+    low(f'echo evil> {target}')
+    low(f'echo evil> {target.parent / "evil.dll"}')
+    low(f'echo evil> {appinstall.app_root(root) / "evil.txt"}')
+    low(f'echo evil> {appinstall.app_root(root) / "current.json"}')
+    low(f'echo evil> {lnk}')
+    assert target.read_bytes() == b"MZ owner build"
+    assert not (target.parent / "evil.dll").exists() and not (appinstall.app_root(root) / "evil.txt").exists()
+    assert json.loads((appinstall.app_root(root) / "current.json").read_text(encoding="utf-8"))["version"] == "0123456789ab"
+    assert lnk.read_bytes() == lnk_before
+
+    exe.write_bytes(b"MZ owner build 2")                      # the legitimate path: the owner installs again
+    assert appinstall.install(exe, root, "ba9876543210", "owner build 2")["previous"] == "0123456789ab"

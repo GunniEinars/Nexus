@@ -88,6 +88,17 @@ def _same_path(a: Path | str, b: Path | str) -> bool:
         return str(a) == str(b)
 
 
+def protect(path: Path) -> None:
+    """Owner mandate SIGN 4: no Low-integrity process (a worker) may write where the owner's app lives, or it could
+    replace the program the owner launches. An explicit Medium no-write-up label, inherited by every version folder
+    and file below a folder (an explicit label also overrides a Low label the data root might inherit)."""
+    if sys.platform != "win32":
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import lowil
+    lowil.set_label(path, "ME", no_write_up=True)
+
+
 # ------------------------------------------------------------------------------------------ install core
 def install(exe: Path, data_root: Path, version: str, label: str) -> dict:
     """Install ``exe`` as ``<data root>/app/<version>/NEXUS.exe`` and make that version current.
@@ -99,6 +110,8 @@ def install(exe: Path, data_root: Path, version: str, label: str) -> dict:
     label = _clean_label(label)
     exe = Path(exe)
     root = app_root(data_root)
+    root.mkdir(parents=True, exist_ok=True)
+    protect(root)  # before anything is written below it, so every version folder inherits the label
     vdir = root / version
     vdir.mkdir(parents=True, exist_ok=True)
     dest = vdir / "NEXUS.exe"
@@ -118,6 +131,8 @@ def install(exe: Path, data_root: Path, version: str, label: str) -> dict:
         tmp = vdir / f".NEXUS.exe.{os.getpid()}.tmp"
         try:
             shutil.copyfile(exe, tmp)
+            if _sha256(tmp) != src_sha:  # SIGN 4: install exactly the build that was checked
+                raise ValueError("the copied program does not match the build")
             os.replace(tmp, dest)
         finally:
             if tmp.exists():
@@ -281,7 +296,7 @@ def write_shortcut(lnk: Path, target: Path, workdir: Path, description: str,
               "$s.TargetPath=$env:NX_PROG;"
               "$s.WorkingDirectory=$env:NX_CWD;"
               "$s.Description=$env:NX_DESC;"
-              "$s.WindowStyle=7;"
+              "$s.WindowStyle=1;"
               "if($env:NX_ICON){$s.IconLocation=$env:NX_ICON};"
               "$s.Save()")
     env = dict(os.environ, NX_LNK=str(lnk), NX_PROG=str(target), NX_CWD=str(workdir),
@@ -333,6 +348,7 @@ def ensure_shortcuts(data_root: Path, dirs: dict[str, Path] | None = None) -> di
         else:
             try:
                 write_shortcut(lnk, exe, exe.parent, _SHORTCUT_DESCRIPTION, icon=exe)
+                protect(lnk)  # SIGN 4: a Low process cannot repoint the shortcut the owner clicks
                 entry["ok"] = True
             except (OSError, RuntimeError) as exc:
                 entry["reason"] = str(exc)[-300:]

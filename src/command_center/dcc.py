@@ -555,6 +555,9 @@ def _build_app_in(work: Path, commit: str) -> Path:
     if not nexusupdate.wait_until(lambda: hostlane.acquire(root, who, "build the NEXUS desktop app")[0], 1800, 10):
         raise nexusupdate.StepFailed("Another long NEXUS job kept running for 30 minutes; the app was not rebuilt.")
     try:
+        import appinstall
+        (root / "build").mkdir(parents=True, exist_ok=True)
+        appinstall.protect(root / "build")  # SIGN 4: a Low process cannot swap the built program before install
         desktop = work / "apps" / "desktop"
         env = dict(os.environ)
         extra = [str(p) for p in (Path.home() / ".cargo" / "bin", Path("C:/msys64/mingw64/bin")) if p.is_dir()]
@@ -631,12 +634,18 @@ def update_steps(action: str):
             raise nu.StepFailed(f"Switching versions was refused: {str(e)[:200]}")
 
     def build_app(ctx):
+        import appinstall
         ctx["exe"] = _build_app(ctx["source"], ctx)
+        ctx["exe_sha256"] = appinstall._sha256(ctx["exe"])  # SIGN 4: checked again right before install
         return "App built"
 
     def install_app(ctx):
         import appinstall
         if action == "update":
+            if "exe" not in ctx:
+                raise nu.Skipped("No new app was built; the current app stays.")
+            if appinstall._sha256(ctx["exe"]) != ctx.get("exe_sha256"):
+                raise nu.StepFailed("The built program changed after it was built; it was not installed.")
             appinstall.install(ctx["exe"], root, ctx["commit"][:12], ctx["label"])
         else:
             try:

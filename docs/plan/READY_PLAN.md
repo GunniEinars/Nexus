@@ -59,6 +59,7 @@ The critical path is marked **CP**.
 | **CP4** | **H1.5 + H1.7 stable app and updates** (**moved ahead of CP2**): a built app outside the repository with **Start-menu and desktop shortcuts**; "Update NEXUS" runs snapshot → gate → promote → restart with progress, no ids; rollback | PARTIAL | M | CP1 | Principal (launcher, Tauri); workers (UI) |
 | **CP5** | **H1.6 from the app:** AndroidControl registered by the owner from the app; a small mission through R2 (not Mission 1, see §5) | NOT STARTED | S–M | CP2, CP3, CP4 | Owner, watched by the principal |
 | **CP12** | **Per-mission cost (owner mandate COST; critical path, required before CP9), measured without reading any content:** (1) DeepSeek tokens per model step are already in the content-free event store as `usage.observed` numbers, normalised from Kilo's structured step events (M1-A: 21 steps); aggregate per task and per mission, with Kilo's cost figure labelled *estimated (Kilo price table)*; (2) the DeepSeek balance read by NEXUS (never in a worker's environment) before and after each mission gives *measured* spend when missions do not overlap, and otherwise says so; this also delivers N3; (3) the headless principal's usage and cost from the Claude CLI's JSON result, labelled *estimated by CLI*, never shown as measured; (4) the app shows these per mission, each figure marked measured or estimated | STARTED (token counts already recorded) | S–M | CP1 | Principal (store, API); workers (UI) |
+| **CP13** | **Automatic Android signing (owner mandate SIGN 1; critical path, before CP9):** after a build passes, NEXUS's own trusted code (launcher or supervisor at the owner's integrity level, never a worker) signs the APK with the owner's debug key; the keystore never enters a worker's folder, environment or prompt; the signed APK must carry the owner's certificate (d4bcf96f...) or delivery is refused with an owner alert; each signing is logged (build, hashes, never the password); output `<project>-builds\<mission>\<name>-signed.apk`; a test that a worker cannot reach the keystore, with a mutation entry | NOT STARTED | S | CP1 | Principal |
 | CP6 | Second project type (Python or web) through R1–R3 | NOT STARTED | S | CP5 | Owner |
 | CP7 | Guarded-project scenario R9 on a Teikningayfirferð clone or a synthetic repository with project guards | IMPLEMENTED (D152–D154) | S | CP0, CP2 | Principal, then owner |
 | **CP8** | **Real-provider qualification run** of R1–R15, recorded in EVIDENCE, with no interactive Claude Code session running (READY2 A), and each mission's cost figures (CP12) | NOT STARTED | M | CP2–CP7 | Principal (headless only) |
@@ -77,6 +78,7 @@ The critical path is marked **CP**.
 - PORTABLE;
 - Codex, Antigravity, local models;
 - an installer (C1).
+- AndroidControl's Gradle wrapper: the jar is 8.9 while the properties say 8.11.1; regenerate it for 8.11.1 and add `distributionSha256Sum` (SIGN 2).
 
 ## 3. How it gets proven
 
