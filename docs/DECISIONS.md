@@ -3899,3 +3899,32 @@ switch, with `paused_by`: "owner: all autonomy" or "project". It comes with a te
   names.
 - **Tests:** `tests/test_hostlabels.py` (3, real Low children), the API route test, and `AlertBanner.test.tsx` (2).
   Catalogued: `host-labels-not-applied`.
+
+
+## D155 — The product's purpose (VISION), and less paperwork: no verbatim mandate per message
+
+**The purpose, in the owner's words (2026-12-09):**
+> NEXUS's purpose: Opus as an autonomous lead engineer, working for hours or all night until a goal is properly met,
+> directing DeepSeek workers (and later other models), started and overseen from my app, never from an interactive
+> Claude Code session. Depending on Opus is by design.
+
+Every verdict and plan is judged against this. The headline scenario is R16, an overnight goal ending in a morning
+review (READY_PLAN §1). The goals engine and guarded continuation are core, and long-run reliability is on the critical
+path (CP14, CP15). A model mix per role (CP16) stretches the owner's Claude subscription. A fast path for small
+changes is a later nice-to-have.
+
+**Claude Pro is a core design constraint (owner, PROLIMITS):** the owner is on Claude Pro, whose usage is shared with the owner's own Claude chats: a 5-hour rolling window and a weekly cap. DeepSeek is pay-per-use credit. So:
+- reaching a Claude limit is a normal state in a long run: the principal parks cleanly, the reset time is recorded, and it resumes automatically, with no lost work and no retry loops (R15, CP15);
+- the model mix is Opus only for planning and hard decisions, Sonnet for routine reviews and Haiku for triage and small checks, configurable per project; as much work as is safe goes to DeepSeek, which keeps building while the principal waits (CP16);
+- the app shows Claude usage against both limits and, before an overnight goal starts, estimates whether it is realistic (CP12);
+- R16 must pass on Pro: an overnight run that pauses for the limits and resumes by itself.
+
+**Less paperwork (the owner's decision; it supersedes D47 for new instructions):**
+- Owner instructions are no longer each saved verbatim. `docs/product/MANDATES.md` and `docs/product/mandates/` are
+  kept as history and no longer grow.
+- An owner instruction that changes real behaviour or a safety rule gets a DECISIONS entry. One that changes the plan
+  is recorded in READY_PLAN.
+- Evidence, the acceptance matrix and the gates are unchanged.
+
+**Why.** Both the lead engineer's verdict and the independent review (`docs/plan/PRODUCT_VERDICT.md`) found the
+recording overhead far beyond what a one-person tool needs.

@@ -563,8 +563,12 @@ def _build_app_in(work: Path, commit: str) -> Path:
         extra = [str(p) for p in (Path.home() / ".cargo" / "bin", Path("C:/msys64/mingw64/bin")) if p.is_dir()]
         env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
         env["CARGO_TARGET_DIR"] = str(root / "build" / "cargo-target")  # incremental across updates
-        npx = shutil.which("npx") or "npx"
-        for argv, cwd in (([npx, "vite", "build"], desktop), (["cargo", "build", "--release"], desktop / "src-tauri")):
+        # resolve against the build's own PATH: a bare name is looked up on this process's PATH, which may lack
+        # ~/.cargo/bin (the first real update, 2026-12-09, failed here with FileNotFoundError)
+        npx, cargo = (shutil.which(n, path=env["PATH"]) for n in ("npx", "cargo"))
+        if not npx or not cargo:
+            raise nexusupdate.StepFailed(f"The app build tools were not found ({'npx' if not npx else 'cargo'}).")
+        for argv, cwd in (([npx, "vite", "build"], desktop), ([cargo, "build", "--release"], desktop / "src-tauri")):
             r = subprocess.run(argv, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=3600,
                                creationflags=0x08000000 if sys.platform == "win32" else 0)
             if r.returncode != 0:

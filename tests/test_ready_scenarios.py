@@ -201,3 +201,18 @@ def test_ra_a_mission_from_the_app_is_answered_by_the_headless_principal(make_en
         assert [x["run_id"][:5] for x in s.runs() if x["role"] == "principal"] == ["arch-"]   # started by NEXUS
     finally:
         s.close()
+
+
+# R11, R16 (VISION) ------------------------------------------------------------------------------------------------
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R11/CP15: a stuck worker is detected, shown and cancelled)")
+def test_r11_a_stuck_worker_is_detected_with_its_reason(make_env):
+    make_env()
+    assert hasattr(orch, "stall_check")
+
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R16/CP14: an overnight goal ends in a morning report)")
+def test_r16_an_overnight_goal_ends_in_a_morning_report(served):  # noqa: F811
+    srv, s, state = served
+    code, body = get(srv, "/v1/projects/proj/morning-report")
+    assert code == 200 and {"done", "rejected", "parked", "usage"} <= set(body)
