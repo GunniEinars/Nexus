@@ -14,8 +14,7 @@ export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list"
 export type ControlAction = "supervisor_start" | "supervisor_stop" | "api_start" | "api_restart" | "host_discover"
   | "autonomy_pause" | "autonomy_resume"  // D139: the owner's "Pause all autonomy" switch
   | "gate_run_anyway"  // D144: the owner's audited override for gates waiting on a busy CPU
-  | "provider_resume_deepseek"  // D148: after a top-up, release the DeepSeek credit hold (owner, audited)
-  | "nexus_update" | "nexus_rollback";  // CP4: install newer approved work, or go back one version (owner, audited)
+  | "provider_resume_deepseek";  // D148: after a top-up, release the DeepSeek credit hold (owner, audited)
 
 /** D139: `GET /v1/autonomy` (read-only; the switch is set through the launcher). */
 export interface AutonomyInfo { paused: boolean; since: string | null; reason: string | null }
@@ -26,30 +25,6 @@ export interface GateWaiting {
   waited_min: number | null; max_wait_min: number | null; can_run_anyway: boolean | null;
 }
 export interface GatesInfo { waiting: GateWaiting[] }
-
-/** CP4: the plain-language outcome of updating NEXUS; `GET /v1/update` (read-only). Never carries commit or
- *  snapshot ids: the owner sees labels and words, never a hash. */
-export type UpdateStepName = "check" | "gate" | "snapshot" | "promote" | "build_app" | "install_app" | "restart";
-export interface UpdateStep {
-  name: UpdateStepName; label: string;
-  state: "pending" | "running" | "done" | "failed" | "skipped";
-  detail: string | null;
-}
-export interface UpdateVersion { label: string; when: string | null }
-export interface UpdateInfo {
-  state: "idle" | "running" | "succeeded" | "failed";
-  action: "update" | "rollback" | null;
-  started_utc: string | null; ended_utc: string | null;
-  steps: UpdateStep[];
-  /** What is running now. */
-  current: UpdateVersion | null;
-  /** Newer approved work not yet installed; null means up to date. */
-  available: UpdateVersion | null;
-  /** null means there is nothing to roll back to. */
-  rollback_to: UpdateVersion | null;
-  /** The outcome in plain words (a failure reason included). */
-  message: string | null;
-}
 
 /** D148: a provider that refused for lack of credit; `GET /v1/provider-holds` (read-only). */
 export interface ProviderHold {
@@ -130,8 +105,6 @@ export interface Bridge {
   autonomy(): Promise<AutonomyInfo | null>;
   /** D144: test gates waiting for the host heavy lane or a quiet CPU. An older API resolves to null. */
   gates(): Promise<GatesInfo | null>;
-  /** CP4: the NEXUS update/rollback status (`GET /v1/update`). An older API without the route resolves to null. */
-  update(): Promise<UpdateInfo | null>;
   /** D148: providers out of credit (dispatch to them paused). An older API resolves to null. */
   providerHolds(): Promise<ProviderHoldsInfo | null>;
   /** D152/D154: owner alerts. An older API resolves to null. */
@@ -419,11 +392,6 @@ export class TauriBridge implements Bridge {
 
   gates(): Promise<GatesInfo | null> {
     return this.getOrNull<GatesInfo>("/v1/gates");
-  }
-
-  /** CP4: the update status. An older API without the route answers 404, which `getOrNull` maps to null. */
-  update(): Promise<UpdateInfo | null> {
-    return this.getOrNull<UpdateInfo>("/v1/update");
   }
 
   providerHolds(): Promise<ProviderHoldsInfo | null> {
@@ -747,9 +715,6 @@ export class FakeBridge implements Bridge {
                              autonomyInfo?: AutonomyInfo | null;
                              /** D144: waiting gates; absent = old API without the route. */
                              gatesInfo?: GatesInfo | null;
-                             /** CP4: the update/rollback status; null/absent = old API without the route. A test
-                              *  may replace it between polls to drive every state. */
-                             updateInfo?: UpdateInfo | null;
                              /** D148: provider holds; absent = old API without the route. */
                              providerHoldsInfo?: ProviderHoldsInfo | null;
                              /** D152/D154: owner alerts; absent = old API without the route. */
@@ -819,18 +784,6 @@ export class FakeBridge implements Bridge {
     }
     if (action === "gate_run_anyway" && this.data.gatesInfo) {
       this.data.gatesInfo = { waiting: this.data.gatesInfo.waiting.filter((w) => w.kind !== "cpu") };
-    }
-    // CP4: the owner's update/rollback start in the background; the panel then polls `update()`. The fake moves the
-    // seeded status to "running" so a test can see the switch and keep polling; a test seeds any outcome it needs.
-    if ((action === "nexus_update" || action === "nexus_rollback") && this.data.updateInfo) {
-      this.data.updateInfo = {
-        ...this.data.updateInfo,
-        state: "running",
-        action: action === "nexus_update" ? "update" : "rollback",
-        started_utc: "2026-12-09T19:00:00Z",
-        ended_utc: null,
-        message: null,
-      };
     }
     return `${action} ok`;
   }
@@ -942,10 +895,6 @@ export class FakeBridge implements Bridge {
   }
   async gates(): Promise<GatesInfo | null> {
     return this.data.gatesInfo ?? null;
-  }
-  /** CP4: the seeded update status. Null/absent is an older API without the route. */
-  async update(): Promise<UpdateInfo | null> {
-    return this.data.updateInfo ?? null;
   }
   async providerHolds(): Promise<ProviderHoldsInfo | null> {
     return this.data.providerHoldsInfo ?? null;
