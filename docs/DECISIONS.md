@@ -2834,6 +2834,9 @@ stays in force: no billed routes without authorization (D14), security profiles,
 
 ## D122 — Owner decisions carried out under PERMIT: logon start, owner-wide Kilo boundary, Antigravity confinement
 
+> **Correction (D151, 2026-12-09):** item 2 below (the global NEXUS plugin and the global `external_directory: ask`)
+> interfered with the owner's other projects and was reverted. NEXUS never writes to the global Kilo config.
+
 **Owner mandate PERMIT (2026-12-07 22:33Z):** permission for everything the principal can do on the "Waiting on you"
 list.
 
@@ -3705,3 +3708,62 @@ switch, with `paused_by`: "owner: all autonomy" or "project". It comes with a te
 - Rust (`src-tauri`) tasks. Cargo needs a writable `CARGO_HOME` registry and `target`; that is a follow-up.
 - dcc-auto is switched to Low with Node and the `node_modules` link. A Rust task there will fail at Low until cargo
   is qualified.
+
+
+## D151 — NEXUS's Kilo settings are scoped to NEXUS; D122 item 2 reverted (owner mandates KILOSCOPE, KILOSCOPE2)
+
+**Finding (owner report, 2026-12-09).**
+- The owner's Teikningayfirferð DeepSeek sessions in Trae/Kilo were refused by a NEXUS path-boundary plugin, and
+  asked for approvals although auto-approve was on.
+- **Cause:** D122 item 2 (2026-12-07, under PERMIT).
+  - It installed `~/.config/kilo/plugin/nexus-path-boundary.js` and changed the global
+    `permission.external_directory` from `allow` to `ask`.
+  - Kilo's global config is per Windows user, so both applied to every project.
+  - Kilo's permission rules take precedence over the extension's auto-approve.
+  - The change was intended for the owner's own sessions after the RGSEARCH incident. It should not have been
+    applied globally.
+
+**Decision.**
+- **Reverted** (2026-12-09 13:15 UTC, with backups):
+  - The global plugin was moved out of the loaded folder, to `~/.config/kilo/nexus-path-boundary.js.removed-20261209`.
+  - `kilo.jsonc` line 10, `external_directory."*"`, changed from `"ask"` back to `"allow"`. The backup is
+    `kilo.jsonc.bak-20261209-kiloscope`; the diff is exactly that one line.
+  - Not touched, because they are not NEXUS's: the Teikningayfirferð guard (`plugin/content-free-guard.js` and its
+    files), the two `_pre_ai_worktrees\wt-perf-pub-1` external-directory allows, and the global bash deny rules
+    (which predate NEXUS).
+- **Never again.** NEXUS installs nothing in the owner's global Kilo config and changes none of its permissions.
+  LIVE_PLAN's owner item that asked for exactly that is replaced by this rule. A test scans every code path and the
+  source; it is catalogued (`nexus-writes-global-kilo-config`).
+- **Reverse leakage closed.**
+  - Medium (mode0) NEXUS Kilo runs (cloud, local-model and ACP) used to inherit the owner's global config, including
+    the other project's guard plugin, which refused a NEXUS worker at least once (R14A, `orch.py heavy acquire`).
+  - Each run now gets `XDG_CONFIG_HOME` set to an empty NEXUS-owned folder (`<state>/kilo-xdg/<run>`), plus a
+    complete NEXUS-owned `KILO_CONFIG`: explicit permissions with the deny list, only the task's provider, no MCP,
+    the boundary plugin, and the D119 allowlist when enabled.
+  - Verified with `kilo debug config` 7.8.40: with the isolation, only the NEXUS boundary and Kilo's two built-in
+    plugins load, and none of the owner's global permissions.
+  - Low workers already had their own config home (`low_worker_env`). The provider sign-in store (`XDG_DATA_HOME`) is
+    not moved.
+  - Catalogued: `kilo-config-home-not-isolated`.
+- **If Kilo use in the NEXUS repository itself ever needs the boundary:** Kilo 7.8.40 loads
+  `<project>/.kilo/plugin/*.js` and merges `<project>/kilo.jsonc` only for that project (verified on scratch
+  folders); `.opencode/plugin` is not honoured. The owner declined installing it for now: it would also load into
+  every worker checkout.
+
+**Inventory of user-level state outside the NEXUS repository and data root** (KILOSCOPE2 A; EVIDENCE "KILOSCOPE").
+
+| Item | Origin | Verdict |
+|---|---|---|
+| `~/.config/kilo/plugin/nexus-path-boundary.js` | NEXUS, D122 | **Leak**: removed |
+| `~/.config/kilo/kilo.jsonc` `external_directory."*": "ask"` | NEXUS, D122 | **Leak**: reverted to `"allow"` |
+| Inert NEXUS backups in `~/.config/kilo` (`nexus-path-boundary.js.bak-20261208`, `.removed-20261209`, `kilo.jsonc.bak-20261207-permit`, `.bak-20261209-kiloscope`) | NEXUS | Inert, not loaded; kept for rollback; the owner may delete them |
+| Integrity labels on `~/.codex`, `~/.claude`, `~/.local/share/kilo`, `~/.config/kilo`, `~/.gemini`, `~/.antigravity`, `%APPDATA%/Antigravity` (Medium no-read-up) | NEXUS, D99/G21, owner-authorized (MXCOMNI) | Intended. It blocks Low processes only; the owner's Medium tools are unaffected. Manifest `~/.dcc/security/credlabels.json` |
+| Startup folder `NEXUS keeper.lnk` | NEXUS, D122/D123, owner-authorized | Intended |
+| Global git `user.name` / `user.email` | Owner instruction (GITID), set by NEXUS | Intended |
+| `~/.nexus-tools`, `~/.nexus-agents`, `~/Backups/nexus` | NEXUS-owned folders | Intended |
+| `~/.claude/settings.json` PreToolUse hook | The Formatting project's `content_free.py` | Not NEXUS; NEXUS's privacy hook is not installed globally |
+| Global git `core.editor`, `safe.directory` | No NEXUS record | Not NEXUS |
+| User environment variables (`DEEPSEEK_API_KEY`, `JAVA_HOME`, PATH entries) | No NEXUS record | Not NEXUS |
+| npm global config (`~/.npmrc`) | Absent | None |
+| Scheduled tasks | None match nexus, dcc, kilo, claude or keeper | None |
+| Trae settings | No NEXUS record of a change | None found |

@@ -2024,3 +2024,28 @@ assembleDebug`, at Low, on `2d0b0bc`):
 - `ANDROID_USER_HOME`;
 - sandbox runs under the host lane, with the marker passed to Low;
 - sandbox output on a cp1252 console.
+## KILOSCOPE: NEXUS's footprint in the owner's global Kilo config, removed (2026-12-09 13:00–13:30 UTC, canonical principal)
+
+- **Read-only investigation.**
+  - `~/.config/kilo` was inventoried by file name; `kilo.jsonc` versions were compared with secret values masked.
+  - `kilo debug config` (7.8.40) showed the global NEXUS plugin and `external_directory "*": "ask"` in every folder.
+- **Change (owner-approved, steps 1, 2 and 4):**
+  1. `plugin/nexus-path-boundary.js` was moved to `nexus-path-boundary.js.removed-20261209`, outside the loaded
+     folder.
+  2. `kilo.jsonc` was backed up to `kilo.jsonc.bak-20261209-kiloscope`. Line 10, `"*": "ask"`, became `"*": "allow"`.
+     `diff` shows exactly that line, and the size went from 18,083 to 18,085 bytes.
+     - **Disclosed:** a first attempt rewrote the file with doubled line endings (`\r\r\n`). It was detected
+       immediately by `diff`, restored from the backup taken seconds earlier, and redone byte-exact.
+  4. D151, tests and catalogue entries.
+- **After, `kilo debug config` in a neutral folder:**
+  - `plugin`: `content-free-guard.js`, `@kilocode/kilo-indexing`, `@kilocode/plugin-atomic-chat`;
+  - `external_directory`: `"*": "allow"` plus the two `_pre_ai_worktrees\wt-perf-pub-1` allows;
+  - 11 bash rules (unchanged).
+- **Reverse leakage.**
+  - With a NEXUS-owned empty `XDG_CONFIG_HOME` and a NEXUS `KILO_CONFIG`, `kilo debug config` lists only the NEXUS
+    boundary and the two built-ins, with no global permissions.
+  - Without it, the owner's `content-free-guard.js` and global permissions were loaded into a NEXUS Medium worker.
+- **Project scoping verified on scratch folders:** `<project>/.kilo/plugin/` and `<project>/kilo.jsonc` apply only
+  in that project; `.opencode/plugin` is not loaded.
+- **Inventory:** see the D151 table.
+- **Not read:** the Teikningayfirferð repository or its data, and the content of its guard plugin.

@@ -569,6 +569,30 @@ LOW_BASH_DENY = ("winget *", "*winget install*", "choco *", "msiexec*", "*msiexe
                  "adb", "adb *", "*adb *", "*adb.exe*", "*fastboot*")  # D138: Low workers never talk to a device
 
 
+def mode0_kilo_config(model: str, external: dict | None = None) -> dict:
+    """KILOSCOPE2 (B): a Medium (mode0) Kilo worker's complete NEXUS-owned config: the same as a Low worker's
+    (permissions with the deny list, only the task's provider, no MCP, the boundary plugin), with the D119
+    external-directory allowlist when the owner enabled it. With its config home isolated it no longer inherits any
+    of the owner's global Kilo settings, so nothing may be left implicit."""
+    out = mode1_kilo_config(model)
+    if external:
+        out["permission"]["external_directory"] = external
+    return out
+
+
+def isolate_kilo_config_home(env: dict, run_id: str) -> None:
+    """KILOSCOPE2 (B): Kilo reads its global config (plugins, permissions) from XDG_CONFIG_HOME, else ~/.config/kilo,
+    shared by every project of this Windows user. A NEXUS Kilo run gets an empty NEXUS-owned config home instead, so
+    only its own KILO_CONFIG applies: the owner's other projects' plugins never load into NEXUS workers, and nothing
+    NEXUS does is written there. A Low worker's environment (its own redirected home and XDG folders) is kept. The
+    provider sign-in store (XDG_DATA_HOME) is not moved."""
+    if env.get("USERPROFILE") and env.get("USERPROFILE") != os.environ.get("USERPROFILE") and env.get("XDG_CONFIG_HOME"):
+        return  # a Low worker: low_worker_env already gave it its own config home
+    d = STATE / "kilo-xdg" / re.sub(r"[^A-Za-z0-9._-]", "_", run_id)[:80]
+    (d / "kilo").mkdir(parents=True, exist_ok=True)
+    env["XDG_CONFIG_HOME"] = str(d)
+
+
 def mode1_kilo_config(model: str) -> dict:
     """restricted-workers: the NEXUS-owned Kilo config written into the agent's XDG config folder before every launch (the
     agent no longer sees the owner's global Kilo config). Only the task model's provider is enabled; installers and
@@ -2051,6 +2075,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             env["CARGO_TARGET_DIR"] = cargo_target_dir()
         if task.get("kilo_config"):  # D61: local model: NEXUS-owned Kilo config, only the local provider enabled
             env["KILO_CONFIG"] = task["kilo_config"]
+            isolate_kilo_config_home(env, f"{tid}-{attempt}")  # KILOSCOPE2 (B): never the owner's global config
             if cfg.get("local_lean_agent", False):  # D68: lean agent + no optional plugins (the privacy guard stays)
                 env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"
         elif harness is None and not ad and worker_provider(task) == "kilo":
@@ -2061,8 +2086,13 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                     DONE / f"{tid}.json", [HEAVY, NATIVE_LOCK], Path(__file__).resolve().parent,
                     Path(S.privacy_guard_script).parent if S.privacy_guard_script else None,
                     Path(PY).resolve().parent, env.get("TEMP"))
-            env["KILO_CONFIG"] = str(path_boundary.write_overlay_with(Path(run_rec).with_suffix(".kilo-boundary.json"),
-                                                                      ext))
+            # KILOSCOPE2 (B): a complete NEXUS-owned config (the global one is no longer loaded): explicit
+            # permissions with the deny list, only the task's provider, the boundary plugin, the D119 allowlist
+            kpath = Path(run_rec).with_suffix(".kilo-boundary.json")
+            kpath.write_text(json.dumps(mode0_kilo_config(task.get("model", cfg["model"]), ext), indent=2),
+                             encoding="utf-8")
+            env["KILO_CONFIG"] = str(kpath)
+            isolate_kilo_config_home(env, f"{tid}-{attempt}")
             rec["path_boundary"] = path_boundary.plugin_url()
             rec["external_allowlist"] = bool(ext)
         if harness == "agy":
@@ -2180,6 +2210,7 @@ def run_acp_task(tid: str, attempt: str, task: dict, text: str, job, env: dict, 
     kcfg = RUNS / f"{tid}-{attempt}.kilo-acp.json"
     kcfg.write_text(json.dumps(acp_kilo_config(task.get("model", cfg["model"])), indent=2), encoding="utf-8")
     env = dict(env, KILO_CONFIG=str(kcfg), KILO_DISABLE_AUTOUPDATE="1")
+    isolate_kilo_config_home(env, f"{tid}-{attempt}")  # KILOSCOPE2 (B): never the owner's global Kilo config
     err = open(RUNS / f"{tid}-{attempt}.acp-stderr.log", "w", encoding="utf-8")
     holder: dict = {}
 

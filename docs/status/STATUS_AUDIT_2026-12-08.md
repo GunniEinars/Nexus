@@ -147,7 +147,8 @@ terminal or the canonical principal.
 - **The desktop app is a hand-built release binary**, rebuilt with `cargo build --release` for every visual
   checkpoint.
 - **The owner's global Kilo guard plugin is maintained in the Formatting project.** NEXUS's boundary copy in
-  `~/.config/kilo/plugin` must be refreshed by hand.
+  `~/.config/kilo/plugin` was removed on 2026-12-09 (D151, KILOSCOPE): NEXUS never installs anything in the
+  global Kilo config; its workers run with an isolated config home.
 
 ## E. Open findings and risks
 
