@@ -227,7 +227,9 @@ def smoke(data_root: Path, timeout: float = 120.0, argv: list[str] | None = None
 
 
 def _close_windows(pid: int) -> int:
-    """Post WM_CLOSE to the visible top-level windows of ``pid``; returns how many."""
+    """Post WM_CLOSE to the visible, titled top-level windows of ``pid`` (what the owner's X button closes); returns
+    how many. Untitled ones are left alone: Tauri's "Tao Thread Event Target" window reports itself visible, and
+    closing it too left the real app hanging (found on the first real launch check, 2026-12-09)."""
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32
@@ -237,7 +239,7 @@ def _close_windows(pid: int) -> int:
     def cb(hwnd, _):
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and user32.IsWindowVisible(hwnd):
+        if owner.value == pid and user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) > 0:
             found.append(hwnd)
         return True
     user32.EnumWindows(proto(cb), 0)
