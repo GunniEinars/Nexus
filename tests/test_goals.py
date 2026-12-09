@@ -1,9 +1,10 @@
 """D53 (G1): persistent goals — owner commands, evidence-gated completion over real git ancestry, staleness,
 lifecycle transitions. Stub workers only; no provider calls."""
-import pytest
 from __future__ import annotations
 
 import json
+
+import pytest
 
 import orch
 import store as st
