@@ -2049,3 +2049,53 @@ assembleDebug`, at Low, on `2d0b0bc`):
   in that project; `.opencode/plugin` is not loaded.
 - **Inventory:** see the D151 table.
 - **Not read:** the Teikningayfirferð repository or its data, and the content of its guard plugin.
+
+## D151–D154 deployed: worker isolation, protected locations, target-repository guards, hard labels (2026-12-09, canonical principal)
+
+**Owner steps (RESUME).**
+- **A (push allow rule):** not written by the principal. The session's permission classifier had blocked the push,
+  and writing an allow rule for itself would pursue the same outcome. The exact `.claude/settings.local.json`
+  content was given to the owner to paste; the file is covered by the owner's global Git ignore.
+- **B:** `kilo debug config` in the Teikningayfirferð folder showed:
+  - `plugin`: the global `content-free-guard.js`, that project's own new `.kilo/plugin/content-free-guard.js`, and
+    Kilo's two built-ins;
+  - `external_directory`: `"*": "allow"` plus its two `_pre_ai_worktrees` entries.
+  - No NEXUS plugin. Nothing else in that repository was read.
+- **C:** `~/.config/kilo/AGENTS.md` holds general engineering rules, with no project-specific content. It is now
+  copied into each NEXUS worker's isolated Kilo config folder.
+
+**Gate and catalogue.**
+- **Batch `0084185`:** 15 of 16 new mutations killed. One survivor, `device-prefix-not-normalized`. The gate failed
+  with 3 real failures: the new Rust-at-Low check pre-empted the profile refusal.
+- **Fixed in `c26f096`.** Its gate passed at 42.8 % CPU (normal profile): pytest 1957, tsc clean, vitest 1052 passed
+  and 1 skipped, cargo 15, no load-related reruns.
+- **The survivor** is an equivalent mutant. The real-path check resolves every `\\.\` form through the deepest
+  existing ancestor, at least the drive. It is removed from the catalogue and recorded under `_equivalent`; the
+  catalogue holds 48 entries.
+
+**Promotion.** `c26f096a5ff9` was promoted at 17:38 UTC: 1866 passed, 20 skipped. The supervisors (dcc-auto,
+nexus-r6-units), the API and the keeper were restarted on it.
+
+**Live checks on the owner's real list** (`~/.dcc/config.json` `protected_lists`, one list; counts only, nothing
+printed):
+- **Hashed worker file:** 19 roots (including the list file) and 96 markers (including spellings); no plaintext in
+  the file.
+- **Plugin with only that file:** all 19 listed locations refused, including the list file itself. An ordinary path
+  is allowed, and no refusal names a protected folder.
+- **Keeper label pass at start:**
+  - protected roots: 9 checked, 8 applied, 1 already labelled, 0 failed;
+  - Android: 2 checked, 2 applied;
+  - no alert.
+- **Low listing of the 9 existing roots:** 9 of 9 refused (`PermissionError`, Unicode-safe Python probe at Low).
+  - The owner's Medium listing: 9 of 9 work.
+  - Control: an unlabelled folder lists at Low.
+  - (`cmd dir` at Low reported the denial as "File Not Found".)
+- **adb:** `platform-tools` is labelled; `adb version` through a Low `cmd` is denied; the owner's `adb version`
+  works.
+
+**Findings during the batch.**
+- **No-read-up does stop a Low shell from running a labelled program.** A Low child started directly by a Medium
+  parent still runs it, because the image is opened with the creator's rights; a worker always starts programs from
+  its own Low shell. The label also carries NX, as a second layer.
+- **`git status` reports untracked folders as a single entry** (`?? .claude/`); the copied-guard filter now lists
+  untracked files one by one (`-uall`).

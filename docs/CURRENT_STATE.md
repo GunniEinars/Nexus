@@ -1,5 +1,8 @@
 # Current state (2026-12-05 late evening, security checkpoint 2)
 
+> **2026-12-09:** live runtime moves to `c26f096` (D151–D154) on promotion; workers at Low by default (D150); status in `docs/status/STATUS_AUDIT_2026-12-09.md`; plan in `docs/plan/READY_PLAN.md`.
+
+
 - **Runtime:** `a56b10732e8d` (507 passed during promotion). The supervisors and the local API run on it. The API now
   runs detached from the promoted runtime (port 51800, health reports `stale: false`).
 - **Security (D72–D77):**

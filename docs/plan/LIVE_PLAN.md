@@ -1,5 +1,8 @@
 # Live development plan
 
+> **Current plan to "ready for daily use": [`READY_PLAN.md`](READY_PLAN.md)** (owner mandate READY, 2026-12-09). Status: [`STATUS_AUDIT_2026-12-09.md`](../status/STATUS_AUDIT_2026-12-09.md). The critical path there takes precedence over older rows below.
+
+
 ## Current plan (2026-12-07, owner mandate LEAD: principal-led end-to-end delivery)
 
 **Target: NEXUS 1.0-RC, owner-local.** The owner directs goals from the desktop or the phone. NEXUS plans the work,

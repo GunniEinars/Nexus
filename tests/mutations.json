@@ -402,16 +402,6 @@
    ]
   },
   {
-   "id": "device-prefix-not-normalized",
-   "guards": "a \\\\.\\ path prefix cannot hide a protected root (RESUME 3)",
-   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
-   "old": "  s = s.replace(/^\\/\\/[?.]\\/(?:unc\\/)?/i,",
-   "new": "  s = s.replace(/^\\/\\/[?]\\/(?:unc\\/)?/i,",
-   "tests": [
-    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
-   ]
-  },
-  {
    "id": "local-unc-not-normalized",
    "guards": "a \\\\localhost\\c$ path cannot hide a protected root (RESUME 3)",
    "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
@@ -490,6 +480,12 @@
    "tests": [
     "tests/test_hostlabels.py"
    ]
+  }
+ ],
+ "_equivalent": [
+  {
+   "id": "device-prefix-not-normalized",
+   "why": "equivalent mutant: the real-path check (realpath.native on the deepest existing ancestor, at least the drive) resolves every \\.\\ form, so dropping the prefix rule cannot change an outcome; the rule stays as defence in depth (D152)"
   }
  ]
 }

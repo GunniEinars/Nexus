@@ -1,0 +1,127 @@
+# READY PLAN: NEXUS ready for daily use (owner mandate READY, 2026-12-09)
+
+**Goal (fixed).** NEXUS is built, tried and tested end to end, so the owner uses it for real projects, personal and
+work, **from the app alone**: without the principal as intermediary and without a terminal.
+
+**Current status:** `docs/status/STATUS_AUDIT_2026-12-09.md` (v2). Sizes are **estimates** (S under a day of work,
+M one to three days, L more). "Workers" means DeepSeek workers at Low, directed through NEXUS (LEAD).
+
+## 1. Definition of Done: "NEXUS ready for daily use"
+
+Every scenario is performed **by the owner, from the Start-menu app**:
+- not a development build;
+- no console window, no terminal, no principal in the loop;
+- no hand-editing of files.
+
+Each scenario passes on the owner's machine with real providers.
+
+| # | Scenario (the owner, in the app) | Passes when |
+|---|---|---|
+| R1 | **Register a project:** (a) an existing local repository; (b) a clone from a URL. Configure autonomy, the worker tool and model, build and test commands, and the integration branch (default `nexus/integration`) | The project card shows Git state (branch, dirty files, remote, ahead/behind). Workers run at Low by default. A dirty checkout or missing tool is reported in plain words |
+| R2 | **Mission → plan → Low workers → principal review → owner approval → local merge to main → owner Push** | The diff is reviewed in the app. Approve merges `nexus/integration` → `main` locally. Push shows the commits and destination, asks for confirmation, is audited, and goes through Git Credential Manager |
+| R3 | **Reject and rework:** the owner rejects with a note | The principal gets the note, rework happens, and the reworked change is approved and merged |
+| R4 | **Pause all autonomy, then resume** | Nothing new starts while paused, including after a supervisor restart; work resumes after |
+| R5 | **Out of credit** (DeepSeek balance at zero) → alert → top-up → **Resume DeepSeek** | Tasks are parked, not retried; one action resumes |
+| R6 | **Update NEXUS from the app:** snapshot → gate → promote → restart, no hand-typed ids | The app shows the gate result and the new version; a failed gate changes nothing; rollback is one action |
+| R7 | **Reboot and sign in** | Keeper, supervisors, API and the app's data come back by themselves, with no windows |
+| R8 | **Two project types:** AndroidControl (Android/Gradle) and one Python or web project | R1–R3 pass on both |
+| R9 | **A project with its own guards** (Teikningayfirferð-style) | Its project-level guards apply in NEXUS workers; protected roots are refused (in-process and by label); its own sessions are unaffected by NEXUS |
+| R10 | *(added)* **Keys and services from the app:** set or rotate the DeepSeek key; start or stop services | No key appears anywhere (R22GO tests); services react |
+| R11 | *(added)* **A stuck or failed worker:** see why, cancel, retry | From the app; nothing outside NEXUS is touched |
+| R12 | *(added)* **Owner alerts are visible and clear themselves** (protected list unreadable, a label failed, gate waiting) | Banner shown, then gone |
+
+**Non-functional, in every scenario:**
+- no console windows (SILENT);
+- nothing runs as administrator;
+- no NEXUS change to global state (D151);
+- the owner's other projects' Kilo sessions are unaffected;
+- every number shown is measured.
+
+## 2. Remaining work to the finish line
+
+The critical path is marked **CP**.
+
+| ID | Work | Status today | Size (estimate) | Depends on | Who |
+|---|---|---|---|---|---|
+| **CP0** | Deploy the guards batch (D151–D154), the live protected-list check (counts only), Android labels and the adb check | Gate running | S | — | Principal |
+| **CP1** | **Scenario harness first:** an automated end-to-end test with stub providers that drives R1–R7 through the API and launcher commands the app uses, written to fail until each feature exists (acceptance tests first) | NOT STARTED | M | CP0 | Principal (harness); workers (fixtures) |
+| **CP2** | **H1.3 project setup in the app:** register local or clone-from-URL, Git panel (branch, dirty, remote, ahead/behind, fetch/pull), autonomy, worker, build/test commands, integration branch, guards detected (D153) | PARTIAL (R6 wizard, stale) | L | CP1 | Workers (UI, vitest); principal (`dcc` wiring, Git, protected modules) |
+| **CP3** | **H1.4 approval and merge:** diff → approve/reject with a note (to the principal); merge `nexus/integration` → `main` locally, refusing a dirty checkout; owner Push button (commits and destination shown, confirmed, audited, never by an agent) | NOT STARTED | M–L | CP2 | Principal (merge, push, security); workers (UI) |
+| **CP4** | **H1.5 + H1.7 stable app and updates:** a built app outside the repository with a Start-menu shortcut; "Update NEXUS" runs snapshot → gate → promote → restart with progress, no ids; rollback | PARTIAL | M | CP1 | Principal (launcher, Tauri); workers (UI) |
+| **CP5** | **H1.6 from the app:** AndroidControl registered by the owner from the app; a small mission through R2 (not Mission 1, see §5) | NOT STARTED | S–M | CP2, CP3, CP4 | Owner, watched by the principal |
+| CP6 | Second project type (Python or web) through R1–R3 | NOT STARTED | S | CP5 | Owner |
+| CP7 | Guarded-project scenario R9 on a Teikningayfirferð clone or a synthetic repository with project guards | IMPLEMENTED (D152–D154) | S | CP0, CP2 | Principal, then owner |
+| **CP8** | **Real-provider qualification run** of R1–R12, recorded in EVIDENCE | NOT STARTED | M | CP2–CP7 | Principal |
+| **CP9** | **Owner trial** for a few days on real projects, with a friction log | NOT STARTED | (owner time) | CP8 | Owner |
+| **CP10** | **Must-fix items** from the friction log | — | unknown | CP9 | Principal and workers |
+| **CP11** | **"Ready" decision:** STATUS_AUDIT updated, DoD evidence | — | S | CP10 | Principal, owner decides |
+| N1 | Re-qualify the stale items (STATUS_AUDIT v2 §C): Medium workers and D119 under isolation, the sign-in check, the visual checkpoint, goals and modes, broker, ACP | STALE | S–M | CP0 | Principal (inside CP8 where possible) |
+| N2 | Cargo at Low (Rust tasks back to workers) | NOT STARTED | M | — | Principal; **later** unless it blocks |
+| N3 | DeepSeek balance in Connections | NOT STARTED | S | — | Workers; **later** |
+
+**Later list** (not before "ready" unless it becomes a safety problem or blocks the critical path):
+- DeepSeek through the inference guard (D147 step 3, L);
+- the principal at Low with an isolated Claude config loading only NEXUS's hooks (RESUME, later);
+- D149 flaky labelling and per-test rerun-rescue tracking;
+- Tailscale and the phone route;
+- PORTABLE;
+- Codex, Antigravity, local models;
+- an installer (C1).
+
+## 3. How it gets proven
+
+1. **Automated scenario test (CP1)** in every gate. It drives R1–R7 with stub providers through the same API and
+   launcher commands the app uses. Steps that guard safety get mutation entries (D146): no push without
+   confirmation, no merge into a dirty checkout, rejection reaches the principal, pause holds across restart, update
+   refused on a failed gate.
+2. **Real-provider qualification (CP8):** R1–R12 with DeepSeek workers at Low and the real principal, recorded in
+   EVIDENCE with commits, session ids and results.
+3. **Owner trial (CP9):** a few days of real use, with a friction log (`docs/operations/FRICTION_LOG.md`, the owner
+   writes and the principal triages). Each entry is classed **must-fix before ready** (a scenario fails, data or
+   safety at risk, or the terminal or principal is needed) or **later**.
+4. **"Ready"** is declared only when (1), (2) and every must-fix item of (3) are done. That is a decision entry, with
+   STATUS_AUDIT updated.
+
+## 4. Order: one change to the proposed order, argued (PRINCIPLE)
+
+**Change:** the **scenario harness (CP1) comes before H1.3**, as failing acceptance tests that H1.3, H1.4 and H1.7
+then make pass.
+- **Why:** it pins the finish line in code, keeps the UI work honest (D8), and gives workers concrete targets.
+- **Cost:** about a day before visible features.
+
+Otherwise the order stays: CP0 → CP1 → CP2 → CP3 and CP4 (in parallel where workers allow) → CP5–CP7 → CP8 → CP9 →
+CP10 → CP11.
+
+## 5. Early use: AndroidControl Mission 1 now (advisor's proposal)
+
+**Recommended, once CP0 is live,** under these conditions:
+1. **Branches.** In the AndroidControl clone, a branch `nexus/integration` is created from `main`. Merges go only
+   there: never `main`, no push.
+2. **Principal.** The canonical principal directs (the owner through the principal); no headless principal for that
+   project.
+3. **Workers.** At Low with the qualified toolchain, offline Gradle and no device. Each task needs `testDebugUnitTest`
+   and `assembleDebug` to pass at Low.
+4. **Review.** The principal verifies the behaviour-preserving refactor line by line, as approved in R22GO.
+5. **Device test.** The owner installs the APK on the head unit for the smoke test, recorded as evidence.
+
+- **Benefit:** real friction early, which shapes H1.3 and H1.4.
+- **Cost:** about a day of principal time, partly delegated.
+- **Proof stays separate:** the H1.6 from-the-app proof (CP5) uses a different small mission.
+- **Not started until the owner says so.**
+
+## 6. Scope discipline
+
+- From here to "ready", no new side work unless it is a safety problem or blocks the critical path.
+- Anything else goes on the later list above.
+- Deviations are argued in the check-in, not taken silently.
+
+## 7. Check-ins
+
+After each CP milestone, a short report:
+- done, and the evidence;
+- test counts (pytest, vitest, tsc, cargo, catalogue);
+- which repository and commit;
+- which principal did what;
+- next.
+
+LIVE_PLAN and CURRENT_STATE are kept in step.
