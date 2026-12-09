@@ -252,3 +252,50 @@ def test_a_test_that_fails_again_in_isolation_is_a_real_failure(tmp_path):
     step = out["steps"][0]
     assert out["verdict"] == "failed" and step["verdict"].startswith("real failure (failed again in isolation)")
     assert step["isolated_rerun"]["exit_code"] != 0 and out["load_related"] == []
+
+
+# G26 (owner mandate M1ACC 2): a sandbox run (a full Gradle build, say) takes the host heavy lane, so it never runs
+# alongside a gate; `dcc orch <project> sandbox` gives the project CLI the data root it needs for that.
+
+def _sandbox_setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("DCC_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("NEXUS_IN_HOST_LANE", raising=False)
+    monkeypatch.setattr(orch, "project_id", lambda: "p")
+
+
+def test_a_sandbox_runs_inside_the_host_lane_and_releases_it(tmp_path, monkeypatch):
+    _sandbox_setup(tmp_path, monkeypatch)
+    seen = []
+    monkeypatch.setattr(orch, "_sandbox_run", lambda ref, argv, t: seen.append(
+        ((hostlane.holder(tmp_path) or {}).get("holder"), os.environ.get("NEXUS_IN_HOST_LANE"))) or 0)
+    assert orch.sandbox_run("T1", ["gradle.bat"]) == 0
+    assert seen == [("sandbox p T1", "1")]
+    assert hostlane.holder(tmp_path) is None and "NEXUS_IN_HOST_LANE" not in os.environ
+
+
+def test_a_sandbox_waits_while_a_gate_holds_the_host_lane(tmp_path, monkeypatch):
+    _sandbox_setup(tmp_path, monkeypatch)
+    assert hostlane.acquire(tmp_path, "gate run X", "full gate")[0]
+    waits, ran = [], []
+
+    def sleep(_s):
+        waits.append(_s)
+        hostlane.release(tmp_path, "gate run X")                           # the gate finishes
+
+    monkeypatch.setattr(orch.time, "sleep", sleep)
+    monkeypatch.setattr(orch, "_sandbox_run", lambda ref, argv, t: ran.append(len(waits)) or 0)
+    assert orch.sandbox_run("T1", ["gradle.bat"]) == 0
+    assert ran == [1]                                                      # ran only after the gate let go
+
+
+def test_dcc_orch_gives_the_project_cli_the_data_root(tmp_path, monkeypatch):
+    sys.path.insert(0, str(SRC))
+    import dcc
+    monkeypatch.setenv("DCC_DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(dcc, "load_project", lambda pid: {})
+    monkeypatch.setattr(dcc, "supervisor_info", lambda pid: {"launch": {"runtime_dir": str(tmp_path / "rt")}})
+    seen = {}
+    monkeypatch.setattr(dcc.subprocess, "run", lambda argv, env=None, **k: seen.update(env=env)
+                        or subprocess.CompletedProcess(argv, 0))
+    assert dcc.run_orch("p", ["sandbox", "T1", "--", "gradle.bat"]) == 0
+    assert seen["env"]["DCC_DATA_ROOT"] == str(tmp_path)

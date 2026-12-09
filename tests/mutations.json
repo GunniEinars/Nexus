@@ -480,6 +480,27 @@
    "tests": [
     "tests/test_hostlabels.py"
    ]
+  },
+  {
+   "id": "sandbox-lane-skipped",
+   "guards": "a sandbox run takes the host heavy lane and never runs alongside a gate (D144, G26, M1ACC 2)",
+   "file": "src/command_center/orch.py",
+   "old": "    if root is None or os.environ.get(\"NEXUS_IN_HOST_LANE\") == \"1\":\n        return _sandbox_run(ref, argv, timeout_s)\n",
+   "new": "    if True:\n        return _sandbox_run(ref, argv, timeout_s)\n",
+   "tests": [
+    "tests/test_hostlane.py::test_a_sandbox_runs_inside_the_host_lane_and_releases_it",
+    "tests/test_hostlane.py::test_a_sandbox_waits_while_a_gate_holds_the_host_lane"
+   ]
+  },
+  {
+   "id": "orch-cli-without-data-root",
+   "guards": "`dcc orch <project> sandbox` gives the project CLI the data root, so the host lane applies (G26, M1ACC 2)",
+   "file": "src/command_center/dcc.py",
+   "old": "    env[\"DCC_DATA_ROOT\"] = str(data_root())  # G26",
+   "new": "    pass  # G26",
+   "tests": [
+    "tests/test_hostlane.py::test_dcc_orch_gives_the_project_cli_the_data_root"
+   ]
   }
  ],
  "_equivalent": [

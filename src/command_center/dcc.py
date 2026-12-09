@@ -1241,6 +1241,7 @@ def run_orch(pid_: str, args: list[str]) -> int:
     rdir = Path(launch["runtime_dir"]) if launch.get("runtime_dir") else resolve_runtime(None, proj)[1]
     env = _clean_env()
     env["ADCC_CONFIG"] = str(project_dir(pid_) / "command_center.json")
+    env["DCC_DATA_ROOT"] = str(data_root())  # G26: without it `orch sandbox` skipped the host heavy lane (D144)
     return subprocess.run([sys.executable, str(rdir / "src" / "command_center" / "orch.py"), *args], env=env).returncode
 
 
