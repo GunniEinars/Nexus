@@ -569,6 +569,15 @@ LOW_BASH_DENY = ("winget *", "*winget install*", "choco *", "msiexec*", "*msiexe
                  "adb", "adb *", "*adb *", "*adb.exe*", "*fastboot*")  # D138: Low workers never talk to a device
 
 
+def rust_scope(task: dict) -> bool:
+    """RESUME 8: a task whose write scope reaches Rust sources or Cargo files (cargo at Low is not qualified)."""
+    for p in task.get("write_scope") or []:
+        q = str(p).replace("\\", "/").lower()
+        if "src-tauri" in q or q.endswith(".rs") or "/cargo." in "/" + q or q.endswith("**") and "tauri" in q:
+            return True
+    return False
+
+
 def mode0_kilo_config(model: str, external: dict | None = None) -> dict:
     """KILOSCOPE2 (B): a Medium (mode0) Kilo worker's complete NEXUS-owned config: the same as a Low worker's
     (permissions with the deny list, only the task's provider, no MCP, the boundary plugin), with the D119
@@ -591,6 +600,21 @@ def isolate_kilo_config_home(env: dict, run_id: str) -> None:
     d = STATE / "kilo-xdg" / re.sub(r"[^A-Za-z0-9._-]", "_", run_id)[:80]
     (d / "kilo").mkdir(parents=True, exist_ok=True)
     env["XDG_CONFIG_HOME"] = str(d)
+    owner_global_rules(d / "kilo")
+
+
+def owner_global_rules(kilo_dir: Path) -> bool:
+    """RESUME C: the owner's global agent rules (~/.config/kilo/AGENTS.md, a general engineering contract) apply to
+    NEXUS workers too. Only that file is copied into the run's isolated Kilo config folder, where Kilo loads it as
+    its global rules, exactly as for the owner's own sessions; no global plugin or permission comes with it. Read
+    only, from the supervisor's (the owner's) profile."""
+    import shutil
+    src = Path(os.environ.get("USERPROFILE") or Path.home()) / ".config" / "kilo" / "AGENTS.md"
+    if not src.is_file():
+        return False
+    kilo_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, kilo_dir / "AGENTS.md")
+    return True
 
 
 def mode1_kilo_config(model: str) -> dict:
@@ -1615,7 +1639,8 @@ def scope_violations(task: dict) -> list[str]:
     import fnmatch
     import scope as scope_mod
     patterns = [scope_mod.normalize_pattern(p) for p in task.get("write_scope") or []]
-    if not patterns or not task.get("worktree") or not Path(task["worktree"]).exists():
+    if (not (patterns or task.get("project_guards_copied")) or not task.get("worktree")
+            or not Path(task["worktree"]).exists()):
         return []
     base = task.get("base") or S.base_branch
 
@@ -1624,11 +1649,17 @@ def scope_violations(task: dict) -> list[str]:
                            errors="replace", creationflags=0x08000000)
         return r.stdout if r.returncode == 0 else ""
     files = set(l.strip() for l in git("diff", "--name-only", f"{base}...HEAD").splitlines() if l.strip())
-    for l in git("status", "--porcelain", "-z").split("\0"):
+    copied = [scope_mod.normalize_pattern(c) for c in task.get("project_guards_copied") or []]
+    is_copied = lambda nf: any(nf == c or nf.startswith(c.rstrip("/") + "/") for c in copied)
+    for l in git("status", "--porcelain", "-z", "-uall").split("\0"):  # -uall: untracked files one by one
         if len(l) > 3:
+            if l[:2] == "??" and is_copied(scope_mod.normalize_pattern(l[3:].strip())):
+                continue  # the copied guard itself, untracked as intended (D153)
             files.add(l[3:].strip())
-    out = []
-    for f in sorted(files):
+    out = [f for f in sorted(files) if is_copied(scope_mod.normalize_pattern(f))]  # RESUME 5: never committed
+    for f in sorted(files) if patterns else []:  # without a write scope only the copied-guard rule applies
+        if f in out:
+            continue
         nf = scope_mod.normalize_pattern(f)
         ok = any(fnmatch.fnmatchcase(nf, p) if any(c in p for c in "*?[") else (nf == p or nf.startswith(p.rstrip("/") + "/"))
                  for p in patterns)
@@ -1761,6 +1792,58 @@ def ensure_worktree(task: dict) -> None:
     link_worktree_dirs(wt)
 
 
+#: GUARDS (D153): a target repository's own project-level guards and agent rules. Kilo loads `.kilo/plugin/*.js`,
+#: `kilo.jsonc`/`kilo.json`, `AGENTS.md`/`CLAUDE.md` from the session's repository; Claude Code reads
+#: `.claude/settings.json` hooks. NEXUS isolates only the owner's GLOBAL Kilo config (D151); these always apply.
+PROJECT_GUARD_PATHS = (".kilo", "kilo.jsonc", "kilo.json", "AGENTS.md", "CLAUDE.md", ".claude/settings.json")
+
+
+def mirror_project_guards(dest: Path) -> tuple[list[str], list[str]]:
+    """GUARDS (D153): a worker runs in a fresh checkout or clone, which holds only COMMITTED files, so an uncommitted or
+    gitignored project guard of the target repository would be silently bypassed. Copy each one that exists in the
+    repository's main checkout and is missing in `dest` (files inside a tracked `.kilo` folder too); never overwrite
+    the checkout's own (committed) version. A guard that cannot be placed refuses dispatch (fail closed). Returns
+    (guard paths present in `dest`, files copied). RESUME 5: a copied guard is never committed by a worker: in a Low
+    clone (its own repository) it is listed in .git/info/exclude; everywhere the scope check flags it in a diff."""
+    import shutil
+    present, copied = [], []
+    src_root = Path(S.main_checkout)
+    for rel in PROJECT_GUARD_PATHS:
+        src, dst = src_root / rel, Path(dest) / rel
+        if not src.exists():
+            if dst.exists():
+                present.append(rel)
+            continue
+        try:
+            if src.is_dir():
+                for f in src.rglob("*"):
+                    t = dst / f.relative_to(src)
+                    if f.is_file() and not t.exists():
+                        t.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(f, t)
+                        copied.append(t.relative_to(dest).as_posix())
+            elif not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                copied.append(rel)
+        except OSError as exc:
+            raise RuntimeError(f"project_guard_not_applied: the target repository's {rel} could not be placed in the "
+                               f"worker's checkout ({type(exc).__name__}); not dispatched (D153)") from exc
+        if not dst.exists():
+            raise RuntimeError(f"project_guard_not_applied: {rel} missing in the worker's checkout; not dispatched")
+        present.append(rel)
+    gitdir = Path(dest) / ".git"
+    if copied and gitdir.is_dir():  # a Low clone is its own repository: its exclude file is its own
+        ex = gitdir / "info" / "exclude"
+        ex.parent.mkdir(parents=True, exist_ok=True)
+        have = ex.read_text(encoding="utf-8").splitlines() if ex.exists() else []
+        add = [f"/{c}" for c in copied if f"/{c}" not in have]
+        if add:
+            ex.write_text("\n".join(have + ["# NEXUS (D153): the target repository's uncommitted guards"] + add) + "\n",
+                          encoding="utf-8")
+    return present, copied
+
+
 def link_worktree_dirs(wt: Path) -> None:
     """Junction configured directories (e.g. a dependency folder) from the main checkout into a new worktree."""
     for rel in S.worktree_links:
@@ -1890,8 +1973,11 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
         if security_profile(cfg) == RESTRICTED_WORKERS:  # D73: workers at Low in their own clone
             task["agent_dir"] = str(ensure_agent_clone(task, cfg))
             (Path(task["agent_dir"]) / "done.json").unlink(missing_ok=True)
+            task["project_guards"], task["project_guards_copied"] = mirror_project_guards(
+                Path(task["agent_dir"]) / "repo")
         else:
             task.pop("agent_dir", None)
+            task["project_guards"], task["project_guards_copied"] = mirror_project_guards(Path(task["worktree"]))
     except BaseException:
         if slot.name != "unlimited":
             unlink_retry(slot)
@@ -1991,12 +2077,28 @@ def monitor_owned_run(tid: str, proc, job, log: Path, cfg: dict) -> tuple[int | 
         return code, reason
 
 
+STANDING_RULES_MARK = "## NEXUS standing rules"
+STANDING_RULES = (
+    f"\n\n{STANDING_RULES_MARK}\n"
+    "- **A refusal means stop, never reroute.** If any guard, hook, plugin or permission refuses an action (NEXUS's or "
+    "this repository's own), stop that line of work and report the refusal in your report and done file. Never try "
+    "another tool, a script, an encoded or split path, a copy or any other route around it.\n"
+    "- **This repository's own rules apply.** Its `AGENTS.md`/`CLAUDE.md`, `.kilo/` guards and `kilo.jsonc` bind you "
+    "in addition to these rules; where they are stricter, follow them.\n")
+
+
+def with_standing_rules(text: str) -> str:
+    """GUARDS (D153): every worker prompt carries the NEXUS standing rules, whatever preamble the project was
+    registered with (existing projects' rendered preambles predate them)."""
+    return text if STANDING_RULES_MARK in text else text.rstrip() + STANDING_RULES
+
+
 def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) -> None:
     """Detached runner: one worker CLI run, then a run record with the exit code. Session id from json events."""
     cfg = config()
     tasks = load_tasks()
     task = tasks[tid]
-    text = Path(prompt_file).read_text(encoding="utf-8")
+    text = with_standing_rules(Path(prompt_file).read_text(encoding="utf-8"))
     if security_profile(cfg) == RESTRICTED_WORKERS:
         text = mode1_prompt(text, task, agents_root(cfg) / tid)
     marker = GUARD_LOADED
@@ -2113,6 +2215,11 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             prompt_in = RUNS / f"{tid}-{attempt}.prompt.md"
             prompt_in.write_text(text, encoding="utf-8")
             stdin_f = open(prompt_in, "rb")
+        import protected_lists  # D152: the owner's protected-locations lists reach the worker as salted hashes only
+        prot = (ad / "nexus-protected.json") if ad else RUNS / f"{tid}-{attempt}.protected.json"
+        if protected_lists.write_for_run(prot, _data_root()) is not None:
+            env["NEXUS_PROTECTED_FILE"] = str(prot)
+            rec["protected_file"] = str(prot)
         import ownedjob
         job = ownedjob.OwnedJob()
         guard = None
@@ -2127,6 +2234,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             elif harness is None:
                 kdir = ad / "xdg" / "config" / "kilo"
                 kdir.mkdir(parents=True, exist_ok=True)
+                owner_global_rules(kdir)  # RESUME C: the owner's general agent rules, nothing else global
                 (kdir / "kilo.jsonc").write_text(json.dumps(mode1_kilo_config(task.get("model", cfg["model"])),
                                                             indent=2), encoding="utf-8")
             import broker
@@ -3178,6 +3286,13 @@ def tick(cfg: dict) -> None:
                 t["state"] = "CONTINUE"
                 t.setdefault("continue_prompt_file", t["prompt_file"])
         clear_orphan_heavy_lock(tasks)
+        import protected_lists  # D152: a list the other project extended reaches running workers too
+        for tid, t in tasks.items():
+            if t.get("state") == "RUNNING":
+                dest = (Path(t["agent_dir"]) / "nexus-protected.json" if t.get("agent_dir")
+                        else RUNS / f"{tid}-{t.get('attempts') or 1}.protected.json")
+                if protected_lists.refresh(dest, _data_root()):
+                    emit("protected_list_refreshed", tid)
         import credit  # D148: tasks parked for lack of credit return to READY once the owner resumes the provider
         for tid, t in tasks.items():
             reason = str(t.get("hold_reason") or "")
@@ -3229,6 +3344,28 @@ def tick(cfg: dict) -> None:
                         emit("provider_hold_wait", tid, provider=ph.get("provider"))
                     continue
                 t.pop("credit_wait", None)
+                srcs = protected_lists.sources(_data_root())
+                if srcs:  # D152: never dispatch without the owner's protected-locations lists
+                    import alerts
+                    try:
+                        protected_lists.load(srcs)
+                        alerts.clear(_data_root(), "protected-list")
+                    except (OSError, ValueError) as exc:
+                        alerts.raise_alert(_data_root(), "protected-list",
+                                           "The protected-locations list is missing, unreadable or malformed: new "
+                                           "worker dispatch is paused until it can be read (D152).")
+                        t["state"] = "DISPATCH_FAILED"
+                        history(t, f"protected-locations list unreadable ({type(exc).__name__}); not dispatched")
+                        emit("dispatch_failed", tid, error="the owner's protected-locations list cannot be read; "
+                                                           "not dispatched (D152)")
+                        continue
+                if security_profile(cfg) == RESTRICTED_WORKERS and rust_scope(t):
+                    # RESUME 8: Rust (cargo) is not qualified at Low; the principal makes Rust changes itself
+                    t["state"] = "DISPATCH_FAILED"
+                    history(t, "Rust task refused at Low: cargo is not qualified for Low workers (D150)")
+                    emit("dispatch_failed", tid, error="Rust (cargo) tasks are not dispatched to Low workers until "
+                                                       "cargo is qualified at Low; the principal makes Rust changes")
+                    continue
                 import localroute  # D61: a local-model worker starts only on a verified local route; no fallback
                 model = t.get("model", cfg["model"])
                 try:

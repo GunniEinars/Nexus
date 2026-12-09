@@ -1034,6 +1034,13 @@ def keeper_run(once: bool = False) -> int:
                 return 0
             if time.time() - last_route_check >= 300:  # D133: at start and every 5 minutes
                 last_route_check = time.time()
+                try:  # D154: no-read-up on protected roots and Android device tools; re-applied, else an alert
+                    import hostlabels
+                    lab = hostlabels.keeper_pass(data_root())
+                    if any(c.get("applied") or c.get("failed") for c in lab.values()):
+                        k.log(service="hostlabels", action="pass", counts=lab)
+                except Exception as exc:  # noqa: BLE001 - a label pass never stops the keeper; it is logged
+                    k.log(service="hostlabels", action="pass_failed", error=type(exc).__name__)
                 try:
                     res = tailnet.check(tailnet.expected_port(data_root()))
                     act = tailnet.enforce(data_root(), res, gateway.RemoteState(data_root()))
@@ -1246,6 +1253,9 @@ def main(argv: list[str] | None = None) -> int:
     hx.add_parser("show")
     hd = hx.add_parser("discover"); hd.add_argument("--json", action="store_true"); hd.add_argument("--no-probe", action="store_true")
     sx = sub.add_parser("security", help="security profile tools (D73-D75)").add_subparsers(dest="area", required=True)
+    shl = sx.add_parser("host-labels", help="D154: no-read-up labels on protected roots and Android device tools")
+    shl.add_argument("op", choices=["status", "apply", "rollback"])
+    shl.add_argument("--group", choices=["protected-roots", "android"], action="append")
     sl = sx.add_parser("labels", help="supervisor-state labelling migration (Mode 1)")
     sl.add_argument("op", choices=["plan", "apply", "verify", "rollback"])
     sl.add_argument("--root", default=None, help="data root (default: this host's)")
@@ -1376,6 +1386,20 @@ def main(argv: list[str] | None = None) -> int:
             out = agentpython.verify(agentpython.tools_root() / ns.version, full=ns.full)
         print(json.dumps(out, indent=2, default=str))
         return 0 if out.get("ok", True) else 4
+    elif ns.cmd == "security" and ns.area == "host-labels":
+        sys.path.insert(0, str(HERE))
+        import hostlabels
+        groups = ns.group or list(hostlabels.GROUPS)
+        if ns.op == "status":  # counts only; never a path
+            import lowil
+            out = {g: {"folders": len(ts), "no_read_up": sum(1 for t in ts if hostlabels.has_nr(lowil.label_of(t)))}
+                   for g in groups for ts in [hostlabels.targets(g, data_root())]}
+        else:
+            refuse_inside_worker("change host security labels")
+            out = {g: (hostlabels.ensure(g, data_root()) if ns.op == "apply" else hostlabels.rollback(g, data_root()))
+                   for g in groups}
+        print(json.dumps(out, indent=2))
+        return 0
     elif ns.cmd == "security" and ns.area == "agent-git":
         import agentgit
         refuse_inside_worker("manage the agent Git copy")

@@ -38,6 +38,7 @@ CASES = [
     (["credentials", "remove", "groq"], "remove a provider credential"),
     (["integrate", "alpha", "T1"], "integrate a task"),
     (["provider", "resume", "deepseek"], "resume a provider"),
+    (["security", "host-labels", "apply"], "change host security labels"),
 ]
 
 

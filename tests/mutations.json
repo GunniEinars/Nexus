@@ -330,6 +330,166 @@
    "tests": [
     "tests/test_kilo_isolation.py::test_a_nexus_kilo_run_gets_an_isolated_config_home_and_a_low_worker_keeps_its_own"
    ]
+  },
+  {
+   "id": "protected-root-not-checked",
+   "guards": "a path under a root of the owner's protected list is refused (PROTLIST)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "      if (R.has(hash(cur))) return PROTECTED_HIT",
+   "new": "      if (false) return PROTECTED_HIT",
+   "tests": [
+    "tests/test_protected_lists.py::test_a_worker_is_refused_on_listed_locations_and_nothing_is_named"
+   ]
+  },
+  {
+   "id": "protected-marker-not-checked",
+   "guards": "a path or command containing a protected marker is refused (PROTLIST)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "      for (let i = 0; i + L <= t.length; i++) if (M.has(hash(t.slice(i, i + L)))) return PROTECTED_HIT",
+   "new": "      for (let i = 0; i + L <= t.length; i++) if (false) return PROTECTED_HIT",
+   "tests": [
+    "tests/test_protected_lists.py::test_a_worker_is_refused_on_listed_locations_and_nothing_is_named"
+   ]
+  },
+  {
+   "id": "protected-list-unreadable-dispatched",
+   "guards": "an unreadable protected-locations list refuses dispatch (fail closed)",
+   "file": "src/command_center/orch.py",
+   "old": "                        protected_lists.load(srcs)",
+   "new": "                        pass",
+   "tests": [
+    "tests/test_protected_lists.py::test_an_unreadable_list_refuses_dispatch"
+   ]
+  },
+  {
+   "id": "project-guards-not-copied",
+   "guards": "a target repository's uncommitted project guards apply in the worker's checkout (GUARDS)",
+   "file": "src/command_center/orch.py",
+   "old": "                        shutil.copy2(f, t)",
+   "new": "                        pass",
+   "tests": [
+    "tests/test_project_guards.py::test_a_medium_worker_checkout_gets_the_repositorys_uncommitted_guards"
+   ]
+  },
+  {
+   "id": "standing-rules-dropped",
+   "guards": "every worker prompt carries 'a refusal means stop, never reroute' (GUARDS)",
+   "file": "src/command_center/orch.py",
+   "old": "    return text if STANDING_RULES_MARK in text else text.rstrip() + STANDING_RULES",
+   "new": "    return text",
+   "tests": [
+    "tests/test_project_guards.py::test_every_worker_prompt_carries_the_stop_on_refusal_rule"
+   ]
+  },
+  {
+   "id": "protected-list-file-not-protected",
+   "guards": "a worker never reads the protected-locations list itself (RESUME 2)",
+   "file": "src/command_center/protected_lists.py",
+   "old": "        roots.append(norm(os.path.abspath(p)))",
+   "new": "        pass",
+   "tests": [
+    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
+   ]
+  },
+  {
+   "id": "protected-list-malformed-accepted",
+   "guards": "a malformed list refuses dispatch (RESUME 1)",
+   "file": "src/command_center/protected_lists.py",
+   "old": "            raise ValueError(\"protected-locations list is malformed (roots and markers must be lists)\")",
+   "new": "            pass",
+   "tests": [
+    "tests/test_protected_lists.py::test_a_malformed_list_refuses_dispatch_and_alerts_the_owner_until_fixed"
+   ]
+  },
+  {
+   "id": "device-prefix-not-normalized",
+   "guards": "a \\\\.\\ path prefix cannot hide a protected root (RESUME 3)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "  s = s.replace(/^\\/\\/[?.]\\/(?:unc\\/)?/i,",
+   "new": "  s = s.replace(/^\\/\\/[?]\\/(?:unc\\/)?/i,",
+   "tests": [
+    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
+   ]
+  },
+  {
+   "id": "local-unc-not-normalized",
+   "guards": "a \\\\localhost\\c$ path cannot hide a protected root (RESUME 3)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "  s = s.replace(/^\\/\\/(?:localhost|127\\.0\\.0\\.1|\\[?::1\\]?)\\/([a-z])\\$(?=\\/|$)/i, (_, d) => `${d}:`)",
+   "new": "  s = s",
+   "tests": [
+    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
+   ]
+  },
+  {
+   "id": "real-path-not-checked",
+   "guards": "a junction or an 8.3 short name cannot hide a protected root (RESUME 3)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "    try { const r = realOf(resolve(norm(p))); if (r) candidates.push(r) } catch { /* the written form is still checked */ }",
+   "new": "    try { } catch { }",
+   "tests": [
+    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
+   ]
+  },
+  {
+   "id": "var-spellings-missing",
+   "guards": "%VAR%, $env: and ~ spellings of a protected root are refused (RESUME 3)",
+   "file": "src/command_center/protected_lists.py",
+   "old": "        markers += _spellings(r)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
+   ]
+  },
+  {
+   "id": "copied-guard-not-flagged",
+   "guards": "a worker that commits a copied project guard is flagged (RESUME 5)",
+   "file": "src/command_center/orch.py",
+   "old": "    out = [f for f in sorted(files) if is_copied(scope_mod.normalize_pattern(f))]  # RESUME 5: never committed",
+   "new": "    out = []",
+   "tests": [
+    "tests/test_project_guards.py::test_the_scope_check_flags_a_committed_copied_guard_and_not_an_untracked_one"
+   ]
+  },
+  {
+   "id": "copied-guard-not-excluded",
+   "guards": "copied project guards are excluded in a Low clone (RESUME 5)",
+   "file": "src/command_center/orch.py",
+   "old": "        add = [f\"/{c}\" for c in copied if f\"/{c}\" not in have]",
+   "new": "        add = []",
+   "tests": [
+    "tests/test_project_guards.py::test_copied_guards_are_excluded_in_a_low_clone"
+   ]
+  },
+  {
+   "id": "owner-rules-not-copied",
+   "guards": "the owner's general agent rules reach NEXUS workers (RESUME C)",
+   "file": "src/command_center/orch.py",
+   "old": "    owner_global_rules(d / \"kilo\")",
+   "new": "    pass",
+   "tests": [
+    "tests/test_project_guards.py::test_the_owners_general_agent_rules_reach_the_isolated_config_and_nothing_else"
+   ]
+  },
+  {
+   "id": "rust-at-low-dispatched",
+   "guards": "Rust tasks are not dispatched to Low workers (RESUME 8)",
+   "file": "src/command_center/orch.py",
+   "old": "                if security_profile(cfg) == RESTRICTED_WORKERS and rust_scope(t):",
+   "new": "                if False:",
+   "tests": [
+    "tests/test_project_guards.py::test_rust_tasks_are_not_dispatched_to_low_workers"
+   ]
+  },
+  {
+   "id": "host-labels-not-applied",
+   "guards": "protected roots and Android device tools are no-read-up for Low (RESUME 4, 7)",
+   "file": "src/command_center/hostlabels.py",
+   "old": "            lowil.set_sddl_label(p, LABEL)",
+   "new": "            pass",
+   "tests": [
+    "tests/test_hostlabels.py"
+   ]
   }
  ]
 }

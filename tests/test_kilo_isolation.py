@@ -58,7 +58,8 @@ def test_nexus_never_writes_to_the_global_kilo_config(make_env, tmp_path):
     orch.isolate_kilo_config_home({"USERPROFILE": os.environ.get("USERPROFILE", "")}, "G-1")
     assert not gk.exists(), sorted(p.relative_to(Path.home()).as_posix() for p in gk.rglob("*"))
     allowed = {("adcc_settings.py", "guard_loaded_marker"), ("credlabels.py", "TARGETS"), ("orch.py", "CODEX_MXC_DENY"),
-               ("orch.py", "XDG_CONFIG_HOME, else ~/.config/kilo")}
+               ("orch.py", "XDG_CONFIG_HOME, else ~/.config/kilo"),
+               ("orch.py", '"kilo" / "AGENTS.md"'), ("orch.py", "(~/.config/kilo/AGENTS.md")}                 # read-only: the owner's general rules (RESUME C)
     hits = []
     for f in list(SRC.glob("*.py")) + list((SRC / "kilo_plugins").glob("*.js")):
         for line in f.read_text(encoding="utf-8").splitlines():

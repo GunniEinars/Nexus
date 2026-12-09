@@ -33,6 +33,11 @@ export interface ProviderHold {
 }
 export interface ProviderHoldsInfo { holds: ProviderHold[] }
 
+/** D152/D154: owner alerts (`GET /v1/alerts`, read-only); they clear themselves when the condition is gone. */
+export interface OwnerAlert { id: string; message: string | null; since: string | null; last?: string | null;
+  count?: number | null }
+export interface AlertsInfo { alerts: OwnerAlert[] }
+
 export interface StreamStatus {
   state: "connecting" | "live" | "reconnecting" | "closed";
   lastSeq: number;
@@ -102,6 +107,8 @@ export interface Bridge {
   gates(): Promise<GatesInfo | null>;
   /** D148: providers out of credit (dispatch to them paused). An older API resolves to null. */
   providerHolds(): Promise<ProviderHoldsInfo | null>;
+  /** D152/D154: owner alerts. An older API resolves to null. */
+  alerts(): Promise<AlertsInfo | null>;
   /** R14F: the principal activation allowance report (`GET /v1/projects/{id}/activations`, D106). Read-only and
    *  content-free. An older API without the route resolves to null so the panel can say it is not available. */
   activations(projectId: string): Promise<ActivationInfo | null>;
@@ -389,6 +396,10 @@ export class TauriBridge implements Bridge {
 
   providerHolds(): Promise<ProviderHoldsInfo | null> {
     return this.getOrNull<ProviderHoldsInfo>("/v1/provider-holds");
+  }
+
+  alerts(): Promise<AlertsInfo | null> {
+    return this.getOrNull<AlertsInfo>("/v1/alerts");
   }
 
   /** R14F: the principal activation report. An older API without the route answers 404, mapped to null. */
@@ -706,6 +717,8 @@ export class FakeBridge implements Bridge {
                              gatesInfo?: GatesInfo | null;
                              /** D148: provider holds; absent = old API without the route. */
                              providerHoldsInfo?: ProviderHoldsInfo | null;
+                             /** D152/D154: owner alerts; absent = old API without the route. */
+                             alertsInfo?: AlertsInfo | null;
                              /** R14B: checkpoint payloads keyed "<project>:<task>"; null/absent = old API. */
                              checkpointsInfo?: Record<string, CheckpointsInfo | null>;
                              /** R14F: activation reports keyed by project id; null/absent = old API without the route. */
@@ -885,6 +898,9 @@ export class FakeBridge implements Bridge {
   }
   async providerHolds(): Promise<ProviderHoldsInfo | null> {
     return this.data.providerHoldsInfo ?? null;
+  }
+  async alerts(): Promise<AlertsInfo | null> {
+    return this.data.alertsInfo ?? null;
   }
   /** R14F: an old API without the route is seeded as null (the panel's "not available" state). */
   async activations(projectId: string): Promise<ActivationInfo | null> {

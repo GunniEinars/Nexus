@@ -3767,3 +3767,135 @@ switch, with `paused_by`: "owner: all autonomy" or "project". It comes with a te
 | npm global config (`~/.npmrc`) | Absent | None |
 | Scheduled tasks | None match nexus, dcc, kilo, claude or keeper | None |
 | Trae settings | No NEXUS record of a change | None found |
+
+
+## D152 — NEXUS workers refuse the locations another project protects, without ever seeing their names (owner mandate PROTLIST)
+
+**Context.**
+- Teikningayfirferð is moving its guards to project level. Its global guard will therefore stop protecting its
+  client data from other projects' sessions.
+- The owner asked NEXUS's own guard to refuse the locations in that project's
+  `tools/privacy/protected_roots.json`:
+  - `roots`: any path under them;
+  - `markers`: lower-case path fragments, including `%VAR%` and `$env:` spellings, anywhere in a path or command.
+- The list is to be read at runtime, never copied or printed (folder names may name clients), and re-read
+  periodically. That file is the only one in that repository NEXUS may open.
+
+**Decision.**
+- **Configuration.** The owner's lists are named in `<data root>/config.json` `protected_lists`, as paths only.
+- **The names never reach a worker.**
+  - Kilo plugins run inside the agent's own process, so whatever the plugin can read, the agent can read and could
+    send to a model.
+  - So the supervisor (Medium, outside every worker) reads the lists. For each run it writes only salted SHA-256
+    hashes of the normalized roots and markers, plus the marker lengths, to `NEXUS_PROTECTED_FILE`:
+    `<runs>/<task>-<attempt>.protected.json`, or `nexus-protected.json` in a Low worker's agent folder.
+  - The path-boundary plugin hashes each parent folder of every path a tool touches (the session directory, path
+    arguments, paths named in shell commands), and each substring of the call's text with a marker's length.
+  - A match is refused with a message that names nothing: "protected by the owner's list … do not search for it or
+    work around it". The check runs before every other rule.
+- **Re-reading.**
+  - The supervisor rewrites a running worker's file, keeping its salt, when a list's modification time is newer.
+    The plugin re-reads its file whenever the file changes.
+  - So a location the other project adds reaches running workers within a supervisor tick.
+- **Fail closed.**
+  - A configured list that cannot be read refuses dispatch ("protected-locations list cannot be read; not
+    dispatched").
+  - A configured hash file that is missing or broken makes the plugin refuse every call.
+  - A list that becomes unreadable during a run keeps the last good hashes, so protection never gets weaker.
+- **Limits (disclosed).**
+  - This is the in-process boundary of D114. A Medium agent can still read files directly through a shell built so
+    that no path or marker appears literally (N1 class). For Low workers the OS label still applies only where the
+    other project labels its folders.
+  - Short markers hashed with a per-run salt could be brute-forced by an agent that holds the file. Names are not
+    readable as such.
+  - Roots are compared on expanded absolute paths (`~` and `%VAR%` expanded by the supervisor). Unexpanded `%VAR%`
+    spellings in commands are caught only through the markers, as the other project's own list intends.
+- **Tests** (`tests/test_protected_lists.py`, synthetic names only):
+  - hashes only in the worker file;
+  - refusals for a root, a command naming it, a marker in any case, a `%USERPROFILE%` marker spelling and a listing
+    tool, with nothing named;
+  - legitimate paths allowed, including a prefix of a root;
+  - a missing hash file fails closed;
+  - a dispatched worker receives the file and is refused on a listed path; an extended list reaches it;
+  - an unreadable list refuses dispatch.
+  - Catalogued mutations: `protected-root-not-checked`, `protected-marker-not-checked`,
+    `protected-list-unreadable-dispatched`.
+
+**Additions under RESUME (2026-12-09), built before the batch's tests:**
+- **Fail closed** (RESUME 1). A list that is missing, unreadable or malformed (roots or markers not lists) refuses
+  dispatch and raises the owner alert `protected-list`. The alert clears itself once the list reads again.
+- **The list itself is protected** (RESUME 2). Each list file is added as a root, so no worker can read it.
+- **Normalisation before matching** (RESUME 3):
+  - slashes and case;
+  - `..` (resolved);
+  - `\\?\`, `\\.\` and `\\?\UNC\` prefixes, and local administrative shares (`\\localhost\c$`, `\\127.0.0.1\c$`,
+    `\\::1\c$`);
+  - junctions, symlinks and 8.3 short names, through the real long path (`realpath.native`) as well as the written
+    form;
+  - markers on the raw text, after `%VAR%` expansion, and on the resolved paths;
+  - roots under a known folder variable also yield `%VAR%`, `$env:VAR` and `~` spellings as hashed markers, so no
+    plain value is passed.
+  - Tested for each form, plus ordinary `C:/` paths that must pass (no repeat of the KILOSCOPE false positives).
+    Catalogued: `device-prefix-not-normalized`, `local-unc-not-normalized`, `real-path-not-checked`,
+    `var-spellings-missing`, `protected-list-file-not-protected`, `protected-list-malformed-accepted`.
+
+## D153 — A target repository's own project-level guards and rules apply to NEXUS workers (owner mandates GUARDS, RESUME 5)
+
+**Context.**
+- NEXUS will work as a coding agent on the owner's other repositories, Teikningayfirferð included.
+- Their project-level guards (`.kilo/plugin/`, `kilo.jsonc`, `.claude/settings.json` hooks) and agent rules
+  (`AGENTS.md`, `CLAUDE.md`) must apply, and not be bypassed by D151's isolation.
+- That project's guard enforces more than blocked paths: content-free output from real sources, and "a refusal means
+  stop, never reroute".
+
+**Verified with `kilo debug config` (7.8.40) under the D151 isolation.**
+- A repository's `.kilo/plugin/*.js` and its `kilo.jsonc` load, also from a subfolder.
+- On a direct conflict the project's rule wins over NEXUS's per-run config; otherwise the rules merge.
+- NEXUS can only add restrictions; it never relaxes the project's.
+
+**Decision.**
+- **Uncommitted guards are copied.** A worker's checkout or clone holds only committed files. At dispatch the
+  supervisor copies each project guard or rule file (`.kilo`, `kilo.jsonc`, `kilo.json`, `AGENTS.md`, `CLAUDE.md`,
+  `.claude/settings.json`) that exists in the repository's main checkout but is missing in the worker's checkout.
+  - It covers files inside a tracked `.kilo` too, and never overwrites the committed version.
+  - A guard that cannot be placed refuses dispatch (`project_guard_not_applied`).
+  - The task records the names (`project_guards`, `project_guards_copied`).
+- **Never committed by a worker** (RESUME 5).
+  - In a Low clone, the copies are listed in its own `.git/info/exclude`.
+  - The scope check flags a copied guard that is committed, staged or modified, also for unscoped tasks. An untracked
+    copy is expected and is not flagged.
+- **Standing rules.** Every worker prompt carries the NEXUS standing rules ("a refusal means stop, never reroute";
+  "this repository's own rules apply"), whatever preamble the project was registered with.
+- **The owner's general agent rules** (RESUME C). `~/.config/kilo/AGENTS.md` is a general engineering contract with no
+  project-specific content. Only that file is copied into each run's isolated Kilo config folder, where Kilo loads it
+  as global rules; no global plugin or permission comes with it.
+- **Tests:** `tests/test_project_guards.py` (9). Catalogued: `project-guards-not-copied`, `standing-rules-dropped`,
+  `copied-guard-not-flagged`, `copied-guard-not-excluded`, `owner-rules-not-copied`.
+- **Rust at Low** (RESUME 8). A Low task whose write scope reaches `src-tauri`, `*.rs` or Cargo files is refused at
+  dispatch until cargo is qualified at Low; the principal makes Rust changes. Catalogued: `rust-at-low-dispatched`.
+
+## D154 — Hard boundary: no-read-up labels on protected roots and Android device tools; owner alerts (RESUME 4, 7)
+
+**Decision.**
+- **What is labelled.** The protected roots of the owner's lists (read at runtime, including roots added later), and
+  `~/Android/platform-tools` and `~/Android/emulator`, get the Medium label `S:(ML;OICI;NWNRNX;;;ME)`: no-write-up,
+  no-read-up and no-execute-up, inherited by their contents.
+  - Low processes can neither read nor run anything there. The owner's Medium processes, and the other project's
+    tools, are unaffected.
+- **When.** The keeper applies the labels at its start and every 5 minutes (`hostlabels.keeper_pass`), so a root
+  added later, or a folder the SDK Manager replaces on an update, is labelled again. A folder that cannot be labelled
+  raises an owner alert (`labels-<group>`), which clears itself after a successful pass.
+- **Owner CLI:** `dcc security host-labels status|apply|rollback [--group …]`. `status` shows counts only; `apply`
+  and `rollback` are owner-only.
+- **Paths are never stored or printed.** The rollback manifest (`<data root>/security/hostlabels.json`) is keyed by
+  the SHA-256 of the normalized path.
+- **Finding during the tests.**
+  - A Low child started directly by a Medium parent still ran a labelled program, because the image is opened with
+    the creator's rights.
+  - A Low shell (how a worker reaches a program) got "Access is denied", with no-read-up alone and with NX.
+  - The label keeps NX as a second layer. The test runs adb through a Low `cmd.exe`.
+- **Owner alerts.** `<data root>/alerts/<id>.json`, served by `GET /v1/alerts` (read-only), shown by the app's
+  `AlertBanner` on every screen. An alert clears itself when its condition is gone. Messages never carry protected
+  names.
+- **Tests:** `tests/test_hostlabels.py` (3, real Low children), the API route test, and `AlertBanner.test.tsx` (2).
+  Catalogued: `host-labels-not-applied`.

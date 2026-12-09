@@ -1137,6 +1137,9 @@ class Handler(BaseHTTPRequestHandler):
                     st = {"paused": True, "reason": "unreadable switch file (fail closed)"}
                 return self._send(200, {"paused": bool(st), "since": (st or {}).get("since"),
                                         "reason": (st or {}).get("reason")})
+            if parts == ["v1", "alerts"]:  # D152/D154: owner alerts (read-only; they clear themselves)
+                import alerts
+                return self._send(200, {"alerts": alerts.active(self.backend.root)})
             if parts == ["v1", "provider-holds"]:  # D148: providers out of credit (read-only; resumed by the owner)
                 import credit
                 return self._send(200, {"holds": [h for h in credit.holds(self.backend.root) if h]})
