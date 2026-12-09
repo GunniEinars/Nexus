@@ -12,8 +12,15 @@ import conftest
 SRC = Path(__file__).resolve().parents[1] / "src" / "command_center"
 
 
-def test_the_canonical_suite_runs_at_medium_and_skips_nothing():
-    assert conftest.running_at_low() is False
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows integrity levels")
+def test_the_low_rule_matches_the_real_integrity_of_this_process():
+    """Correct at both levels: the canonical gate (Medium) must see False, a Low merge gate True. Checked against
+    `whoami /groups`, independently of the token call the rule uses (a rule that said Low everywhere would silently
+    skip the Medium-only tests in the canonical gate)."""
+    sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    groups = subprocess.run([os.path.join(sys32, "whoami.exe"), "/groups"], capture_output=True, text=True,
+                            errors="replace").stdout
+    assert conftest.running_at_low() is ("Low Mandatory Level" in groups)
 
 
 @pytest.mark.needs_medium

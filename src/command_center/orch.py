@@ -3528,10 +3528,12 @@ def housekeeping(cfg: dict) -> None:
             save_tasks(tasks)
 
 
-def principal_limit_from_log(path: Path) -> dict | None:
+def principal_limit_from_log(path: Path, weekly_reserve: float | None = None) -> dict | None:
     """D159 (R15, CP15): Claude Code's own statement that a usage limit stopped this principal run, from the run's
     stream-json (arch-logs): a `rate_limit_event` whose status is `rejected` (type and reset time), or a `result`
-    flagged `is_error` that mentions a limit even when its subtype says success (a known Claude Code bug)."""
+    flagged `is_error` that mentions a limit even when its subtype says success (a known Claude Code bug).
+    `weekly_reserve` (0-1): also park when the account's weekly utilization reaches it, so an overnight run never
+    exhausts the owner's shared weekly cap (found live 2026-12-09: 76 % used, reset four days away)."""
     found, errored = None, False
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -3547,6 +3549,12 @@ def principal_limit_from_log(path: Path) -> dict | None:
                     if info.get("status") == "rejected":
                         found = {"type": str(info.get("rateLimitType") or "unknown")[:40],
                                  "resets_at": _epoch(info.get("resetsAt"))}
+                    windows = info.get("unifiedWindows") if isinstance(info.get("unifiedWindows"), dict) else {}
+                    week = windows.get("seven_day")
+                    used = week.get("utilization") if isinstance(week, dict) else None
+                    if weekly_reserve and not found and isinstance(used, (int, float)) and used >= weekly_reserve:
+                        found = {"type": "weekly_reserve", "resets_at": _epoch(week.get("resetsAt")),
+                                 "utilization": week["utilization"]}
                 elif ev.get("type") == "result" and ev.get("is_error") and \
                         re.search(r"limit", str(ev.get("result") or ev.get("error") or ""), re.I):
                     errored = True
@@ -3591,14 +3599,17 @@ def _limit_alert_id() -> str:
 def park_principal_on_limit(lim: dict) -> None:
     rec = {**lim, "since_epoch": time.time(), "since": now()}
     write_json_atomic(STATE / "PRINCIPAL_LIMIT", rec)
-    when = (datetime.fromtimestamp(lim["resets_at"]).strftime("%H:%M") if lim.get("resets_at")
+    when = (datetime.fromtimestamp(lim["resets_at"]).strftime("%a %d %b %H:%M") if lim.get("resets_at")
             else "a later check (reset time not reported)")
     emit("principal_limit_parked", "ARCHITECT", limit_type=lim.get("type"), resets_at=lim.get("resets_at"))
     try:
         import alerts
+        what = (f"Claude weekly usage reached the reserve ({lim.get('utilization', 0):.0%}, setting "
+                f"principal_weekly_reserve); the principal is parked so your weekly cap is not exhausted"
+                if lim.get("type") == "weekly_reserve" else "the Claude usage limit was reached; the principal is parked")
         alerts.raise_alert(_data_root(), _limit_alert_id(),
-                           f"{project_id()}: the Claude usage limit was reached; the principal is parked and resumes "
-                           f"by itself at {when}. Workers keep going; nothing is lost.")
+                           f"{project_id()}: {what} and resumes by itself at {when}. Workers keep going; nothing is "
+                           f"lost.")
     except Exception:  # noqa: BLE001 - the park itself must never fail on the alert
         pass
 
@@ -4158,7 +4169,7 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
             answered = code == 0 or '"type": "result"' in Path(out).read_text(encoding="utf-8", errors="replace") \
                 or '"type":"result"' in Path(out).read_text(encoding="utf-8", errors="replace")
             mark_messages(ids, "answered" if answered else "failed", Path(out).stem, sid)
-    lim = principal_limit_from_log(Path(out))
+    lim = principal_limit_from_log(Path(out), config().get("principal_weekly_reserve", 0.9))
     if lim:
         park_principal_on_limit(lim)
     emit("architect_run_ended", "ARCHITECT", exit_code=code, session_id=sid)

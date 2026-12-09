@@ -51,6 +51,7 @@ def same_path(a, b) -> bool:
 
 
 # -------------------------------------------------------------------------------------------- install core
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 def test_install_copies_the_exe_and_records_current(tmp_path):
     exe = make_exe(tmp_path / "NEXUS-build.exe")
     data = tmp_path / "data"
@@ -69,6 +70,7 @@ def test_install_copies_the_exe_and_records_current(tmp_path):
     assert cur is not None and cur["version"] == V1 and cur["label"] == "NEXUS first build"
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 def test_reinstall_same_version_is_idempotent(tmp_path):
     exe = make_exe(tmp_path / "NEXUS-build.exe")
     data = tmp_path / "data"
@@ -87,6 +89,7 @@ def test_reinstall_same_version_is_idempotent(tmp_path):
     assert current_record(data) == {"version": V1, "previous": None}
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 def test_previous_tracks_the_version_that_was_current(tmp_path):
     exe = make_exe(tmp_path / "NEXUS-build.exe")
     data = tmp_path / "data"
@@ -101,6 +104,7 @@ def test_previous_tracks_the_version_that_was_current(tmp_path):
     assert current_record(data) == {"version": V1, "previous": V3}
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 def test_select_makes_an_installed_version_current_and_refuses_unknown(tmp_path):
     exe = make_exe(tmp_path / "NEXUS-build.exe")
     data = tmp_path / "data"
@@ -119,6 +123,7 @@ def test_select_makes_an_installed_version_current_and_refuses_unknown(tmp_path)
         appinstall.select(data, "ABCDEF012345")        # not a valid id, and certainly not installed
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 def test_prune_keeps_current_and_previous_and_skips_an_undeletable_exe(tmp_path, monkeypatch):
     data = tmp_path / "data"
     versions = [V1, V2, V3, V4, V5]
@@ -149,6 +154,7 @@ def test_prune_keeps_current_and_previous_and_skips_an_undeletable_exe(tmp_path,
     assert (root / V4 / "NEXUS.exe").is_file()
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 def test_invalid_version_and_label_are_refused_and_a_messy_label_is_cleaned(tmp_path):
     exe = make_exe(tmp_path / "NEXUS-build.exe")
     data = tmp_path / "data"
@@ -187,6 +193,7 @@ def test_read_missing_shortcut_is_none(tmp_path):
     assert appinstall.read_shortcut(tmp_path / "does-not-exist.lnk") is None
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 @pytest.mark.skipif(sys.platform != "win32", reason="a real .lnk is created through WScript.Shell")
 def test_ensure_shortcuts_rewrites_a_shortcut_that_points_at_an_old_version(tmp_path):
     data = tmp_path / "data"
@@ -222,6 +229,7 @@ def test_ensure_shortcuts_rewrites_a_shortcut_that_points_at_an_old_version(tmp_
     assert not (dirs["desktop"] / "NEXUS.lnk").exists()
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 def test_a_missing_shortcut_folder_is_reported_not_raised(tmp_path):
     data = tmp_path / "data"
     exe = make_exe(tmp_path / "NEXUS-build.exe")
@@ -238,6 +246,7 @@ def test_a_missing_shortcut_folder_is_reported_not_raised(tmp_path):
     assert not dirs["start_menu"].exists() and not dirs["desktop"].exists()
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 def test_status_reports_versions_with_labels_and_shortcut_state(tmp_path):
     data = tmp_path / "data"
     exe = make_exe(tmp_path / "NEXUS-build.exe")
@@ -337,6 +346,7 @@ def test_the_import_table_names_the_dlls_a_program_needs():
     assert "kernel32.dll" in names and any(n.startswith("python3") for n in names)
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows programs")
 def test_an_install_without_the_programs_dlls_is_refused_and_with_them_it_works(tmp_path):
     root = tmp_path / "data"
@@ -350,6 +360,7 @@ def test_an_install_without_the_programs_dlls_is_refused_and_with_them_it_works(
     assert set(rec["files"]) == {c.name for c in comps}
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows programs")
 def test_rollback_refuses_an_incomplete_version(tmp_path):
     root = tmp_path / "data"
@@ -363,6 +374,7 @@ def test_rollback_refuses_an_incomplete_version(tmp_path):
     assert appinstall.current(root)["version"] == "0123456789ab"
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows GUI")
 def test_the_smoke_check_opens_the_installed_app_waits_for_it_to_load_and_closes_it(tmp_path):
     root = tmp_path / "data"
@@ -382,6 +394,7 @@ def test_the_smoke_check_opens_the_installed_app_waits_for_it_to_load_and_closes
     assert not ok and "closed by itself" in detail                      # like a missing DLL at start
 
 
+@pytest.mark.needs_medium  # install() sets a Medium no-write-up label (SIGN 4)
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows programs")
 def test_the_smoke_check_refuses_an_install_that_cannot_start(tmp_path):
     root = tmp_path / "data"

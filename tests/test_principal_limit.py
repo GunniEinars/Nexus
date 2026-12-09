@@ -69,3 +69,16 @@ def test_a_parked_principal_is_not_woken_before_the_reset(make_env):
         orch.tick(orch.config())
     assert _activations(e) == [] and (e.state / "PRINCIPAL_LIMIT").exists()
     assert any(x["kind"] == "supervisor_error" for x in orch.pending_events())   # the work is kept, not dropped
+
+
+def test_the_weekly_reserve_parks_before_the_shared_weekly_cap_is_exhausted(tmp_path):
+    """Shape seen live on 2026-12-09 (Claude Code stream-json, rate_limit_event.rate_limit_info.unifiedWindows)."""
+    ev = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "rateLimitType": "seven_day",
+          "resetsAt": 1797238800, "unifiedWindows": {"five_hour": {"utilization": 0.06, "status": "allowed"},
+          "seven_day": {"utilization": 0.91, "resetsAt": 1797238800, "status": "allowed_warning"}}}}
+    log = tmp_path / "a.jsonl"
+    log.write_text(json.dumps(ev) + "\n", encoding="utf-8")
+    assert orch.principal_limit_from_log(log, 0.9) == {"type": "weekly_reserve", "resets_at": 1797238800.0,
+                                                       "utilization": 0.91}
+    assert orch.principal_limit_from_log(log, 0.95) is None              # below the reserve: keep working
+    assert orch.principal_limit_from_log(log) is None                    # no reserve configured

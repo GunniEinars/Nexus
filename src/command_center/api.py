@@ -1193,6 +1193,15 @@ class Handler(BaseHTTPRequestHandler):
                 if rest == ["settings"]:  # D117: owner-adjustable runtime settings and effective values
                     out = self.backend.settings(pid)
                     return self._send(200, out) if out is not None else self._send(404, {"error": "no such project"})
+                if rest == ["usage-report"]:  # CP12: usage and cost per task/role/model, labelled (read-only numbers)
+                    import usage_report
+                    try:
+                        db = self.backend._pdir(pid) / "state" / "dcc.sqlite3"
+                    except KeyError:
+                        return self._send(404, {"error": "no such project"})
+                    tasks = [t for t in (q.get("tasks") or "").split(",") if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", t)]
+                    return self._send(200, usage_report.summarize(db, since_utc=q.get("since"), until_utc=q.get("until"),
+                                                                 task_ids=tasks or None))
                 if rest == ["snapshot"]:
                     return self._send(200, self.backend.snapshot(pid))
                 if rest == ["execution"]:
