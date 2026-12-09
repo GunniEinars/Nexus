@@ -3359,7 +3359,11 @@ def tick(cfg: dict) -> None:
                         emit("dispatch_failed", tid, error="the owner's protected-locations list cannot be read; "
                                                            "not dispatched (D152)")
                         continue
-                if security_profile(cfg) == RESTRICTED_WORKERS and rust_scope(t):
+                try:
+                    at_low = security_profile(cfg) == RESTRICTED_WORKERS
+                except RuntimeError:
+                    at_low = False  # an unknown or unavailable profile is refused below with its own reason
+                if at_low and rust_scope(t):
                     # RESUME 8: Rust (cargo) is not qualified at Low; the principal makes Rust changes itself
                     t["state"] = "DISPATCH_FAILED"
                     history(t, "Rust task refused at Low: cargo is not qualified for Low workers (D150)")

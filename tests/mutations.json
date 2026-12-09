@@ -475,7 +475,7 @@
    "id": "rust-at-low-dispatched",
    "guards": "Rust tasks are not dispatched to Low workers (RESUME 8)",
    "file": "src/command_center/orch.py",
-   "old": "                if security_profile(cfg) == RESTRICTED_WORKERS and rust_scope(t):",
+   "old": "                if at_low and rust_scope(t):",
    "new": "                if False:",
    "tests": [
     "tests/test_project_guards.py::test_rust_tasks_are_not_dispatched_to_low_workers"

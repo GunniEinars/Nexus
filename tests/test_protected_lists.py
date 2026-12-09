@@ -135,7 +135,8 @@ def test_bypass_forms_are_refused_and_ordinary_paths_still_pass(tmp_path, monkey
     (proj / "src").mkdir(parents=True)
     client = tmp_path / "Client Alpha Project"                                   # a space: gets an 8.3 name
     (client / "sub").mkdir(parents=True)
-    lst = make_list(tmp_path, [str(client)], ["%userprofile%/clientbeta"])
+    absent = tmp_path / "Client Not Yet Created"                                 # listed before it exists:
+    lst = make_list(tmp_path, [str(client), str(absent)], ["%userprofile%/clientbeta"])   # only normalisation helps
     configure(data, [lst])
     monkeypatch.setenv("TEMP", str(tmp_path))                                   # %TEMP%/$env:TEMP spellings
     monkeypatch.setenv("USERPROFILE", str(tmp_path))                            # ~ and expanded markers
@@ -148,6 +149,9 @@ def test_bypass_forms_are_refused_and_ordinary_paths_still_pass(tmp_path, monkey
         ("read", {"filePath": r"\\?" + "\\" + cs + r"\a.pdf"}),                  # \\?\ prefix
         ("read", {"filePath": r"\\." + "\\" + cs + r"\a.pdf"}),                  # \\.\ prefix
         ("read", {"filePath": r"\\localhost" + "\\" + cs[0].lower() + "$" + cs[2:] + r"\a.pdf"}),   # local UNC
+        ("read", {"filePath": r"\\." + "\\" + str(absent) + r"\a.pdf"}),          # \\.\ on a root not yet on disk
+        ("read", {"filePath": r"\\?" + "\\" + str(absent) + r"\a.pdf"}),          # \\?\ on it
+        ("read", {"filePath": r"\\localhost" + "\\" + str(absent)[0].lower() + "$" + str(absent)[2:] + r"\a.pdf"}),
         ("read", {"filePath": str(tmp_path / "proj" / ".." / client.name / "a.pdf")}),         # .. segments
         ("read", {"filePath": cs.upper().replace("\\", "/") + "/A.PDF"}),         # case and slashes
         ("bash", {"command": r"type %TEMP%\Client Alpha Project\a.pdf"}),          # %VAR% spelling
