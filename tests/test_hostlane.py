@@ -291,7 +291,8 @@ def test_a_sandbox_waits_while_a_gate_holds_the_host_lane(tmp_path, monkeypatch)
 def test_dcc_orch_gives_the_project_cli_the_data_root(tmp_path, monkeypatch):
     sys.path.insert(0, str(SRC))
     import dcc
-    monkeypatch.setenv("DCC_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("DCC_DATA_ROOT", raising=False)             # the owner's shell: dcc falls back to ~/.dcc
+    monkeypatch.setattr(dcc, "data_root", lambda: tmp_path)
     monkeypatch.setattr(dcc, "load_project", lambda pid: {})
     monkeypatch.setattr(dcc, "supervisor_info", lambda pid: {"launch": {"runtime_dir": str(tmp_path / "rt")}})
     seen = {}
