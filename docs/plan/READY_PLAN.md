@@ -24,7 +24,7 @@ CP8 records that no interactive session was running during the run (process list
 | # | Scenario (the owner, in the app) | Passes when |
 |---|---|---|
 | R1 | **Register a project:** (a) an existing local repository; (b) a clone from a URL. Configure autonomy, the worker tool and model, build and test commands, and the integration branch (default `nexus/integration`) | The project card shows Git state (branch, dirty files, remote, ahead/behind). Workers run at Low by default. A dirty checkout or missing tool is reported in plain words |
-| R2 | **Mission → plan → Low workers → principal review → owner approval → local merge to main → owner Push** | The diff is reviewed in the app. Approve merges `nexus/integration` → `main` locally. Push shows the commits and destination, asks for confirmation, is audited, and goes through Git Credential Manager |
+| R2 | **Mission → plan → Low workers → principal review → owner approval → local merge to main → owner Push** | The diff is reviewed in the app. Approve merges `nexus/integration` → `main` locally. Push shows the commits and destination, asks for confirmation, is audited, and goes through Git Credential Manager. *(COST)* The mission shows its cost: DeepSeek tokens and spend per task and in total, and the principal's Claude usage, each figure marked **measured** or **estimated** |
 | R3 | **Reject and rework:** the owner rejects with a note | The principal gets the note, rework happens, and the reworked change is approved and merged |
 | R4 | **Pause all autonomy, then resume** | Nothing new starts while paused, including after a supervisor restart; work resumes after |
 | R5 | **Out of credit** (DeepSeek balance at zero) → alert → top-up → **Resume DeepSeek** | Tasks are parked, not retried; one action resumes |
@@ -53,20 +53,21 @@ The critical path is marked **CP**.
 | ID | Work | Status today | Size (estimate) | Depends on | Who |
 |---|---|---|---|---|---|
 | **CP0** | Deploy the guards batch (D151–D154), the live protected-list check (counts only), Android labels and the adb check | Gate running | S | — | Principal |
-| **CP1** | **Scenario harness first:** an automated end-to-end test with stub providers that drives R1–R7 and R13–R15 through the API and launcher commands the app uses. A scenario that cannot pass yet is a **strict expected failure**: it fails the gate the moment it starts passing, until it is promoted to a required test | DONE (2026-12-09: `tests/test_ready_scenarios.py`, 4 required, 8 strict expected failures; R7 reboot is covered by the keeper tests, not yet by this harness) | M | CP0 | Principal (harness); workers (fixtures) |
+| **CP1** | **Scenario harness first:** an automated end-to-end test with stub providers that drives R1–R7 and R13–R15 through the API and launcher commands the app uses. A scenario that cannot pass yet is a **strict expected failure**: it fails the gate the moment it starts passing, until it is promoted to a required test | DONE (2026-12-09: `tests/test_ready_scenarios.py`, 5 required (including READY2 A: a mission sent as the app sends it is answered by the headless principal NEXUS starts; no scenario assumes an interactive session), 8 strict expected failures; R7 reboot is covered by the keeper tests, not yet by this harness) | M | CP0 | Principal (harness); workers (fixtures) |
 | **CP2** | **H1.3 project setup in the app** (after CP4, READY2 scheduling): register local or clone-from-URL, Git panel (branch, dirty, remote, ahead/behind, fetch/pull), autonomy, worker, build/test commands, integration branch, guards detected (D153) | PARTIAL (R6 wizard, stale) | L | CP1 | Workers (UI, vitest); principal (`dcc` wiring, Git, protected modules) |
 | **CP3** | **H1.4 approval and merge:** diff → approve/reject with a note (to the principal); merge `nexus/integration` → `main` locally, refusing a dirty checkout; owner Push button (commits and destination shown, confirmed, audited, never by an agent) | NOT STARTED | M–L | CP2 | Principal (merge, push, security); workers (UI) |
 | **CP4** | **H1.5 + H1.7 stable app and updates** (**moved ahead of CP2**): a built app outside the repository with **Start-menu and desktop shortcuts**; "Update NEXUS" runs snapshot → gate → promote → restart with progress, no ids; rollback | PARTIAL | M | CP1 | Principal (launcher, Tauri); workers (UI) |
 | **CP5** | **H1.6 from the app:** AndroidControl registered by the owner from the app; a small mission through R2 (not Mission 1, see §5) | NOT STARTED | S–M | CP2, CP3, CP4 | Owner, watched by the principal |
+| **CP12** | **Per-mission cost (owner mandate COST; critical path, required before CP9), measured without reading any content:** (1) DeepSeek tokens per model step are already in the content-free event store as `usage.observed` numbers, normalised from Kilo's structured step events (M1-A: 21 steps); aggregate per task and per mission, with Kilo's cost figure labelled *estimated (Kilo price table)*; (2) the DeepSeek balance read by NEXUS (never in a worker's environment) before and after each mission gives *measured* spend when missions do not overlap, and otherwise says so; this also delivers N3; (3) the headless principal's usage and cost from the Claude CLI's JSON result, labelled *estimated by CLI*, never shown as measured; (4) the app shows these per mission, each figure marked measured or estimated | STARTED (token counts already recorded) | S–M | CP1 | Principal (store, API); workers (UI) |
 | CP6 | Second project type (Python or web) through R1–R3 | NOT STARTED | S | CP5 | Owner |
 | CP7 | Guarded-project scenario R9 on a Teikningayfirferð clone or a synthetic repository with project guards | IMPLEMENTED (D152–D154) | S | CP0, CP2 | Principal, then owner |
-| **CP8** | **Real-provider qualification run** of R1–R15, recorded in EVIDENCE, with no interactive Claude Code session running (READY2 A) | NOT STARTED | M | CP2–CP7 | Principal (headless only) |
+| **CP8** | **Real-provider qualification run** of R1–R15, recorded in EVIDENCE, with no interactive Claude Code session running (READY2 A), and each mission's cost figures (CP12) | NOT STARTED | M | CP2–CP7 | Principal (headless only) |
 | **CP9** | **Owner trial (READY2 E, measurable):** at least 5 real missions over at least 3 days, on at least 2 projects, at least one of them work the owner would otherwise do by hand. Each mission shows its measured cost: DeepSeek spend and tokens; Claude usage as far as it can be measured honestly, otherwise "not measured". Friction log | NOT STARTED | (owner time) | CP8 | Owner |
 | **CP10** | **Must-fix items** from the friction log | — | unknown | CP9 | Principal and workers |
 | **CP11** | **"Ready" decision:** STATUS_AUDIT updated, DoD evidence | — | S | CP10 | Principal, owner decides |
 | N1 | Re-qualify the stale items (STATUS_AUDIT v2 §C): Medium workers and D119 under isolation, the sign-in check, the visual checkpoint, goals and modes, broker, ACP | STALE | S–M | CP0 | Principal (inside CP8 where possible) |
 | N2 | Cargo at Low (Rust tasks back to workers) | NOT STARTED | M | — | Principal; **later** unless it blocks |
-| N3 | DeepSeek balance in Connections | NOT STARTED | S | — | Workers; **later** |
+| N3 | DeepSeek balance in Connections | Folded into CP12 (COST) | S | — | With CP12 |
 
 **Later list** (not before "ready" unless it becomes a safety problem or blocks the critical path):
 - DeepSeek through the inference guard (D147 step 3, L);
@@ -99,7 +100,7 @@ then make pass.
 - **Cost:** about a day before visible features.
 
 **Approved order (READY2, with the owner's scheduling change):** CP0 → CP1 → **CP4** (built app on Start-menu and
-desktop shortcuts, Update NEXUS) → CP2 → CP3 → CP5–CP7 → CP8 → CP9 → CP10 → CP11.
+desktop shortcuts, Update NEXUS) → CP2 → CP3 → CP5–CP7, with **CP12** (per-mission cost) alongside and finished before CP9 → CP8 → CP9 → CP10 → CP11.
 
 **Estimated dates** (estimates, from the pace of 2026-12-07 to 12-09; the owner trial takes the days the owner gives
 it):

@@ -161,3 +161,27 @@ def test_r12_owner_alerts_are_served_to_the_app_and_clear(served):  # noqa: F811
     assert [a["id"] for a in get(srv, "/v1/alerts")[1]["alerts"]] == ["protected-list"]
     alerts.clear(root, "protected-list")
     assert get(srv, "/v1/alerts")[1]["alerts"] == []
+
+
+# READY2 A (works today) -------------------------------------------------------------------------------------------
+
+def test_ra_a_mission_from_the_app_is_answered_by_the_headless_principal(make_env):
+    """No interactive Claude Code session: the owner's mission goes in as the app sends it (an `owner_message` command
+    in mission mode), and NEXUS starts the headless principal (the stub here) itself, which answers it."""
+    import time
+    from test_authority_commands import SQLITE, cmd, store_of
+    e = make_env(extra=SQLITE, runtime={"auto_architect": True, "architect_stream_input": True})
+    (e.state / "architect_prompt.md").write_text("synthetic architect prompt\n", encoding="utf-8")
+    r, out = cmd(e, "owner_message", {"text": "Mission: add a timestamped export.", "mode": "mission"}, cid="c-ra-1")
+    assert r.returncode == 0 and out["state"] == "accepted", r.stderr
+    e.drive(lambda: (e.state / "architect-activations.json").exists())
+    end = time.time() + 30
+    while time.time() < end and not e.events("architect_run_ended"):
+        time.sleep(0.2)
+    s = store_of(e)
+    try:
+        m = s.owner_messages()[0]
+        assert m["state"] == "answered" and m["activation"], m
+        assert [x["run_id"][:5] for x in s.runs() if x["role"] == "principal"] == ["arch-"]   # started by NEXUS
+    finally:
+        s.close()
