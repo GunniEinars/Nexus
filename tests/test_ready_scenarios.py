@@ -123,10 +123,26 @@ def test_r5_out_of_credit_alert_and_one_action_resume(make_env, tmp_path, monkey
 
 # R6 ---------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=NOT_YET + " (H1.7: Update NEXUS from the app, no ids)")
-def test_r6_update_nexus_from_the_app_without_ids(tmp_path):
+def test_r6_update_nexus_from_the_app_without_ids(served, tmp_path):  # noqa: F811
+    """CP4: the app's Update panel reads GET /v1/update (labels, never ids) and starts the launcher's
+    `runtime update`; a failure before the switch changes nothing (the real run is CP8 evidence)."""
+    import nexusupdate as nu
+    srv, s, state = served
+    info = get(srv, "/v1/update")[1]
+    assert {"state", "steps", "current", "available", "rollback_to", "message"} <= set(info)
     r = dcc(tmp_path / "data", "runtime", "update", "--dry-run")
-    assert r.returncode == 0 and "snapshot" in r.stdout and "gate" in r.stdout
+    assert r.returncode == 0 and json.loads(r.stdout)["steps"][:4] == ["check", "gate", "snapshot", "promote"]
+    calls = []
+
+    def step(name):
+        def f(ctx):
+            calls.append(name)
+            if name == "gate":
+                raise nu.StepFailed("The tests did not pass.")
+        return f
+    out = nu.run(tmp_path, "update", nu.Steps(**{n: step(n) for n, _ in nu.UPDATE_STEPS}))
+    assert calls == ["check", "gate"] and "Nothing was changed" in out["message"]
+    assert not any(c in json.dumps(out) for c in ("runtime/", "a" * 12))
 
 
 # R13, R14, R15 ----------------------------------------------------------------------------------------------------

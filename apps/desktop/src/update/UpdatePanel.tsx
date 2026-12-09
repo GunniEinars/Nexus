@@ -132,7 +132,7 @@ export function UpdatePanel({ bridge }: { bridge: Bridge }): JSX.Element {
       {confirming === "update" && available && (
         <div className="confirm" role="alertdialog" aria-label="Confirm NEXUS update">
           <p>Update NEXUS to {available.label}?</p>
-          <p>Tests run first. If they fail, nothing changes. The app closes and reopens at the end.</p>
+          <p>Tests run first. If they fail, nothing changes. When it finishes, reopen NEXUS to use the new version.</p>
           <button className="btn primary" onClick={() => void start("nexus_update")} disabled={busy} autoFocus>
             {busy ? "Starting…" : "Confirm update"}
           </button>

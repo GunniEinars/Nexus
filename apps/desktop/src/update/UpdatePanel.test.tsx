@@ -58,7 +58,7 @@ describe("UpdatePanel", () => {
     const dialog = screen.getByRole("alertdialog", { name: "Confirm NEXUS update" });
     expect(dialog.textContent).toContain("Tests run first");
     expect(dialog.textContent).toContain("If they fail, nothing changes");
-    expect(dialog.textContent).toContain("The app closes and reopens at the end");
+    expect(dialog.textContent).toContain("reopen NEXUS to use the new version");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm update" }));
     await waitFor(() => expect(bridge.controls.map((c) => c.action)).toEqual(["nexus_update"]));
