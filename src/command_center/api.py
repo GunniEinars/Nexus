@@ -222,7 +222,13 @@ class Backend:
     def supervisor(self, pid: str) -> dict:
         import orch  # liveness check (pid + creation time); importing does not configure anything
         state = self._pdir(pid) / "state"
-        info: dict = {"running": False, "pid": None, "last_tick": None, "paused": (state / "PAUSE").exists(),
+        # D139 (DEMO finding): the owner's global switch pauses every supervisor, so it is reported here too
+        # (an unreadable switch file counts as paused, as the supervisor itself treats it).
+        project_paused = (state / "PAUSE").exists()
+        everything_paused = (self.root / "autonomy-paused.json").exists()
+        info: dict = {"running": False, "pid": None, "last_tick": None, "paused": project_paused or everything_paused,
+                      "paused_by": ("owner: all autonomy" if everything_paused else "project") if
+                      (project_paused or everything_paused) else None,
                       "stop_requested": (state / "STOP").exists(), "runtime": None}
         try:
             spid, start = (state / "supervisor.pid").read_text().split()
@@ -1123,6 +1129,34 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self.backend.services())
             if parts == ["v1", "providers"]:  # D113: provider usage policies (read-only)
                 return self._send(200, self.backend.providers())
+            if parts == ["v1", "autonomy"]:  # D139: the "Pause all autonomy" switch (read-only; set by the owner)
+                f = self.backend.root / "autonomy-paused.json"
+                try:
+                    st = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+                except (OSError, ValueError):
+                    st = {"paused": True, "reason": "unreadable switch file (fail closed)"}
+                return self._send(200, {"paused": bool(st), "since": (st or {}).get("since"),
+                                        "reason": (st or {}).get("reason")})
+            if parts == ["v1", "alerts"]:  # D152/D154: owner alerts (read-only; they clear themselves)
+                import alerts
+                return self._send(200, {"alerts": alerts.active(self.backend.root)})
+            if parts == ["v1", "provider-holds"]:  # D148: providers out of credit (read-only; resumed by the owner)
+                import credit
+                return self._send(200, {"holds": [h for h in credit.holds(self.backend.root) if h]})
+            if parts == ["v1", "gates"]:  # D144: gates waiting for the host heavy lane or a quiet CPU (read-only)
+                import orch
+                waiting = []
+                for f in sorted((self.backend.root / "gates" / "waiting").glob("*.json")):
+                    try:
+                        w = json.loads(f.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    st = w.get("pid_start")
+                    if w.get("pid") and not orch.alive(int(w["pid"]), None if st in (None, "None") else int(st)):
+                        continue  # its gate process is gone
+                    waiting.append({k: w.get(k) for k in ("who", "kind", "reason", "head", "since", "waited_min",
+                                                          "max_wait_min", "can_run_anyway")})
+                return self._send(200, {"waiting": waiting})
             if parts == ["v1", "projects"]:
                 return self._send(200, {"projects": self.backend.projects()})
             if parts == ["v1", "host"]:

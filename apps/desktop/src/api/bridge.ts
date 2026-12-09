@@ -11,7 +11,32 @@ import type { ActivationInfo, CheckpointCreateResult, CheckpointRecord, Checkpoi
 export type Unsubscribe = () => void;
 export type ProjectAction = "validate" | "init" | "archive" | "restore" | "list";
 /** Launcher actions (Tauri dcc_control). host_discover re-runs read-only discovery of this computer (D59). */
-export type ControlAction = "supervisor_start" | "supervisor_stop" | "api_start" | "api_restart" | "host_discover";
+export type ControlAction = "supervisor_start" | "supervisor_stop" | "api_start" | "api_restart" | "host_discover"
+  | "autonomy_pause" | "autonomy_resume"  // D139: the owner's "Pause all autonomy" switch
+  | "gate_run_anyway"  // D144: the owner's audited override for gates waiting on a busy CPU
+  | "provider_resume_deepseek";  // D148: after a top-up, release the DeepSeek credit hold (owner, audited)
+
+/** D139: `GET /v1/autonomy` (read-only; the switch is set through the launcher). */
+export interface AutonomyInfo { paused: boolean; since: string | null; reason: string | null }
+
+/** D144: a test gate waiting for the host heavy lane ("lane") or a quiet CPU ("cpu"); `GET /v1/gates` (read-only). */
+export interface GateWaiting {
+  who: string; kind: "lane" | "cpu"; reason: string | null; head: string | null; since: string | null;
+  waited_min: number | null; max_wait_min: number | null; can_run_anyway: boolean | null;
+}
+export interface GatesInfo { waiting: GateWaiting[] }
+
+/** D148: a provider that refused for lack of credit; `GET /v1/provider-holds` (read-only). */
+export interface ProviderHold {
+  provider: string; label?: string; since?: string; message?: string; refusals?: number; first?: string;
+  last?: string; reason?: string;
+}
+export interface ProviderHoldsInfo { holds: ProviderHold[] }
+
+/** D152/D154: owner alerts (`GET /v1/alerts`, read-only); they clear themselves when the condition is gone. */
+export interface OwnerAlert { id: string; message: string | null; since: string | null; last?: string | null;
+  count?: number | null }
+export interface AlertsInfo { alerts: OwnerAlert[] }
 
 export interface StreamStatus {
   state: "connecting" | "live" | "reconnecting" | "closed";
@@ -76,6 +101,14 @@ export interface Bridge {
   /** R13D: keeper health and the service interpreter (`GET /v1/services`). Read-only. An older API without the
    *  route resolves to null so the panel can say the data is not available. */
   services(): Promise<ServicesInfo | null>;
+  /** D139: whether the owner paused all autonomy (every project and principal). An older API resolves to null. */
+  autonomy(): Promise<AutonomyInfo | null>;
+  /** D144: test gates waiting for the host heavy lane or a quiet CPU. An older API resolves to null. */
+  gates(): Promise<GatesInfo | null>;
+  /** D148: providers out of credit (dispatch to them paused). An older API resolves to null. */
+  providerHolds(): Promise<ProviderHoldsInfo | null>;
+  /** D152/D154: owner alerts. An older API resolves to null. */
+  alerts(): Promise<AlertsInfo | null>;
   /** R14F: the principal activation allowance report (`GET /v1/projects/{id}/activations`, D106). Read-only and
    *  content-free. An older API without the route resolves to null so the panel can say it is not available. */
   activations(projectId: string): Promise<ActivationInfo | null>;
@@ -351,6 +384,22 @@ export class TauriBridge implements Bridge {
   /** R13D: keeper/service health. An older API without the route answers 404, which `getOrNull` maps to null. */
   services(): Promise<ServicesInfo | null> {
     return this.getOrNull<ServicesInfo>("/v1/services");
+  }
+
+  autonomy(): Promise<AutonomyInfo | null> {
+    return this.getOrNull<AutonomyInfo>("/v1/autonomy");
+  }
+
+  gates(): Promise<GatesInfo | null> {
+    return this.getOrNull<GatesInfo>("/v1/gates");
+  }
+
+  providerHolds(): Promise<ProviderHoldsInfo | null> {
+    return this.getOrNull<ProviderHoldsInfo>("/v1/provider-holds");
+  }
+
+  alerts(): Promise<AlertsInfo | null> {
+    return this.getOrNull<AlertsInfo>("/v1/alerts");
   }
 
   /** R14F: the principal activation report. An older API without the route answers 404, mapped to null. */
@@ -662,6 +711,14 @@ export class FakeBridge implements Bridge {
                              previews?: Record<string, PreviewsInfo>;
                              /** R13D: the `GET /v1/services` payload; null/absent = old API without the route. */
                              servicesInfo?: ServicesInfo | null;
+                             /** D139: the autonomy switch; absent = old API without the route. */
+                             autonomyInfo?: AutonomyInfo | null;
+                             /** D144: waiting gates; absent = old API without the route. */
+                             gatesInfo?: GatesInfo | null;
+                             /** D148: provider holds; absent = old API without the route. */
+                             providerHoldsInfo?: ProviderHoldsInfo | null;
+                             /** D152/D154: owner alerts; absent = old API without the route. */
+                             alertsInfo?: AlertsInfo | null;
                              /** R14B: checkpoint payloads keyed "<project>:<task>"; null/absent = old API. */
                              checkpointsInfo?: Record<string, CheckpointsInfo | null>;
                              /** R14F: activation reports keyed by project id; null/absent = old API without the route. */
@@ -720,6 +777,14 @@ export class FakeBridge implements Bridge {
     this.controls.push({ action, projectId });
     const error = this.controlErrors[action];
     if (error) throw new Error(error);
+    if (action === "autonomy_pause") this.data.autonomyInfo = { paused: true, since: "2026-12-08T10:00:00Z", reason: "owner" };
+    if (action === "autonomy_resume") this.data.autonomyInfo = { paused: false, since: null, reason: null };
+    if (action === "provider_resume_deepseek" && this.data.providerHoldsInfo) {
+      this.data.providerHoldsInfo = { holds: this.data.providerHoldsInfo.holds.filter((h) => h.provider !== "deepseek") };
+    }
+    if (action === "gate_run_anyway" && this.data.gatesInfo) {
+      this.data.gatesInfo = { waiting: this.data.gatesInfo.waiting.filter((w) => w.kind !== "cpu") };
+    }
     return `${action} ok`;
   }
 
@@ -824,6 +889,18 @@ export class FakeBridge implements Bridge {
   /** R13D: an old API without the route is seeded as null (the view's "not available" state). */
   async services(): Promise<ServicesInfo | null> {
     return this.data.servicesInfo ?? null;
+  }
+  async autonomy(): Promise<AutonomyInfo | null> {
+    return this.data.autonomyInfo ?? null;
+  }
+  async gates(): Promise<GatesInfo | null> {
+    return this.data.gatesInfo ?? null;
+  }
+  async providerHolds(): Promise<ProviderHoldsInfo | null> {
+    return this.data.providerHoldsInfo ?? null;
+  }
+  async alerts(): Promise<AlertsInfo | null> {
+    return this.data.alertsInfo ?? null;
   }
   /** R14F: an old API without the route is seeded as null (the panel's "not available" state). */
   async activations(projectId: string): Promise<ActivationInfo | null> {

@@ -951,8 +951,8 @@ REQUIREMENTS SD15–SD22. Interpretation in D90; D91 covers the supervisor fix.
 
 - **Owner's report:** the owner updated the Antigravity application and signed in with a personal Google account.
   The application was still open during this check.
-- **The NEXUS binary is unchanged:** `~\.nexus-toolsgy.5.25gy.exe` still has SHA-512 `e1fed5a7…`. There is
-  no other CLI install (`%LOCALAPPDATA%gyin` absent).
+- **The NEXUS binary is unchanged:** `~\.nexus-tools\agy\1.5.25\agy.exe` still has SHA-512 `e1fed5a7…`. There is
+  no other CLI install (`%LOCALAPPDATA%\agy\bin` absent).
 - **`agy usage`:** auto-update disabled, no API-key or ADC variables, no inference. Exit 0. Output:
   `Gemini Models<TAB>Weekly Limit Remaining<TAB>100%<TAB>2026-12-13T17:37:53Z`. **The CLI recognises the owner's
   sign-in.**
@@ -1686,3 +1686,416 @@ R21A: files=8 out_of_scope=['apps/desktop/src/views/ConnectionsView.test.tsx'] f
 - The fixture-armed check passed.
 - The normal run on the real screen: 64 checks, 0 failed; the three principal-mode checks passed.
 - Both runs closed their instance gracefully and released the lane.
+
+
+## D125 sign-in qualification: PASSED (2026-12-08, owner reboot and sign-in)
+
+- **Owner observation:** no console windows, no flashes, no focus stealing.
+- **Process evidence (read-only, nothing started by the principal):**
+  - OS boot 07:50:43Z; Winlogon 7001 sign-in 07:51:07Z; explorer.exe 07:51:08Z.
+  - `pythonw.exe "C:\Users\goe\.dcc\bin\dcc.py" keeper run` pid 19680 started 07:55:13Z, parent explorer.exe
+    (pid 9452). This is the Startup-folder shortcut; the principal starts only `python.exe`.
+  - keeper pid 16468 (`pythonw.exe`) 07:55:14Z, logged `started … pythonw.exe`.
+  - dcc-auto supervisor pid 12324 07:55:18Z (keeper log `restarted` 07:55:52Z, after readiness).
+  - nexus-r6-units supervisor pid 12664 07:55:53Z (log 07:55:57Z).
+  - local API pid 22496 07:55:58Z (log `restarted … the owner keeps it`).
+- The supervisors of `dcc`, `nexus-m1-qual` and `toy-calc` stayed down: each had a STOP file from an intentional stop.
+  This is correct, but the keeper status labels them `ok` (cosmetic defect, STATUS_AUDIT §D).
+- Windows ran the Startup item about 4 min after sign-in.
+- Full audit: `docs/status/STATUS_AUDIT_2026-12-08.md`.
+
+## R22GO: the owner's conditions on R22A, and a disclosed principal incident (2026-12-08)
+
+**Conditions met (canonical principal; branch `integ/r22a`).**
+- `tests/test_r22go_credentials.py` has 6 tests. Each one also checks the legitimate path (D26):
+  - **Local API:** there is no credential route. GET returns 404, POST returns 405, and a `set_credential` command
+    kind returns 400. `/v1/providers`, `/v1/autonomy` and `/v1/projects` still answer.
+  - **Remote gateway:** there is no credential route for a paired, confirmed device. `/r/v1/projects` still answers.
+  - **After a save:** no file under the data folder holds the key, in UTF-8, in UTF-16 or as its tail. The metadata
+    file holds only `name` and `set_utc`; the length field `chars` was removed from `credstore.set_secret`.
+  - **Failed save:** no key is printed, whether the store refuses the key (too long) or fails itself (the
+    credentials folder is a file). A save afterwards succeeds.
+  - **Tauri capabilities:**
+    - one window, `main`;
+    - one capability file, `default.json`, with windows `["main"]` and no `remote`;
+    - every permission is `allow-*`, and every command is declared in `build.rs`, which matches `generate_handler!`;
+    - the credential commands are granted only there.
+  - **Launcher:** the argv is `credentials set <name> --stdin`, and the key goes on stdin with `CREATE_NO_WINDOW`.
+    The native code has no print, log or tracing macro outside its tests.
+- `ServiceKeys.test.tsx`: after a save, the key is not in `localStorage`, `sessionStorage` or cookies, and unrelated
+  storage is kept.
+
+**Incident (principal, disclosed to the owner).**
+- While copying AndroidControl to `C:/Users/goe/Build/AndroidControl-nexus`, robocopy was not on PATH.
+- The next step, a PowerShell `Get-ChildItem <path> -Recurse`, was given a path that did not exist. It listed
+  `C:/Users/goe/Build` recursively (file names only).
+- The principal stopped its own background task. No file contents were read, nothing was sent anywhere, and
+  `C:/Users/goe/Build` is not in OneDrive.
+- The copy was then done with Python `shutil.copytree` from the exact source path.
+- **Rule kept:** no recursive listing without an explicit root that has been checked to exist.
+
+## AndroidControl-nexus: first commit and the one-time first push (2026-12-08, owner mandates GITID, PUSH1)
+
+- **Identity (GITID).** The global Git identity is `GunniEinars` / `194919830+GunniEinars@users.noreply.github.com`,
+  set by the canonical principal on the owner's instruction. The NEXUS repositories are unaffected: canonical passes
+  its identity per commit, and dcc-auto has its own local agent identity.
+- **First commit (the owner's).** `b3680f15bac9b98f67bd6675006517c386a59787`, "Initial import of AndroidControl
+  (NEXUS working copy)".
+  - Author and committer are the owner identity; there is no NEXUS author.
+  - It has 29 files and a clean working tree.
+  - Secrets scan of the staged blobs, read through Git: 28 text files scanned, `gradle-wrapper.jar` skipped as
+    binary. The only hits are the two `.gitignore` keystore exclusions.
+  - `gradle-wrapper.jar` SHA-256 is `498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17`
+    (Gradle 8.11.1). It has not been compared with Gradle's published checksum, which needs the network.
+- **Push (PUSH1, one-time).**
+  - The owner authorized this single push and confirmed it in their own words at 2026-12-08T10:55:46Z. It is not a
+    standing permission; later pushes stay owner actions (the Push button, H1.4).
+  - The principal ran `git -C C:\Users\goe\Build\AndroidControl-nexus push -u origin main` once. It exited 0 with no
+    sign-in window: Git Credential Manager was already signed in. Output:
+    `To https://github.com/GunniEinars/AndroidControl.git / * [new branch] main -> main / branch 'main' set up to
+    track 'origin/main'.`
+  - `git ls-remote origin` shows `refs/heads/main` and `HEAD` at `b3680f15bac9b98f67bd6675006517c386a59787`. Local
+    `main...origin/main` is in sync.
+  - NEXUS stores no token; authentication went through Git Credential Manager.
+
+
+## BACKUP1: full-history scan of canonical before an off-site backup (2026-12-08, canonical principal, read-only)
+
+- **Remotes:** canonical has none. dcc-auto's only remote is canonical on this disk.
+- **Repository facts:**
+  - SHA-1 objects.
+  - main has 688 commits; 702 commits are reachable from all refs.
+  - `.git` is 73 MB on disk (60 MB of it loose objects, 1.6 MB packed).
+- **Scan scope:**
+  - 2,353 blobs, about 96 MB uncompressed, under 1,003 paths, every blob reachable from any ref.
+  - Matches were printed masked.
+  - The guard's real `protected_roots.json` is not configured on this host, so only the built-in patterns were used.
+- **Credentials:** none.
+  - Every `sk-…` and assigned-secret hit is a synthetic test value, for example `sk-live-must-never-be-returned` in
+    `tests/test_codex_adapter.py`.
+  - No private keys, AWS, GitHub, Groq, Google or Slack tokens, or JWTs.
+- **Never-commit files:** none, in any commit:
+  - `privacy/protected_roots.json`, `authorized_corpora.json`, `identifier_vocab.json`;
+  - a real `command_center.json`;
+  - state or data folders, logs, `arch-logs`, databases or key files.
+- **Documents and large files:**
+  - 190 images: app icons, brand art and NEXUS UI screenshots. Samples show only NEXUS's own projects and local paths.
+  - No PDF, Office or CAD files.
+  - The largest blob is 1.2 MB (a brand PNG).
+- **Disclosed to the owner, and accepted for a private repository (D143):**
+  - `Gunnar Örn Einarsson <goe@verkis.is>` is author on 322 commits and committer on 326;
+  - "Verkís" appears once, in the RGSEARCH verbatim mandate;
+  - "Teikningayfirferð" appears in `IMPLEMENTATION_BASELINE.md`;
+  - `C:\Users\goe` paths appear in about 40 reports and docs;
+  - the Claude provider fixtures carry old session ids (up to 10 each).
+- **Identities:**
+  - `DCC managed agent <agent@dcc.invalid>`: 377;
+  - `NEXUS principal <principal@nexus.invalid>`: 1;
+  - `test <test@example.invalid>`: 1;
+  - `Command Center extraction <owner@localhost.invalid>`: 1.
+
+## G24: vitest starved when run alongside pytest (2026-12-08, canonical principal)
+
+- **Run 1** (vitest in parallel with pytest, while an unrelated heavy test job was running outside NEXUS):
+  - exit 1;
+  - 72 of 85 files reported, with 765 tests and 0 failed;
+  - 13 never reported: `App`, `CheckpointsPanel`, `GoalForm`, `conversationLoad`, `TerminalView`, `ActivityView`,
+    `ConnectionsView`, `PrincipalWorkspace`, `QualityView`, `RunInspector`, `SettingsView`, `TeamBuilder`,
+    `TeamView` (the heavy full-view jsdom suites).
+- **Run 2** (in parallel with pytest): exit 1, 1042 passed and 1 failed.
+  - `App.test.tsx` › "sends an owner message from the principal workspace as a command": `findByText("Needs
+    attention")` timed out after testing-library's default 1 s.
+- **Alone on `0323a16`:** 85 of 85 files, 1043 passed and 1 skipped, exit 0. tsc clean.
+- **Cause:**
+  - CPU starvation. Vitest's default pool uses all 14 cores for jsdom environments (about 60% of tracked time) while
+    pytest and an outside job ran.
+  - Lookups with a 1 s budget time out, and workers that cannot start or finish within vitest's limits leave their
+    files unreported.
+  - It is not a product defect.
+- **Remedy:** D144, a host heavy lane with serial gates and a bounded vitest pool and timeouts.
+
+## BACKUP2 execution: serial gates, promotion, the first off-site push and the bundle (2026-12-08, canonical principal)
+
+**Serial gates (D144, `dcc gate run`, host heavy lane).**
+- **`0a2854c`:** pytest 1881 passed, tsc clean, vitest 86/86 files (1047 passed, 1 skipped). The cargo step could not
+  start: Windows resolves the program with the parent's PATH, not the step's. The verdict was `failed`, correctly.
+  Fixed in `aedffd8`.
+- **`aedffd8`: passed.** Record: `~/.dcc/gates/20261208T123202+0000-aedffd8d807f/gate.json`.
+  - The gate waited about 0.5 min because the CPU was 71% busy, then started at 58.5%.
+  - pytest 1882 passed (19.5 min), tsc clean, vitest 86/86 files (1047 passed, 1 skipped), cargo 15 passed.
+  - Head and tracked tree were the same before and after.
+  - One second after the gate started, a pytest run outside NEXUS began (Store Python 3.12,
+    `tests/test_f1_sealed_history.py`, another project). This is the disclosed limit of the CPU check.
+- **Earlier refusal.** Promotion of `0323a16bb815` was refused: 1782 passed and 2 failed, the R22GO Tauri checks on a
+  snapshot without desktop sources. Fixed by D145.
+
+**Promotion and restart.**
+- `aedffd8d807f` was promoted at 12:57:57Z: 1793 passed, 18 skipped. It ran without `PYTHONPATH`; promotion now
+  finds the test site itself.
+- **Restarted:**
+  - the dcc-auto supervisor (pid 24972);
+  - the nexus-r6-units supervisor (pid 21528);
+  - the API, whose `/v1/health` reports serving `aedffd8d807f`, not stale; `/v1/gates` answers;
+  - the keeper, which reports enabled and running.
+
+**First off-site push (BACKUP2 one-time authorization).**
+- **Remote:** `backup` = `https://github.com/GunniEinars/Nexus.git`, private. It is named `backup`, not `origin`, so
+  nothing that assumes `origin` uses it.
+- **Command:** `git push backup refs/heads/main:refs/heads/main
+  refs/tags/baseline/extraction-cf7f226:refs/tags/baseline/extraction-cf7f226`. Exit 0, with no sign-in window
+  (Git Credential Manager was already signed in):
+  `* [new branch] main -> main`, `* [new tag] baseline/extraction-cf7f226 -> baseline/extraction-cf7f226`.
+- GitHub accepted the history as it is, including the `goe@verkis.is` author email.
+- **`git ls-remote backup`:**
+  - `HEAD` and `refs/heads/main` are `aedffd8d807f20f702ab66fed0fa452bd2b56305`, the same as local `main`;
+  - the tag `baseline/extraction-cf7f226` is object `f57d26e5…`, which peels to commit `cf7f226f…`.
+- Nothing else was pushed: no dcc-auto, no `integ/*` or other local branches, no `dccauto/*` refs.
+
+**Bundle (second copy, for the owner's external drive).**
+- **Path:** `C:\Users\goe\Backups\nexus\nexus-main-aedffd8-20261208.bundle` (the folder was created).
+- **Size:** 47,049,386 bytes. **SHA-256:** `3f7e3e6c61842441f16ea620cede86202d9c8736c758480b54889a3866d6829c`.
+- **`git bundle verify`:** "records a complete history", sha1, okay.
+- **Heads:** `refs/heads/main` `aedffd8d…` and `refs/tags/baseline/extraction-cf7f226`.
+
+**Escape-slip repair (found while fixing the gate summary).**
+- Patch scripts passed through shell heredocs had turned `\b`, `\a`, `\1` and `\3` into control characters in:
+  - `dcc.py`, the gate step-summary regex, so it showed a hint line instead of the counts;
+  - `tests/test_r22go_credentials.py`, the "no message is built from the key" regex, which matched nothing and passed
+    vacuously;
+  - EVIDENCE (the agy paths), MANDATES (the PYRT row) and CURRENT_STATE (the launcher path).
+- All are restored. The R22GO tests still pass with a working regex.
+- `tests/test_docs_integrity.py::test_no_control_characters_in_tracked_text` now guards every tracked text file.
+
+## BACKUP: the owner's second copy of the bundle (2026-12-08, owner)
+
+- The owner copied `nexus-main-aedffd8-20261208.bundle` to an external USB drive (`D:\Forritun\Nexus bundle copy\`).
+- The owner verified it with `Get-FileHash`: the SHA-256 matches
+  `3f7e3e6c61842441f16ea620cede86202d9c8736c758480b54889a3866d6829c`.
+
+## D146 mutation run: survivor report (2026-12-08, canonical principal, `dcc gate mutate`)
+
+**Full catalogue on `f0b92c96fa37`.** Record: `~/.dcc/gates/20261208T141413+0000-mutate-f0b92c96fa37/mutate.json`.
+Run in a throwaway worktree under the host lane: **18 killed, 1 survived**, 0 baseline failures, 0 invalid. Every
+baseline passed (exit 0).
+
+| Mutation | Verdict | Mutated run |
+|---|---|---|
+| privacy-guard-fail-open | killed | 1 failed |
+| scope-check-ignores-out-of-scope | killed | 1 failed |
+| merge-gate-head-moved-during-run | killed | 1 failed, 6 passed |
+| merge-gate-exit-code | killed | 1 failed, 1 passed |
+| **credential-route-leak (as first written)** | **survived** | 4 passed |
+| credential-stored-in-clear | killed | 1 failed |
+| owner-only-integrate | killed | 1 failed, 22 passed |
+| owner-only-archive | killed | 1 failed |
+| owner-only-gate-override | killed | 1 failed, 15 passed |
+| path-boundary-fail-open | killed | 1 failed |
+| path-boundary-tailscale-exe | killed | 1 failed |
+| low-worker-tailscale-deny | killed | 1 failed, 3 passed |
+| autonomy-pause-dispatch | killed | 1 failed |
+| autonomy-pause-wake-up (H1.0) | killed | 1 failed |
+| api-host-check | killed | 1 failed |
+| gateway-signature-omits-body | killed | 1 failed, 49 passed |
+| worktree-profile-root | killed | 1 failed, 13 passed |
+| host-lane-ignores-project-lanes | killed | 1 failed |
+| tauri-extra-permission | killed | 1 failed |
+
+**The survivor.**
+- The mutation gave every route DeepSeek's variable names. The test's only other route (`ollama`) has no saved key,
+  so nothing changed and the test still passed.
+- The test never covered a second keyed provider, which is where misrouting shows.
+- **Fixed in `2a3f42c`:**
+  - The test registers a second route (`openrouter`). With only a DeepSeek key saved, that route receives nothing;
+    with its own key, the key goes only into `OPENROUTER_API_KEY`.
+  - The catalogue splits the case into `credential-route-misnamed` and a real cross-provider leak,
+    `credential-route-leak` (any route fetching DeepSeek's key).
+- **Rerun on `2a3f42cffb5f`:** both killed
+  (`~/.dcc/gates/20261208T143215+0000-mutate-2a3f42cffb5f/mutate.json`).
+
+**State.**
+- **All 20 catalogued safety areas killed.** Between `f0b92c9` and `2a3f42c` only the credential test and the
+  catalogue changed, so the other 18 verdicts stand.
+- A full catalogue run is repeated at the release gate.
+
+**Not catalogued, and why:**
+- `inference_guard.py`: no production path (D147).
+- The content-free-guard template: removed as dead (D146).
+- The owner's global Kilo plugin: belongs to another project.
+
+**Load-sensitive test (G24 class).** `tests/test_gateway.py::test_g6g_concurrent_appends_from_two_states_keep_a_contiguous_chain`
+failed once in an ad-hoc run, while an unrelated heavy job (the Formatting project) was running. It passed alone. It
+is recorded, not yet changed.
+
+## H1.0 live demonstration: "Pause all autonomy" on the real install (2026-12-08 14:38–14:46 UTC, owner mandate DEMO)
+
+Canonical principal. Runtime `aedffd8d807f`. Projects dcc-auto and nexus-r6-units. The owner approved one real
+principal activation.
+
+**Timeline (UTC).**
+
+| Time | What happened |
+|---|---|
+| 14:38:46 | **Baseline.** dcc-auto: 162 activations, last 03:24:44. nexus-r6-units: 12, last 21:13:54 the day before. Both supervisors on `aedffd8d807f`. |
+| 14:39:08 | `dcc autonomy pause --reason "H1.0 live qualification (owner mandate DEMO)"`. `/v1/autonomy` reports paused. |
+| 14:39:50 | nexus-r6-units `supervisor.json` reports `paused: true`. |
+| 14:39:58 | dcc-auto `supervisor.json` reports `paused: true`. |
+| 14:40:09 | One owner message accepted through the local API (`desktop-h10-demo-144008`, the app's command path). |
+| 14:40:21 | The supervisor records it as `owner_instruction`, a principal trigger. It stays pending; no activation. |
+| 14:41:31–14:42:45 | Both supervisors restarted while paused, with the launcher commands the app's Start/Stop buttons run (`dcc supervisor stop/start <id>`). |
+| 14:44:57 | The new processes (dcc-auto pid 25776, nexus-r6-units pid 2928) report `paused: true` on every tick: **the pause is persisted**. No new activation in either project (dcc-auto 162, nexus-r6-units 12). The trigger is still pending. |
+| 14:45:17 | `dcc autonomy resume`. |
+| 14:45:31 | **The pending trigger wakes the principal** (legitimate path): nexus-r6-units activation 13, events `["…owner_instruction-11"]`. |
+| 14:45:44 | The principal replies `H1.0 ack` (`message.final`, seq 1375). The message state is `answered`. |
+| 14:45:46 | `architect_run_ended`, exit 0, session `3b0de2a0-9eea-4880-b407-adb27b55129d`. |
+
+**Result.**
+- While paused: no principal wake-up despite a pending trigger, in either project, before and after a supervisor
+  restart.
+- Resuming woke the principal on exactly that trigger. dcc-auto recorded no activation in the window.
+- **H1.0 is qualified live.** It is also proven by the catalogued mutations `autonomy-pause-wake-up` and
+  `autonomy-pause-dispatch`, both killed (D146).
+
+**Gap found and fixed.**
+- During the pause, the API's per-project `supervisor.paused`, which the app shows, still read `false`. It reflected
+  only the project's own `PAUSE` file; the supervisors' own status files were correct.
+- The fix reports the global switch as `paused: true, paused_by: "owner: all autonomy"`. It comes with a test and
+  the catalogue entry `api-reports-global-pause`.
+
+## H1.2 qualification: workers at Low with the owner-project toolchain (2026-12-08 19:40–21:00 UTC, canonical principal)
+
+**Setup.**
+- **Medium baseline.** The AndroidControl clone built offline at Medium with the installed Gradle 8.11.1 and JDK
+  17.0.19: `BUILD SUCCESSFUL` in 2 min 39 s. `testDebugUnitTest` was NO-SOURCE (the project has no tests).
+- **Test path at Medium.** A throwaway worktree with one trivial JUnit test ran offline: 1 test, 0 failures. JUnit
+  4.13.2 and hamcrest are in the cache. The worktree was removed and the clone's `main` is unchanged.
+- **Projects** registered by CLI, qualification only:
+  - `nexus-low-qual`: a clone of canonical `integ/h12`; Node plus a read-only `node_modules` link.
+  - `androidcontrol`: `C:\Users\goe\Build\AndroidControl-nexus`, base `nexus/qualification`; JDK, Gradle, the
+    read-only cache, the SDK as environment.
+  - Both are `restricted-workers`, agent Python 3.14.10, no principal, one worker.
+  - Their supervisors ran on runtime snapshots of `integ/h12` (`288db813510f`, then `484af36ee229`). The promoted
+    runtime was unchanged.
+
+**Containment probe at Low** (androidcontrol sandbox; `whoami /groups` reports `Mandatory Label\Low`).
+- **PATH:** agent `bin`, `jdk17\bin`, `gradle-8.11.1\bin`, the agents' Git `2.52.0\cmd`, and System32 / Windows /
+  PowerShell.
+- **Refused:**
+  - listing `C:\Users\goe\.dcc\credentials` (WinError 5); no credential file is even visible;
+  - writing `C:\Users\goe\.gradle\…` and `C:\Users\goe\Android\…` (Errno 13);
+  - `adb version` by name and `shutil.which("adb")` (not found);
+  - `tailscale version` by name (not found). The absolute path is not installed on this host.
+- **Succeeded (D26):**
+  - `java -version` (17.0.19);
+  - `gradle --offline --version` (8.11.1);
+  - writing the agent's own Gradle home;
+  - reading SDK platform 34 and the read-only cache (`modules-2`);
+  - `git --version`, `python --version` (3.14.10).
+- **Disclosed:** `C:\Users\goe\Android\platform-tools\adb.exe version` by absolute path **ran** at Low (exit 0,
+  "Android Debug Bridge version 1.0.41"). See D150: a proposed no-read-up label, for the owner to decide.
+
+**Worker tasks** (real `deepseek/deepseek-flash` workers at Low; dispatched 19:50; host cap 2 workers).
+
+| Task | Worker | Result |
+|---|---|---|
+| Q-PY | `credit.provider_label` plus `tests/test_credit_label.py`; done 19:52; in scope | Principal rerun at Low on `3917efe`: **3 passed** |
+| Q-VT | `creditText.ts` plus its vitest test; done 19:54; in scope | Worker found the default config loader fails with EPERM on read-only `node_modules/.vite-temp`, which proves the link is read-only to Low. Principal rerun at Low on `3a2cef1` with `--configLoader runner`: **1 file, 2 tests passed** |
+| Q-AC | `QualificationTest.kt`; done 20:13; in scope | Worker's literal command failed (aapt2 path over 260 characters, from the qualification's long scratch `agents_root`); it passed only with an aapt2 override |
+
+**Q-AC, principal reruns of the literal command** (`gradle.bat --offline --no-daemon testDebugUnitTest
+assembleDebug`, at Low, on `2d0b0bc`):
+1. With the short `agents_root` `C:\Users\goe\.nexus-agents\androidcontrol-qual`, aapt2 is fixed, but
+   `validateSigningDebug` was AccessDenied on `C:\Users\goe\.android\debug.keystore.lock`. Java's home is the
+   Windows profile; Low was correctly refused.
+2. With the fix (`ANDROID_USER_HOME` in the agent folder, runtime `484af36ee229`): **`BUILD SUCCESSFUL` in 3 min
+   10 s**.
+   - `QualificationTest`: tests=1, failures=0, errors=0.
+   - `app-debug.apk` 5,571,179 bytes.
+   - The debug keystore was created in the agent's `home\.android`. The owner's `~/.android` files are unchanged
+     (last written 16:34).
+
+**After.**
+- Q-PY, Q-VT and Q-AC are set to `HOLD` ("qualification only: parked, never merged"). The qualification supervisors
+  are stopped.
+- AndroidControl clone: `main` and `nexus/qualification` are both still `b3680f1`; `origin/main` on GitHub is still
+  `b3680f1` (nothing pushed); `q-ac` is parked in `~/.dcc/projects/androidcontrol/worktrees/wt-q-ac`.
+
+**Findings fixed** (D150, each tested and catalogued):
+- the runner config loader for vitest;
+- `ANDROID_USER_HOME`;
+- sandbox runs under the host lane, with the marker passed to Low;
+- sandbox output on a cp1252 console.
+## KILOSCOPE: NEXUS's footprint in the owner's global Kilo config, removed (2026-12-09 13:00–13:30 UTC, canonical principal)
+
+- **Read-only investigation.**
+  - `~/.config/kilo` was inventoried by file name; `kilo.jsonc` versions were compared with secret values masked.
+  - `kilo debug config` (7.8.40) showed the global NEXUS plugin and `external_directory "*": "ask"` in every folder.
+- **Change (owner-approved, steps 1, 2 and 4):**
+  1. `plugin/nexus-path-boundary.js` was moved to `nexus-path-boundary.js.removed-20261209`, outside the loaded
+     folder.
+  2. `kilo.jsonc` was backed up to `kilo.jsonc.bak-20261209-kiloscope`. Line 10, `"*": "ask"`, became `"*": "allow"`.
+     `diff` shows exactly that line, and the size went from 18,083 to 18,085 bytes.
+     - **Disclosed:** a first attempt rewrote the file with doubled line endings (`\r\r\n`). It was detected
+       immediately by `diff`, restored from the backup taken seconds earlier, and redone byte-exact.
+  4. D151, tests and catalogue entries.
+- **After, `kilo debug config` in a neutral folder:**
+  - `plugin`: `content-free-guard.js`, `@kilocode/kilo-indexing`, `@kilocode/plugin-atomic-chat`;
+  - `external_directory`: `"*": "allow"` plus the two `_pre_ai_worktrees\wt-perf-pub-1` allows;
+  - 11 bash rules (unchanged).
+- **Reverse leakage.**
+  - With a NEXUS-owned empty `XDG_CONFIG_HOME` and a NEXUS `KILO_CONFIG`, `kilo debug config` lists only the NEXUS
+    boundary and the two built-ins, with no global permissions.
+  - Without it, the owner's `content-free-guard.js` and global permissions were loaded into a NEXUS Medium worker.
+- **Project scoping verified on scratch folders:** `<project>/.kilo/plugin/` and `<project>/kilo.jsonc` apply only
+  in that project; `.opencode/plugin` is not loaded.
+- **Inventory:** see the D151 table.
+- **Not read:** the Teikningayfirferð repository or its data, and the content of its guard plugin.
+
+## D151–D154 deployed: worker isolation, protected locations, target-repository guards, hard labels (2026-12-09, canonical principal)
+
+**Owner steps (RESUME).**
+- **A (push allow rule):** not written by the principal. The session's permission classifier had blocked the push,
+  and writing an allow rule for itself would pursue the same outcome. The exact `.claude/settings.local.json`
+  content was given to the owner to paste; the file is covered by the owner's global Git ignore.
+- **B:** `kilo debug config` in the Teikningayfirferð folder showed:
+  - `plugin`: the global `content-free-guard.js`, that project's own new `.kilo/plugin/content-free-guard.js`, and
+    Kilo's two built-ins;
+  - `external_directory`: `"*": "allow"` plus its two `_pre_ai_worktrees` entries.
+  - No NEXUS plugin. Nothing else in that repository was read.
+- **C:** `~/.config/kilo/AGENTS.md` holds general engineering rules, with no project-specific content. It is now
+  copied into each NEXUS worker's isolated Kilo config folder.
+
+**Gate and catalogue.**
+- **Batch `0084185`:** 15 of 16 new mutations killed. One survivor, `device-prefix-not-normalized`. The gate failed
+  with 3 real failures: the new Rust-at-Low check pre-empted the profile refusal.
+- **Fixed in `c26f096`.** Its gate passed at 42.8 % CPU (normal profile): pytest 1957, tsc clean, vitest 1052 passed
+  and 1 skipped, cargo 15, no load-related reruns.
+- **The survivor** is an equivalent mutant. The real-path check resolves every `\\.\` form through the deepest
+  existing ancestor, at least the drive. It is removed from the catalogue and recorded under `_equivalent`; the
+  catalogue holds 48 entries.
+
+**Promotion.** `c26f096a5ff9` was promoted at 17:38 UTC: 1866 passed, 20 skipped. The supervisors (dcc-auto,
+nexus-r6-units), the API and the keeper were restarted on it.
+
+**Live checks on the owner's real list** (`~/.dcc/config.json` `protected_lists`, one list; counts only, nothing
+printed):
+- **Hashed worker file:** 19 roots (including the list file) and 96 markers (including spellings); no plaintext in
+  the file.
+- **Plugin with only that file:** all 19 listed locations refused, including the list file itself. An ordinary path
+  is allowed, and no refusal names a protected folder.
+- **Keeper label pass at start:**
+  - protected roots: 9 checked, 8 applied, 1 already labelled, 0 failed;
+  - Android: 2 checked, 2 applied;
+  - no alert.
+- **Low listing of the 9 existing roots:** 9 of 9 refused (`PermissionError`, Unicode-safe Python probe at Low).
+  - The owner's Medium listing: 9 of 9 work.
+  - Control: an unlabelled folder lists at Low.
+  - (`cmd dir` at Low reported the denial as "File Not Found".)
+- **adb:** `platform-tools` is labelled; `adb version` through a Low `cmd` is denied; the owner's `adb version`
+  works.
+
+**Findings during the batch.**
+- **No-read-up does stop a Low shell from running a labelled program.** A Low child started directly by a Medium
+  parent still runs it, because the image is opened with the creator's rights; a worker always starts programs from
+  its own Low shell. The label also carries NX, as a second layer.
+- **`git status` reports untracked folders as a single entry** (`?? .claude/`); the copied-guard filter now lists
+  untracked files one by one (`-uall`).

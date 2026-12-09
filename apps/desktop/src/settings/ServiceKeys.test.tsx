@@ -87,6 +87,29 @@ describe("ServiceKeys", () => {
     expect(container.textContent ?? "").not.toContain(SECRET);
   });
 
+  it("keeps the key out of browser storage after a save (R22GO)", async () => {
+    localStorage.setItem("nexus.unrelated", "kept");                    // legitimate storage use is untouched
+    const bridge = bridgeWith([DEEPSEEK, GROQ]);
+    render(<ServiceKeys bridge={bridge} />);
+
+    const input = (await screen.findByLabelText("Groq (GroqCloud) key")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: SECRET } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Groq (GroqCloud)" }));
+    await waitFor(() => expect(bridge.setCredentialCalls).toHaveLength(1));
+    await waitFor(() => expect(within(rowFor("Groq (GroqCloud)")).getByText(/^Saved /)).toBeTruthy());
+
+    for (const store of [localStorage, sessionStorage]) {
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i) ?? "";
+        expect(k).not.toContain(SECRET);
+        expect(store.getItem(k) ?? "").not.toContain(SECRET);
+      }
+    }
+    expect(document.cookie).not.toContain(SECRET);
+    expect(localStorage.getItem("nexus.unrelated")).toBe("kept");
+    localStorage.removeItem("nexus.unrelated");
+  });
+
   it("shows the launcher's error text when saving fails, and clears the field", async () => {
     const bridge = bridgeWith([DEEPSEEK, GROQ]);
     bridge.credentialSetErrors.groq = "the key is empty, too long or has line breaks";

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-api-preview-control"
+description = "Enables the api_preview_control command without any pre-configured scope."
+commands.allow = ["api_preview_control"]
+
+[[permission]]
+identifier = "deny-api-preview-control"
+description = "Denies the api_preview_control command without any pre-configured scope."
+commands.deny = ["api_preview_control"]

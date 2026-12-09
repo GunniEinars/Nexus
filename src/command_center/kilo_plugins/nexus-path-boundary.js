@@ -25,7 +25,8 @@
 // This is an in-process guard of the agent harness, not an operating-system boundary: a shell command can hide a path
 // (variables, encoding) from any text check. It removes the accidental and the obvious; OS-level containment is the
 // restricted-workers profile (Low integrity).
-import { readFileSync, realpathSync, existsSync } from "node:fs"
+import { readFileSync, realpathSync, existsSync, statSync } from "node:fs"
+import { createHash } from "node:crypto"
 import { homedir } from "node:os"
 import { dirname, join, resolve, isAbsolute } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -53,7 +54,9 @@ const HOME_SHORTHAND = /(?:^|[\s"'=(])~(?=[\\/\s"']|$)|\$home\b|\$env:(?:userpro
 
 function norm(p) {
   let s = String(p).replace(/\\/g, "/")
-  s = s.replace(/^\/\/\?\/(?:unc\/)?/i, (m) => (/unc/i.test(m) ? "//" : ""))
+  s = s.replace(/^\/\/[?.]\/(?:unc\/)?/i, (m) => (/unc/i.test(m) ? "//" : ""))   // \\?\, \\.\ and \\?\UNC\
+  // D152 (PROTLIST 3): a local administrative share is the local drive (\\localhost\c$\x, \\127.0.0.1\c$\x)
+  s = s.replace(/^\/\/(?:localhost|127\.0\.0\.1|\[?::1\]?)\/([a-z])\$(?=\/|$)/i, (_, d) => `${d}:`)
   s = s.replace(/^\/([a-z])(?=\/|$)/i, (_, d) => `${d}:`)          // Git Bash /c/... form
   s = s.replace(/\/+$/, "")
   if (/^[a-z]:$/i.test(s)) s += "/"
@@ -180,6 +183,69 @@ function stringsOf(args) {
 }
 
 // Returns a refusal message, or null when the call may run.
+// D152 (owner mandate PROTLIST): locations another project protects. The supervisor writes only salted hashes of the
+// owner's lists (roots and markers) into NEXUS_PROTECTED_FILE; this plugin never sees the names, re-reads the file when
+// it changes, and refuses a match with a message that names nothing. A configured file that cannot be read refuses
+// every call (fail closed).
+const PROTECTED_HIT = "NEXUS path boundary: this location is protected by the owner's list (another project's " +
+  "data); refused. Do not search for it or work around it."
+let protState = { mtime: -1, data: null, broken: false }
+
+function tnorm(s) {
+  return String(s).replace(/\\/g, "/").toLowerCase()
+}
+
+function protectedData() {
+  const f = process.env.NEXUS_PROTECTED_FILE
+  if (!f) return null
+  try {
+    const m = statSync(f).mtimeMs
+    if (m !== protState.mtime) protState = { mtime: m, data: JSON.parse(readFileSync(f, "utf-8")), broken: false }
+  } catch {
+    protState = { mtime: -1, data: null, broken: true }
+  }
+  return protState
+}
+
+function protectedHit(texts, paths) {
+  const st = protectedData()
+  if (st === null) return null
+  if (st.broken || !st.data) return "NEXUS path boundary: the owner's protected-locations list is unavailable; refused (fail closed)."
+  const { salt, roots = [], markers = [], marker_lengths = [] } = st.data
+  const hash = (s) => createHash("sha256").update(salt + "\n" + s, "utf8").digest("hex")
+  const R = new Set(roots)
+  const M = new Set(markers)
+  const candidates = []
+  for (const p of paths) {  // as written (.. resolved by the caller) and as the real long path (junctions, 8.3 names)
+    candidates.push(p)
+    try { const r = realOf(resolve(norm(p))); if (r) candidates.push(r) } catch { /* the written form is still checked */ }
+  }
+  for (const p of candidates) {
+    let cur = norm(p)
+    for (let guard = 0; cur && guard < 256; guard++) {
+      if (R.has(hash(cur))) return PROTECTED_HIT
+      if (/^[a-z]:\/$/.test(cur) || cur === "/") break
+      const i = cur.lastIndexOf("/")
+      if (i < 0) break
+      cur = i <= 2 && /^[a-z]:/.test(cur) ? cur.slice(0, 2) + "/" : cur.slice(0, i)
+    }
+  }
+  for (const raw of [...texts, ...candidates.map(norm)]) {  // raw text, and the resolved real paths
+    const t = tnorm(raw)
+    for (const L of marker_lengths) {
+      for (let i = 0; i + L <= t.length; i++) if (M.has(hash(t.slice(i, i + L)))) return PROTECTED_HIT
+    }
+  }
+  return null
+}
+
+function allStrings(v, out = []) {
+  if (typeof v === "string") out.push(v)
+  else if (Array.isArray(v)) v.forEach((x) => allStrings(x, out))
+  else if (v && typeof v === "object") Object.values(v).forEach((x) => allStrings(x, out))
+  return out
+}
+
 function decide(tool, args, directory) {
   const t = String(tool ?? "").toLowerCase()
   const recursive = RECURSIVE_TOOLS.has(t)
@@ -187,6 +253,20 @@ function decide(tool, args, directory) {
   if (!recursive && !shell && !FILE_TOOLS.has(t)) return null
   const allow = allowList()
   const base = expandHome(directory || process.cwd())
+  {  // D152: the owner's protected locations, before every other rule
+    const a0 = args ?? {}
+    const texts = allStrings(a0)
+    const paths = [base]
+    if (shell) {
+      const cmd = String(a0.command ?? a0.cmd ?? "")
+      for (const p of shellPaths(cmd)) paths.push(resolve(base, expandHome(p)))
+      if (a0.workdir ?? a0.cwd) paths.push(resolve(base, expandHome(a0.workdir ?? a0.cwd)))
+    } else {
+      for (const p of stringsOf(a0)) paths.push(resolve(base, expandHome(p)))
+    }
+    const hit = protectedHit(texts, paths)
+    if (hit) return hit
+  }
   const session = judge(base, base, allow)
   if (session && session.broad) {
     return `NEXUS path boundary: this session's working directory is ${session.why}; open the project folder instead ` +

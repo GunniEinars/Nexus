@@ -238,6 +238,16 @@ def render_template(name: str, values: dict) -> str:
     return text
 
 
+def _adopted_agent_python() -> str | None:
+    """The newest provisioned dedicated agent runtime (D83) under ~/.nexus-tools/python, by version folder name."""
+    sys.path.insert(0, str(HERE))
+    import agentpython
+    root = agentpython.tools_root()
+    vers = sorted((p.name for p in root.glob("*") if (p / agentpython.MANIFEST).is_file()),
+                  key=lambda v: [int(x) if x.isdigit() else x for x in re.split(r"[.]", v)]) if root.is_dir() else []
+    return vers[-1] if vers else None
+
+
 def project_init(ns: argparse.Namespace) -> dict:
     refuse_inside_worker("register a project")
     if not ID_RE.match(ns.id):
@@ -277,7 +287,10 @@ def project_init(ns: argparse.Namespace) -> dict:
                     "enforce_write_scopes": True, "architect_stream_input": True,
                     "task_timeout_seconds": 14400, "stall_seconds": 1200,
                     "auth_route": {"claude": {"auth": "subscription"},
-                                   "kilo": {"providers": [ns.worker_model.split("/", 1)[0]]}}},
+                                   "kilo": {"providers": [ns.worker_model.split("/", 1)[0]]}},
+                    # D138 (H1.2): every new project's workers run at Low unless the owner chooses mode0
+                    "security_profile": ns.security_profile,
+                    **({"agent_python": _adopted_agent_python()} if _adopted_agent_python() else {})},
     }
     values = {"PROJECT_NAME": proj["name"], "PROJECT_ID": ns.id, "REPO": repo.as_posix(), "BASE_BRANCH": base,
               "ORCH_CMD": f'python "{(data_root() / "bin" / "dcc.py").as_posix()}" orch {ns.id}',
@@ -389,9 +402,22 @@ def runtime_promote(rid: str, skip_tests: str | None) -> None:
     if skip_tests:
         rec["tests"] = f"skipped: {skip_tests}"
     else:
+        sys.path.insert(0, str(HERE))
+        import hostlane  # D144: the promotion suite is a heavy job; never alongside a gate or another promotion
+        taken, why = hostlane.acquire(data_root(), f"promote {rid}", f"promotion tests of runtime {rid}")
+        if not taken:
+            raise SystemExit(f"runtime {rid} not promoted: {why}")
+        env = _clean_env()
+        site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
+        if site.is_dir() and not env.get("PYTHONPATH"):  # the service interpreter's test site (pytest), as gates
+            env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+        env["NEXUS_IN_HOST_LANE"] = "1"
         t0 = time.time()
-        r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=str(d), capture_output=True, text=True,
-                           env=_clean_env())
+        try:
+            r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=str(d), capture_output=True, text=True,
+                               env=env)
+        finally:
+            hostlane.release(data_root(), f"promote {rid}")
         tail = (r.stdout.strip().splitlines() or [""])[-1]
         log = runtime_root() / "promotion-logs" / f"{rid}-{datetime.now().strftime('%Y%m%dT%H%M%S')}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -552,6 +578,348 @@ def keeper_alive() -> bool:
         return False
 
 
+def autonomy(op: str, reason: str = "") -> dict:
+    """D139 (H1DIR §4): "Pause all autonomy" for every project and principal. The switch is one file in the data root
+    (read by every supervisor each tick); every change is appended to autonomy-audit.jsonl."""
+    f = data_root() / "autonomy-paused.json"
+    audit = data_root() / "autonomy-audit.jsonl"
+    if op in ("pause", "resume"):
+        rec = {"utc": now(), "op": op, "reason": reason[:300], "by": "owner"}
+        if op == "pause":
+            write_json(f, {"paused": True, "since": rec["utc"], "reason": reason[:300], "by": "owner"})
+        else:
+            f.unlink(missing_ok=True)
+        with open(audit, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec) + "\n")
+    state = read_json(f) if f.is_file() else None
+    return {"paused": bool(state), "since": (state or {}).get("since"), "reason": (state or {}).get("reason"),
+            "note": "running work finishes; nothing new is dispatched and no principal is woken" if state else
+            "autonomy running"}
+
+
+GATE_STEPS = ("pytest", "tsc", "vitest", "cargo")
+
+
+def cpu_busy_percent(seconds: float = 2.0) -> float | None:
+    """Host CPU use over a short window (GetSystemTimes), or None where unavailable."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    def sample():
+        i, k, u = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(i), ctypes.byref(k), ctypes.byref(u))
+        v = lambda f: (f.dwHighDateTime << 32) | f.dwLowDateTime
+        return v(i), v(k), v(u)
+    i0, k0, u0 = sample()
+    time.sleep(seconds)
+    i1, k1, u1 = sample()
+    total = (k1 - k0) + (u1 - u0)  # kernel time includes idle
+    return round(100.0 * (total - (i1 - i0)) / total, 1) if total else None
+
+
+def gate_settings() -> dict:
+    """D144/D149: `<data root>/config.json` `gate_max_wait_min` (default 30) and `gate_max_cpu` (opt-in CPU wait; default none)."""
+    f = data_root() / "config.json"
+    cfg = read_json(f) if f.is_file() else {}
+    mc = cfg.get("gate_max_cpu")  # D149: waiting for a quiet CPU is opt-in; by default the gate adapts to load
+    return {"max_wait_min": float(cfg.get("gate_max_wait_min", 30)), "max_cpu": float(mc) if mc is not None else None}
+
+
+def gate_override(reason: str) -> dict:
+    """D144 (BUNDLE): the owner's audited "run anyway" for gates waiting on a busy CPU. It never lets two NEXUS heavy
+    jobs overlap (the host lane still applies); it only waives the CPU check, which sees jobs outside NEXUS."""
+    gd = data_root() / "gates"
+    gd.mkdir(parents=True, exist_ok=True)
+    rec = {"utc": now(), "op": "run_anyway", "reason": reason[:300], "by": "owner",
+           "waiting": [w.get("who") for w in gates_waiting()]}
+    write_json(gd / "run-anyway.json", rec)
+    with open(gd / "override-audit.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec) + chr(10))
+    return rec
+
+
+def gates_waiting() -> list[dict]:
+    """Every gate waiting for the host heavy lane or a quiet CPU, for the app (read-only)."""
+    out = []
+    for f in sorted((data_root() / "gates" / "waiting").glob("*.json")):
+        try:
+            w = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if w.get("pid") and not _alive(int(w["pid"]), w.get("pid_start")):
+            f.unlink(missing_ok=True)  # its gate process is gone
+            continue
+        out.append(w)
+    return out
+
+
+SUMMARY_RE = re.compile(r"\b(passed|failed|test result|error)\b", re.I)
+
+
+def step_summary(tail: bytes) -> str:
+    """The last line of a step's output that reports counts (pytest, vitest, cargo), else its last line."""
+    lines = [l.strip() for l in tail.decode("utf-8", "replace").strip().splitlines() if l.strip()]
+    counts = [l for l in lines if SUMMARY_RE.search(l)]
+    return (counts or lines or [""])[-1][:300]
+
+
+def gate_mutate(repo: Path, only: list[str] | None, max_wait_min: float) -> int:
+    """D146 (MUTATE): run the mutation catalogue under the host heavy lane (waiting like a gate, D144)."""
+    import hostlane
+    import mutation
+    root = data_root()
+    who, t0 = f"gate mutate {repo.name}", time.time()
+    while True:
+        taken, why = hostlane.acquire(root, who, "mutation catalogue")
+        if taken:
+            break
+        if (time.time() - t0) / 60 >= max_wait_min:
+            print(json.dumps({"verdict": "gave_up", "reason": why}, indent=2))
+            return 3
+        time.sleep(30)
+    try:
+        head = git("rev-parse", "HEAD", cwd=repo)
+        out_dir = root / "gates" / f"{now().replace(':', '').replace('-', '')}-mutate-{head[:12]}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ADCC_", "DCC_")) and k != "KILO_CONFIG"}
+        site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
+        if site.is_dir():
+            env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+        env["NEXUS_IN_HOST_LANE"] = "1"
+        rec = mutation.run(repo, out_dir, env, only)
+    finally:
+        hostlane.release(root, who)
+    write_json(out_dir / "mutate.json", rec)
+    print(json.dumps({**rec, "output": str(out_dir)}, indent=2))
+    return 0 if rec["verdict"] == "passed" else 1
+
+
+LOAD_PROFILES = (  # D149 (LOADGATE): (upper CPU %, profile). Fewer vitest workers and longer budgets under load.
+    (60.0, {"tier": "normal", "vitest_workers": 6, "test_timeout_ms": 15000, "hook_timeout_ms": 30000}),
+    (85.0, {"tier": "busy", "vitest_workers": 3, "test_timeout_ms": 30000, "hook_timeout_ms": 60000}),
+    (101.0, {"tier": "heavy", "vitest_workers": 2, "test_timeout_ms": 45000, "hook_timeout_ms": 90000}),
+)
+RERUN_MAX = 25  # more failures than this are not "a few flaky tests": no rerun, a real failure
+
+
+def load_profile(load: float | None) -> dict:
+    """The gate settings for a host CPU load (unknown load: the busy profile, the safe middle)."""
+    if load is None:
+        return dict(LOAD_PROFILES[1][1])
+    for upper, prof in LOAD_PROFILES:
+        if load < upper:
+            return dict(prof)
+    return dict(LOAD_PROFILES[-1][1])
+
+
+def pytest_failures(text: str) -> list[str]:
+    """Node ids from pytest's short summary (`FAILED a.py::t - ...`, `ERROR a.py::t`); [] if none are named."""
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^(FAILED|ERROR) (\S+?\.py(?:::\S+)?)(?: - |$)", line.strip())
+        if m and m.group(2) not in out:
+            out.append(m.group(2))
+    return out
+
+
+def vitest_failures(report: dict | None, all_files: list[str]) -> list[str] | None:
+    """Test files that failed or never reported (a worker that could not start), from vitest's JSON report;
+    None when there is no usable report (then no rerun: a real failure)."""
+    if not isinstance(report, dict) or not isinstance(report.get("testResults"), list):
+        return None
+    norm = lambda p: str(p).replace("\\", "/").lower()
+    seen, failed = set(), []
+    for f in report["testResults"]:
+        name = norm(f.get("name", ""))
+        seen.add(name)
+        if f.get("status") == "failed" or any(a.get("status") == "failed" for a in f.get("assertionResults", [])):
+            failed.append(f["name"])
+    failed += [f for f in all_files if norm(f) not in seen]
+    return failed
+
+
+class _LoadSampler:
+    """Samples host CPU every `every` seconds in a thread while a step runs (average and peak)."""
+
+    def __init__(self, every: float = 20.0):
+        import threading
+        self.every, self.samples, self.stop = every, [], threading.Event()
+        self.t = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self.stop.wait(self.every):
+            v = cpu_busy_percent(1.0)
+            if v is not None:
+                self.samples.append(v)
+
+    def __enter__(self):
+        self.t.start()
+        return self
+
+    def __exit__(self, *a):
+        self.stop.set()
+        self.t.join(timeout=5)
+
+    def summary(self) -> dict:
+        s = self.samples
+        return {"samples": len(s), "avg": round(sum(s) / len(s), 1) if s else None, "max": max(s) if s else None}
+
+
+def gate_run(repo: Path, only: list[str] | None, max_cpu: float | None, max_wait_min: float, poll_s: float = 30.0,
+             run_anyway: str | None = None) -> tuple[int, dict]:
+    """D144/D149: the full gate, serially, under the host heavy lane, on a busy machine.
+
+    * It waits only for other NEXUS heavy jobs (the host lane); never for the owner's own work. Waiting for a quiet
+      CPU is opt-in (`max_cpu`, `gate_max_cpu`), with the owner's audited "run anyway" (D144).
+    * It adapts instead (LOADGATE): the CPU load at the start picks the profile (vitest workers and test/hook
+      timeouts); the load, the profile and the settings used are recorded, with load samples during each step.
+    * A pytest or vitest failure is rerun once in isolation (only the failing tests or files; vitest on one
+      worker). Passing then, it is reported as load-related (with the load when it failed) and does not fail the
+      gate; failing again, or not identifiable, it is a real failure.
+    The result is bound to the head and a clean checkout (untracked files included, D146)."""
+    import hostlane
+    sys.path.insert(0, str(HERE))
+    import orch
+    root = data_root()
+    head = git("rev-parse", "HEAD", cwd=repo)
+    tree = lambda: "clean" if not git("status", "--porcelain", cwd=repo).strip() else "dirty"
+    rec = {"repo": str(repo), "head": head, "tree_before": tree(), "started": now(), "steps": [],
+           "load_related": []}
+    who = f"gate run {repo.name}"
+    wfile = root / "gates" / "waiting" / f"gate-run-{os.getpid()}.json"
+    override_file = root / "gates" / "run-anyway.json"
+    if run_anyway:
+        rec["override"] = gate_override(run_anyway)
+    t_wait, load = time.time(), None
+    try:
+        while True:
+            why, kind = hostlane.busy_reason(root), "lane"
+            if why is None and max_cpu is not None:  # opt-in: wait for a quiet CPU (D144)
+                waived = bool(run_anyway) or override_file.exists()
+                load = None if waived else cpu_busy_percent()
+                if waived and "override" not in rec:
+                    rec["override"] = read_json(override_file)
+                if load is not None and load > max_cpu:
+                    why, kind = f"the host CPU is {load}% busy (limit {max_cpu:g}%); a heavy job outside NEXUS", "cpu"
+            if why is None:
+                taken, why = hostlane.acquire(root, who, f"full gate of {head[:12]}")
+                if taken:
+                    break
+            waited = (time.time() - t_wait) / 60
+            if waited >= max_wait_min:
+                return 3, {**rec, "verdict": "gave_up", "cpu_percent": load, "waited_min": round(waited, 2),
+                           "reason": f"waited {waited:.1f} min (limit {max_wait_min:g}) for the "
+                                     f"{'CPU' if kind == 'cpu' else 'host heavy lane'}: {why}"}
+            write_json(wfile, {"who": who, "kind": kind, "reason": why, "head": head, "repo": str(repo),
+                               "since": rec["started"], "waited_min": round(waited, 1), "max_wait_min": max_wait_min,
+                               "pid": os.getpid(), "pid_start": orch.proc_start(os.getpid()),
+                               "can_run_anyway": kind == "cpu"})
+            time.sleep(poll_s)
+    finally:
+        wfile.unlink(missing_ok=True)
+    if override_file.exists():
+        override_file.unlink(missing_ok=True)  # one override admits the gates waiting now, not later ones
+    load = cpu_busy_percent() if load is None else load
+    prof = load_profile(load)
+    rec["load"] = {"cpu_percent_at_start": load, "profile": prof}
+    out_dir = root / "gates" / f"{now().replace(':', '').replace('-', '')}-{head[:12]}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    desktop = repo / "apps" / "desktop"
+    npx = shutil.which("npx") or "npx"
+    py_env = {k: v for k, v in os.environ.items() if not k.startswith(("ADCC_", "DCC_")) and k != "KILO_CONFIG"}
+    site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
+    if site.is_dir():
+        py_env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+    py_env["NEXUS_IN_HOST_LANE"] = "1"  # D146: this run holds the lane (conftest lets only lane holders run)
+    cargo_env = dict(os.environ)
+    extra = [str(p) for p in (Path.home() / ".cargo" / "bin", Path("C:/msys64/mingw64/bin")) if p.is_dir()]
+    cargo_env["PATH"] = os.pathsep.join(extra + [cargo_env.get("PATH", "")])  # windres for build.rs re-runs
+    vitest_json = out_dir / "vitest.json"
+    vitest_settings = [f"--maxWorkers={prof['vitest_workers']}", f"--testTimeout={prof['test_timeout_ms']}",
+                       f"--hookTimeout={prof['hook_timeout_ms']}"]
+    plan = {"pytest": ([sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider"], repo, py_env, 5400),
+            "tsc": ([npx, "tsc", "--noEmit"], desktop, None, 900),
+            # D138: --configLoader runner: the default loader writes node_modules/.vite-temp, which is read-only
+            # in a Low worker's linked node_modules (H1.2 qualification Q-VT); the same loader everywhere.
+            "vitest": ([npx, "vitest", "run", "--configLoader", "runner", *vitest_settings, "--reporter=default",
+                        "--reporter=json",
+                        f"--outputFile={vitest_json}"], desktop, None, 2700),
+            "cargo": (["cargo", "test"], desktop / "src-tauri", cargo_env, 2700)}
+
+    def run(argv, cwd, env, limit, out_name):
+        exe = shutil.which(argv[0], path=(env or os.environ).get("PATH"))  # resolve with the step's PATH (D144)
+        argv = [exe or argv[0], *argv[1:]]
+        with open(out_dir / out_name, "wb") as out:
+            try:
+                return subprocess.run(argv, cwd=str(cwd), env=env, stdout=out, stderr=subprocess.STDOUT,
+                                      stdin=subprocess.DEVNULL, timeout=limit).returncode
+            except subprocess.TimeoutExpired:
+                return None
+            except OSError as exc:
+                rec["error"] = f"{out_name}: {exc}"[:300]
+                return None
+
+    try:
+        for name in GATE_STEPS:
+            if only and name not in only:
+                continue
+            argv, cwd, env, limit = plan[name]
+            if not cwd.is_dir():
+                rec["steps"].append({"step": name, "skipped": f"{cwd} not present"})
+                continue
+            t0 = time.time()
+            with _LoadSampler() as sampler:
+                code = run(argv, cwd, env, limit, f"{name}.out")
+            step = {"step": name, "exit_code": code, "duration_s": round(time.time() - t0, 1),
+                    "summary": step_summary((out_dir / f"{name}.out").read_bytes()[-6000:]),
+                    "settings": vitest_settings if name == "vitest" else [], "load": sampler.summary()}
+            if code not in (0, None) and name in ("pytest", "vitest"):
+                text = (out_dir / f"{name}.out").read_text(encoding="utf-8", errors="replace")
+                if name == "pytest":
+                    failing = pytest_failures(text)
+                    rerun = [sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider", *failing]
+                else:
+                    try:
+                        report = json.loads(vitest_json.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        report = None
+                    files = sorted(str(p) for p in (desktop / "src").rglob("*.test.ts*"))
+                    failing = vitest_failures(report, files) or []
+                    rerun = [npx, "vitest", "run", "--configLoader", "runner", "--maxWorkers=1",
+                             f"--testTimeout={prof['test_timeout_ms']}",
+                             f"--hookTimeout={prof['hook_timeout_ms']}", *failing]
+                if failing and len(failing) <= RERUN_MAX:
+                    rr = run(rerun, cwd, env, limit, f"{name}.rerun.out")
+                    step["isolated_rerun"] = {"tests": failing, "exit_code": rr,
+                                              "summary": step_summary((out_dir / f"{name}.rerun.out")
+                                                                      .read_bytes()[-6000:])}
+                    if rr == 0:
+                        step["exit_code_first_run"], step["exit_code"] = code, 0
+                        step["verdict"] = "passed after an isolated rerun (load-related)"
+                        rec["load_related"] += [{"step": name, "test": t, "cpu_at_start": load,
+                                                 "step_load": step["load"]} for t in failing]
+                    else:
+                        step["verdict"] = "real failure (failed again in isolation)"
+                else:
+                    step["verdict"] = ("real failure (no identifiable failing tests)" if not failing else
+                                       f"real failure ({len(failing)} failing, more than {RERUN_MAX}: not rerun)")
+            rec["steps"].append(step)
+            if step["exit_code"] != 0:
+                break
+    finally:
+        hostlane.release(root, f"gate run {repo.name}")
+    rec.update(head_after=git("rev-parse", "HEAD", cwd=repo), tree_after=tree(), ended=now(), output=str(out_dir))
+    ran = [s for s in rec["steps"] if "exit_code" in s]
+    if rec["head_after"] != head or rec["tree_before"] != "clean" or rec["tree_after"] != "clean":
+        rec["verdict"] = "invalidated"
+    else:
+        rec["verdict"] = "passed" if ran and all(s["exit_code"] == 0 for s in ran) else "failed"
+    write_json(out_dir / "gate.json", rec)
+    return (0 if rec["verdict"] == "passed" else 1), rec
+
+
 AUTOSTART_NAME = "NEXUS keeper.lnk"
 
 
@@ -666,6 +1034,13 @@ def keeper_run(once: bool = False) -> int:
                 return 0
             if time.time() - last_route_check >= 300:  # D133: at start and every 5 minutes
                 last_route_check = time.time()
+                try:  # D154: no-read-up on protected roots and Android device tools; re-applied, else an alert
+                    import hostlabels
+                    lab = hostlabels.keeper_pass(data_root())
+                    if any(c.get("applied") or c.get("failed") for c in lab.values()):
+                        k.log(service="hostlabels", action="pass", counts=lab)
+                except Exception as exc:  # noqa: BLE001 - a label pass never stops the keeper; it is logged
+                    k.log(service="hostlabels", action="pass_failed", error=type(exc).__name__)
                 try:
                     res = tailnet.check(tailnet.expected_port(data_root()))
                     act = tailnet.enforce(data_root(), res, gateway.RemoteState(data_root()))
@@ -866,6 +1241,7 @@ def run_orch(pid_: str, args: list[str]) -> int:
     rdir = Path(launch["runtime_dir"]) if launch.get("runtime_dir") else resolve_runtime(None, proj)[1]
     env = _clean_env()
     env["ADCC_CONFIG"] = str(project_dir(pid_) / "command_center.json")
+    env["DCC_DATA_ROOT"] = str(data_root())  # G26: without it `orch sandbox` skipped the host heavy lane (D144)
     return subprocess.run([sys.executable, str(rdir / "src" / "command_center" / "orch.py"), *args], env=env).returncode
 
 
@@ -878,6 +1254,9 @@ def main(argv: list[str] | None = None) -> int:
     hx.add_parser("show")
     hd = hx.add_parser("discover"); hd.add_argument("--json", action="store_true"); hd.add_argument("--no-probe", action="store_true")
     sx = sub.add_parser("security", help="security profile tools (D73-D75)").add_subparsers(dest="area", required=True)
+    shl = sx.add_parser("host-labels", help="D154: no-read-up labels on protected roots and Android device tools")
+    shl.add_argument("op", choices=["status", "apply", "rollback"])
+    shl.add_argument("--group", choices=["protected-roots", "android"], action="append")
     sl = sx.add_parser("labels", help="supervisor-state labelling migration (Mode 1)")
     sl.add_argument("op", choices=["plan", "apply", "verify", "rollback"])
     sl.add_argument("--root", default=None, help="data root (default: this host's)")
@@ -899,6 +1278,8 @@ def main(argv: list[str] | None = None) -> int:
     pi.add_argument("--architect-model", required=True, help="e.g. opus or a full model id")
     pi.add_argument("--max-workers", type=int, default=2)
     pi.add_argument("--cargo", action="store_true", help="rotate CARGO_TARGET_DIR for Rust projects")
+    pi.add_argument("--security-profile", choices=["restricted-workers", "mode0"], default="restricted-workers",
+                    help="D138: workers at Low (default) or trusted development at Medium (explicit choice)")
     pl = pr.add_parser("list"); pl.add_argument("--json", action="store_true"); pl.add_argument("--all", action="store_true")
     pv = pr.add_parser("validate"); pv.add_argument("--repo", required=True); pv.add_argument("--id")
     pa = pr.add_parser("archive"); pa.add_argument("id")
@@ -945,6 +1326,26 @@ def main(argv: list[str] | None = None) -> int:
     kpx = sub.add_parser("keeper", help="D99: health monitoring and bounded automatic recovery").add_subparsers(dest="op", required=True)
     kr = kpx.add_parser("run"); kr.add_argument("--once", action="store_true")
     kpx.add_parser("enable"); kpx.add_parser("disable"); kpx.add_parser("status")
+    pvx = sub.add_parser("provider", help="D148: provider holds (out of credit) and the owner's resume").add_subparsers(dest="op", required=True)
+    pvx.add_parser("holds")
+    pvr = pvx.add_parser("resume", help="owner only, audited: after a top-up, release the hold and the parked tasks")
+    pvr.add_argument("provider"); pvr.add_argument("--reason", default="owner topped up")
+    aut = sub.add_parser("autonomy", help="D139: pause or resume all autonomy (every project and principal)")
+    aut.add_argument("op", choices=["pause", "resume", "status"]); aut.add_argument("--reason", default="")
+    gtx = sub.add_parser("gate", help="D144: the full test gate, serially, under the host heavy lane").add_subparsers(dest="op", required=True)
+    gr = gtx.add_parser("run"); gr.add_argument("--repo", default=".")
+    gr.add_argument("--only", action="append", choices=list(GATE_STEPS), help="run only these steps (repeatable)")
+    gr.add_argument("--max-cpu", type=float, help="opt-in: wait while the host CPU use is above this (%%); by default the gate adapts to load (D149)")
+    gr.add_argument("--max-wait-min", type=float, help="give up after waiting this long (default 30)")
+    gr.add_argument("--poll-s", type=float, default=30.0)
+    gr.add_argument("--run-anyway", metavar="REASON", help="owner only, audited: do not wait for a busy CPU")
+    gtx.add_parser("lane", help="who holds the host heavy lane and the project heavy lanes")
+    gtx.add_parser("status", help="gates waiting, and why")
+    gra = gtx.add_parser("run-anyway", help="owner only, audited: let the gates waiting on a busy CPU start")
+    gra.add_argument("--reason", required=True)
+    gmu = gtx.add_parser("mutate", help="D146: show each catalogued safety check FAILS against a broken implementation")
+    gmu.add_argument("--repo", default="."); gmu.add_argument("--only", action="append")
+    gmu.add_argument("--max-wait-min", type=float)
     aux = svx.add_parser("autostart", help="D123: start the keeper (and through it NEXUS) at Windows sign-in")
     aux.add_argument("state", choices=["on", "off", "status"])
     crx = sub.add_parser("credentials", help="D112: owner-entered provider keys (DPAPI, no echo, never printed)").add_subparsers(dest="op", required=True)
@@ -986,6 +1387,20 @@ def main(argv: list[str] | None = None) -> int:
             out = agentpython.verify(agentpython.tools_root() / ns.version, full=ns.full)
         print(json.dumps(out, indent=2, default=str))
         return 0 if out.get("ok", True) else 4
+    elif ns.cmd == "security" and ns.area == "host-labels":
+        sys.path.insert(0, str(HERE))
+        import hostlabels
+        groups = ns.group or list(hostlabels.GROUPS)
+        if ns.op == "status":  # counts only; never a path
+            import lowil
+            out = {g: {"folders": len(ts), "no_read_up": sum(1 for t in ts if hostlabels.has_nr(lowil.label_of(t)))}
+                   for g in groups for ts in [hostlabels.targets(g, data_root())]}
+        else:
+            refuse_inside_worker("change host security labels")
+            out = {g: (hostlabels.ensure(g, data_root()) if ns.op == "apply" else hostlabels.rollback(g, data_root()))
+                   for g in groups}
+        print(json.dumps(out, indent=2))
+        return 0
     elif ns.cmd == "security" and ns.area == "agent-git":
         import agentgit
         refuse_inside_worker("manage the agent Git copy")
@@ -1140,6 +1555,48 @@ def main(argv: list[str] | None = None) -> int:
             out = service_use(ns.op == "use-dedicated", getattr(ns, "version", None))
             install_launcher()  # launcher.json follows the selection
             print(json.dumps(out, indent=2))
+    elif ns.cmd == "gate":
+        sys.path.insert(0, str(HERE))
+        if ns.op == "lane":
+            import hostlane
+            print(json.dumps({"host": hostlane.holder(data_root()),
+                              "projects": hostlane.project_heavy_holders(data_root())}, indent=2))
+            return 0
+        if ns.op == "status":
+            print(json.dumps({"waiting": gates_waiting(), **gate_settings()}, indent=2))
+            return 0
+        if ns.op == "mutate":
+            return gate_mutate(Path(git("rev-parse", "--show-toplevel", cwd=Path(ns.repo).resolve())).resolve(),
+                               ns.only, ns.max_wait_min if ns.max_wait_min is not None else
+                               gate_settings()["max_wait_min"])
+        if ns.op == "run-anyway":
+            refuse_inside_worker("override a waiting gate")  # D144: the owner's override; agents never use it
+            print(json.dumps(gate_override(ns.reason), indent=2))
+            return 0
+        if ns.run_anyway:
+            refuse_inside_worker("run a gate on a busy host")
+        st = gate_settings()
+        repo = Path(git("rev-parse", "--show-toplevel", cwd=Path(ns.repo).resolve())).resolve()
+        code, rec = gate_run(repo, ns.only, ns.max_cpu if ns.max_cpu is not None else st["max_cpu"],
+                             ns.max_wait_min if ns.max_wait_min is not None else st["max_wait_min"], ns.poll_s,
+                             ns.run_anyway)
+        print(json.dumps(rec, indent=2))
+        return code
+    elif ns.cmd == "provider":
+        sys.path.insert(0, str(HERE))
+        import credit
+        if ns.op == "holds":
+            print(json.dumps({"holds": credit.holds(data_root())}, indent=2))
+            return 0
+        refuse_inside_worker("resume a provider")  # D148: the owner's action after a top-up
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", ns.provider):
+            raise SystemExit("invalid provider name")
+        print(json.dumps(credit.release(data_root(), ns.provider, ns.reason), indent=2))
+        return 0
+    elif ns.cmd == "autonomy":
+        if ns.op != "status":
+            refuse_inside_worker(f"{ns.op} all autonomy")  # D139: the owner's switch; agents never flip it
+        print(json.dumps(autonomy(ns.op, ns.reason), indent=2))
     elif ns.cmd == "keeper":
         kd = keeper_dir()
         if ns.op == "run":

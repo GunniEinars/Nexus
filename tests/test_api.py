@@ -202,6 +202,7 @@ def test_conversation_opens_on_the_latest_page_and_pages_backwards(served):
 def test_task_diff_and_spec_are_read_only_and_bounded(served, tmp_path):
     srv, s, state = served
     import subprocess as sp
+    import sys
     proj = json.loads((state.parent / "project.json").read_text(encoding="utf-8"))
     repo = proj["repo"]
     g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", repo]
@@ -267,6 +268,7 @@ def test_task_tree_and_file_read_the_branch_through_git_and_refuse_escapes(serve
     """D70 (WS5): read-only tree/file of a task branch (or its base) via git; paths cannot escape; text untrusted."""
     srv, s, state = served
     import subprocess as sp
+    import sys
     proj = json.loads((state.parent / "project.json").read_text(encoding="utf-8"))
     repo = proj["repo"]
     g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", repo]
@@ -1009,3 +1011,71 @@ def test_services_endpoint_reports_keeper_and_interpreter_read_only(served):
     assert body["python"] == {"path": "C:/x/python.exe", "selected": "dedicated"}
     code, _, _ = get(srv, "/v1/services", method="POST")
     assert code in (404, 405)                                                     # read-only route
+
+
+def test_autonomy_switch_is_reported_read_only(served):
+    """D139: GET /v1/autonomy reports the owner's switch; unreadable counts as paused; there is no write route."""
+    srv, s, state = served
+    root = state.parent.parent.parent
+    assert get(srv, "/v1/autonomy")[1] == {"paused": False, "since": None, "reason": None}
+    (root / "autonomy-paused.json").write_text(json.dumps({"paused": True, "since": "t1", "reason": "audit"}),
+                                               encoding="utf-8")
+    assert get(srv, "/v1/autonomy")[1] == {"paused": True, "since": "t1", "reason": "audit"}
+    (root / "autonomy-paused.json").write_text("{broken", encoding="utf-8")
+    assert get(srv, "/v1/autonomy")[1]["paused"] is True                    # fail closed
+    assert post(srv, "/v1/autonomy", {"paused": False})[0] in (404, 405)    # never set through the API
+
+
+def test_waiting_gates_are_reported_read_only(served):
+    """D144 (BUNDLE): the app shows a gate that waits ("CPU busy, n min"); a gate whose process is gone is not shown;
+    the override is the owner's launcher command, never an API write."""
+    import subprocess as sp
+    import sys
+    srv, s, state = served
+    root = state.parent.parent.parent
+    assert get(srv, "/v1/gates")[1] == {"waiting": []}
+    wd = root / "gates" / "waiting"
+    wd.mkdir(parents=True)
+    import orch
+    me = os.getpid()
+    (wd / "gate-run-1.json").write_text(json.dumps({
+        "who": "gate run repo", "kind": "cpu", "reason": "the host CPU is 91% busy", "head": "abc", "since": "t",
+        "waited_min": 4.0, "max_wait_min": 30, "pid": me, "pid_start": orch.proc_start(me), "can_run_anyway": True}),
+        encoding="utf-8")
+    gone = sp.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    (wd / "gate-run-2.json").write_text(json.dumps({"who": "dead", "kind": "lane", "pid": gone.pid, "pid_start": 1}),
+                                        encoding="utf-8")
+    w = get(srv, "/v1/gates")[1]["waiting"]
+    assert [x["who"] for x in w] == ["gate run repo"] and w[0]["kind"] == "cpu" and w[0]["waited_min"] == 4.0
+    assert "pid" not in w[0]
+    assert post(srv, "/v1/gates", {"run_anyway": True})[0] in (404, 405)   # never through the API
+
+
+def test_a_supervisor_reports_paused_while_all_autonomy_is_paused(served):
+    """D139 (DEMO finding): the app reads each supervisor's `paused`; the global owner switch must show there too."""
+    srv, s, state = served
+    root = state.parent.parent.parent
+    sup = get(srv, "/v1/projects/proj/snapshot")[1]["supervisor"]
+    assert sup["paused"] is False and sup["paused_by"] is None              # legitimate path: running
+    (root / "autonomy-paused.json").write_text(json.dumps({"paused": True, "since": "t", "reason": "demo"}),
+                                               encoding="utf-8")
+    sup = get(srv, "/v1/projects/proj/snapshot")[1]["supervisor"]
+    assert sup["paused"] is True and sup["paused_by"] == "owner: all autonomy"
+    (root / "autonomy-paused.json").unlink()
+    (state / "PAUSE").write_text("", encoding="utf-8")
+    sup = get(srv, "/v1/projects/proj/snapshot")[1]["supervisor"]
+    assert sup["paused"] is True and sup["paused_by"] == "project"
+    (state / "PAUSE").unlink()
+
+
+def test_provider_holds_are_reported_read_only(served):
+    """D148: the app's out-of-credit alert reads the provider holds; resuming is the owner's launcher command only."""
+    import credit
+    srv, s, state = served
+    root = state.parent.parent.parent
+    assert get(srv, "/v1/provider-holds")[1] == {"holds": []}
+    credit.set_hold(root, "deepseek", "proj", "T1", "out_of_credit: Insufficient Balance")
+    h = get(srv, "/v1/provider-holds")[1]["holds"]
+    assert len(h) == 1 and h[0]["message"] == "DeepSeek credit exhausted: top up to continue"
+    assert post(srv, "/v1/provider-holds", {"resume": "deepseek"})[0] in (404, 405)

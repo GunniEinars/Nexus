@@ -28,6 +28,7 @@ Every status must be traceable to a commit, decision or evidence entry; do not r
 | C10 | Progress reported meaningfully and unprompted during long operations; no repetitive no-change updates | REC §8 |
 | C11 | Never design around the current managed workstation: no hardcoded user, organisation, profile paths or installed software; on it, respect organisational policy (no admin bypass, no firewall/VPN change, no unauthorized remote access) | HOST |
 | C12 | No automatic synchronization of confidential projects, credentials or source code between hosts | HOST |
+| C13 | Commits by NEXUS agents in owner projects are authored "NEXUS (<role>)" with the owner noreply email and carry a `NEXUS-Task: <id>` trailer; owner commits use the owner identity; NEXUS never pushes (D137, D142) | GITID |
 
 ## Owner-approved defaults (REC §2)
 

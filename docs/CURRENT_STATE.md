@@ -1,5 +1,8 @@
 # Current state (2026-12-05 late evening, security checkpoint 2)
 
+> **2026-12-09:** live runtime moves to `c26f096` (D151–D154) on promotion; workers at Low by default (D150); status in `docs/status/STATUS_AUDIT_2026-12-09.md`; plan in `docs/plan/READY_PLAN.md`.
+
+
 - **Runtime:** `a56b10732e8d` (507 passed during promotion). The supervisors and the local API run on it. The API now
   runs detached from the promoted runtime (port 51800, health reports `stale: false`).
 - **Security (D72–D77):**
@@ -100,7 +103,7 @@
 ## Operational now (verified with real providers unless marked)
 
 - **Runtime:** promoted snapshot `84d7c61ed1eb` (commit `84d7c61`, gate 331 passed); stable launcher
-  `%USERPROFILE%\.dccin\dcc.py`. Project `dcc-auto` (integration clone) supervisor running on it, idle.
+  `%USERPROFILE%\.dcc\bin\dcc.py`. Project `dcc-auto` (integration clone) supervisor running on it, idle.
 - **Autonomous self-development:** R3 and R4 — a headless Opus principal received missions as durable owner
   instructions, planned, dispatched DeepSeek workers with enforced write scopes, rejected deficient work, sent
   corrections into the same worker sessions, merged, and did its own engineering (EVIDENCE).

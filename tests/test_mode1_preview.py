@@ -191,7 +191,8 @@ def test_unavailable_profiles_are_refused_not_downgraded(make_env, tmp_path, pro
 
 
 def test_profile_names_and_alias():
-    assert orch.security_profile({}) == "mode0"
+    assert orch.security_profile({}) == "restricted-workers"   # D138 (H1.2): Low by default
+    assert orch.security_profile({"security_profile": "mode0"}) == "mode0"
     assert orch.security_profile({"security_profile": "restricted-workers"}) == "restricted-workers"
     assert orch.security_profile({"security_profile": "mode1-preview"}) == "restricted-workers"
 
@@ -287,3 +288,22 @@ def test_exec_checkout_can_be_recreated_over_a_previous_clone(make_env, tmp_path
     assert any(p.is_file() for p in packs)
     ad2 = orch.low_exec_checkout("rerun-test", head, orch.config())
     assert ad2 == ad1 and (ad2 / "repo" / ".git").is_dir()
+
+
+def test_sandbox_output_that_the_console_cannot_encode_is_still_reported(make_env, tmp_path, monkeypatch):
+    """H1.2 finding: vitest prints a check mark; under a redirected cp1252 console the sandbox used to end in a
+    traceback instead of reporting the run. It now reports the run and its exit code (legitimate path, D26)."""
+    import os
+    import subprocess
+    e = m1_env(make_env, tmp_path)
+    e.add(e.task("SB2", "done"))
+    drive_done(e, "SB2")
+    probe = tmp_path / "probe_mark.py"
+    probe.write_text("import sys\nsys.stdout.buffer.write(('ok ' + chr(0x2713) + ' passed' + chr(10)).encode('utf-8'))\n",
+                     encoding="utf-8")
+    env = dict(os.environ, ADCC_CONFIG=str(e.config_file), PYTHONIOENCODING="cp1252")
+    r = subprocess.run([sys.executable, str(orch.__file__), "sandbox", "SB2", "--", sys.executable, str(probe)],
+                       capture_output=True, env=env, timeout=120)
+    out = r.stdout.decode("cp1252", "replace")
+    assert r.returncode == 0, out + r.stderr.decode("cp1252", "replace")
+    assert "ok ? passed" in out and "[sandbox] commit" in out and "Traceback" not in out

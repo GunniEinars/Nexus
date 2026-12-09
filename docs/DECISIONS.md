@@ -2834,6 +2834,9 @@ stays in force: no billed routes without authorization (D14), security profiles,
 
 ## D122 — Owner decisions carried out under PERMIT: logon start, owner-wide Kilo boundary, Antigravity confinement
 
+> **Correction (D151, 2026-12-09):** item 2 below (the global NEXUS plugin and the global `external_directory: ask`)
+> interfered with the owner's other projects and was reverted. NEXUS never writes to the global Kilo config.
+
 **Owner mandate PERMIT (2026-12-07 22:33Z):** permission for everything the principal can do on the "Waiting on you"
 list.
 
@@ -3201,3 +3204,698 @@ CLI). The mobile protections stay unchanged on top.
 
 **Test:** `tests/test_appctl.py::test_d135_a_path_like_runtime_id_is_refused`. It refuses a trailing slash, a
 backslash, `..` and uppercase; a proper id passes the check.
+
+
+## D136 — H1 (owner daily use) before H2; order of H1 (owner mandate H1DIR)
+
+**Decision.**
+- H1 comes before the 1.0-RC work (H2).
+- The phone route, Tailscale and PORTABLE work are **deferred until H1 is qualified**. Exception: the THREAT_MODEL §7
+  wording fix (D140), documents only.
+- **H1 order:**
+  - **H1.1:** integrate R23A, R24A, R24B and R25A (gated). R22A waits for the owner's review package.
+  - **H1.0:** the "Pause all autonomy" switch (D139).
+  - **H1.2:** workers at Low by default (D138), after a read-only toolchain inspection of the owner project.
+  - **H1.3:** project setup entirely in the app, including Git (D137).
+  - **H1.4:** the owner approval step.
+  - **H1.5 + H1.7:** a stable built desktop app with a Start-menu shortcut, and updates from the app (no hand-typed
+    ids; the built app is part of the update).
+  - **H1.6:** qualification on a **clone** of the owner's AndroidControl project
+    (`C:\Users\goe\Build\AndroidControl-nexus`; the original is never modified). The owner runs it from the app; the
+    principal watches and intervenes only when asked.
+- **H1.6 missions:**
+  - Mission 1 (qualification) is a test-verifiable change, proposed after the toolchain inspection and approved by the
+    owner.
+  - Mission 2 is the Bluetooth audio stutter: research first, then small changes **the owner tests in the truck**. No
+    fix is claimed without that test.
+- **Reporting:** after each H1 step, report what was done, the evidence, the repository, the test counts, and which
+  principal (canonical or dcc-auto) did what. STATUS_AUDIT is updated after H1.6.
+
+## D137 — Git is first-class; NEXUS merges only into an integration branch and never pushes (H1DIR §2, §5)
+
+**Decision.**
+- **Integration branch.** For owner projects NEXUS merges only into a per-project integration branch, default
+  `nexus/integration`.
+- **Approval.** The owner's approval in the app merges it into `main` **locally**. A rejection goes back to the
+  principal with the owner's note.
+- **No push by NEXUS.** Pushing is an explicit owner action: the owner Push button shows exactly which commits go
+  where, asks for confirmation and is audited. It is never triggered by an agent.
+- **Git in the app:**
+  - register from a local repository or clone from a URL;
+  - show branch, uncommitted changes, remote, ahead and behind;
+  - fetch and pull, so missions start from an up-to-date base.
+- **Dirty checkout.** NEXUS refuses to merge into a checkout with uncommitted owner changes, and says why.
+- **Credentials.** Authentication uses the existing Git credential helper (Git Credential Manager). NEXUS stores no
+  token of its own.
+- **Finding G23** (FINDINGS_REGISTER): same-user Medium agents, including the principal, could use the stored Git
+  credentials. It stays open until the principal runs at Low.
+- **Scope.** NEXUS's own development (dcc-auto → canonical) keeps its existing procedure. This decision governs owner
+  projects.
+
+## D138 — Workers at Low before any owner project; the Low toolchain rules (H1DIR §3, H1.2)
+
+**Decision.**
+- **Workers run at Low (restricted-workers) before NEXUS touches any of the owner's personal projects.**
+- **Toolchain inspection first.** The owner project's toolchain (language, build system, JDK, Gradle and Android SDK
+  versions and locations, existing tests) is inspected read-only and reported first. Low qualification must cover it
+  as well as NEXUS's own toolchain.
+- **Caches.** `node_modules` is linked **read-only** and never relabelled. Vite and Vitest caches, Gradle
+  (`GRADLE_USER_HOME` or a project cache) and Android build caches are redirected to a Low-writable folder inside the
+  worktree.
+- **PATH.** The Low PATH gets only the specific toolchain folders needed (Node, JDK, Gradle, Android SDK tools),
+  never the owner's full PATH. A test checks the Low PATH against an explicit allowlist: no tailscale, and no adb
+  unless the owner approves it separately.
+- **No device access.** Workers never talk to a physical device: no adb install or shell. Installing on the device is
+  the owner's.
+- **Qualification before switching over:** one Python task, one desktop (vitest) task, and one build plus unit-test
+  task on the owner project, all at Low.
+
+## D139 — "Pause all autonomy": one owner switch that makes a freeze real (H1DIR §4)
+
+**Finding (STATUS_AUDIT §D).** During the audit freeze, dcc-auto's principal created and ran R24B (03:01–03:25 UTC)
+on its own.
+
+**Decision.**
+- One owner switch, **"Pause all autonomy"**, stops for **every project and every principal**, including
+  dcc-auto's:
+  - `auto_architect` wake-ups;
+  - dispatch;
+  - guarded goal continuation.
+- It is persisted, audited and shown clearly in the app.
+- Running tasks finish or stop through owned cancellation; nothing new starts.
+- **Tests:** paused means no wake-up and no dispatch; unpaused, the legitimate path resumes.
+
+## D140 — Small items from the audit (H1DIR "small items")
+
+- **Keeper status.** Deliberately stopped projects show as **"stopped (by owner)"**, not "ok".
+- **THREAT_MODEL §7.**
+  - The tailscale CLI block is **defence in depth, not a boundary**: a same-user process can reach tailscaled's
+    LocalAPI, run a renamed binary, or script it.
+  - The controlling mitigations are the **ACL** and the **drift check**.
+  - When Tailscale is not installed, the drift check reports **"remote: not configured, local-only"** as a normal
+    state. Code change in H1.0's batch.
+- **Reports** say which principal did what: the canonical principal (this session) or dcc-auto's headless principal.
+
+
+### Implementation of D139 and D140 (2026-12-08, canonical principal)
+
+**D139:**
+- **Switch file.** `<data root>/autonomy-paused.json`; changes are appended to `autonomy-audit.jsonl`.
+- **Owner control.** `dcc autonomy pause|resume|status`; pause and resume are refused inside agents. The desktop's
+  `dcc_control` gains `autonomy_pause` and `autonomy_resume`.
+- **What every supervisor checks each tick:**
+  - dispatch is skipped (`paused` also covers the global switch);
+  - `maybe_activate_architect` returns;
+  - `maybe_continue_goals` returns.
+  - Running work is untouched. An unreadable switch file counts as paused.
+- **API.** `GET /v1/autonomy` is read-only; there is no write route.
+- **App.** A rose banner on every screen ("All autonomy paused … Running work finishes") with a two-step Resume; the
+  command palette has "Pause all autonomy" with a confirmation.
+- **Tests:**
+  - `tests/test_autonomy_pause.py` (3): paused means no dispatch and no wake-up, and resuming dispatches; fail
+    closed; audited and refused for agents;
+  - `tests/test_api.py::test_autonomy_switch_is_reported_read_only`;
+  - `apps/desktop/src/shell/AutonomyBanner.test.tsx` (2).
+
+**D140:**
+- The keeper status reports `stopped (by owner)`, `archived` or `never started` for a supervisor that is down without
+  needing a restart, instead of `ok`.
+- The drift check reports `not_configured` with "remote: not configured, local-only" when Tailscale is not installed.
+- Tests: `tests/test_keeper.py`, `tests/test_tailnet.py`.
+
+
+## D141 — R22A conditions met; the AndroidControl clone and its GitHub remote (owner mandates R22GO, GHREMOTE)
+
+**Decision.**
+- **R22A** integrates only with the owner's conditions in place. They are the five no-key tests, the Tauri capability
+  check (credential commands only from the local main window), the launcher argv and native-log check, and no
+  length in `<name>.json`. Evidence is in EVIDENCE "R22GO".
+- **AndroidControl-nexus** (`C:\Users\goe\Build\AndroidControl-nexus`) is a copy of the owner's project; the original
+  is never modified.
+  - It has `git init -b main`, a `.gitignore` (scout reports, `build/`, `.gradle/`, `local.properties`, keystores,
+    IDE files), a secrets scan and a file list before the first commit.
+  - Its `origin` is `https://github.com/GunniEinars/AndroidControl.git`, added after the first local commit.
+  - **NEXUS does not push.** The owner runs the first push, which also confirms Git Credential Manager. Later pushes
+    use the owner Push button (D137).
+
+## D142 — Git identity: the owner's machine identity, and distinguishable NEXUS authorship (owner mandate GITID)
+
+**Decision.**
+- **Owner identity.** The owner set the global Git identity of this machine to `GunniEinars` /
+  `194919830+GunniEinars@users.noreply.github.com` (`git config --global`, owner-authorized).
+- **NEXUS authorship in owner projects.**
+  - **Author:** a commit made by a NEXUS agent is authored `NEXUS (<role>)`, for example `NEXUS (principal)` or
+    `NEXUS (DeepSeek worker)`, with the owner's noreply email.
+  - **Trailer:** the commit carries the trailer `NEXUS-Task: <task id>`, for example `NEXUS-Task: M1-A`.
+  - **Owner commits:** a commit the owner makes or explicitly claims, such as the first AndroidControl commit, uses
+    the owner's identity and has no NEXUS author.
+- **Implementation (H1.3/H1.4).** The worker merge and the integration-branch commits for owner projects set the
+  author and add the trailer. A test checks that an agent commit cannot carry the owner's plain name. NEXUS's own
+  repository (dcc-auto → canonical) keeps its existing procedure.
+- **Flakiness.** Tests that fail only under CPU contention (vitest alongside pytest) are recorded as findings and do
+  not block a gate that passes when rerun on its own.
+
+
+## D143 — NEXUS ownership; the private off-site backup and its one scoped push exception (owner mandates BACKUP1, BACKUP2)
+
+**Ownership (owner decision).**
+- NEXUS is the owner's own personal tool, conceived and built by the owner for their own use. It is not a Verkís
+  project and was not commissioned.
+- It is private, all rights reserved, with no licence granted and not for distribution. `NOTICE.md` records this.
+- The extraction notice's "do not push before confirmation" condition is satisfied **for a private repository only**.
+
+**Off-site route: Option A.**
+- **Remote:** `https://github.com/GunniEinars/Nexus.git` (private, SHA-1), with full history.
+- **Pushed:** canonical `main` and the tag `baseline/extraction-cf7f226` only.
+- **Never pushed:**
+  - dcc-auto;
+  - `integ/*` and the other local branches;
+  - the `dccauto/*` refs;
+  - `~/.dcc`;
+  - gitignored files.
+- **History stays as it is.** Option B (rewriting the author email) was rejected because it breaks cited commit ids.
+  If GitHub refuses a push over the email in history, the principal stops and tells the owner; it never changes
+  history.
+
+**Pushes.**
+- **First push:** a one-time authorization for the principal, once the gate is green.
+- **Standing permission, the only exception to "NEXUS never pushes":** afterwards, the principal may push canonical
+  `main` to this one remote, and only after a full green gate.
+- It does not cover any other repository, branch or remote, and never a force-push.
+- It never applies to the owner's own projects; those stay owner Push only (D137).
+
+**Second copy.** One full-history bundle (`git bundle create … main baseline/extraction-cf7f226`, then `git bundle
+verify`), written to a folder the owner names, for the owner's external drive.
+
+**Scan before the first push (BACKUP1, EVIDENCE).**
+- No credentials and no never-commit files anywhere in history.
+- Disclosed and accepted for a private repository:
+  - `goe@verkis.is` as author or committer on about 322 commits;
+  - "Verkís" once, in a verbatim mandate;
+  - "Teikningayfirferð" in IMPLEMENTATION_BASELINE;
+  - local profile paths in reports and screenshots;
+  - old session ids in three provider fixtures.
+
+## D144 — Test gates never run concurrently: a host-wide heavy lane (owner mandate BACKUP2, "TEST GATES")
+
+**Finding (FINDINGS G24, EVIDENCE).** On 2026-12-08, vitest run alongside pytest was starved:
+- in one run, 13 full-view suites never reported and the run exited 1;
+- in a rerun, one `findBy…` lookup (default 1 s) timed out in `App.test.tsx`.
+
+Both passed when run alone. The machine was also running an unrelated heavy test job outside NEXUS.
+
+**Decision.**
+- **One host heavy lane.** `<data root>/locks/HOST-HEAVY.lock` is held for the whole of every NEXUS heavy test job:
+  - the principal's `dcc gate run` (pytest → tsc → vitest → cargo, serially);
+  - a supervisor merge gate (D115);
+  - the promotion tests of `dcc runtime promote`.
+- **Holder record.** The lock records the holder, its pid and the pid's creation time. A lock left by a process that
+  has gone is reclaimed.
+- **Waiting, never silently (owner mandate BUNDLE).**
+  - A gate does not start while the host lane or any project's heavy lane is held. `dcc gate run` also waits while
+    the host CPU is above a threshold (default 60%, `gate_max_cpu`), because jobs outside NEXUS are not seen by the
+    lane.
+  - **Visible.** A waiting gate writes its status to `<data root>/gates/waiting/`: who it is, lane or CPU, the
+    reason, the minutes waited and the limit.
+    - `GET /v1/gates` serves it read-only.
+    - The app shows "gate waiting: CPU busy, n min" or "gate waiting: heavy lane busy, n min".
+    - `dcc gate status` prints it.
+  - **Gives up.** A gate gives up after `gate_max_wait_min` (data-root `config.json`, default 30 min) and reports
+    why. `dcc gate run` exits 3 with verdict `gave_up`; a merge gate emits `gate_finished` with verdict `gave_up`.
+  - **Owner override, "Run anyway".**
+    - Available as `dcc gate run-anyway --reason …`, from the app banner in two steps, or as
+      `dcc gate run --run-anyway REASON`.
+    - It is owner-only (refused inside a worker or principal session) and audited to
+      `gates/override-audit.jsonl`.
+    - It waives the CPU check for the gates waiting at that moment only. It never lets two NEXUS heavy jobs overlap,
+      so a lane wait has no override.
+  - A worker's project `heavy_acquire` is refused while the host lane is held.
+- **Result binding.** A `dcc gate run` result is bound to the head and a clean tracked tree, before and after. It is
+  written to `<data root>/gates/<utc>-<head>/gate.json`.
+- **vitest, sized for this host (14 cores):**
+  - `pool: "forks"`, `maxWorkers: 6`;
+  - `testTimeout` 15 s, `hookTimeout` 30 s;
+  - testing-library `asyncUtilTimeout` 5 s (`src/test/setup.ts`).
+- **Promotion and pytest.** Promotion now finds the service interpreter's test site itself. Earlier in this session,
+  a promotion run without `PYTHONPATH` was refused with "No module named pytest".
+- **Tests:**
+  - `tests/test_hostlane.py` (7): exclusive, dead-holder reclaim, project-lane block, worker lane, a gate that
+    waits for the lane then gives up and later passes;
+  - `tests/test_merge_gate.py`: waits for the host heavy lane and then runs; waits visibly, then gives up with the
+    reason;
+  - `tests/test_hostlane.py`: a CPU wait times out and reports; the owner override lets the waiting gate run, is
+    audited and is refused for agents;
+  - `tests/test_api.py::test_waiting_gates_are_reported_read_only`;
+  - `apps/desktop/src/shell/GateBanner.test.tsx` (4).
+- **Promotion fix.** The two R22GO Tauri source checks skip in a runtime snapshot, which carries no desktop sources;
+  the repository gate runs them. Promotion of `0323a16bb815` was refused on exactly these two tests
+  (1782 passed, 2 failed).
+
+## D145 — Goals, not orders: how the principal reads owner and advisor prompts (owner mandate PRINCIPLE, standing)
+
+**Decision.**
+- **Goals are binding; suggestions are not.** Owner and advisor prompts state goals, constraints and acceptance
+  criteria. Their implementation suggestions are suggestions, not orders.
+- **A better way is taken and reported.** When the principal sees a better way to the same goal, it takes it and says
+  in the report what it did differently and why.
+- **Fixed, never the principal's to change:**
+  - the binding safety rules (AGENTS.md, CLAUDE.md);
+  - owner decisions on scope, spending, pushing, ownership and destructive actions;
+  - the D8 and D26 evidence standards.
+- **Disagreement goes to the owner.** If the principal disagrees with one of those, it argues the case and the owner
+  decides. It never works around them.
+- **First applications (same batch):**
+  - **R22GO checks.** They skip only inside a runtime snapshot: a `MANIFEST.json` with a commit and no
+    `apps/desktop/` file. In the repository, a moved or deleted Tauri file fails. A test checks the decision itself.
+    (The owner's note asked that the gate tell the difference; the manifest is the existing, exact signal.)
+  - **G25.** The owner-only refusals are cooperative at Medium (N1 class). The principal at Low closes it, together
+    with G23 (LIVE_PLAN security track item 3).
+
+
+## D146 — A safety check is evidence only once it has been shown to fail (owner mandates MUTATE, MUTATE2)
+
+**Standard (owner).** No safety check counts as evidence until it has been shown to **fail** against a deliberately
+broken input or implementation, as D131 did for the merge check. This applies to the existing safety tests too.
+
+**Mechanism.**
+- **The catalogue, `tests/mutations.json`.** For each safety check it records one deliberate breakage (`file`, an
+  exact `old` → `new` replacement) and the tests that must then fail.
+- **`dcc gate mutate`.** It runs under the host heavy lane, in a throwaway detached worktree of HEAD. For each entry:
+  - the listed tests must pass on the unbroken code (the legitimate path);
+  - they must fail with the breakage applied, which is a **killed** mutation.
+  - A **survivor** means that check is not evidence. The run fails, and the report is written to
+    `<data root>/gates/<utc>-mutate-<head>/mutate.json`.
+- **Every gate** runs `tests/test_mutation_catalogue.py`, which checks that each `old` still occurs exactly once (a
+  stale entry fails) and that the harness tells a killed mutation from a survivor.
+- **Cadence.**
+  - A catalogue run on every change to a catalogued safety file, and before every release gate.
+  - Every catalogued safety area must be killed before the RC.
+  - The latest survivor report goes into EVIDENCE.
+
+**Checks found vacuous or never proven (the inventory, each verified by the principal), and fixed:**
+- **Path boundary, "fails closed on an internal error":** the input never raised an error (the plugin simply allowed
+  it), and the assertion accepted that. Now a session directory that cannot be turned into text really throws, is
+  refused, and the same call with a normal directory runs.
+- **Path boundary, `tailscale.exe`:** the test's `"...\Tailscale\tailscale.exe"` was not a raw string, so `\t` became
+  a TAB and the case passed only on the folder name. It is now a raw string, plus an `.exe` case outside a Tailscale
+  folder. `zip()` result truncation is now asserted against.
+- **Credentials CLI:** `assert ... is None or True` (always true), and a refusal that accepted any exit. Both now
+  assert the outcome and the exact refusal.
+- **Owner-only commands:** 13 of 22 refusals had no test. `tests/test_owner_only.py` covers all 23 commands as a
+  principal and as a worker: the exact reason and no effect on the data folder. Four safe owner paths are checked.
+- **Merge gate, "head moved during the run":** never reached by any test. `_gate_verdict` is now tested for each
+  outcome.
+- **Gateway request signature:** the tests signed with the same `gw.sign` they tested. An independent
+  implementation of the documented format (D52) now pins it, and every field is shown to change the signature.
+- **Low workers' tailscale denial:** the test only checked that the word occurs in the deny list. It now matches the
+  patterns against real command forms, with legitimate commands not denied.
+- **Autonomy pause, "no principal wake-up" (H1.0):** it had only been backed by an unrelated error (no prompt file).
+  It is now a real activation path (prompt and stub architect) with a pending `worker_done`: no wake-up while
+  paused, a wake-up after resume. It is catalogued.
+- **Tampered task record:** it accepted any failure state. It now asserts the `worktree_not_confined` reason.
+- **The R22GO "no message is built from the key" regex** held control characters (found earlier, D145 batch). It is
+  now a guarded working regex.
+
+**Removed (dead).** `templates/hooks/content-free-guard.js` was never installed by NEXUS: no installer path, no NEXUS
+configuration and no hook refers to it.
+- The live global Kilo plugin `~/.config/kilo/plugin/content-free-guard.js` is the owner's installation from the
+  Formatting project, delegating to that project's `content_free.py`.
+- It also loads in NEXUS Medium Kilo workers. NEXUS's own boundary for its workers is `nexus-path-boundary.js`
+  (D114), which is tested and catalogued.
+- `guard_loaded_marker` still reports the owner's plugin. A backup named `…bak-20261208-guardfix3` shows that plugin
+  was changed on 2026-12-08, outside this session.
+
+**Process fix found on the way (G24 follow-up).**
+- The `76e20d0` serial gate's vitest failed to start 4 suite workers. During that gate the principal had run ad-hoc
+  pytest that did not take the lane.
+- Ad-hoc pytest sessions now exit (code 4) while another process holds the host lane (`tests/conftest.py`). Runs
+  started by the lane holder carry `NEXUS_IN_HOST_LANE=1`: gate steps, merge gates, promotion and mutation runs.
+- `dcc gate run` now requires a fully clean checkout, **untracked files included**, because pytest would collect an
+  untracked test file that the commit does not contain.
+
+## D147 — The inference guard's real reach (correction, D8) and what "DeepSeek through the guard" involves (MUTATE2)
+
+**Correction.** Earlier text overstated where the guard is used.
+- **No production path goes through `inference_guard.py` today.** No module imports it and no service starts it
+  (STATUS_AUDIT §B already noted "the guard service command is not built").
+- **The one live Groq request (D123, 2026-12-07 23:19) was the principal calling the guard in-process**, with the
+  owner's key and policy. No worker and no NEXUS route was involved.
+- **BILLMODES limits and caps (`provider_policy.admit`) are enforced only on direct guard calls, never on worker
+  dispatch.**
+  - DeepSeek workers receive `DEEPSEEK_API_KEY` in their environment (`orch.route_credentials`, D123) and call
+    DeepSeek directly.
+  - Their spend is bounded only by task timeouts and DeepSeek's own account balance and limits.
+- **Corrected entries:**
+  - D130's "Groq through the NEXUS inference guard" freezes a **library** (admission, attribution and audit, tested
+    with a mock upstream, plus one live in-process request), not a route.
+  - The addendum to D113 ("admits every upstream call") is true of the guard's own calls only.
+  - The STATUS_AUDIT rows "Groq via the guard" and "Billing modes" are corrected in place, with a note.
+
+**Step 3, "DeepSeek through the guard": what it really involves.** Size L.
+1. **Guard service.** `dcc guard serve` on loopback, kept by the keeper like the API, owner-only to start and stop,
+   with a content-free audit.
+2. **Per-run tokens.** The supervisor mints a token at dispatch, bound to provider, model, run id and expiry, and
+   revokes it at run end. `route_credentials` gives the worker the guard's base URL and that token, never the key.
+3. **Kilo pointed at the guard.** An OpenAI-compatible provider entry in the worker's Kilo config with
+   `baseURL = http://127.0.0.1:<guard>/v1`. To verify on Kilo 7.8.40: it is honoured for `deepseek/*` model ids, and
+   no built-in DeepSeek provider bypasses it.
+4. **Streaming.** Kilo streams, but the guard forces `stream: false` to check attribution and usage on the full
+   response.
+   - Needed: SSE pass-through, with attribution checked on the first chunk and usage taken from the final chunk
+     (`stream_options.include_usage`).
+   - Reserve-then-reconcile against the caps.
+5. **Caps that bind.** DeepSeek is paid, so its `providers.json` entry needs a BILLMODES budget mode with owner-set
+   per-day caps, enforced by the guard on every worker request.
+6. **Fail closed.** No key injection for guarded routes. If the guard is down, dispatch fails with "inference guard
+   not running"; it never falls back to the key.
+7. **Evidence.** Tests and catalogued mutations (token scope, caps, no key in the worker environment, fail closed),
+   then one bounded live DeepSeek worker task through the guard, recorded.
+- **Dependency:** the key-exposure benefit is real only with workers at Low (H1.2). A Medium worker can call DPAPI as
+  the owner.
+- **The cap benefit (item 5)** stands on its own, independent of Low.
+
+
+## D148 — The prepaid balance is today's spend cap; "out of credit" is a state, not a failure (owner mandate CREDIT)
+
+**Interim spending control (owner).**
+- **The cap.** DeepSeek is prepaid credit. When the balance reaches zero, requests stop until the owner tops up.
+  That owner-managed prepaid balance is the hard cap on worker spend until D147 step 3 makes BILLMODES caps bind on
+  worker requests.
+- **Records.** STATUS_AUDIT (BILLMODES) records it as the current control.
+- **Display.** Showing the DeepSeek balance in Connections remains planned.
+
+**Out-of-credit handling.**
+- **Detection (`credit.py`).**
+  - When a worker run exits with an error, the runner scans its own output for **provider error lines only**: Kilo
+    `{"type":"error"}`, or lines carrying an `error` object.
+  - An insufficient-balance, payment-required or "402 as status/code" text in such a line marks the run
+    `provider_refusal = out_of_credit: …`.
+  - The agent's own text (for example code that handles "Insufficient Balance (402)") never counts.
+- **Effect.** This is checked before the network-wait and fast-fail retry branches.
+  - The task is parked, `HOLD` with `hold_reason = out_of_credit:<provider>`. There is no retry and no backoff,
+    because it can never succeed until a top-up.
+  - A host-wide hold `<data root>/provider-holds/<provider>.json` pauses dispatch to that provider in every project
+    (`provider_hold_wait`); other providers continue.
+  - The owner alert event `provider_out_of_credit` is not a principal trigger, so no principal is woken to retry. The
+    app banner reads "DeepSeek credit exhausted: top up to continue".
+- **Resume, one owner action.**
+  - `dcc provider resume <provider>`, or the app's two-step "Resume DeepSeek" (`provider_resume_deepseek`).
+  - It is refused for agents and audited (`provider-holds/audit.jsonl`).
+  - Each supervisor then returns its parked tasks to READY (`provider_credit_resumed`).
+- **Reading the holds.** `GET /v1/provider-holds` and `dcc provider holds`, both read-only.
+- **Tests:**
+  - `tests/test_credit.py` (3):
+    - only provider errors reporting no credit count;
+    - the stubbed 402 `Insufficient Balance` parks with no retry, holds DeepSeek while another provider's task runs,
+      is refused for an agent, and one owner resume dispatches the parked and waiting work;
+    - other failures, even ones mentioning 402, keep auto-retry and set no hold.
+  - The API route test, the owner-only case, and `CreditBanner.test.tsx` (3).
+  - Catalogued mutations: `credit-refusal-retried`, `credit-hold-ignored-at-dispatch`.
+
+**Also in this batch (DEMO finding).** `supervisor.paused` in the API now includes the global "Pause all autonomy"
+switch, with `paused_by`: "owner: all autonomy" or "project". It comes with a test and the catalogued mutation
+`api-reports-global-pause`.
+
+## D149 — Gates make progress on a busy machine without hiding real failures (owner mandate LOADGATE)
+
+**Finding.**
+- The owner develops on this machine all day, so the host CPU is often above 60%.
+- D144's CPU wait gave up after 30 minutes (2026-12-08 15:03Z, while another session ran `cargo build`). Gates could
+  not run.
+
+**Decision.**
+- **Adapt, do not wait.**
+  - A gate waits only for other NEXUS heavy jobs (the host lane, D144), never for the owner's own work.
+  - The CPU load at the start picks a profile:
+
+    | Load | Profile | vitest workers | Test / hook timeouts |
+    |---|---|---|---|
+    | below 60% | normal | 6 | 15 s / 30 s |
+    | 60–85% | busy | 3 | 30 s / 60 s |
+    | above 85% | heavy | 2 | 45 s / 90 s |
+
+    An unknown load uses the busy profile.
+  - Waiting for a quiet CPU is now opt-in (`--max-cpu`, or `gate_max_cpu` in the data-root `config.json`). The
+    owner's audited "run anyway" stays as the override for that mode, and is not needed in normal use.
+- **Recorded in every gate result:**
+  - `load.cpu_percent_at_start` and `load.profile`;
+  - each step's `settings` (the vitest flags actually passed);
+  - `load`, with samples every 20 s during the step (count, average, peak).
+- **Load-related versus real failures.**
+  - A pytest or vitest failure is rerun **once in isolation**: only the failing tests (pytest node ids from the short
+    summary) or files (vitest's JSON report, including files that never reported), with vitest on one worker.
+  - **Passing then:** the step passes. The tests are listed in `load_related`, with the load when they failed, and the
+    step records `exit_code_first_run`.
+  - **Failing again:** "real failure (failed again in isolation)".
+  - **No identifiable failing tests** (a collection error, for example), **or more than 25:** a real failure, with no
+    rerun.
+  - tsc and cargo are deterministic and are not rerun.
+- **Tests (`tests/test_hostlane.py`):**
+  - the load profiles;
+  - parsing the failing tests;
+  - a test that fails once passes after the isolated rerun and is reported load-related, with the load and settings
+    recorded;
+  - a test that fails again is a real failure.
+  - Catalogued mutations: `gate-rerun-failure-counted-as-pass`, `gate-no-isolated-rerun`.
+
+
+## D150 — H1.2: workers at Low by default, with the owner-project toolchain (D138; mandates H1DIR, R22GO, LOADGATE, QUALDESIGN)
+
+**Decision.**
+- **Low by default.**
+  - A configuration without `security_profile` resolves to `restricted-workers` and fails closed: dispatch is
+    refused if the Low prerequisites are missing, never run at Medium.
+  - `dcc project init` writes `restricted-workers` (and the newest provisioned agent Python) unless the owner chooses
+    `--security-profile mode0`.
+  - The app's project registration (H1.3) uses the same path.
+- **Low toolchain (owner authority, `runtime.low_toolchain`).**
+  - `java_home`, `gradle_home` (an installed distribution), `gradle_ro_dep_cache`, `android_sdk`, `path_dirs`,
+    `ro_links`.
+  - **The Low PATH** is an explicit allowlist: `extra_path`, the agent's Python shims, the listed toolchain folders,
+    the agents' Git, and the Windows system folders. Never the owner's PATH.
+  - A folder holding `adb`, `fastboot`, the emulator or `tailscale` is refused. The SDK is environment only
+    (`ANDROID_HOME`), so `platform-tools` is never on the PATH.
+  - **Gradle:**
+    - `GRADLE_USER_HOME` is in the agent folder;
+    - an init script forces offline;
+    - `GRADLE_RO_DEP_CACHE` is the owner's cache, read-only to Low.
+  - **Android:** `ANDROID_USER_HOME` is in the agent folder. Java's home is the Windows profile, so without it AGP
+    reached for the owner's `~/.android`, and was refused.
+  - **Vite:** `NEXUS_VITE_CACHE_DIR` is outside `node_modules`.
+  - **`ro_links`** (`node_modules`) are junctions made after the clone is labelled, so their targets keep their
+    Medium label and are read-only to Low.
+  - Kilo's bash denies `adb`, `fastboot` and `tailscale`. `run_low` resolves programs with the Low PATH.
+- **Vitest** runs with `--configLoader runner` everywhere: the desktop `test` script and the gate. The default loader
+  writes `node_modules/.vite-temp`, which is read-only at Low (found by Q-VT).
+- **Sandbox runs** take the host heavy lane, because they can be full builds, and pass the lane marker to the runs
+  they start. Their output can no longer crash on a cp1252 console.
+
+**Qualification, real DeepSeek workers at Low, 2026-12-08** (EVIDENCE "H1.2 qualification").
+- Q-PY (Python), Q-VT (desktop vitest) and Q-AC (Android: write, offline build and unit test) were all independently
+  rerun by the principal at Low.
+- They are parked and never merged. `androidcontrol` is a qualification-only CLI registration: base
+  `nexus/qualification`, no principal, never pushed. It is not H1.6 evidence.
+
+**Containment (QUALDESIGN 3).**
+- From a Low context, these were refused: reading `<data root>/credentials`, writing `~/.gradle`, writing the SDK,
+  and `adb`/`tailscale` by name. The toolchain calls succeeded in the same run.
+- **Disclosed:** `adb.exe` by its absolute path runs at Low. Low can execute any readable program, so device access
+  is blocked only by the PATH and Kilo's bash deny, which is not an OS boundary.
+- **Proposal, owner decision:** a Medium no-read-up label on `~/Android/platform-tools` and `~/Android/emulator`.
+  Owner tools at Medium are unaffected.
+
+**Not qualified at Low (disclosed).**
+- Rust (`src-tauri`) tasks. Cargo needs a writable `CARGO_HOME` registry and `target`; that is a follow-up.
+- dcc-auto is switched to Low with Node and the `node_modules` link. A Rust task there will fail at Low until cargo
+  is qualified.
+
+
+## D151 — NEXUS's Kilo settings are scoped to NEXUS; D122 item 2 reverted (owner mandates KILOSCOPE, KILOSCOPE2)
+
+**Finding (owner report, 2026-12-09).**
+- The owner's Teikningayfirferð DeepSeek sessions in Trae/Kilo were refused by a NEXUS path-boundary plugin, and
+  asked for approvals although auto-approve was on.
+- **Cause:** D122 item 2 (2026-12-07, under PERMIT).
+  - It installed `~/.config/kilo/plugin/nexus-path-boundary.js` and changed the global
+    `permission.external_directory` from `allow` to `ask`.
+  - Kilo's global config is per Windows user, so both applied to every project.
+  - Kilo's permission rules take precedence over the extension's auto-approve.
+  - The change was intended for the owner's own sessions after the RGSEARCH incident. It should not have been
+    applied globally.
+
+**Decision.**
+- **Reverted** (2026-12-09 13:15 UTC, with backups):
+  - The global plugin was moved out of the loaded folder, to `~/.config/kilo/nexus-path-boundary.js.removed-20261209`.
+  - `kilo.jsonc` line 10, `external_directory."*"`, changed from `"ask"` back to `"allow"`. The backup is
+    `kilo.jsonc.bak-20261209-kiloscope`; the diff is exactly that one line.
+  - Not touched, because they are not NEXUS's: the Teikningayfirferð guard (`plugin/content-free-guard.js` and its
+    files), the two `_pre_ai_worktrees\wt-perf-pub-1` external-directory allows, and the global bash deny rules
+    (which predate NEXUS).
+- **Never again.** NEXUS installs nothing in the owner's global Kilo config and changes none of its permissions.
+  LIVE_PLAN's owner item that asked for exactly that is replaced by this rule. A test scans every code path and the
+  source; it is catalogued (`nexus-writes-global-kilo-config`).
+- **Reverse leakage closed.**
+  - Medium (mode0) NEXUS Kilo runs (cloud, local-model and ACP) used to inherit the owner's global config, including
+    the other project's guard plugin, which refused a NEXUS worker at least once (R14A, `orch.py heavy acquire`).
+  - Each run now gets `XDG_CONFIG_HOME` set to an empty NEXUS-owned folder (`<state>/kilo-xdg/<run>`), plus a
+    complete NEXUS-owned `KILO_CONFIG`: explicit permissions with the deny list, only the task's provider, no MCP,
+    the boundary plugin, and the D119 allowlist when enabled.
+  - Verified with `kilo debug config` 7.8.40: with the isolation, only the NEXUS boundary and Kilo's two built-in
+    plugins load, and none of the owner's global permissions.
+  - Low workers already had their own config home (`low_worker_env`). The provider sign-in store (`XDG_DATA_HOME`) is
+    not moved.
+  - Catalogued: `kilo-config-home-not-isolated`.
+- **If Kilo use in the NEXUS repository itself ever needs the boundary:** Kilo 7.8.40 loads
+  `<project>/.kilo/plugin/*.js` and merges `<project>/kilo.jsonc` only for that project (verified on scratch
+  folders); `.opencode/plugin` is not honoured. The owner declined installing it for now: it would also load into
+  every worker checkout.
+
+**Inventory of user-level state outside the NEXUS repository and data root** (KILOSCOPE2 A; EVIDENCE "KILOSCOPE").
+
+| Item | Origin | Verdict |
+|---|---|---|
+| `~/.config/kilo/plugin/nexus-path-boundary.js` | NEXUS, D122 | **Leak**: removed |
+| `~/.config/kilo/kilo.jsonc` `external_directory."*": "ask"` | NEXUS, D122 | **Leak**: reverted to `"allow"` |
+| Inert NEXUS backups in `~/.config/kilo` (`nexus-path-boundary.js.bak-20261208`, `.removed-20261209`, `kilo.jsonc.bak-20261207-permit`, `.bak-20261209-kiloscope`) | NEXUS | Inert, not loaded; kept for rollback; the owner may delete them |
+| Integrity labels on `~/.codex`, `~/.claude`, `~/.local/share/kilo`, `~/.config/kilo`, `~/.gemini`, `~/.antigravity`, `%APPDATA%/Antigravity` (Medium no-read-up) | NEXUS, D99/G21, owner-authorized (MXCOMNI) | Intended. It blocks Low processes only; the owner's Medium tools are unaffected. Manifest `~/.dcc/security/credlabels.json` |
+| Startup folder `NEXUS keeper.lnk` | NEXUS, D122/D123, owner-authorized | Intended |
+| Global git `user.name` / `user.email` | Owner instruction (GITID), set by NEXUS | Intended |
+| `~/.nexus-tools`, `~/.nexus-agents`, `~/Backups/nexus` | NEXUS-owned folders | Intended |
+| `~/.claude/settings.json` PreToolUse hook | The Formatting project's `content_free.py` | Not NEXUS; NEXUS's privacy hook is not installed globally |
+| Global git `core.editor`, `safe.directory` | No NEXUS record | Not NEXUS |
+| User environment variables (`DEEPSEEK_API_KEY`, `JAVA_HOME`, PATH entries) | No NEXUS record | Not NEXUS |
+| npm global config (`~/.npmrc`) | Absent | None |
+| Scheduled tasks | None match nexus, dcc, kilo, claude or keeper | None |
+| Trae settings | No NEXUS record of a change | None found |
+
+
+## D152 — NEXUS workers refuse the locations another project protects, without ever seeing their names (owner mandate PROTLIST)
+
+**Context.**
+- Teikningayfirferð is moving its guards to project level. Its global guard will therefore stop protecting its
+  client data from other projects' sessions.
+- The owner asked NEXUS's own guard to refuse the locations in that project's
+  `tools/privacy/protected_roots.json`:
+  - `roots`: any path under them;
+  - `markers`: lower-case path fragments, including `%VAR%` and `$env:` spellings, anywhere in a path or command.
+- The list is to be read at runtime, never copied or printed (folder names may name clients), and re-read
+  periodically. That file is the only one in that repository NEXUS may open.
+
+**Decision.**
+- **Configuration.** The owner's lists are named in `<data root>/config.json` `protected_lists`, as paths only.
+- **The names never reach a worker.**
+  - Kilo plugins run inside the agent's own process, so whatever the plugin can read, the agent can read and could
+    send to a model.
+  - So the supervisor (Medium, outside every worker) reads the lists. For each run it writes only salted SHA-256
+    hashes of the normalized roots and markers, plus the marker lengths, to `NEXUS_PROTECTED_FILE`:
+    `<runs>/<task>-<attempt>.protected.json`, or `nexus-protected.json` in a Low worker's agent folder.
+  - The path-boundary plugin hashes each parent folder of every path a tool touches (the session directory, path
+    arguments, paths named in shell commands), and each substring of the call's text with a marker's length.
+  - A match is refused with a message that names nothing: "protected by the owner's list … do not search for it or
+    work around it". The check runs before every other rule.
+- **Re-reading.**
+  - The supervisor rewrites a running worker's file, keeping its salt, when a list's modification time is newer.
+    The plugin re-reads its file whenever the file changes.
+  - So a location the other project adds reaches running workers within a supervisor tick.
+- **Fail closed.**
+  - A configured list that cannot be read refuses dispatch ("protected-locations list cannot be read; not
+    dispatched").
+  - A configured hash file that is missing or broken makes the plugin refuse every call.
+  - A list that becomes unreadable during a run keeps the last good hashes, so protection never gets weaker.
+- **Limits (disclosed).**
+  - This is the in-process boundary of D114. A Medium agent can still read files directly through a shell built so
+    that no path or marker appears literally (N1 class). For Low workers the OS label still applies only where the
+    other project labels its folders.
+  - Short markers hashed with a per-run salt could be brute-forced by an agent that holds the file. Names are not
+    readable as such.
+  - Roots are compared on expanded absolute paths (`~` and `%VAR%` expanded by the supervisor). Unexpanded `%VAR%`
+    spellings in commands are caught only through the markers, as the other project's own list intends.
+- **Tests** (`tests/test_protected_lists.py`, synthetic names only):
+  - hashes only in the worker file;
+  - refusals for a root, a command naming it, a marker in any case, a `%USERPROFILE%` marker spelling and a listing
+    tool, with nothing named;
+  - legitimate paths allowed, including a prefix of a root;
+  - a missing hash file fails closed;
+  - a dispatched worker receives the file and is refused on a listed path; an extended list reaches it;
+  - an unreadable list refuses dispatch.
+  - Catalogued mutations: `protected-root-not-checked`, `protected-marker-not-checked`,
+    `protected-list-unreadable-dispatched`.
+
+**Additions under RESUME (2026-12-09), built before the batch's tests:**
+- **Fail closed** (RESUME 1). A list that is missing, unreadable or malformed (roots or markers not lists) refuses
+  dispatch and raises the owner alert `protected-list`. The alert clears itself once the list reads again.
+- **The list itself is protected** (RESUME 2). Each list file is added as a root, so no worker can read it.
+- **Normalisation before matching** (RESUME 3):
+  - slashes and case;
+  - `..` (resolved);
+  - `\\?\`, `\\.\` and `\\?\UNC\` prefixes, and local administrative shares (`\\localhost\c$`, `\\127.0.0.1\c$`,
+    `\\::1\c$`);
+  - junctions, symlinks and 8.3 short names, through the real long path (`realpath.native`) as well as the written
+    form;
+  - markers on the raw text, after `%VAR%` expansion, and on the resolved paths;
+  - roots under a known folder variable also yield `%VAR%`, `$env:VAR` and `~` spellings as hashed markers, so no
+    plain value is passed.
+  - Tested for each form, plus ordinary `C:/` paths that must pass (no repeat of the KILOSCOPE false positives).
+    Catalogued: `device-prefix-not-normalized`, `local-unc-not-normalized`, `real-path-not-checked`,
+    `var-spellings-missing`, `protected-list-file-not-protected`, `protected-list-malformed-accepted`.
+
+## D153 — A target repository's own project-level guards and rules apply to NEXUS workers (owner mandates GUARDS, RESUME 5)
+
+**Context.**
+- NEXUS will work as a coding agent on the owner's other repositories, Teikningayfirferð included.
+- Their project-level guards (`.kilo/plugin/`, `kilo.jsonc`, `.claude/settings.json` hooks) and agent rules
+  (`AGENTS.md`, `CLAUDE.md`) must apply, and not be bypassed by D151's isolation.
+- That project's guard enforces more than blocked paths: content-free output from real sources, and "a refusal means
+  stop, never reroute".
+
+**Verified with `kilo debug config` (7.8.40) under the D151 isolation.**
+- A repository's `.kilo/plugin/*.js` and its `kilo.jsonc` load, also from a subfolder.
+- On a direct conflict the project's rule wins over NEXUS's per-run config; otherwise the rules merge.
+- NEXUS can only add restrictions; it never relaxes the project's.
+
+**Decision.**
+- **Uncommitted guards are copied.** A worker's checkout or clone holds only committed files. At dispatch the
+  supervisor copies each project guard or rule file (`.kilo`, `kilo.jsonc`, `kilo.json`, `AGENTS.md`, `CLAUDE.md`,
+  `.claude/settings.json`) that exists in the repository's main checkout but is missing in the worker's checkout.
+  - It covers files inside a tracked `.kilo` too, and never overwrites the committed version.
+  - A guard that cannot be placed refuses dispatch (`project_guard_not_applied`).
+  - The task records the names (`project_guards`, `project_guards_copied`).
+- **Never committed by a worker** (RESUME 5).
+  - In a Low clone, the copies are listed in its own `.git/info/exclude`.
+  - The scope check flags a copied guard that is committed, staged or modified, also for unscoped tasks. An untracked
+    copy is expected and is not flagged.
+- **Standing rules.** Every worker prompt carries the NEXUS standing rules ("a refusal means stop, never reroute";
+  "this repository's own rules apply"), whatever preamble the project was registered with.
+- **The owner's general agent rules** (RESUME C). `~/.config/kilo/AGENTS.md` is a general engineering contract with no
+  project-specific content. Only that file is copied into each run's isolated Kilo config folder, where Kilo loads it
+  as global rules; no global plugin or permission comes with it.
+- **Tests:** `tests/test_project_guards.py` (9). Catalogued: `project-guards-not-copied`, `standing-rules-dropped`,
+  `copied-guard-not-flagged`, `copied-guard-not-excluded`, `owner-rules-not-copied`.
+- **Rust at Low** (RESUME 8). A Low task whose write scope reaches `src-tauri`, `*.rs` or Cargo files is refused at
+  dispatch until cargo is qualified at Low; the principal makes Rust changes. Catalogued: `rust-at-low-dispatched`.
+
+## D154 — Hard boundary: no-read-up labels on protected roots and Android device tools; owner alerts (RESUME 4, 7)
+
+**Decision.**
+- **What is labelled.** The protected roots of the owner's lists (read at runtime, including roots added later), and
+  `~/Android/platform-tools` and `~/Android/emulator`, get the Medium label `S:(ML;OICI;NWNRNX;;;ME)`: no-write-up,
+  no-read-up and no-execute-up, inherited by their contents.
+  - Low processes can neither read nor run anything there. The owner's Medium processes, and the other project's
+    tools, are unaffected.
+- **When.** The keeper applies the labels at its start and every 5 minutes (`hostlabels.keeper_pass`), so a root
+  added later, or a folder the SDK Manager replaces on an update, is labelled again. A folder that cannot be labelled
+  raises an owner alert (`labels-<group>`), which clears itself after a successful pass.
+- **Owner CLI:** `dcc security host-labels status|apply|rollback [--group …]`. `status` shows counts only; `apply`
+  and `rollback` are owner-only.
+- **Paths are never stored or printed.** The rollback manifest (`<data root>/security/hostlabels.json`) is keyed by
+  the SHA-256 of the normalized path.
+- **Finding during the tests.**
+  - A Low child started directly by a Medium parent still ran a labelled program, because the image is opened with
+    the creator's rights.
+  - A Low shell (how a worker reaches a program) got "Access is denied", with no-read-up alone and with NX.
+  - The label keeps NX as a second layer. The test runs adb through a Low `cmd.exe`.
+- **Owner alerts.** `<data root>/alerts/<id>.json`, served by `GET /v1/alerts` (read-only), shown by the app's
+  `AlertBanner` on every screen. An alert clears itself when its condition is gone. Messages never carry protected
+  names.
+- **Tests:** `tests/test_hostlabels.py` (3, real Low children), the API route test, and `AlertBanner.test.tsx` (2).
+  Catalogued: `host-labels-not-applied`.

@@ -149,12 +149,12 @@ def test_credential_store_round_trip_never_prints_and_is_closed_to_low(tmp_path)
 def test_cli_reads_the_key_without_echo_and_is_refused_inside_agents(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DCC_DATA_ROOT", str(tmp_path))
     monkeypatch.setattr("getpass.getpass", lambda prompt="": SECRET)
-    assert dcc.main(["credentials", "set", "groq"]) is None or True
+    assert dcc.main(["credentials", "set", "groq"]) in (None, 0)
     out = capsys.readouterr().out
     assert SECRET not in out and '"stored": true' in out
     assert dcc.main(["credentials", "status"]) == 0 and SECRET not in capsys.readouterr().out
     monkeypatch.setenv("ADCC_TASK_ID", "T1")
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="refusing to set a provider credential from inside managed task T1"):
         dcc.main(["credentials", "set", "groq"])
 
 

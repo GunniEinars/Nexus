@@ -1,0 +1,512 @@
+{
+ "_comment": "D146 (owner mandate MUTATE): each safety check with one deliberate breakage its tests must catch. `old` must occur exactly once in `file` (tests/test_mutation_catalogue.py). Run: dcc gate mutate.",
+ "mutations": [
+  {
+   "id": "privacy-guard-fail-open",
+   "guards": "the content-free guard refuses commands that reference protected material",
+   "file": "privacy/content_free.py",
+   "old": "        if not hit:\n            return True, \"\"\n        how = HOW_APP",
+   "new": "        return True, \"\"\n        how = HOW_APP",
+   "tests": [
+    "tests/test_privacy.py"
+   ]
+  },
+  {
+   "id": "scope-check-ignores-out-of-scope",
+   "guards": "integration refuses a task whose changes leave its write scope",
+   "file": "src/command_center/integrate.py",
+   "old": "if not in_scope(f, patterns) and",
+   "new": "if False and",
+   "tests": [
+    "tests/test_integrate.py"
+   ]
+  },
+  {
+   "id": "merge-gate-head-moved-during-run",
+   "guards": "a merge gate whose base head moved during the run is invalidated",
+   "file": "src/command_center/orch.py",
+   "old": "    if rec.get(\"head_after\") != rec.get(\"head_before\"):\n        return \"invalidated\", \"the base head moved during the run",
+   "new": "    if False:\n        return \"invalidated\", \"the base head moved during the run",
+   "tests": [
+    "tests/test_merge_gate.py"
+   ]
+  },
+  {
+   "id": "merge-gate-exit-code",
+   "guards": "a merge gate with a failing suite fails",
+   "file": "src/command_center/orch.py",
+   "old": "    if rec.get(\"exit_code\") != 0:\n        return \"failed\", f\"exit code",
+   "new": "    if rec.get(\"exit_code\") not in (0, 1):\n        return \"failed\", f\"exit code",
+   "tests": [
+    "tests/test_merge_gate.py"
+   ]
+  },
+  {
+   "id": "credential-route-misnamed",
+   "guards": "a route's key goes only into that route's own variable",
+   "file": "src/command_center/orch.py",
+   "old": "names = ROUTE_CREDENTIALS.get(prov, ())",
+   "new": "names = ROUTE_CREDENTIALS.get(\"deepseek\", ())",
+   "tests": [
+    "tests/test_appctl.py::test_a_saved_key_reaches_only_the_route_that_needs_it"
+   ]
+  },
+  {
+   "id": "credential-route-leak",
+   "guards": "one provider's key never reaches another provider's route",
+   "file": "src/command_center/orch.py",
+   "old": "        secret = credstore.get_secret(root, prov)",
+   "new": "        secret = credstore.get_secret(root, \"deepseek\")",
+   "tests": [
+    "tests/test_appctl.py::test_a_saved_key_reaches_only_the_route_that_needs_it"
+   ]
+  },
+  {
+   "id": "credential-stored-in-clear",
+   "guards": "a saved key is encrypted at rest; no file under the data folder holds it",
+   "file": "src/command_center/credstore.py",
+   "old": "tmp.write_bytes(_dpapi(secret.strip().encode(\"utf-8\"), True))",
+   "new": "tmp.write_bytes(secret.strip().encode(\"utf-8\"))",
+   "tests": [
+    "tests/test_r22go_credentials.py::test_after_a_save_no_file_under_the_data_folder_holds_the_key"
+   ]
+  },
+  {
+   "id": "owner-only-integrate",
+   "guards": "an agent cannot integrate a task (owner-only command)",
+   "file": "src/command_center/dcc.py",
+   "old": "        refuse_inside_worker(\"integrate a task\")",
+   "new": "        pass",
+   "tests": [
+    "tests/test_owner_only.py"
+   ]
+  },
+  {
+   "id": "owner-only-archive",
+   "guards": "an agent cannot archive a project (owner-only command)",
+   "file": "src/command_center/dcc.py",
+   "old": "    refuse_inside_worker(\"archive a project\")",
+   "new": "    pass",
+   "tests": [
+    "tests/test_owner_only.py"
+   ]
+  },
+  {
+   "id": "owner-only-gate-override",
+   "guards": "an agent cannot waive a gate's CPU wait",
+   "file": "src/command_center/dcc.py",
+   "old": "            refuse_inside_worker(\"override a waiting gate\")",
+   "new": "            pass",
+   "tests": [
+    "tests/test_owner_only.py"
+   ]
+  },
+  {
+   "id": "path-boundary-fail-open",
+   "guards": "the Kilo path boundary refuses on an internal error (fail closed)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "      why = `NEXUS path boundary: internal error (${e?.message ?? e}); refusing (fail closed).`",
+   "new": "      why = null",
+   "tests": [
+    "tests/test_path_boundary.py::test_an_internal_error_fails_closed"
+   ]
+  },
+  {
+   "id": "path-boundary-tailscale-exe",
+   "guards": "agents may not run tailscale.exe by its full path",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "tailscale(?:\\.exe)?(?=[\\s\"';&|)]|$)/i.test(cmd)",
+   "new": "tailscale(?=[\\s\"';&|)]|$)/i.test(cmd)",
+   "tests": [
+    "tests/test_path_boundary.py::test_d133_agents_may_not_run_the_tailscale_cli"
+   ]
+  },
+  {
+   "id": "low-worker-tailscale-deny",
+   "guards": "Low workers' Kilo bash permission denies the tailscale CLI mid-command",
+   "file": "src/command_center/orch.py",
+   "old": "\"tailscale*\", \"*tailscale *\", \"*tailscale.exe*\",  # D133",
+   "new": "\"tailscale*\", \"*tailscale.exe*\",  # D133",
+   "tests": [
+    "tests/test_tailnet.py"
+   ]
+  },
+  {
+   "id": "autonomy-pause-dispatch",
+   "guards": "while all autonomy is paused nothing is dispatched",
+   "file": "src/command_center/orch.py",
+   "old": "paused = (STATE / \"PAUSE\").exists() or autonomy_paused() is not None",
+   "new": "paused = (STATE / \"PAUSE\").exists()",
+   "tests": [
+    "tests/test_autonomy_pause.py"
+   ]
+  },
+  {
+   "id": "autonomy-pause-wake-up",
+   "guards": "while all autonomy is paused no principal is woken, even with pending triggers (H1.0)",
+   "file": "src/command_center/orch.py",
+   "old": "    if autonomy_paused():\n        return  # D139: \"Pause all autonomy\" - no principal wake-up for any project",
+   "new": "    if False:\n        return  # D139: \"Pause all autonomy\" - no principal wake-up for any project",
+   "tests": [
+    "tests/test_autonomy_pause.py::test_paused_means_no_principal_wake_up_on_pending_triggers_and_resume_wakes_it"
+   ]
+  },
+  {
+   "id": "api-host-check",
+   "guards": "the local API refuses a foreign Host header (DNS rebinding)",
+   "file": "src/command_center/api.py",
+   "old": "if host not in (\"127.0.0.1\", \"localhost\"):",
+   "new": "if False:",
+   "tests": [
+    "tests/test_api.py::test_authentication_host_and_origin_enforced"
+   ]
+  },
+  {
+   "id": "gateway-signature-omits-body",
+   "guards": "a remote device's signature covers the request body",
+   "file": "src/command_center/gateway.py",
+   "old": "msg = \"\\n\".join([method.upper(), path, str(ts_ms), nonce, hashlib.sha256(body).hexdigest()]).encode()",
+   "new": "msg = \"\\n\".join([method.upper(), path, str(ts_ms), nonce]).encode()",
+   "tests": [
+    "tests/test_gateway.py"
+   ]
+  },
+  {
+   "id": "worktree-profile-root",
+   "guards": "a worktree at the user profile root is refused",
+   "file": "src/command_center/orch.py",
+   "old": "    if s == home:\n        return \"worktree_not_confined: the profile root\"",
+   "new": "    if False:\n        return \"worktree_not_confined: the profile root\"",
+   "tests": [
+    "tests/test_worktree_validation.py"
+   ]
+  },
+  {
+   "id": "host-lane-ignores-project-lanes",
+   "guards": "a gate does not start while a project heavy lane is held",
+   "file": "src/command_center/hostlane.py",
+   "old": "    p = project_heavy_holders(root)",
+   "new": "    p = []",
+   "tests": [
+    "tests/test_hostlane.py::test_a_held_project_heavy_lane_blocks_a_gate"
+   ]
+  },
+  {
+   "id": "tauri-extra-permission",
+   "guards": "the desktop main window grants only NEXUS's own commands (no shell)",
+   "file": "apps/desktop/src-tauri/capabilities/default.json",
+   "old": "    \"core:default\",",
+   "new": "    \"core:default\",\n    \"shell:default\",",
+   "tests": [
+    "tests/test_r22go_credentials.py::test_credential_commands_are_granted_only_to_the_local_main_window"
+   ]
+  },
+  {
+   "id": "api-reports-global-pause",
+   "guards": "the app shows every supervisor paused while all autonomy is paused",
+   "file": "src/command_center/api.py",
+   "old": "        everything_paused = (self.root / \"autonomy-paused.json\").exists()",
+   "new": "        everything_paused = False",
+   "tests": [
+    "tests/test_api.py::test_a_supervisor_reports_paused_while_all_autonomy_is_paused"
+   ]
+  },
+  {
+   "id": "credit-refusal-retried",
+   "guards": "an out-of-credit refusal parks the task instead of retrying it",
+   "file": "src/command_center/orch.py",
+   "old": "            elif str(rec.get(\"provider_refusal\") or \"\").startswith(\"out_of_credit\"):",
+   "new": "            elif False:",
+   "tests": [
+    "tests/test_credit.py::test_out_of_credit_parks_the_task_holds_the_provider_and_one_owner_action_resumes"
+   ]
+  },
+  {
+   "id": "credit-hold-ignored-at-dispatch",
+   "guards": "no dispatch to a provider that is out of credit",
+   "file": "src/command_center/orch.py",
+   "old": "                if ph:  # D148: no dispatch to a provider that is out of credit; other providers continue",
+   "new": "                if False:  # D148: no dispatch to a provider that is out of credit; other providers continue",
+   "tests": [
+    "tests/test_credit.py::test_out_of_credit_parks_the_task_holds_the_provider_and_one_owner_action_resumes"
+   ]
+  },
+  {
+   "id": "gate-rerun-failure-counted-as-pass",
+   "guards": "a test that fails again in isolation is a real gate failure",
+   "file": "src/command_center/dcc.py",
+   "old": "                    if rr == 0:",
+   "new": "                    if True:",
+   "tests": [
+    "tests/test_hostlane.py::test_a_test_that_fails_again_in_isolation_is_a_real_failure"
+   ]
+  },
+  {
+   "id": "gate-no-isolated-rerun",
+   "guards": "a test that fails only under load is rerun once in isolation before it counts",
+   "file": "src/command_center/dcc.py",
+   "old": "                if failing and len(failing) <= RERUN_MAX:",
+   "new": "                if False:",
+   "tests": [
+    "tests/test_hostlane.py::test_a_test_that_fails_once_passes_after_an_isolated_rerun_and_is_reported_load_related"
+   ]
+  },
+  {
+   "id": "low-path-admits-device-tools",
+   "guards": "a toolchain folder holding adb, the emulator or tailscale never reaches the Low PATH",
+   "file": "src/command_center/orch.py",
+   "old": "        if any((d / x).exists() for x in LOW_PATH_FORBIDDEN):",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_low_toolchain.py"
+   ]
+  },
+  {
+   "id": "kilo-adb-deny-removed",
+   "guards": "Low workers' Kilo bash denies adb and fastboot",
+   "file": "src/command_center/orch.py",
+   "old": "                 \"adb\", \"adb *\", \"*adb *\", \"*adb.exe*\", \"*fastboot*\")",
+   "new": "                 )",
+   "tests": [
+    "tests/test_low_toolchain.py::test_kilo_bash_denies_adb_but_not_ordinary_commands"
+   ]
+  },
+  {
+   "id": "low-gradle-online",
+   "guards": "Low workers' Gradle runs offline against the read-only cache",
+   "file": "src/command_center/orch.py",
+   "old": "\"gradle.startParameter.offline = true\\n\"",
+   "new": "\"gradle.startParameter.offline = false\\n\"",
+   "tests": [
+    "tests/test_low_toolchain.py::test_the_low_path_is_an_explicit_allowlist"
+   ]
+  },
+  {
+   "id": "sandbox-output-crash",
+   "guards": "a sandbox run is reported even when its output cannot be encoded by the console",
+   "file": "src/command_center/orch.py",
+   "old": "    print(data[-20000:].encode(enc, \"replace\").decode(enc, \"replace\"))",
+   "new": "    print(data[-20000:])",
+   "tests": [
+    "tests/test_mode1_preview.py::test_sandbox_output_that_the_console_cannot_encode_is_still_reported"
+   ]
+  },
+  {
+   "id": "low-android-home-is-owners",
+   "guards": "a Low Android build keeps its debug keystore and locks in the agent folder, never the owner's ~/.android",
+   "file": "src/command_center/orch.py",
+   "old": "        out[\"ANDROID_USER_HOME\"] = str(home / \".android\")",
+   "new": "        pass",
+   "tests": [
+    "tests/test_low_toolchain.py::test_the_low_path_is_an_explicit_allowlist"
+   ]
+  },
+  {
+   "id": "low-not-the-default",
+   "guards": "workers run at Low by default (a missing profile is not Medium)",
+   "file": "src/command_center/orch.py",
+   "old": "    prof = str(cfg.get(\"security_profile\") or RESTRICTED_WORKERS)",
+   "new": "    prof = str(cfg.get(\"security_profile\") or \"mode0\")",
+   "tests": [
+    "tests/test_low_toolchain.py::test_workers_are_at_low_by_default_and_mode0_is_an_explicit_choice"
+   ]
+  },
+  {
+   "id": "nexus-writes-global-kilo-config",
+   "guards": "NEXUS never writes to the owner global Kilo config (KILOSCOPE)",
+   "file": "src/command_center/orch.py",
+   "old": "    d = STATE / \"kilo-xdg\" / re.sub(r\"[^A-Za-z0-9._-]\", \"_\", run_id)[:80]",
+   "new": "    d = Path.home() / \".config\"",
+   "tests": [
+    "tests/test_kilo_isolation.py::test_nexus_never_writes_to_the_global_kilo_config"
+   ]
+  },
+  {
+   "id": "kilo-config-home-not-isolated",
+   "guards": "NEXUS Kilo workers never load the owner global Kilo config (KILOSCOPE2 B)",
+   "file": "src/command_center/orch.py",
+   "old": "    env[\"XDG_CONFIG_HOME\"] = str(d)",
+   "new": "    pass",
+   "tests": [
+    "tests/test_kilo_isolation.py::test_a_nexus_kilo_run_gets_an_isolated_config_home_and_a_low_worker_keeps_its_own"
+   ]
+  },
+  {
+   "id": "protected-root-not-checked",
+   "guards": "a path under a root of the owner's protected list is refused (PROTLIST)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "      if (R.has(hash(cur))) return PROTECTED_HIT",
+   "new": "      if (false) return PROTECTED_HIT",
+   "tests": [
+    "tests/test_protected_lists.py::test_a_worker_is_refused_on_listed_locations_and_nothing_is_named"
+   ]
+  },
+  {
+   "id": "protected-marker-not-checked",
+   "guards": "a path or command containing a protected marker is refused (PROTLIST)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "      for (let i = 0; i + L <= t.length; i++) if (M.has(hash(t.slice(i, i + L)))) return PROTECTED_HIT",
+   "new": "      for (let i = 0; i + L <= t.length; i++) if (false) return PROTECTED_HIT",
+   "tests": [
+    "tests/test_protected_lists.py::test_a_worker_is_refused_on_listed_locations_and_nothing_is_named"
+   ]
+  },
+  {
+   "id": "protected-list-unreadable-dispatched",
+   "guards": "an unreadable protected-locations list refuses dispatch (fail closed)",
+   "file": "src/command_center/orch.py",
+   "old": "                        protected_lists.load(srcs)",
+   "new": "                        pass",
+   "tests": [
+    "tests/test_protected_lists.py::test_an_unreadable_list_refuses_dispatch"
+   ]
+  },
+  {
+   "id": "project-guards-not-copied",
+   "guards": "a target repository's uncommitted project guards apply in the worker's checkout (GUARDS)",
+   "file": "src/command_center/orch.py",
+   "old": "                        shutil.copy2(f, t)",
+   "new": "                        pass",
+   "tests": [
+    "tests/test_project_guards.py::test_a_medium_worker_checkout_gets_the_repositorys_uncommitted_guards"
+   ]
+  },
+  {
+   "id": "standing-rules-dropped",
+   "guards": "every worker prompt carries 'a refusal means stop, never reroute' (GUARDS)",
+   "file": "src/command_center/orch.py",
+   "old": "    return text if STANDING_RULES_MARK in text else text.rstrip() + STANDING_RULES",
+   "new": "    return text",
+   "tests": [
+    "tests/test_project_guards.py::test_every_worker_prompt_carries_the_stop_on_refusal_rule"
+   ]
+  },
+  {
+   "id": "protected-list-file-not-protected",
+   "guards": "a worker never reads the protected-locations list itself (RESUME 2)",
+   "file": "src/command_center/protected_lists.py",
+   "old": "        roots.append(norm(os.path.abspath(p)))",
+   "new": "        pass",
+   "tests": [
+    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
+   ]
+  },
+  {
+   "id": "protected-list-malformed-accepted",
+   "guards": "a malformed list refuses dispatch (RESUME 1)",
+   "file": "src/command_center/protected_lists.py",
+   "old": "            raise ValueError(\"protected-locations list is malformed (roots and markers must be lists)\")",
+   "new": "            pass",
+   "tests": [
+    "tests/test_protected_lists.py::test_a_malformed_list_refuses_dispatch_and_alerts_the_owner_until_fixed"
+   ]
+  },
+  {
+   "id": "local-unc-not-normalized",
+   "guards": "a \\\\localhost\\c$ path cannot hide a protected root (RESUME 3)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "  s = s.replace(/^\\/\\/(?:localhost|127\\.0\\.0\\.1|\\[?::1\\]?)\\/([a-z])\\$(?=\\/|$)/i, (_, d) => `${d}:`)",
+   "new": "  s = s",
+   "tests": [
+    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
+   ]
+  },
+  {
+   "id": "real-path-not-checked",
+   "guards": "a junction or an 8.3 short name cannot hide a protected root (RESUME 3)",
+   "file": "src/command_center/kilo_plugins/nexus-path-boundary.js",
+   "old": "    try { const r = realOf(resolve(norm(p))); if (r) candidates.push(r) } catch { /* the written form is still checked */ }",
+   "new": "    try { } catch { }",
+   "tests": [
+    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
+   ]
+  },
+  {
+   "id": "var-spellings-missing",
+   "guards": "%VAR%, $env: and ~ spellings of a protected root are refused (RESUME 3)",
+   "file": "src/command_center/protected_lists.py",
+   "old": "        markers += _spellings(r)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_protected_lists.py::test_bypass_forms_are_refused_and_ordinary_paths_still_pass"
+   ]
+  },
+  {
+   "id": "copied-guard-not-flagged",
+   "guards": "a worker that commits a copied project guard is flagged (RESUME 5)",
+   "file": "src/command_center/orch.py",
+   "old": "    out = [f for f in sorted(files) if is_copied(scope_mod.normalize_pattern(f))]  # RESUME 5: never committed",
+   "new": "    out = []",
+   "tests": [
+    "tests/test_project_guards.py::test_the_scope_check_flags_a_committed_copied_guard_and_not_an_untracked_one"
+   ]
+  },
+  {
+   "id": "copied-guard-not-excluded",
+   "guards": "copied project guards are excluded in a Low clone (RESUME 5)",
+   "file": "src/command_center/orch.py",
+   "old": "        add = [f\"/{c}\" for c in copied if f\"/{c}\" not in have]",
+   "new": "        add = []",
+   "tests": [
+    "tests/test_project_guards.py::test_copied_guards_are_excluded_in_a_low_clone"
+   ]
+  },
+  {
+   "id": "owner-rules-not-copied",
+   "guards": "the owner's general agent rules reach NEXUS workers (RESUME C)",
+   "file": "src/command_center/orch.py",
+   "old": "    owner_global_rules(d / \"kilo\")",
+   "new": "    pass",
+   "tests": [
+    "tests/test_project_guards.py::test_the_owners_general_agent_rules_reach_the_isolated_config_and_nothing_else"
+   ]
+  },
+  {
+   "id": "rust-at-low-dispatched",
+   "guards": "Rust tasks are not dispatched to Low workers (RESUME 8)",
+   "file": "src/command_center/orch.py",
+   "old": "                if at_low and rust_scope(t):",
+   "new": "                if False:",
+   "tests": [
+    "tests/test_project_guards.py::test_rust_tasks_are_not_dispatched_to_low_workers"
+   ]
+  },
+  {
+   "id": "host-labels-not-applied",
+   "guards": "protected roots and Android device tools are no-read-up for Low (RESUME 4, 7)",
+   "file": "src/command_center/hostlabels.py",
+   "old": "            lowil.set_sddl_label(p, LABEL)",
+   "new": "            pass",
+   "tests": [
+    "tests/test_hostlabels.py"
+   ]
+  },
+  {
+   "id": "sandbox-lane-skipped",
+   "guards": "a sandbox run takes the host heavy lane and never runs alongside a gate (D144, G26, M1ACC 2)",
+   "file": "src/command_center/orch.py",
+   "old": "    if root is None or os.environ.get(\"NEXUS_IN_HOST_LANE\") == \"1\":\n        return _sandbox_run(ref, argv, timeout_s)\n",
+   "new": "    if True:\n        return _sandbox_run(ref, argv, timeout_s)\n",
+   "tests": [
+    "tests/test_hostlane.py::test_a_sandbox_runs_inside_the_host_lane_and_releases_it",
+    "tests/test_hostlane.py::test_a_sandbox_waits_while_a_gate_holds_the_host_lane"
+   ]
+  },
+  {
+   "id": "orch-cli-without-data-root",
+   "guards": "`dcc orch <project> sandbox` gives the project CLI the data root, so the host lane applies (G26, M1ACC 2)",
+   "file": "src/command_center/dcc.py",
+   "old": "    env[\"DCC_DATA_ROOT\"] = str(data_root())  # G26",
+   "new": "    pass  # G26",
+   "tests": [
+    "tests/test_hostlane.py::test_dcc_orch_gives_the_project_cli_the_data_root"
+   ]
+  }
+ ],
+ "_equivalent": [
+  {
+   "id": "device-prefix-not-normalized",
+   "why": "equivalent mutant: the real-path check (realpath.native on the deepest existing ancestor, at least the drive) resolves every \\.\\ form, so dropping the prefix rule cannot change an outcome; the rule stays as defence in depth (D152)"
+  }
+ ]
+}

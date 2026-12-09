@@ -112,6 +112,7 @@ def ensure_dirs() -> None:
 OWNER_AUTHORITY_KEYS = frozenset({"goal_verifications", "allowed_worker_providers", "architect_advisor", "auth_route",
                                   "local_allow_load", "local_endpoints", "architect_extra_args", "architect_permission_mode",
                                   "worker_env_allow", "global_max_workers", "security_profile", "agents_root", "msys_dlls", "agent_git_root", "agent_python",
+                                  "low_toolchain",  # D138: what Low workers may execute is the owner's to list
                                   "agy_command", "agy_mode", "agy_task_allowlist", "agy_min_remaining_pct",
                                   "agy_mode0_allowed",
                                   "codex_command", "codex_task_allowlist", "codex_sandbox"})
@@ -478,7 +479,9 @@ def security_profile(cfg: dict) -> str:
       the principal is a TRUSTED Medium-integrity component whose owner-only compliance stays cooperative. Not Mode 1.
     - `mode1`, `mode2`: known but not available here; requesting them refuses dispatch. A requested profile is never
       silently replaced by a weaker one, and an unknown value is refused too."""
-    prof = str(cfg.get("security_profile") or "mode0")
+    # D138 (H1.2): workers run at Low by default; a configuration without a profile fails closed to Low (its
+    # dispatch is refused if the Low prerequisites are missing; it never runs at Medium unless mode0 is chosen)
+    prof = str(cfg.get("security_profile") or RESTRICTED_WORKERS)
     prof = PROFILE_ALIASES.get(prof, prof)
     if prof in PROFILES_NOT_AVAILABLE:
         raise RuntimeError(f"security_profile {prof!r} requested but not available: {PROFILES_NOT_AVAILABLE[prof]}; "
@@ -556,12 +559,62 @@ def ensure_agent_clone(task: dict, cfg: dict) -> Path:
                 raise
             time.sleep(0.1 * (1 + i // 10))
     lowil.set_label(clone, "LW", no_write_up=True)  # propagates to the moved tree's children
+    link_ro(clone, cfg)  # D138: read-only junctions, made after the label (their targets are never relabelled)
     return ad
 
 
 LOW_BASH_DENY = ("winget *", "*winget install*", "choco *", "msiexec*", "*msiexec *", "*-Verb RunAs*", "*-verb runas*",
                  "npm install -g*", "npm i -g*", "*.msi *",
-                 "tailscale*", "*tailscale *", "*tailscale.exe*")  # D133: agents never run the tailscale CLI
+                 "tailscale*", "*tailscale *", "*tailscale.exe*",  # D133: agents never run the tailscale CLI
+                 "adb", "adb *", "*adb *", "*adb.exe*", "*fastboot*")  # D138: Low workers never talk to a device
+
+
+def rust_scope(task: dict) -> bool:
+    """RESUME 8: a task whose write scope reaches Rust sources or Cargo files (cargo at Low is not qualified)."""
+    for p in task.get("write_scope") or []:
+        q = str(p).replace("\\", "/").lower()
+        if "src-tauri" in q or q.endswith(".rs") or "/cargo." in "/" + q or q.endswith("**") and "tauri" in q:
+            return True
+    return False
+
+
+def mode0_kilo_config(model: str, external: dict | None = None) -> dict:
+    """KILOSCOPE2 (B): a Medium (mode0) Kilo worker's complete NEXUS-owned config: the same as a Low worker's
+    (permissions with the deny list, only the task's provider, no MCP, the boundary plugin), with the D119
+    external-directory allowlist when the owner enabled it. With its config home isolated it no longer inherits any
+    of the owner's global Kilo settings, so nothing may be left implicit."""
+    out = mode1_kilo_config(model)
+    if external:
+        out["permission"]["external_directory"] = external
+    return out
+
+
+def isolate_kilo_config_home(env: dict, run_id: str) -> None:
+    """KILOSCOPE2 (B): Kilo reads its global config (plugins, permissions) from XDG_CONFIG_HOME, else ~/.config/kilo,
+    shared by every project of this Windows user. A NEXUS Kilo run gets an empty NEXUS-owned config home instead, so
+    only its own KILO_CONFIG applies: the owner's other projects' plugins never load into NEXUS workers, and nothing
+    NEXUS does is written there. A Low worker's environment (its own redirected home and XDG folders) is kept. The
+    provider sign-in store (XDG_DATA_HOME) is not moved."""
+    if env.get("USERPROFILE") and env.get("USERPROFILE") != os.environ.get("USERPROFILE") and env.get("XDG_CONFIG_HOME"):
+        return  # a Low worker: low_worker_env already gave it its own config home
+    d = STATE / "kilo-xdg" / re.sub(r"[^A-Za-z0-9._-]", "_", run_id)[:80]
+    (d / "kilo").mkdir(parents=True, exist_ok=True)
+    env["XDG_CONFIG_HOME"] = str(d)
+    owner_global_rules(d / "kilo")
+
+
+def owner_global_rules(kilo_dir: Path) -> bool:
+    """RESUME C: the owner's global agent rules (~/.config/kilo/AGENTS.md, a general engineering contract) apply to
+    NEXUS workers too. Only that file is copied into the run's isolated Kilo config folder, where Kilo loads it as
+    its global rules, exactly as for the owner's own sessions; no global plugin or permission comes with it. Read
+    only, from the supervisor's (the owner's) profile."""
+    import shutil
+    src = Path(os.environ.get("USERPROFILE") or Path.home()) / ".config" / "kilo" / "AGENTS.md"
+    if not src.is_file():
+        return False
+    kilo_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, kilo_dir / "AGENTS.md")
+    return True
 
 
 def mode1_kilo_config(model: str) -> dict:
@@ -663,6 +716,7 @@ def low_exec_checkout(name: str, commit: str, cfg: dict) -> Path:
                 raise
             time.sleep(0.1 * (1 + i // 10))
     lowil.set_label(ad, "LW", no_write_up=True)
+    link_ro(ad / "repo", cfg)  # D138: read-only junctions, made after the label
     return ad
 
 
@@ -670,11 +724,15 @@ def run_low(argv: list[str], ad: Path, cfg: dict, out, job) -> tuple:
     """D81: start argv at Low integrity in the agent folder's clone, inside `job`, with no provider credentials and
     the msys namespace guard held. Returns (process, guard); the caller closes the guard after the run."""
     import lowil
+    import shutil
     guard = lowil.MsysNamespaceGuard(owner_msys_dlls(cfg))
     try:
         env, _dropped = worker_env(child_env(), "", cfg)  # no model -> no route credential
         env = low_worker_env(env, ad)
-        proc = job.spawn_low([lowil.resolve_exe(argv[0]), *argv[1:]], cwd=str(ad / "repo"), env=env, stdout=out)
+        if os.environ.get("NEXUS_IN_HOST_LANE") == "1":  # D146: the caller holds the host lane (sandbox, gate)
+            env["NEXUS_IN_HOST_LANE"] = "1"
+        exe = shutil.which(argv[0], path=env.get("PATH")) or lowil.resolve_exe(argv[0])  # the Low PATH's program
+        proc = job.spawn_low([exe, *argv[1:]], cwd=str(ad / "repo"), env=env, stdout=out)
     except BaseException:
         guard.close()
         raise
@@ -682,6 +740,30 @@ def run_low(argv: list[str], ad: Path, cfg: dict, out, job) -> tuple:
 
 
 def sandbox_run(ref: str, argv: list[str], timeout_s: int = 900) -> int:
+    """D81 sandbox under the host heavy lane (H1.2 finding: a sandbox can be a full Gradle build, D144). Inside a
+    run that already holds the lane (NEXUS_IN_HOST_LANE=1) it does not take it again."""
+    root = _data_root()
+    if root is None or os.environ.get("NEXUS_IN_HOST_LANE") == "1":
+        return _sandbox_run(ref, argv, timeout_s)
+    import hostlane
+    who, deadline = f"sandbox {project_id()} {ref}"[:120], time.time() + 1800
+    while True:
+        taken, why = hostlane.acquire(root, who, f"sandbox: {' '.join(argv)}"[:200])
+        if taken:
+            break
+        if time.time() > deadline:
+            print(f"sandbox: the host heavy lane stayed busy for 30 min: {why}", file=sys.stderr)
+            return 3
+        time.sleep(10)
+    os.environ["NEXUS_IN_HOST_LANE"] = "1"  # what this sandbox starts runs inside the lane it holds
+    try:
+        return _sandbox_run(ref, argv, timeout_s)
+    finally:
+        os.environ.pop("NEXUS_IN_HOST_LANE", None)
+        hostlane.release(root, who)
+
+
+def _sandbox_run(ref: str, argv: list[str], timeout_s: int = 900) -> int:
     """D81 (owner mandate SECDEC §1, Option B): the principal runs agent-written code (tests, builds) here instead of in
     its Medium worktree: a fresh Low clone of the task branch or ref, an owned job, no provider credentials, bounded
     time. Prints the output tail; returns the command's exit code (124 on timeout). Under Option B the principal's
@@ -715,7 +797,9 @@ def sandbox_run(ref: str, argv: list[str], timeout_s: int = 900) -> int:
         if guard:
             guard.close()
     data = out_path.read_bytes().decode("utf-8", "replace")
-    print(data[-20000:])
+    # H1.2 finding: vitest prints "✓"; a redirected cp1252 console must not turn the result into a traceback
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(data[-20000:].encode(enc, "replace").decode(enc, "replace"))
     print(f"[sandbox] commit {commit[:12]} at Low integrity, exit {code}, {round(time.time() - start, 1)} s, "
           f"folder {ad}")
     return code
@@ -862,10 +946,79 @@ def low_worker_env(env: dict, ad: Path) -> dict:
         except FileNotFoundError:
             pass
     shim = agent_python_shims(ad)
-    out["PATH"] = os.pathsep.join(S.extra_path + ([str(shim)] if shim else []) + path)
+    tc = low_toolchain(config())  # D138 (H1.2): only the owner's listed toolchain folders, never the owner's PATH
+    out["PATH"] = os.pathsep.join(S.extra_path + ([str(shim)] if shim else []) + tc["path_dirs"] + path)
+    out.update(tc["env"])
+    if tc["gradle"]:  # Gradle home inside the agent folder; the owner's dependency cache read-only; offline
+        gh = home / ".gradle"
+        (gh / "init.d").mkdir(parents=True, exist_ok=True)
+        (gh / "init.d" / "nexus-offline.gradle").write_text(
+            "// NEXUS (D138): Low workers build offline against the owner's read-only dependency cache.\n"
+            "gradle.startParameter.offline = true\n", encoding="utf-8")
+        out["GRADLE_USER_HOME"] = str(gh)
+    if "ANDROID_HOME" in tc["env"]:  # H1.2 finding: Java's home is the Windows profile, not USERPROFILE; AGP's
+        out["ANDROID_USER_HOME"] = str(home / ".android")  # debug keystore and locks go to the agent's own folder
+    out["NEXUS_VITE_CACHE_DIR"] = str(ad / "xdg" / "cache" / "vite")  # vite.config.ts: never inside node_modules
     import agentpython
     out.update(agentpython.runtime_env(config()))  # D83: the adopted runtime's test site; no user site, no bytecode
     return out
+
+
+#: D138: a Low worker never gets a folder holding these (no device access, no tailnet), whatever the owner lists.
+LOW_PATH_FORBIDDEN = ("adb.exe", "tailscale.exe", "emulator.exe", "fastboot.exe")
+
+
+def low_toolchain(cfg: dict) -> dict:
+    """D138 (H1.2): the Low toolchain the owner configured (install `command_center.json` `runtime.low_toolchain`,
+    owner authority): `java_home`, `gradle_home` (an installed Gradle distribution), `gradle_ro_dep_cache`,
+    `android_sdk` (environment only: none of its folders goes on the PATH), `path_dirs` (e.g. Node) and `ro_links`
+    ({clone-relative path: absolute folder}, linked read-only). Folders that hold a forbidden executable are refused
+    and reported."""
+    tc = cfg.get("low_toolchain") or {}
+    exp = lambda p: Path(os.path.expandvars(os.path.expanduser(str(p))))
+    dirs: list[str] = []
+    env: dict = {}
+    refused: list[str] = []
+
+    def add(d: Path) -> None:
+        if any((d / x).exists() for x in LOW_PATH_FORBIDDEN):
+            refused.append(str(d))
+        elif d.is_dir() and str(d) not in dirs:
+            dirs.append(str(d))
+    if tc.get("java_home"):
+        env["JAVA_HOME"] = str(exp(tc["java_home"]))
+        add(exp(tc["java_home"]) / "bin")
+    if tc.get("gradle_home"):
+        add(exp(tc["gradle_home"]) / "bin")
+    if tc.get("gradle_ro_dep_cache"):
+        env["GRADLE_RO_DEP_CACHE"] = str(exp(tc["gradle_ro_dep_cache"]))
+    if tc.get("android_sdk"):
+        env["ANDROID_HOME"] = env["ANDROID_SDK_ROOT"] = str(exp(tc["android_sdk"]))
+    for d in tc.get("path_dirs") or []:
+        add(exp(d))
+    links = {}
+    for rel, src in (tc.get("ro_links") or {}).items():
+        rel_p = Path(str(rel))
+        if rel_p.is_absolute() or ".." in rel_p.parts or not exp(src).is_absolute():
+            refused.append(f"ro_link {rel}")
+        else:
+            links[str(rel_p)] = str(exp(src))
+    return {"path_dirs": dirs, "env": env, "refused": refused, "ro_links": links,
+            "gradle": bool(tc.get("gradle_home") or tc.get("gradle_ro_dep_cache"))}
+
+
+def link_ro(repo: Path, cfg: dict) -> list[str]:
+    """D138: junction the owner's listed folders (e.g. `apps/desktop/node_modules`) into a Low clone. Created after
+    the clone is labelled, so the target is never relabelled: it keeps its Medium label and stays read-only to Low."""
+    made = []
+    for rel, src in low_toolchain(cfg)["ro_links"].items():
+        target = repo / rel
+        if target.parent.is_dir() and not target.exists() and Path(src).is_dir():
+            subprocess.run([os.environ.get("ComSpec", "C:/Windows/System32/cmd.exe"), "/c", "mklink", "/J",
+                            str(target), src], capture_output=True, creationflags=0x08000000)
+            if target.exists():
+                made.append(rel)
+    return made
 
 
 WORKER_BROKER_VERBS = {"status", "report", "heavy_acquire", "heavy_release"}
@@ -1290,6 +1443,11 @@ def _lane_queue_done(package: str, lock: Path) -> None:
 def heavy_acquire(package: str, summary: str, pid: int, lock: Path | None = None) -> bool:
     lock = lock or lane_file("heavy")
     lock.parent.mkdir(parents=True, exist_ok=True)
+    root = _data_root()
+    if root is not None:  # D144: no project heavy job while a host-wide gate or promotion holds the host lane
+        import hostlane
+        if hostlane.holder(root):
+            return False
     if not _lane_queue_admits(package, lock):
         return False
     if not create_exclusive(lock, f"{package} {now()} {summary}\npid={pid} pid_start={proc_start(pid)}\n"):
@@ -1481,7 +1639,8 @@ def scope_violations(task: dict) -> list[str]:
     import fnmatch
     import scope as scope_mod
     patterns = [scope_mod.normalize_pattern(p) for p in task.get("write_scope") or []]
-    if not patterns or not task.get("worktree") or not Path(task["worktree"]).exists():
+    if (not (patterns or task.get("project_guards_copied")) or not task.get("worktree")
+            or not Path(task["worktree"]).exists()):
         return []
     base = task.get("base") or S.base_branch
 
@@ -1490,11 +1649,17 @@ def scope_violations(task: dict) -> list[str]:
                            errors="replace", creationflags=0x08000000)
         return r.stdout if r.returncode == 0 else ""
     files = set(l.strip() for l in git("diff", "--name-only", f"{base}...HEAD").splitlines() if l.strip())
-    for l in git("status", "--porcelain", "-z").split("\0"):
+    copied = [scope_mod.normalize_pattern(c) for c in task.get("project_guards_copied") or []]
+    is_copied = lambda nf: any(nf == c or nf.startswith(c.rstrip("/") + "/") for c in copied)
+    for l in git("status", "--porcelain", "-z", "-uall").split("\0"):  # -uall: untracked files one by one
         if len(l) > 3:
+            if l[:2] == "??" and is_copied(scope_mod.normalize_pattern(l[3:].strip())):
+                continue  # the copied guard itself, untracked as intended (D153)
             files.add(l[3:].strip())
-    out = []
-    for f in sorted(files):
+    out = [f for f in sorted(files) if is_copied(scope_mod.normalize_pattern(f))]  # RESUME 5: never committed
+    for f in sorted(files) if patterns else []:  # without a write scope only the copied-guard rule applies
+        if f in out:
+            continue
         nf = scope_mod.normalize_pattern(f)
         ok = any(fnmatch.fnmatchcase(nf, p) if any(c in p for c in "*?[") else (nf == p or nf.startswith(p.rstrip("/") + "/"))
                  for p in patterns)
@@ -1627,6 +1792,58 @@ def ensure_worktree(task: dict) -> None:
     link_worktree_dirs(wt)
 
 
+#: GUARDS (D153): a target repository's own project-level guards and agent rules. Kilo loads `.kilo/plugin/*.js`,
+#: `kilo.jsonc`/`kilo.json`, `AGENTS.md`/`CLAUDE.md` from the session's repository; Claude Code reads
+#: `.claude/settings.json` hooks. NEXUS isolates only the owner's GLOBAL Kilo config (D151); these always apply.
+PROJECT_GUARD_PATHS = (".kilo", "kilo.jsonc", "kilo.json", "AGENTS.md", "CLAUDE.md", ".claude/settings.json")
+
+
+def mirror_project_guards(dest: Path) -> tuple[list[str], list[str]]:
+    """GUARDS (D153): a worker runs in a fresh checkout or clone, which holds only COMMITTED files, so an uncommitted or
+    gitignored project guard of the target repository would be silently bypassed. Copy each one that exists in the
+    repository's main checkout and is missing in `dest` (files inside a tracked `.kilo` folder too); never overwrite
+    the checkout's own (committed) version. A guard that cannot be placed refuses dispatch (fail closed). Returns
+    (guard paths present in `dest`, files copied). RESUME 5: a copied guard is never committed by a worker: in a Low
+    clone (its own repository) it is listed in .git/info/exclude; everywhere the scope check flags it in a diff."""
+    import shutil
+    present, copied = [], []
+    src_root = Path(S.main_checkout)
+    for rel in PROJECT_GUARD_PATHS:
+        src, dst = src_root / rel, Path(dest) / rel
+        if not src.exists():
+            if dst.exists():
+                present.append(rel)
+            continue
+        try:
+            if src.is_dir():
+                for f in src.rglob("*"):
+                    t = dst / f.relative_to(src)
+                    if f.is_file() and not t.exists():
+                        t.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(f, t)
+                        copied.append(t.relative_to(dest).as_posix())
+            elif not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                copied.append(rel)
+        except OSError as exc:
+            raise RuntimeError(f"project_guard_not_applied: the target repository's {rel} could not be placed in the "
+                               f"worker's checkout ({type(exc).__name__}); not dispatched (D153)") from exc
+        if not dst.exists():
+            raise RuntimeError(f"project_guard_not_applied: {rel} missing in the worker's checkout; not dispatched")
+        present.append(rel)
+    gitdir = Path(dest) / ".git"
+    if copied and gitdir.is_dir():  # a Low clone is its own repository: its exclude file is its own
+        ex = gitdir / "info" / "exclude"
+        ex.parent.mkdir(parents=True, exist_ok=True)
+        have = ex.read_text(encoding="utf-8").splitlines() if ex.exists() else []
+        add = [f"/{c}" for c in copied if f"/{c}" not in have]
+        if add:
+            ex.write_text("\n".join(have + ["# NEXUS (D153): the target repository's uncommitted guards"] + add) + "\n",
+                          encoding="utf-8")
+    return present, copied
+
+
 def link_worktree_dirs(wt: Path) -> None:
     """Junction configured directories (e.g. a dependency folder) from the main checkout into a new worktree."""
     for rel in S.worktree_links:
@@ -1756,8 +1973,11 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
         if security_profile(cfg) == RESTRICTED_WORKERS:  # D73: workers at Low in their own clone
             task["agent_dir"] = str(ensure_agent_clone(task, cfg))
             (Path(task["agent_dir"]) / "done.json").unlink(missing_ok=True)
+            task["project_guards"], task["project_guards_copied"] = mirror_project_guards(
+                Path(task["agent_dir"]) / "repo")
         else:
             task.pop("agent_dir", None)
+            task["project_guards"], task["project_guards_copied"] = mirror_project_guards(Path(task["worktree"]))
     except BaseException:
         if slot.name != "unlimited":
             unlink_retry(slot)
@@ -1857,12 +2077,28 @@ def monitor_owned_run(tid: str, proc, job, log: Path, cfg: dict) -> tuple[int | 
         return code, reason
 
 
+STANDING_RULES_MARK = "## NEXUS standing rules"
+STANDING_RULES = (
+    f"\n\n{STANDING_RULES_MARK}\n"
+    "- **A refusal means stop, never reroute.** If any guard, hook, plugin or permission refuses an action (NEXUS's or "
+    "this repository's own), stop that line of work and report the refusal in your report and done file. Never try "
+    "another tool, a script, an encoded or split path, a copy or any other route around it.\n"
+    "- **This repository's own rules apply.** Its `AGENTS.md`/`CLAUDE.md`, `.kilo/` guards and `kilo.jsonc` bind you "
+    "in addition to these rules; where they are stricter, follow them.\n")
+
+
+def with_standing_rules(text: str) -> str:
+    """GUARDS (D153): every worker prompt carries the NEXUS standing rules, whatever preamble the project was
+    registered with (existing projects' rendered preambles predate them)."""
+    return text if STANDING_RULES_MARK in text else text.rstrip() + STANDING_RULES
+
+
 def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) -> None:
     """Detached runner: one worker CLI run, then a run record with the exit code. Session id from json events."""
     cfg = config()
     tasks = load_tasks()
     task = tasks[tid]
-    text = Path(prompt_file).read_text(encoding="utf-8")
+    text = with_standing_rules(Path(prompt_file).read_text(encoding="utf-8"))
     if security_profile(cfg) == RESTRICTED_WORKERS:
         text = mode1_prompt(text, task, agents_root(cfg) / tid)
     marker = GUARD_LOADED
@@ -1941,6 +2177,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             env["CARGO_TARGET_DIR"] = cargo_target_dir()
         if task.get("kilo_config"):  # D61: local model: NEXUS-owned Kilo config, only the local provider enabled
             env["KILO_CONFIG"] = task["kilo_config"]
+            isolate_kilo_config_home(env, f"{tid}-{attempt}")  # KILOSCOPE2 (B): never the owner's global config
             if cfg.get("local_lean_agent", False):  # D68: lean agent + no optional plugins (the privacy guard stays)
                 env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"
         elif harness is None and not ad and worker_provider(task) == "kilo":
@@ -1951,8 +2188,13 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
                     DONE / f"{tid}.json", [HEAVY, NATIVE_LOCK], Path(__file__).resolve().parent,
                     Path(S.privacy_guard_script).parent if S.privacy_guard_script else None,
                     Path(PY).resolve().parent, env.get("TEMP"))
-            env["KILO_CONFIG"] = str(path_boundary.write_overlay_with(Path(run_rec).with_suffix(".kilo-boundary.json"),
-                                                                      ext))
+            # KILOSCOPE2 (B): a complete NEXUS-owned config (the global one is no longer loaded): explicit
+            # permissions with the deny list, only the task's provider, the boundary plugin, the D119 allowlist
+            kpath = Path(run_rec).with_suffix(".kilo-boundary.json")
+            kpath.write_text(json.dumps(mode0_kilo_config(task.get("model", cfg["model"]), ext), indent=2),
+                             encoding="utf-8")
+            env["KILO_CONFIG"] = str(kpath)
+            isolate_kilo_config_home(env, f"{tid}-{attempt}")
             rec["path_boundary"] = path_boundary.plugin_url()
             rec["external_allowlist"] = bool(ext)
         if harness == "agy":
@@ -1973,6 +2215,11 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             prompt_in = RUNS / f"{tid}-{attempt}.prompt.md"
             prompt_in.write_text(text, encoding="utf-8")
             stdin_f = open(prompt_in, "rb")
+        import protected_lists  # D152: the owner's protected-locations lists reach the worker as salted hashes only
+        prot = (ad / "nexus-protected.json") if ad else RUNS / f"{tid}-{attempt}.protected.json"
+        if protected_lists.write_for_run(prot, _data_root()) is not None:
+            env["NEXUS_PROTECTED_FILE"] = str(prot)
+            rec["protected_file"] = str(prot)
         import ownedjob
         job = ownedjob.OwnedJob()
         guard = None
@@ -1987,6 +2234,7 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
             elif harness is None:
                 kdir = ad / "xdg" / "config" / "kilo"
                 kdir.mkdir(parents=True, exist_ok=True)
+                owner_global_rules(kdir)  # RESUME C: the owner's general agent rules, nothing else global
                 (kdir / "kilo.jsonc").write_text(json.dumps(mode1_kilo_config(task.get("model", cfg["model"])),
                                                             indent=2), encoding="utf-8")
             import broker
@@ -2041,8 +2289,10 @@ def runworker(tid: str, attempt: str, prompt_file: str, run_rec: str, log: str) 
         pass
     if os.environ.get("ADCC_SLOT"):
         unlink_retry(Path(os.environ["ADCC_SLOT"]))  # D40: free the cross-project slot
+    import credit  # D148: a provider's "no credit" error in this run's own output (error lines only)
     rec.update(end=now(), end_epoch=time.time(), exit_code=code, session_id=session,
-               guard_loaded_advanced=(marker.stat().st_mtime if marker and marker.exists() else 0) > guard_before)
+               guard_loaded_advanced=(marker.stat().st_mtime if marker and marker.exists() else 0) > guard_before,
+               provider_refusal=credit.scan_log(log) if code not in (0, None) else None)
     write_json_atomic(Path(run_rec), rec)  # D109: readers never see a torn run record
 
 
@@ -2068,6 +2318,7 @@ def run_acp_task(tid: str, attempt: str, task: dict, text: str, job, env: dict, 
     kcfg = RUNS / f"{tid}-{attempt}.kilo-acp.json"
     kcfg.write_text(json.dumps(acp_kilo_config(task.get("model", cfg["model"])), indent=2), encoding="utf-8")
     env = dict(env, KILO_CONFIG=str(kcfg), KILO_DISABLE_AUTOUPDATE="1")
+    isolate_kilo_config_home(env, f"{tid}-{attempt}")  # KILOSCOPE2 (B): never the owner's global Kilo config
     err = open(RUNS / f"{tid}-{attempt}.acp-stderr.log", "w", encoding="utf-8")
     holder: dict = {}
 
@@ -2393,6 +2644,22 @@ def _branch_merged(task: dict) -> tuple[bool, str]:
     return r.returncode == 0, f"git merge-base --is-ancestor {branch} {base} -> exit {r.returncode}"
 
 
+def autonomy_paused() -> dict | None:
+    """D139 (H1DIR §4): the owner's "Pause all autonomy" switch, one file in the NEXUS data root shared by every
+    project's supervisor. While it exists no principal is woken, nothing is dispatched and no goal continues, for every
+    project; running work finishes (or is cancelled through owned cancellation). Unreadable = paused (fail closed)."""
+    root = _data_root()
+    if root is None:
+        return None
+    f = root / "autonomy-paused.json"
+    if not f.exists():
+        return None
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) or {"paused": True}
+    except (OSError, ValueError):
+        return {"paused": True, "reason": "unreadable switch file (fail closed)"}
+
+
 def maybe_continue_goals(cfg: dict) -> None:
     """D53 G3: when the operation would otherwise stop with an active goal unmet, wake the principal through the
     normal trigger path — at most one goal per tick, only when nothing is in flight or pending, after a cooldown,
@@ -2400,7 +2667,7 @@ def maybe_continue_goals(cfg: dict) -> None:
     blocked with a reason for the owner). Never changes effort, model, provider or spending."""
     if not cfg.get("goal_continuation") or not cfg["auto_architect"] or not lease_free(cfg):
         return
-    if (STATE / "PAUSE").exists() or (STATE / "AUTH_HOLD").exists():
+    if (STATE / "PAUSE").exists() or (STATE / "AUTH_HOLD").exists() or autonomy_paused():
         return
     if [e for e in pending_events() if e["kind"] in TRIGGER_KINDS]:
         return  # the principal will wake anyway; never a competing instruction
@@ -2574,6 +2841,7 @@ def gate_env() -> dict:
     site = Path(PY).parent.parent / f"{Path(PY).parent.name}-test"
     if site.is_dir():
         env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
+    env["NEXUS_IN_HOST_LANE"] = "1"  # D146: the gate runner holds the host heavy lane (D144)
     return env
 
 
@@ -2610,6 +2878,31 @@ def _gate_verdict(rec: dict) -> tuple[str, str]:
     if rec.get("exit_code") != 0:
         return "failed", f"exit code {rec.get('exit_code')}"
     return "passed", "exit 0 on the recorded head with a clean checkout"
+
+
+def _gate_wait(root: Path, req: Path, r: dict, gid: str, task: str, why: str) -> None:
+    """D144 (BUNDLE): a merge gate deferred for the host heavy lane is visible while it waits (`gates/waiting/`, read
+    by the app) and gives up after `gate_max_wait_min` (data-root config.json, default 30), reporting why."""
+    try:
+        limit = float(json.loads((root / "config.json").read_text(encoding="utf-8")).get("gate_max_wait_min", 30))
+    except (OSError, ValueError):
+        limit = 30.0
+    if "deferred_since" not in r:
+        r = {**r, "deferred_since": time.time()}
+        write_json_atomic(req, r)
+    waited = (time.time() - float(r["deferred_since"])) / 60
+    wfile = root / "gates" / "waiting" / f"merge-{project_id()}-{gid}.json"
+    if waited >= limit:
+        wfile.unlink(missing_ok=True)
+        emit("gate_finished", task, gate=gid, verdict="gave_up", head_before=r.get("head"), note=r.get("note"),
+             reason=f"waited {waited:.1f} min (limit {limit:g}) for the host heavy lane: {why}"[:400])
+        req.unlink(missing_ok=True)
+        return
+    wfile.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(wfile, {"who": f"merge gate {project_id()} {gid}", "kind": "lane", "reason": why,
+                              "head": r.get("head"), "since": r.get("requested"), "waited_min": round(waited, 1),
+                              "max_wait_min": limit, "pid": os.getpid(), "pid_start": proc_start(os.getpid()),
+                              "can_run_anyway": False})
 
 
 def merge_gates(cfg: dict) -> None:
@@ -2650,6 +2943,14 @@ def merge_gates(cfg: dict) -> None:
                 break
         if busy:
             return
+        root = _data_root()
+        if root is not None:  # D144: gates never run concurrently on this host; wait for the host heavy lane
+            import hostlane
+            why = hostlane.busy_reason(root)
+            if why:
+                _gate_wait(root, req, r, gid, task, why)
+                return
+            (root / "gates" / "waiting" / f"merge-{project_id()}-{gid}.json").unlink(missing_ok=True)
         head = _base_head()
         if head != r.get("head"):
             emit("gate_finished", task, gate=gid, verdict="invalidated",
@@ -2668,7 +2969,6 @@ def merge_gates(cfg: dict) -> None:
 def runverify(cid: str, name: str) -> None:
     """Detached runner: one allow-listed verification in an owned Job Object, bounded by its timeout, cancellable
     through <state>/verify/CANCEL-<criterion>. Writes the result record; never decides the criterion itself."""
-    import ownedjob
     cfg = config()
     rec_file = _vdir() / f"{cid}.json"
     rec = json.loads(rec_file.read_text(encoding="utf-8")) if rec_file.exists() else {"criterion": cid, "name": name}
@@ -2681,6 +2981,29 @@ def runverify(cid: str, name: str) -> None:
     out_file = _vdir() / f"{cid}.out"
     flag = _vdir() / f"CANCEL-{cid}"
     flag.unlink(missing_ok=True)
+    lane_root, lane_who = (_data_root() if gate else None), f"gate {project_id()} {cid}"
+    if lane_root is not None:  # D144: hold the host heavy lane for the whole gate (wait briefly for a race)
+        import hostlane
+        deadline = time.time() + 600
+        while True:
+            taken, why = hostlane.acquire(lane_root, lane_who, f"merge gate {cid}")
+            if taken:
+                os.environ["NEXUS_IN_HOST_LANE"] = "1"  # the gate's own runs (Medium or Low) hold this lane
+                break
+            if time.time() > deadline or flag.exists():
+                write_json_atomic(rec_file, {**rec, "state": "done", "exit_code": None,
+                                             "ended_by": f"host heavy lane busy: {why}"[:300]})
+                return
+            time.sleep(5)
+    try:
+        _runverify_body(rec, rec_file, out_file, flag, spec, cfg, gate, cid, start)
+    finally:
+        if lane_root is not None:
+            hostlane.release(lane_root, lane_who)
+
+
+def _runverify_body(rec, rec_file, out_file, flag, spec, cfg, gate, cid, start) -> None:
+    import ownedjob
     job = ownedjob.OwnedJob()
     ended_by = None
     guard = None
@@ -2914,6 +3237,16 @@ def tick(cfg: dict) -> None:
                     history(t, f"write-scope violation: {len(viol)} file(s) outside the task's scope")
                     emit("scope_violation", tid, once=once_key, files=",".join(viol[:50]), count=len(viol))
                 record_test_receipts(tid, t, done, cfg)
+            elif str(rec.get("provider_refusal") or "").startswith("out_of_credit"):
+                # D148 (CREDIT): the provider refused for lack of credit. A retry can never succeed until the owner
+                # tops up: park the task (no retry, no backoff), hold the provider host-wide, alert the owner.
+                import credit
+                prov = credit.provider_of(t.get("model", cfg["model"])) or worker_provider(t)
+                h = credit.set_hold(_data_root() or STATE.parent, prov, project_id(), tid, rec["provider_refusal"])
+                t.update(state="HOLD", hold_reason=f"out_of_credit:{prov}")
+                history(t, f"{h['label']} refused for lack of credit; parked (no retry) until the owner tops up and "
+                           f"resumes")
+                emit("provider_out_of_credit", tid, once=once_key, provider=prov, message=h["message"], **info)
             elif rec.get("exit_code") not in (0, None) and dur < cfg["fast_fail_seconds"] \
                     and (host := probe_host_for(t, cfg)) and not reachable(host) \
                     and time.time() - float(t.get("network_wait_since") or time.time()) < cfg["network_wait_max_seconds"]:
@@ -2953,7 +3286,23 @@ def tick(cfg: dict) -> None:
                 t["state"] = "CONTINUE"
                 t.setdefault("continue_prompt_file", t["prompt_file"])
         clear_orphan_heavy_lock(tasks)
-        paused = (STATE / "PAUSE").exists()
+        import protected_lists  # D152: a list the other project extended reaches running workers too
+        for tid, t in tasks.items():
+            if t.get("state") == "RUNNING":
+                dest = (Path(t["agent_dir"]) / "nexus-protected.json" if t.get("agent_dir")
+                        else RUNS / f"{tid}-{t.get('attempts') or 1}.protected.json")
+                if protected_lists.refresh(dest, _data_root()):
+                    emit("protected_list_refreshed", tid)
+        import credit  # D148: tasks parked for lack of credit return to READY once the owner resumes the provider
+        for tid, t in tasks.items():
+            reason = str(t.get("hold_reason") or "")
+            if t.get("state") == "HOLD" and reason.startswith("out_of_credit:") \
+                    and not credit.hold(_data_root() or STATE.parent, reason.split(":", 1)[1]):
+                t["state"] = "READY"
+                t.pop("hold_reason", None)
+                history(t, "provider credit resumed by the owner; back to READY")
+                emit("provider_credit_resumed", tid, provider=reason.split(":", 1)[1])
+        paused = (STATE / "PAUSE").exists() or autonomy_paused() is not None  # D139: the global owner switch
         if not paused:
             for tid, t in sorted(tasks.items(), key=lambda kv: kv[1].get("priority", 50)):
                 if running >= cfg["max_workers"]:
@@ -2988,6 +3337,39 @@ def tick(cfg: dict) -> None:
                 if (STATE / "PAUSE").exists():  # a pause issued during this tick wins (pause race incident)
                     paused = True
                     break
+                ph = credit.hold(_data_root() or STATE.parent, credit.provider_of(t.get("model", cfg["model"])))
+                if ph:  # D148: no dispatch to a provider that is out of credit; other providers continue
+                    if t.get("credit_wait") != ph.get("since"):
+                        t["credit_wait"] = ph.get("since")
+                        emit("provider_hold_wait", tid, provider=ph.get("provider"))
+                    continue
+                t.pop("credit_wait", None)
+                srcs = protected_lists.sources(_data_root())
+                if srcs:  # D152: never dispatch without the owner's protected-locations lists
+                    import alerts
+                    try:
+                        protected_lists.load(srcs)
+                        alerts.clear(_data_root(), "protected-list")
+                    except (OSError, ValueError) as exc:
+                        alerts.raise_alert(_data_root(), "protected-list",
+                                           "The protected-locations list is missing, unreadable or malformed: new "
+                                           "worker dispatch is paused until it can be read (D152).")
+                        t["state"] = "DISPATCH_FAILED"
+                        history(t, f"protected-locations list unreadable ({type(exc).__name__}); not dispatched")
+                        emit("dispatch_failed", tid, error="the owner's protected-locations list cannot be read; "
+                                                           "not dispatched (D152)")
+                        continue
+                try:
+                    at_low = security_profile(cfg) == RESTRICTED_WORKERS
+                except RuntimeError:
+                    at_low = False  # an unknown or unavailable profile is refused below with its own reason
+                if at_low and rust_scope(t):
+                    # RESUME 8: Rust (cargo) is not qualified at Low; the principal makes Rust changes itself
+                    t["state"] = "DISPATCH_FAILED"
+                    history(t, "Rust task refused at Low: cargo is not qualified for Low workers (D150)")
+                    emit("dispatch_failed", tid, error="Rust (cargo) tasks are not dispatched to Low workers until "
+                                                       "cargo is qualified at Low; the principal makes Rust changes")
+                    continue
                 import localroute  # D61: a local-model worker starts only on a verified local route; no fallback
                 model = t.get("model", cfg["model"])
                 try:
@@ -3148,6 +3530,8 @@ def housekeeping(cfg: dict) -> None:
 def maybe_activate_architect(cfg: dict) -> None:
     if not cfg["auto_architect"] or not lease_free(cfg):
         return
+    if autonomy_paused():
+        return  # D139: "Pause all autonomy" - no principal wake-up for any project
     if (STATE / "AUTH_HOLD").exists():
         return  # D25: a route mismatch stops further activations until the owner removes AUTH_HOLD
     real = [e for e in pending_events() if e["kind"] in TRIGGER_KINDS]
