@@ -2133,3 +2133,16 @@ clean, cargo 15.
 - Not yet observed: opening the app from a shortcut (the owner's first launch) and a real rollback.
 
 **Correction (21:30 UTC):** CP4 was not done. The owner's first launch from the desktop shortcut failed: "WebView2Loader.dll was not found". The install had copied `NEXUS.exe` alone (the GNU toolchain links the WebView2 loader as a DLL beside the exe). The import check now names it: the installed `b2ca272246d7` folder is missing `WebView2Loader.dll`, and every other import is a Windows system DLL. CP4 was reopened (D157).
+
+**Run 3 (22:04:00–22:19:03 UTC, target `adfdc11`): succeeded, start check passed.**
+- Fix for the missing DLL (D157). The start check found a second bug before this run: closing Tauri's untitled
+  internal window left the app hanging. The check now closes only titled windows.
+- Steps: check, gate reused, snapshot, promote, build, install (with `WebView2Loader.dll`), restart, and the start
+  check: "opened, loaded and reached the local API (7 projects) in 1 s, then closed cleanly".
+- **Through the real desktop shortcut** (`os.startfile` on `Desktop\NEXUS.lnk`, which is a double-click):
+  - the target was `<data root>\app\adfdc119bd73\NEXUS.exe`;
+  - the heartbeat came after 1.7 s (`api_ok` true, 7 projects);
+  - the window was still up 5 s later;
+  - it closed on WM_CLOSE.
+- The `b2ca272246d7` folder was repaired by hand beforehand (the verified `WebView2Loader.dll` from the same build).
+  The repaired app was launched like its shortcut: it started, showed its window and exited 0 when closed.
