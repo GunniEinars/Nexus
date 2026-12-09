@@ -14,6 +14,7 @@ import type { Snapshot } from "../api/types";
 import type { Bridge } from "../api/bridge";
 import { Empty, Kbd, Mono, Unknown } from "../design/primitives";
 import { ServiceHealth } from "../health/ServiceHealth";
+import { UpdatePanel } from "../update/UpdatePanel";
 import { PrincipalActivity } from "../settings/PrincipalActivity";
 import type { MotionPref, Shortcut, Theme } from "../shell/preferences";
 import "../shell/motion.css";
@@ -315,6 +316,8 @@ export function SettingsView({
           {/* R13D: keeper/service health. Read-only; the panel never starts, stops or restarts a service.
               Without a bridge there is no data source, so the panel is not mounted (the App always supplies one). */}
           {bridge && <ServiceHealth bridge={bridge} />}
+          {/* CP4: Update NEXUS / Roll back (READY R6). Owner-started; progress from GET /v1/update. */}
+          {bridge && <UpdatePanel bridge={bridge} />}
         </Category>
 
         <Category id="security">

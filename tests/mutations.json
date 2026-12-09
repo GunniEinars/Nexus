@@ -501,6 +501,66 @@
    "tests": [
     "tests/test_hostlane.py::test_dcc_orch_gives_the_project_cli_the_data_root"
    ]
+  },
+  {
+   "id": "update-continues-after-failure",
+   "guards": "a failed update step stops the update: nothing changes before promote (CP4, READY R6)",
+   "file": "src/command_center/nexusupdate.py",
+   "old": "                s[\"state\"], s[\"detail\"] = \"failed\", str(e)\n                return _finish(root, st, False, s[\"name\"])\n",
+   "new": "                s[\"state\"], s[\"detail\"] = \"failed\", str(e)\n                continue\n",
+   "tests": [
+    "tests/test_nexusupdate.py::test_a_failure_before_promote_changes_nothing_and_stops"
+   ]
+  },
+  {
+   "id": "update-partial-gate-accepted",
+   "guards": "only a full, clean, passing gate of exactly the commit lets an update skip running the gate (CP4)",
+   "file": "src/command_center/nexusupdate.py",
+   "old": "and g.get(\"tree_after\") == \"clean\" and FULL_GATE <= ran):",
+   "new": "and g.get(\"tree_after\") == \"clean\"):",
+   "tests": [
+    "tests/test_nexusupdate.py::test_only_a_full_clean_passing_gate_of_exactly_that_commit_is_evidence"
+   ]
+  },
+  {
+   "id": "update-lock-ignored",
+   "guards": "one update or rollback at a time (CP4)",
+   "file": "src/command_center/nexusupdate.py",
+   "old": "            if _lock_alive(root):\n                return False\n",
+   "new": "            if False:\n                return False\n",
+   "tests": [
+    "tests/test_nexusupdate.py::test_one_update_at_a_time"
+   ]
+  },
+  {
+   "id": "app-folder-writable-by-low",
+   "guards": "a Low process cannot replace the installed NEXUS app or its shortcuts (owner mandate SIGN 4, CP4)",
+   "file": "src/command_center/appinstall.py",
+   "old": "    lowil.set_label(path, \"ME\", no_write_up=True)",
+   "new": "    lowil.set_label(path, \"LW\", no_write_up=True)",
+   "tests": [
+    "tests/test_appinstall.py::test_a_low_process_cannot_replace_the_installed_app_or_its_shortcut"
+   ]
+  },
+  {
+   "id": "update-app-start-check-skipped",
+   "guards": "an update is done only when the installed app, launched as the shortcut does, opens and works; otherwise it rolls back by itself (D157, APPSMOKE)",
+   "file": "src/command_center/dcc.py",
+   "old": "        ok, detail = appinstall.smoke(root)\n        if ok:\n            return detail\n",
+   "new": "        ok, detail = True, \"not checked\"\n        if ok:\n            return detail\n",
+   "tests": [
+    "tests/test_nexusupdate.py::test_a_failed_app_start_check_rolls_the_update_back_by_itself"
+   ]
+  },
+  {
+   "id": "install-ignores-missing-dlls",
+   "guards": "an install that lacks a DLL the program imports (the first CP4 install's WebView2Loader.dll) is refused before it becomes current (D157)",
+   "file": "src/command_center/appinstall.py",
+   "old": "    missing = missing_dependencies(dest)\n    if missing:\n        raise ValueError(f\"the app would not start",
+   "new": "    missing = []\n    if missing:\n        raise ValueError(f\"the app would not start",
+   "tests": [
+    "tests/test_appinstall.py::test_an_install_without_the_programs_dlls_is_refused_and_with_them_it_works"
+   ]
   }
  ],
  "_equivalent": [

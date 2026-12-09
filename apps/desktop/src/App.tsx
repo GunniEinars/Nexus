@@ -1,3 +1,4 @@
+import { reportHeartbeat } from "./shell/heartbeat";
 import { AutonomyBanner, useAutonomy } from "./shell/AutonomyBanner";
 import { GateBanner } from "./shell/GateBanner";
 import { CreditBanner } from "./shell/CreditBanner";
@@ -105,7 +106,7 @@ export function App({ bridge }: { bridge: Bridge }) {
   useEffect(() => {
     let alive = true;
     const load = () => bridge.projects()
-      .then((p) => { if (alive) { setProjects(p); setApiError(null); } })
+      .then((p) => { if (alive) { setProjects(p); setApiError(null); void reportHeartbeat(p.length); } })
       .catch((e) => { if (alive) setApiError(String(e)); });
     load();
     const t = setInterval(load, 5000);

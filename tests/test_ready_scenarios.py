@@ -123,10 +123,26 @@ def test_r5_out_of_credit_alert_and_one_action_resume(make_env, tmp_path, monkey
 
 # R6 ---------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=NOT_YET + " (H1.7: Update NEXUS from the app, no ids)")
-def test_r6_update_nexus_from_the_app_without_ids(tmp_path):
+def test_r6_update_nexus_from_the_app_without_ids(served, tmp_path):  # noqa: F811
+    """CP4: the app's Update panel reads GET /v1/update (labels, never ids) and starts the launcher's
+    `runtime update`; a failure before the switch changes nothing (the real run is CP8 evidence)."""
+    import nexusupdate as nu
+    srv, s, state = served
+    info = get(srv, "/v1/update")[1]
+    assert {"state", "steps", "current", "available", "rollback_to", "message"} <= set(info)
     r = dcc(tmp_path / "data", "runtime", "update", "--dry-run")
-    assert r.returncode == 0 and "snapshot" in r.stdout and "gate" in r.stdout
+    assert r.returncode == 0 and json.loads(r.stdout)["steps"][:4] == ["check", "gate", "snapshot", "promote"]
+    calls = []
+
+    def step(name):
+        def f(ctx):
+            calls.append(name)
+            if name == "gate":
+                raise nu.StepFailed("The tests did not pass.")
+        return f
+    out = nu.run(tmp_path, "update", nu.Steps(**{n: step(n) for n, _ in nu.UPDATE_STEPS}))
+    assert calls == ["check", "gate"] and "Nothing was changed" in out["message"]
+    assert not any(c in json.dumps(out) for c in ("runtime/", "a" * 12))
 
 
 # R13, R14, R15 ----------------------------------------------------------------------------------------------------
@@ -185,3 +201,18 @@ def test_ra_a_mission_from_the_app_is_answered_by_the_headless_principal(make_en
         assert [x["run_id"][:5] for x in s.runs() if x["role"] == "principal"] == ["arch-"]   # started by NEXUS
     finally:
         s.close()
+
+
+# R11, R16 (VISION) ------------------------------------------------------------------------------------------------
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R11/CP15: a stuck worker is detected, shown and cancelled)")
+def test_r11_a_stuck_worker_is_detected_with_its_reason(make_env):
+    make_env()
+    assert hasattr(orch, "stall_check")
+
+
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R16/CP14: an overnight goal ends in a morning report)")
+def test_r16_an_overnight_goal_ends_in_a_morning_report(served):  # noqa: F811
+    srv, s, state = served
+    code, body = get(srv, "/v1/projects/proj/morning-report")
+    assert code == 200 and {"done", "rejected", "parked", "usage"} <= set(body)

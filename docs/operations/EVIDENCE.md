@@ -2099,3 +2099,50 @@ printed):
   its own Low shell. The label also carries NX, as a second layer.
 - **`git status` reports untracked folders as a single entry** (`?? .claude/`); the copied-guard filter now lists
   untracked files one by one (`-uall`).
+
+
+## CP4: Update NEXUS from the launcher, for real (2026-12-09, canonical principal)
+
+**Run 1 (20:20–20:33 UTC, target `86d48dd`).**
+- Steps: check ✓; gate ✓ (reused the passing full gate of that exact commit); snapshot ✓; promote ✓ (the suite
+  passed).
+- **Build the app failed:** `FileNotFoundError`, because `cargo` was not on the updater's own PATH (a bare program
+  name is looked up on the parent's PATH).
+- Install and restart were skipped, and the status said so in plain words. The services kept running the previous
+  runtime until run 2.
+
+**Fix `b2ca272`:** npx and cargo are resolved on the build's own PATH, and a missing tool is reported as a plain
+failure. Full gate passed: pytest 1992 passed plus 9 strict expected failures, vitest 1061 passed and 1 skipped, tsc
+clean, cargo 15.
+
+**Run 2 (20:49:38–21:06:02 UTC, target `b2ca272`): succeeded.**
+
+| Step | Result |
+|---|---|
+| check | `9 Dec 20:35 - CP4 fix: ...` (a label, no id) |
+| gate | already passed on 9 Dec 20:49 (the evidence was reused) |
+| snapshot, promote | done; runtime `b2ca272246d7` is current |
+| build the app | vite and `cargo build --release` in the source checkout |
+| install the app | `<data root>\app\b2ca272246d7\NEXUS.exe`, sha256 `31331d9a...62b4a1`; Start-menu and desktop shortcuts created |
+| restart | 3 project supervisors and the local API restarted on `b2ca272246d7`; the keeper re-enabled |
+
+**Checked afterwards:**
+- Both shortcuts exist and point at the current exe.
+- The app folder's label is `S:AI(ML;OICI;NW;;;ME)`.
+- dcc-auto, nexus-r6-units and androidcontrol all run `b2ca272246d7`.
+- Not yet observed: opening the app from a shortcut (the owner's first launch) and a real rollback.
+
+**Correction (21:30 UTC):** CP4 was not done. The owner's first launch from the desktop shortcut failed: "WebView2Loader.dll was not found". The install had copied `NEXUS.exe` alone (the GNU toolchain links the WebView2 loader as a DLL beside the exe). The import check now names it: the installed `b2ca272246d7` folder is missing `WebView2Loader.dll`, and every other import is a Windows system DLL. CP4 was reopened (D157).
+
+**Run 3 (22:04:00–22:19:03 UTC, target `adfdc11`): succeeded, start check passed.**
+- Fix for the missing DLL (D157). The start check found a second bug before this run: closing Tauri's untitled
+  internal window left the app hanging. The check now closes only titled windows.
+- Steps: check, gate reused, snapshot, promote, build, install (with `WebView2Loader.dll`), restart, and the start
+  check: "opened, loaded and reached the local API (7 projects) in 1 s, then closed cleanly".
+- **Through the real desktop shortcut** (`os.startfile` on `Desktop\NEXUS.lnk`, which is a double-click):
+  - the target was `<data root>\app\adfdc119bd73\NEXUS.exe`;
+  - the heartbeat came after 1.7 s (`api_ok` true, 7 projects);
+  - the window was still up 5 s later;
+  - it closed on WM_CLOSE.
+- The `b2ca272246d7` folder was repaired by hand beforehand (the verified `WebView2Loader.dll` from the same build).
+  The repaired app was launched like its shortcut: it started, showed its window and exited 0 when closed.

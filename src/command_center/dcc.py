@@ -454,6 +454,252 @@ sys.exit(subprocess.call([sys.executable, str(root / "runtime" / rid / "src" / "
 '''
 
 
+# ------------------------------------------------------------------ CP4: Update NEXUS / Roll back (nexusupdate.py)
+def nexus_source() -> Path:
+    """The canonical NEXUS checkout updates come from: `<data root>/config.json` `nexus_source`, else the source the
+    promoted runtime was snapshotted from, else this file's own checkout."""
+    cfg = data_root() / "config.json"
+    v = read_json(cfg).get("nexus_source") if cfg.is_file() else None
+    if not v and runtime_current():
+        m = runtime_root() / runtime_current() / "MANIFEST.json"
+        v = read_json(m).get("source") if m.is_file() else None
+    p = Path(v) if v else SOURCE_ROOT
+    if not (p / ".git").exists():
+        raise SystemExit(f"the NEXUS source folder {p} is not a Git checkout")
+    return p
+
+
+def _version_of(source: Path, ref: str) -> tuple[str, str]:
+    sys.path.insert(0, str(HERE))
+    import nexusupdate
+    commit = git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=source)
+    when, subject = git("log", "-1", "--format=%cI%x1f%s", commit, cwd=source).split("\x1f", 1)
+    return commit, nexusupdate.version_label(when, subject)
+
+
+def _launcher(*args: str, timeout: float = 300) -> subprocess.CompletedProcess:
+    return subprocess.run([service_python(), str(install_launcher()), *args], env=_clean_env(), capture_output=True,
+                          text=True, timeout=timeout, creationflags=0x08000000 if sys.platform == "win32" else 0)
+
+
+def _restart_services(ctx: dict) -> str:
+    """keeper off -> each running supervisor stopped and started on the promoted runtime -> API restarted -> keeper
+    back to its previous state. Workers keep running (supervisor stop never terminates them)."""
+    sys.path.insert(0, str(HERE))
+    import nexusupdate
+    keeper_was = (keeper_dir() / "enabled").exists()
+    if keeper_was:
+        _launcher("keeper", "disable")
+    restarted, failed = [], []
+    try:
+        for p in all_projects():
+            if not supervisor_info(p["id"]).get("running"):
+                continue
+            stop = _launcher("supervisor", "stop", p["id"])
+            start = _launcher("supervisor", "start", p["id"]) if stop.returncode == 0 else stop
+            (restarted if start.returncode == 0 else failed).append(p["id"])
+        _launcher("api", "stop")
+        nexusupdate.wait_until(lambda: not (data_root() / "api" / "endpoint.json").is_file(), 20)
+        api = _launcher("api", "start")
+        if api.returncode != 0:
+            failed.append("local API")
+    finally:
+        if keeper_was:
+            _launcher("keeper", "enable")
+    if failed:
+        raise nexusupdate.StepFailed(f"Could not restart: {', '.join(failed)}")
+    return f"{len(restarted)} project service(s) and the local API restarted"
+
+
+def _build_app(src: Path, ctx: dict) -> Path:
+    """vite build + cargo build --release of the desktop app at the approved commit, under the host heavy lane.
+    In the source checkout when it sits on that commit with a clean tree; otherwise in a temporary worktree that
+    borrows the checkout's node_modules through a junction (only when package-lock.json is identical)."""
+    sys.path.insert(0, str(HERE))
+    import nexusupdate
+    commit = ctx["commit"]
+    if git("rev-parse", "HEAD", cwd=src) == commit and not git("status", "--porcelain", cwd=src).strip():
+        return _build_app_in(src, commit)
+    tmp_wt = data_root() / "build" / f"src-{commit[:12]}"
+    junction = tmp_wt / "apps" / "desktop" / "node_modules"
+    _drop_build_worktree(src, tmp_wt, junction)
+    tmp_wt.parent.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "--detach", str(tmp_wt), commit, cwd=src)
+    try:
+        lock_src, lock_new = (p / "apps" / "desktop" / "package-lock.json" for p in (src, tmp_wt))
+        if not (src / "apps" / "desktop" / "node_modules").is_dir() or                 lock_src.read_bytes() != lock_new.read_bytes():
+            raise nexusupdate.Skipped("The app was not rebuilt: its dependencies changed since the last local "
+                                      "install. The current app keeps working with the new version.")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(src / "apps" / "desktop" / "node_modules")],
+                       capture_output=True, check=True, creationflags=0x08000000)
+        return _build_app_in(tmp_wt, commit)
+    finally:
+        _drop_build_worktree(src, tmp_wt, junction)
+
+
+def _drop_build_worktree(src: Path, tmp_wt: Path, junction: Path) -> None:
+    if junction.exists() or os.path.islink(junction):
+        os.rmdir(junction)  # removes the junction itself, never the node_modules it points to
+    if tmp_wt.exists():
+        subprocess.run(["git", "worktree", "remove", "--force", str(tmp_wt)], cwd=str(src), capture_output=True)
+        shutil.rmtree(tmp_wt, ignore_errors=True)
+    subprocess.run(["git", "worktree", "prune"], cwd=str(src), capture_output=True)
+
+
+def _build_app_in(work: Path, commit: str) -> Path:
+    sys.path.insert(0, str(HERE))
+    import hostlane
+    import nexusupdate
+    root = data_root()
+    who = f"update build {commit[:12]}"
+    if not nexusupdate.wait_until(lambda: hostlane.acquire(root, who, "build the NEXUS desktop app")[0], 1800, 10):
+        raise nexusupdate.StepFailed("Another long NEXUS job kept running for 30 minutes; the app was not rebuilt.")
+    try:
+        import appinstall
+        (root / "build").mkdir(parents=True, exist_ok=True)
+        appinstall.protect(root / "build")  # SIGN 4: a Low process cannot swap the built program before install
+        desktop = work / "apps" / "desktop"
+        env = dict(os.environ)
+        extra = [str(p) for p in (Path.home() / ".cargo" / "bin", Path("C:/msys64/mingw64/bin")) if p.is_dir()]
+        env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
+        env["CARGO_TARGET_DIR"] = str(root / "build" / "cargo-target")  # incremental across updates
+        # resolve against the build's own PATH: a bare name is looked up on this process's PATH, which may lack
+        # ~/.cargo/bin (the first real update, 2026-12-09, failed here with FileNotFoundError)
+        npx, cargo = (shutil.which(n, path=env["PATH"]) for n in ("npx", "cargo"))
+        if not npx or not cargo:
+            raise nexusupdate.StepFailed(f"The app build tools were not found ({'npx' if not npx else 'cargo'}).")
+        for argv, cwd in (([npx, "vite", "build"], desktop), ([cargo, "build", "--release"], desktop / "src-tauri")):
+            r = subprocess.run(argv, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=3600,
+                               creationflags=0x08000000 if sys.platform == "win32" else 0)
+            if r.returncode != 0:
+                log = root / "update" / f"build-{commit[:12]}.log"
+                log.parent.mkdir(parents=True, exist_ok=True)
+                log.write_text(r.stdout + "\n--- stderr ---\n" + r.stderr, encoding="utf-8")
+                raise nexusupdate.StepFailed(f"Building the app failed ({argv[1]}); details in {log.name}.")
+        exe = root / "build" / "cargo-target" / "release" / "dcc-desktop.exe"
+        if not exe.is_file():
+            raise nexusupdate.StepFailed("The app build produced no program file.")
+        return exe
+    finally:
+        hostlane.release(root, who)
+
+
+def update_steps(action: str):
+    """The real steps for nexusupdate.run (CP4)."""
+    sys.path.insert(0, str(HERE))
+    import nexusupdate as nu
+    root = data_root()
+
+    def check(ctx):
+        ctx["from_runtime"] = runtime_current()
+        if action == "update":
+            src = ctx["source"] = nexus_source()
+            ctx["commit"], ctx["label"] = _version_of(src, "main")
+            if ctx["commit"][:12] == runtime_current():
+                raise nu.StepFailed("NEXUS is already up to date.")
+            return ctx["label"]
+        hist = runtime_root() / "promotions.jsonl"
+        recs = [json.loads(x) for x in hist.read_text(encoding="utf-8").splitlines() if x.strip()] \
+            if hist.is_file() else []
+        prev = nu.previous_runtime(recs, runtime_current())
+        if not prev:
+            raise nu.StepFailed("There is no earlier version to go back to.")
+        ctx["commit12"], ctx["prev"] = prev["runtime"], prev
+        try:
+            ctx["label"] = _version_of(nexus_source(), prev["runtime"])[1]
+        except (SystemExit, subprocess.CalledProcessError):
+            ctx["label"] = nu.version_label(prev.get("time"), None)
+        return ctx["label"]
+
+    def gate(ctx):
+        ev = nu.gate_evidence(root, ctx["commit"])
+        if ev:
+            return f"Already passed on {nu.version_label(ev.get('ended'), None)}"
+        src = ctx["source"]
+        if git("rev-parse", "HEAD", cwd=src) != ctx["commit"] or git("status", "--porcelain", cwd=src).strip():
+            raise nu.StepFailed("This version has not been tested yet, and the NEXUS source folder is busy with "
+                                "other work, so it cannot be tested now.")
+        code, rec = gate_run(src, None, None, 30)
+        if code != 0 or rec.get("verdict") != "passed":
+            raise nu.StepFailed(f"The tests did not pass ({rec.get('verdict', 'failed')}).")
+        return "All tests passed"
+
+    def snapshot(ctx):
+        runtime_snapshot(ctx["source"], ctx["commit"])
+
+    def promote(ctx):
+        try:
+            if action == "update":
+                runtime_promote(ctx["commit"][:12], None)
+            else:
+                p = ctx["prev"]
+                runtime_promote(ctx["commit12"], f"rollback to a runtime that passed its promotion tests "
+                                                 f"({p.get('tests', 'recorded')}) on {p.get('time')}")
+        except SystemExit as e:
+            raise nu.StepFailed(f"Switching versions was refused: {str(e)[:200]}")
+
+    def build_app(ctx):
+        import appinstall
+        ctx["exe"] = _build_app(ctx["source"], ctx)
+        ctx["exe_sha256"] = appinstall._sha256(ctx["exe"])  # SIGN 4: checked again right before install
+        return "App built"
+
+    def install_app(ctx):
+        import appinstall
+        if action == "update":
+            if "exe" not in ctx:
+                raise nu.Skipped("No new app was built; the current app stays.")
+            if appinstall._sha256(ctx["exe"]) != ctx.get("exe_sha256"):
+                raise nu.StepFailed("The built program changed after it was built; it was not installed.")
+            # D157: every DLL the program imports that the build put beside it (WebView2Loader.dll with the GNU
+            # toolchain: the first install shipped NEXUS.exe alone and could not start)
+            exe = ctx["exe"]
+            companions = [exe.parent / n for n in appinstall.pe_imports(exe) if (exe.parent / n).is_file()]
+            appinstall.install(exe, root, ctx["commit"][:12], ctx["label"], companions)
+        else:
+            try:
+                appinstall.select(root, ctx["commit12"])
+            except ValueError:
+                raise nu.Skipped("The app stays as it is: no app was installed for that version.")
+        sc = appinstall.ensure_shortcuts(root)
+        appinstall.prune(root)
+        bad = [k for k, v in sc.items() if not v.get("ok")]
+        return "Start-menu and desktop shortcuts updated" if not bad else f"Shortcut not updated: {', '.join(bad)}"
+
+    def verify_app(ctx):
+        """D157 (owner rule APPSMOKE): an update is done only when the INSTALLED app, launched as the shortcut does,
+        opens, loads and reaches the API, and closes cleanly. If not, the update rolls back by itself."""
+        import appinstall
+        ok, detail = appinstall.smoke(root)
+        if ok:
+            return detail
+        if action != "update":
+            raise nu.StepFailed(f"The app does not start correctly after the rollback: {detail}.")
+        undone = []
+        prev_app = (appinstall.current(root) or {}).get("previous")
+        try:
+            if prev_app:
+                appinstall.select(root, prev_app)
+                appinstall.ensure_shortcuts(root)
+                undone.append("the app")
+        except ValueError:
+            pass  # the previous app is incomplete; the runtime is still rolled back
+        if ctx.get("from_runtime"):
+            try:
+                runtime_promote(ctx["from_runtime"], "automatic rollback: the installed app failed its start check")
+                undone.append("NEXUS services")
+                _restart_services(ctx)
+            except (SystemExit, nu.StepFailed) as e:
+                raise nu.StepFailed(f"The installed app did not start correctly ({detail}), and the automatic "
+                                    f"rollback failed: {str(e)[:200]}. Use Roll back.")
+        raise nu.StepFailed(f"The installed app did not start correctly ({detail}). "
+                            + (f"Rolled back automatically: {' and '.join(undone)} are back on the previous version."
+                               if undone else "Nothing could be rolled back automatically; use Roll back."))
+
+    return nu.Steps(check=check, gate=gate, snapshot=snapshot, promote=promote, build_app=build_app,
+                    install_app=install_app, restart=_restart_services, verify_app=verify_app)
+
+
 def install_launcher() -> Path:
     """<data root>/bin/dcc.py: the command prompts and principals use, so they always run promoted code."""
     p = data_root() / "bin" / "dcc.py"
@@ -1290,6 +1536,12 @@ def main(argv: list[str] | None = None) -> int:
     rv = rt.add_parser("verify"); rv.add_argument("id")
     rp = rt.add_parser("promote"); rp.add_argument("id"); rp.add_argument("--skip-tests", metavar="REASON")
     rt.add_parser("list")
+    for op, hlp in (("update", "CP4: install the approved version (check, gate, snapshot, promote, app, restart)"),
+                    ("rollback", "CP4: go back to the previously promoted version")):
+        ru = rt.add_parser(op, help=hlp)
+        ru.add_argument("--dry-run", action="store_true", help="print the steps without doing anything")
+        ru.add_argument("--background", action="store_true", help="start detached and return at once (the app)")
+    rt.add_parser("update-status", help="CP4: the progress of the last update or rollback")
     sp = sub.add_parser("supervisor").add_subparsers(dest="op", required=True)
     s1 = sp.add_parser("start"); s1.add_argument("id"); s1.add_argument("--runtime"); s1.add_argument("--wait", type=float, default=60)
     s2 = sp.add_parser("stop"); s2.add_argument("id"); s2.add_argument("--wait", type=float, default=120)
@@ -1456,6 +1708,40 @@ def main(argv: list[str] | None = None) -> int:
             print(f"runtime {ns.id} matches its manifest")
         elif ns.op == "promote":
             runtime_promote(ns.id, ns.skip_tests)
+        elif ns.op in ("update", "rollback"):
+            sys.path.insert(0, str(HERE))
+            import nexusupdate
+            plan = nexusupdate.UPDATE_STEPS if ns.op == "update" else nexusupdate.ROLLBACK_STEPS
+            if ns.dry_run:
+                print(json.dumps({"action": ns.op, "steps": [n for n, _ in plan]}, indent=2))
+                return 0
+            refuse_inside_worker(f"{ns.op} NEXUS")
+            if ns.background:
+                log = data_root() / "update" / f"{ns.op}.log"
+                log.parent.mkdir(parents=True, exist_ok=True)
+                pyw = Path(service_python()).with_name("pythonw.exe")
+                argv = [str(pyw if pyw.is_file() else service_python()), str(Path(__file__).resolve()), "runtime", ns.op]
+                # no window, detached, own process group; and out of the app's job so closing the app (which the
+                # update asks the owner to do) never kills the update. A job that forbids breakaway: plain detach.
+                base = (0x08000000 | 0x00000008 | 0x00000200) if sys.platform == "win32" else 0
+                with open(log, "ab") as out:
+                    for flags in ((base | 0x01000000, base) if sys.platform == "win32" else (0,)):
+                        try:
+                            subprocess.Popen(argv, env=_clean_env(), stdout=out, stderr=subprocess.STDOUT,
+                                             stdin=subprocess.DEVNULL, cwd=str(data_root()), creationflags=flags)
+                            break
+                        except OSError:
+                            if flags == base:
+                                raise
+                print(json.dumps({"started": ns.op}))
+                return 0
+            st = nexusupdate.run(data_root(), ns.op, update_steps(ns.op))
+            print(json.dumps(st, indent=2))
+            return 0 if st.get("state") == "succeeded" else 1
+        elif ns.op == "update-status":
+            sys.path.insert(0, str(HERE))
+            import nexusupdate
+            print(json.dumps(nexusupdate.read_status(data_root()), indent=2))
         else:
             cur = runtime_current()
             for d in sorted(runtime_root().glob("*/MANIFEST.json")) if runtime_root().is_dir() else []:
