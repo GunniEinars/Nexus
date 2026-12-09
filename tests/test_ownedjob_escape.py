@@ -128,6 +128,7 @@ def test_members_are_pinned_from_notifications(tmp_path):
 
 
 
+@pytest.mark.needs_medium
 @pytest.mark.parametrize("profile", ["mode0", "restricted-workers"])
 def test_supervisor_cancel_ends_an_escaped_orphan(make_env, tmp_path, profile):
     """N6/D80 through the real supervisor cancellation path: the worker leaves an orphaned Store-Python process

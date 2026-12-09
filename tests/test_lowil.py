@@ -34,6 +34,7 @@ def test_child_runs_at_low_integrity(tmp_path):
     assert "Medium Mandatory Level" not in text
 
 
+@pytest.mark.needs_medium
 def test_parent_stays_medium():
     text = subprocess.run([WHOAMI, "/groups"], capture_output=True, text=True, errors="replace").stdout
     assert "Medium Mandatory Level" in text or "High Mandatory Level" in text
@@ -45,6 +46,7 @@ def test_resolve_exe_never_returns_bare_name():
         lowil.resolve_exe("definitely-not-an-exe-7f3a")
 
 
+@pytest.mark.needs_medium
 def test_label_set_and_read(tmp_path):
     d = tmp_path / "prot"
     d.mkdir()
@@ -53,6 +55,7 @@ def test_label_set_and_read(tmp_path):
     assert "ML" in lab and "NW" in lab and "NR" in lab and "ME" in lab
 
 
+@pytest.mark.needs_medium
 def test_low_child_denied_read_and_write_on_nwnr_folder(tmp_path):
     prot = tmp_path / "prot"
     prot.mkdir()
@@ -84,6 +87,7 @@ def test_low_child_can_work_in_low_labelled_folder(tmp_path):
     assert (work / "made.txt").exists()
 
 
+@pytest.mark.needs_medium
 def test_low_child_cannot_write_unlabelled_medium_folder(tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
@@ -123,6 +127,7 @@ def test_msys_key_matches_the_runtime_formula():
     assert lowil.msys_key(p) == "d7eb2de32c348957"
 
 
+@pytest.mark.needs_medium
 def test_guard_denies_a_low_squat_and_keeps_the_medium_join(tmp_path):
     fake_dll = str(tmp_path / f"fake-{os.getpid()}" / "msys-2.0.dll")
     name = lowil.msys_namespace_names(lowil.msys_key(fake_dll))[0]

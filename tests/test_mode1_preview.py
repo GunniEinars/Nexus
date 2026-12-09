@@ -31,6 +31,7 @@ def git(cwd, *a):
     return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True).stdout.strip()
 
 
+@pytest.mark.needs_medium
 def test_worker_runs_at_low_in_its_clone_and_work_is_integrated(make_env, tmp_path):
     import lowil
     e = m1_env(make_env, tmp_path)
@@ -50,6 +51,7 @@ def test_worker_runs_at_low_in_its_clone_and_work_is_integrated(make_env, tmp_pa
     assert (ad / "done.json").exists() and not (ad / "repo" / ".git" / "hooks" / "post-merge").exists()
 
 
+@pytest.mark.needs_medium
 def test_out_of_scope_agent_work_is_quarantined(make_env, tmp_path):
     e = m1_env(make_env, tmp_path)
     e.add(e.task("M2", "done", write_scope=["src/"]))                          # the stub writes stub-output.txt
@@ -96,6 +98,7 @@ def test_low_env_redirects_every_user_folder(make_env, tmp_path):
     assert env["DEEPSEEK_API_KEY"] == "k"   # an authorized route's credential is passed (and readable by Low; D73)
 
 
+@pytest.mark.needs_medium
 def test_low_worker_cannot_write_the_trusted_worktree_or_supervisor_state(make_env, tmp_path):
     e = m1_env(make_env, tmp_path)
     t = e.task("M4", "done")
@@ -116,6 +119,7 @@ def test_low_worker_cannot_write_the_trusted_worktree_or_supervisor_state(make_e
     assert (Path(e.tasks()["M4"]["worktree"]) / "stub-output.txt").exists()      # legitimate work still integrated
 
 
+@pytest.mark.needs_medium
 def test_agent_gets_a_nexus_owned_kilo_config(make_env, tmp_path):
     e = m1_env(make_env, tmp_path)
     e.add(e.task("M5", "done"))
@@ -159,6 +163,7 @@ def test_low_agent_finds_python_through_its_own_shims(make_env, tmp_path):
     assert out.read_text().strip() == "42"
 
 
+@pytest.mark.needs_medium
 def test_low_worker_uses_its_runs_broker(make_env, tmp_path):
     """T2/D76: the Low worker reaches the heavy lane and reports through its run's broker; the issuer is its task;
     owner-only verbs are refused; the run record keeps the broker audit and the lane is free afterwards."""
@@ -198,6 +203,7 @@ def test_profile_names_and_alias():
 
 
 
+@pytest.mark.needs_medium
 def test_principal_sandbox_runs_task_code_at_low(make_env, tmp_path):
     """D81: `orch sandbox <task> -- <cmd>` runs at Low in a fresh clone of the task branch; the exit code is passed
     through; writes into the trusted repository are denied."""
@@ -290,6 +296,7 @@ def test_exec_checkout_can_be_recreated_over_a_previous_clone(make_env, tmp_path
     assert ad2 == ad1 and (ad2 / "repo" / ".git").is_dir()
 
 
+@pytest.mark.needs_medium
 def test_sandbox_output_that_the_console_cannot_encode_is_still_reported(make_env, tmp_path, monkeypatch):
     """H1.2 finding: vitest prints a check mark; under a redirected cp1252 console the sandbox used to end in a
     traceback instead of reporting the run. It now reports the run and its exit code (legitimate path, D26)."""

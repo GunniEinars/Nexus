@@ -83,6 +83,7 @@ def test_low_client_outside_the_job_is_refused(served, tmp_path):
     assert any(r.get("reason") == "client is not in this run's job" for r in audit)
 
 
+@pytest.mark.needs_medium
 def test_medium_client_in_the_job_is_refused(served, tmp_path):
     b, job, script, work, calls, audit = served
 

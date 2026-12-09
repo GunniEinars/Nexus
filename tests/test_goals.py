@@ -1,5 +1,6 @@
 """D53 (G1): persistent goals — owner commands, evidence-gated completion over real git ancestry, staleness,
 lifecycle transitions. Stub workers only; no provider calls."""
+import pytest
 from __future__ import annotations
 
 import json
@@ -301,6 +302,7 @@ def test_verification_is_bounded_cancellable_and_reruns_when_the_base_moves(make
 
 
 
+@pytest.mark.needs_medium
 def test_verification_runs_at_low_under_restricted_workers(make_env, tmp_path):
     """D81: under restricted-workers a verification command (which runs agent-written code) executes at Low integrity
     in a fresh clone of the base head; its write into the trusted checkout is denied; pass and fail still decide the

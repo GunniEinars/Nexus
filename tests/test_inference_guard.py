@@ -128,6 +128,7 @@ def test_the_server_binds_to_loopback_only(tmp_path):
         srv.server_close()
 
 
+@pytest.mark.needs_medium
 @pytest.mark.skipif(sys.platform != "win32", reason="DPAPI and integrity labels")
 def test_credential_store_round_trip_never_prints_and_is_closed_to_low(tmp_path):
     import lowil
@@ -145,6 +146,7 @@ def test_credential_store_round_trip_never_prints_and_is_closed_to_low(tmp_path)
     assert credstore.remove(tmp_path, "groq") and credstore.get_secret(tmp_path, "groq") is None
 
 
+@pytest.mark.needs_medium
 @pytest.mark.skipif(sys.platform != "win32", reason="DPAPI")
 def test_cli_reads_the_key_without_echo_and_is_refused_inside_agents(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DCC_DATA_ROOT", str(tmp_path))

@@ -107,6 +107,7 @@ def test_the_gateway_has_no_credential_route_and_a_paired_device_still_works(rem
 
 # 3. Data folder after a save -------------------------------------------------------------------------------------
 
+@pytest.mark.needs_medium
 def test_after_a_save_no_file_under_the_data_folder_holds_the_key(tmp_path):
     root = tmp_path / "data"
     root.mkdir()
@@ -126,6 +127,7 @@ def test_after_a_save_no_file_under_the_data_folder_holds_the_key(tmp_path):
 
 # 4. A failed save ------------------------------------------------------------------------------------------------
 
+@pytest.mark.needs_medium
 def test_a_failed_save_never_prints_the_key(tmp_path):
     root = tmp_path / "data"
     root.mkdir()

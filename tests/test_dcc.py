@@ -132,6 +132,7 @@ def test_snapshot_immutable_verified_and_promoted(droot, tmp_path, capsys):
         dcc.runtime_verify(rid)
 
 
+@pytest.mark.needs_medium
 def test_supervisor_lifecycle_from_snapshot(droot, tmp_path, capsys):
     src = make_source(tmp_path)
     dcc.main(["runtime", "snapshot", "--source", str(src)])

@@ -59,7 +59,31 @@ def pytest_configure(config):
         "markers",
         "real_home(reason): run this test against the real user home instead of the per-test temporary home; "
         "a non-empty reason string is required")
+    config.addinivalue_line(
+        "markers",
+        "needs_medium: needs the Medium integrity level (it sets integrity labels or proves a Low boundary from "
+        "Medium); skipped only when the suite itself runs at Low, as dcc-auto's merge gate does since D150, and "
+        "always run by the canonical gate at Medium (D158)")
     _wait_for_no_gate()
+
+
+def running_at_low() -> bool:
+    """D158: whether this test process runs below Medium integrity (a Low verification sandbox)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    import broker
+    rid = broker.integrity_rid(ctypes.windll.kernel32.GetCurrentProcess())
+    return rid is not None and rid < 0x2000
+
+
+def pytest_collection_modifyitems(config, items):
+    if not running_at_low():
+        return
+    skip = pytest.mark.skip(reason="needs Medium integrity: run by the canonical gate at Medium (D158)")
+    for item in items:
+        if item.get_closest_marker("needs_medium"):
+            item.add_marker(skip)
 
 
 def _wait_for_no_gate() -> None:

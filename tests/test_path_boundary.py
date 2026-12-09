@@ -74,6 +74,7 @@ def test_the_incident_and_its_variants_are_refused(tmp_path):
         assert why and why.startswith("NEXUS path boundary"), (t, a, d, why)
 
 
+@pytest.mark.needs_medium
 def test_a_junction_to_a_broad_root_is_resolved_and_refused(tmp_path):
     import _winapi
     proj = tmp_path / "proj"

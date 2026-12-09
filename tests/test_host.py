@@ -165,6 +165,7 @@ def test_codex_login_status_classification(monkeypatch, text, state, route):
 
 
 
+@pytest.mark.needs_medium
 @pytest.mark.skipif(sys.platform != "win32", reason="integrity levels are Windows-only")
 def test_real_profile_probe_runs_managed_binaries_at_medium_and_refuses_others(tmp_path, monkeypatch):
     """D98 (G21): credential folders are closed to Low, so the sign-in probe runs at Medium, but only for a binary
