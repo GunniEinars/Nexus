@@ -1,0 +1,245 @@
+"""C4A: the built NEXUS app is copied out of the repository into a versioned per-user folder and Start-menu and
+desktop shortcuts point at the current copy (D11: plain files and .lnk files, no installer, no registry, no
+administrator rights). Every test uses ``tmp_path`` for the data root and passes its own shortcut folders, so no
+test ever writes to the real Start menu or Desktop (D110). D26: the legitimate path is exercised, not only refusals.
+"""
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+import appinstall
+
+V1, V2, V3, V4, V5 = (f"{n:012x}" for n in range(1, 6))
+
+
+def make_exe(path: Path, payload: bytes = b"MZ synthetic NEXUS build") -> Path:
+    path.write_bytes(payload)
+    return path
+
+
+def version_record(data_root: Path, version: str) -> dict:
+    return json.loads((appinstall.app_root(data_root) / version / "version.json").read_text(encoding="utf-8"))
+
+
+def current_record(data_root: Path) -> dict:
+    return json.loads((appinstall.app_root(data_root) / "current.json").read_text(encoding="utf-8"))
+
+
+def set_installed_utc(data_root: Path, version: str, utc: str) -> None:
+    path = appinstall.app_root(data_root) / version / "version.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["installed_utc"] = utc
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+
+def same_path(a, b) -> bool:
+    return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
+
+
+# -------------------------------------------------------------------------------------------- install core
+def test_install_copies_the_exe_and_records_current(tmp_path):
+    exe = make_exe(tmp_path / "NEXUS-build.exe")
+    data = tmp_path / "data"
+
+    out = appinstall.install(exe, data, V1, "NEXUS first build")
+
+    dest = appinstall.app_root(data) / V1 / "NEXUS.exe"
+    assert dest.is_file() and dest.read_bytes() == exe.read_bytes()
+    assert out["version"] == V1 and same_path(out["path"], dest) and out["previous"] is None
+    assert out["sha256"] == hashlib.sha256(exe.read_bytes()).hexdigest()
+    record = version_record(data, V1)
+    assert record["version"] == V1 and record["label"] == "NEXUS first build" and record["sha256"] == out["sha256"]
+    assert record["installed_utc"]
+    assert current_record(data) == {"version": V1, "previous": None}
+    cur = appinstall.current(data)
+    assert cur is not None and cur["version"] == V1 and cur["label"] == "NEXUS first build"
+
+
+def test_reinstall_same_version_is_idempotent(tmp_path):
+    exe = make_exe(tmp_path / "NEXUS-build.exe")
+    data = tmp_path / "data"
+    appinstall.install(exe, data, V1, "build one")
+    dest = appinstall.app_root(data) / V1 / "NEXUS.exe"
+    mtime = dest.stat().st_mtime_ns
+    installed_utc = version_record(data, V1)["installed_utc"]
+
+    import time
+    time.sleep(0.05)
+    out = appinstall.install(exe, data, V1, "build one")
+
+    assert out["sha256"] == version_record(data, V1)["sha256"]
+    assert dest.stat().st_mtime_ns == mtime                     # same sha256 -> no copy
+    assert version_record(data, V1)["installed_utc"] == installed_utc
+    assert current_record(data) == {"version": V1, "previous": None}
+
+
+def test_previous_tracks_the_version_that_was_current(tmp_path):
+    exe = make_exe(tmp_path / "NEXUS-build.exe")
+    data = tmp_path / "data"
+    assert appinstall.install(exe, data, V1, "one")["previous"] is None
+    assert appinstall.install(exe, data, V2, "two")["previous"] == V1
+    assert appinstall.install(exe, data, V3, "three")["previous"] == V2
+    # Re-installing the current version leaves `previous` unchanged.
+    assert appinstall.install(exe, data, V3, "three")["previous"] == V2
+    assert current_record(data) == {"version": V3, "previous": V2}
+    # Installing an older version makes it current again, exactly like a rollback.
+    assert appinstall.install(exe, data, V1, "one")["previous"] == V3
+    assert current_record(data) == {"version": V1, "previous": V3}
+
+
+def test_select_makes_an_installed_version_current_and_refuses_unknown(tmp_path):
+    exe = make_exe(tmp_path / "NEXUS-build.exe")
+    data = tmp_path / "data"
+    appinstall.install(exe, data, V1, "one")
+    appinstall.install(exe, data, V2, "two")
+    assert current_record(data) == {"version": V2, "previous": V1}
+
+    out = appinstall.select(data, V1)
+    assert out["version"] == V1 and out["previous"] == V2
+    assert current_record(data) == {"version": V1, "previous": V2}
+    assert appinstall.current(data)["label"] == "one"
+
+    with pytest.raises(ValueError):
+        appinstall.select(data, V3)                    # not installed
+    with pytest.raises(ValueError):
+        appinstall.select(data, "ABCDEF012345")        # not a valid id, and certainly not installed
+
+
+def test_prune_keeps_current_and_previous_and_skips_an_undeletable_exe(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    versions = [V1, V2, V3, V4, V5]
+    for n, version in enumerate(versions, start=1):
+        make_exe(tmp_path / f"{version}.exe", payload=f"build {version}".encode())
+        appinstall.install(tmp_path / f"{version}.exe", data, version, f"build {n}")
+        set_installed_utc(data, version, f"2026-01-0{n}T00:00:00+00:00")
+    # Current is the oldest version; previous is the newest. Both must survive any prune.
+    appinstall.select(data, V1)
+    assert current_record(data) == {"version": V1, "previous": V5}
+
+    real_unlink = Path.unlink
+
+    def fake_unlink(self, *args, **kwargs):
+        if self.name == "NEXUS.exe" and self.parent.name == V2:
+            raise PermissionError("the executable is running")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fake_unlink)
+
+    removed = appinstall.prune(data, keep=2)
+
+    assert removed == [V3]                                    # newest two (V5, V4) kept; V1 current; V2 locked
+    root = appinstall.app_root(data)
+    assert not (root / V3).exists()
+    assert (root / V2 / "NEXUS.exe").is_file()                # skipped, not deleted
+    assert (root / V1 / "NEXUS.exe").is_file() and (root / V5 / "NEXUS.exe").is_file()
+    assert (root / V4 / "NEXUS.exe").is_file()
+
+
+def test_invalid_version_and_label_are_refused_and_a_messy_label_is_cleaned(tmp_path):
+    exe = make_exe(tmp_path / "NEXUS-build.exe")
+    data = tmp_path / "data"
+    for bad in ("ABCDEF012345", "abcdef01234", "abcdef0123456", "../abcdef012345", "", None):
+        with pytest.raises(ValueError):
+            appinstall.install(exe, data, bad, "label")
+    for bad_label in ("", "   ", "\x01\x02\x03", "x" * 121, None):
+        with pytest.raises(ValueError):
+            appinstall.install(exe, data, V1, bad_label)
+
+    appinstall.install(exe, data, V1, "  NEXUS\x00 command \x1fcenter  ")   # control characters are stripped
+    assert version_record(data, V1)["label"] == "NEXUS command center"
+
+
+# ----------------------------------------------------------------------------------------------- shortcuts
+@pytest.mark.skipif(sys.platform != "win32", reason="a real .lnk is created through WScript.Shell")
+def test_write_and_read_a_shortcut(tmp_path):
+    exe = make_exe(tmp_path / "NEXUS.exe")
+    lnk = tmp_path / "NEXUS.lnk"
+
+    appinstall.write_shortcut(lnk, exe, tmp_path, "NEXUS command center", icon=exe)
+    assert lnk.is_file()
+    back = appinstall.read_shortcut(lnk)
+    assert back is not None
+    assert same_path(back["target"], exe)
+    assert same_path(back["workdir"], tmp_path)
+    assert back["description"] == "NEXUS command center"
+
+    # Replacing an existing shortcut points it at the new target.
+    other = make_exe(tmp_path / "NEXUS-new.exe")
+    appinstall.write_shortcut(lnk, other, other.parent, "NEXUS command center", icon=other)
+    assert same_path(appinstall.read_shortcut(lnk)["target"], other)
+
+
+def test_read_missing_shortcut_is_none(tmp_path):
+    assert appinstall.read_shortcut(tmp_path / "does-not-exist.lnk") is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a real .lnk is created through WScript.Shell")
+def test_ensure_shortcuts_rewrites_a_shortcut_that_points_at_an_old_version(tmp_path):
+    data = tmp_path / "data"
+    dirs = {"start_menu": tmp_path / "StartMenu", "desktop": tmp_path / "Desktop"}
+    for folder in dirs.values():
+        folder.mkdir()
+    exe1 = make_exe(tmp_path / "build1.exe", payload=b"build one")
+    exe2 = make_exe(tmp_path / "build2.exe", payload=b"build two")
+    appinstall.install(exe1, data, V1, "one")
+
+    first = appinstall.ensure_shortcuts(data, dirs)
+    for name in ("start_menu", "desktop"):
+        assert first[name]["ok"] is True
+        assert same_path(first[name]["target"], appinstall.app_root(data) / V1 / "NEXUS.exe")
+        assert (dirs[name] / "NEXUS.lnk").is_file()
+
+    appinstall.install(exe2, data, V2, "two")
+    second = appinstall.ensure_shortcuts(data, dirs)
+    for name in ("start_menu", "desktop"):
+        assert second[name]["ok"] is True
+        assert same_path(second[name]["target"], appinstall.app_root(data) / V2 / "NEXUS.exe")
+        assert same_path(appinstall.read_shortcut(dirs[name] / "NEXUS.lnk")["target"],
+                         appinstall.app_root(data) / V2 / "NEXUS.exe")
+
+    st = appinstall.status(data, dirs)
+    assert st["current"]["version"] == V2 and st["previous"] == V1
+    assert st["shortcuts"]["start_menu"]["exists"] is True
+    assert st["shortcuts"]["start_menu"]["points_at_current"] is True
+    assert st["shortcuts"]["desktop"]["points_at_current"] is True
+
+    appinstall.remove_shortcuts(dirs)
+    assert not (dirs["start_menu"] / "NEXUS.lnk").exists()
+    assert not (dirs["desktop"] / "NEXUS.lnk").exists()
+
+
+def test_a_missing_shortcut_folder_is_reported_not_raised(tmp_path):
+    data = tmp_path / "data"
+    exe = make_exe(tmp_path / "NEXUS-build.exe")
+    appinstall.install(exe, data, V1, "one")
+    dirs = {"start_menu": tmp_path / "missing-start", "desktop": tmp_path / "missing-desktop"}
+
+    out = appinstall.ensure_shortcuts(data, dirs)
+
+    for name in ("start_menu", "desktop"):
+        assert out[name]["ok"] is False
+        assert out[name]["reason"]
+        assert out[name]["path"].endswith("NEXUS.lnk")
+        assert not (dirs[name] / "NEXUS.lnk").exists()
+    assert not dirs["start_menu"].exists() and not dirs["desktop"].exists()
+
+
+def test_status_reports_versions_with_labels_and_shortcut_state(tmp_path):
+    data = tmp_path / "data"
+    exe = make_exe(tmp_path / "NEXUS-build.exe")
+    appinstall.install(exe, data, V1, "one")
+    appinstall.install(exe, data, V2, "two")
+    dirs = {"start_menu": tmp_path / "StartMenu", "desktop": tmp_path / "Desktop"}
+
+    st = appinstall.status(data, dirs)
+
+    assert st["current"]["version"] == V2 and st["current"]["label"] == "two"
+    assert st["previous"] == V1
+    labels = {entry["version"]: entry["label"] for entry in st["installed"]}
+    assert labels == {V1: "one", V2: "two"}
+    assert st["shortcuts"]["start_menu"]["exists"] is False
+    assert st["shortcuts"]["start_menu"]["points_at_current"] is False
