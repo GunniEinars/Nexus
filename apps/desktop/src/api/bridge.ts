@@ -64,6 +64,28 @@ export interface OwnerAlert { id: string; message: string | null; since: string 
   count?: number | null }
 export interface AlertsInfo { alerts: OwnerAlert[] }
 
+/** CP12: one line of the server's usage report (`GET /v1/projects/{id}/usage-report`). `tokens_label` and
+ *  `cost_label` are the server's honest words ("measured", "estimated (Kilo price table)", "not measured", …),
+ *  carried through unchanged so a figure is never shown without its label. A null `cost` means not measured. */
+export interface UsageGroup {
+  steps: number;
+  input_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  tokens_label: string;
+  cost: number | null;
+  cost_label: string;
+}
+export interface UsageReport {
+  totals: UsageGroup;
+  by_role: Record<string, UsageGroup>;
+  by_model: Record<string, UsageGroup>;
+  by_task: Record<string, UsageGroup>;
+  notes: string[];
+}
+
 export interface StreamStatus {
   state: "connecting" | "live" | "reconnecting" | "closed";
   lastSeq: number;
@@ -140,6 +162,10 @@ export interface Bridge {
   /** R14F: the principal activation allowance report (`GET /v1/projects/{id}/activations`, D106). Read-only and
    *  content-free. An older API without the route resolves to null so the panel can say it is not available. */
   activations(projectId: string): Promise<ActivationInfo | null>;
+  /** CP12: the server's per-role/model/task usage report (`GET /v1/projects/{id}/usage-report`). An older API
+   *  without the route resolves to null so the panel can say it needs a newer NEXUS. Read-only. */
+  usageReport(projectId: string, opts?: { since?: string; until?: string; tasks?: string[] }):
+    Promise<UsageReport | null>;
   /** R20A/D117: the owner-adjustable runtime settings with effective values and defaults
    *  (`GET /v1/projects/{id}/settings`). Read-only; an older API without the route resolves to null. */
   runtimeSettings(projectId: string): Promise<RuntimeSettingsInfo | null>;
@@ -438,6 +464,18 @@ export class TauriBridge implements Bridge {
   /** R14F: the principal activation report. An older API without the route answers 404, mapped to null. */
   activations(projectId: string): Promise<ActivationInfo | null> {
     return this.getOrNull<ActivationInfo>(`/v1/projects/${assertProjectId(projectId)}/activations`);
+  }
+
+  /** CP12: the usage report. `since`/`until` are ISO UTC and `tasks` a comma-separated id list; the query string
+   *  is URL-encoded. An older API without the route answers 404, which `getOrNull` maps to null. */
+  usageReport(projectId: string, opts: { since?: string; until?: string; tasks?: string[] } = {}):
+    Promise<UsageReport | null> {
+    const q = new URLSearchParams();
+    if (opts.since) q.set("since", opts.since);
+    if (opts.until) q.set("until", opts.until);
+    if (opts.tasks && opts.tasks.length > 0) q.set("tasks", opts.tasks.join(","));
+    const suffix = q.toString() ? `?${q}` : "";
+    return this.getOrNull<UsageReport>(`/v1/projects/${assertProjectId(projectId)}/usage-report${suffix}`);
   }
 
   /** R20A/D117: the runtime settings registry with effective values. An older API answers 404, mapped to null. */
@@ -759,6 +797,8 @@ export class FakeBridge implements Bridge {
                              checkpointsInfo?: Record<string, CheckpointsInfo | null>;
                              /** R14F: activation reports keyed by project id; null/absent = old API without the route. */
                              activationsInfo?: Record<string, ActivationInfo | null>;
+                             /** CP12: the server usage report keyed by project id; null/absent = old API. */
+                             usageReportInfo?: Record<string, UsageReport | null>;
                              /** R20A/D117: runtime settings reports keyed by project id; absent = old API. */
                              runtimeSettingsInfo?: Record<string, RuntimeSettingsInfo | null>;
                              /** R20A/D113: the provider policy report; null/absent = old API without the route. */
@@ -957,6 +997,14 @@ export class FakeBridge implements Bridge {
   /** R14F: an old API without the route is seeded as null (the panel's "not available" state). */
   async activations(projectId: string): Promise<ActivationInfo | null> {
     return this.data.activationsInfo?.[projectId] ?? null;
+  }
+  /** CP12: every usageReport request, in order, so a test can assert the exact window it asked for. */
+  usageReportCalls: { projectId: string; opts: { since?: string; until?: string; tasks?: string[] } }[] = [];
+  /** CP12: the seeded report per project id; absent is an older API without the route. */
+  async usageReport(projectId: string,
+                    opts: { since?: string; until?: string; tasks?: string[] } = {}): Promise<UsageReport | null> {
+    this.usageReportCalls.push({ projectId, opts });
+    return this.data.usageReportInfo?.[projectId] ?? null;
   }
   /** R20A: every submit attempt, in order; the panel sends only the changed keys. */
   runtimeSettingCalls: { projectId: string; settings: Record<string, RuntimeSettingValue>; reason: string }[] = [];
