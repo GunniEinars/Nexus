@@ -44,9 +44,14 @@ function makeSubmit() {
 
 type TestSubmit = (kind: CommandKind, args?: Record<string, unknown>) => Promise<void> | void;
 
-function renderInspector(bridge: FakeBridge, submit: TestSubmit = makeSubmit(), projectId: string | null = PROJECT) {
+function renderInspector(
+  bridge: FakeBridge,
+  submit: TestSubmit = makeSubmit(),
+  projectId: string | null = PROJECT,
+  autoPrincipal?: boolean | null,
+) {
   return { submit, bridge, ...render(
-    <GoalInspector bridge={bridge} projectId={projectId} submit={submit} tasks={[T1]} />,
+    <GoalInspector bridge={bridge} projectId={projectId} submit={submit} tasks={[T1]} autoPrincipal={autoPrincipal} />,
   ) };
 }
 
@@ -448,6 +453,28 @@ describe("GoalInspector — commands", () => {
       const name = button.getAttribute("aria-label") ?? button.textContent ?? "";
       expect(name).not.toMatch(/complete|mark done/i);
     }
+  });
+});
+
+describe("GoalInspector — automatic activation off (H2)", () => {
+  const NOTICE = "Goals are saved but will not be worked on automatically while continuation is off "
+    + "(Settings → Runtime).";
+
+  it("says goals will not be worked on automatically when the automatic principal is off", async () => {
+    renderInspector(makeBridge([makeGoal("G1")]), makeSubmit(), PROJECT, false);
+    expect(await screen.findByText("Goal G1")).toBeTruthy();
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+  });
+
+  it("shows no notice when activation is on or the value is unknown", async () => {
+    const on = renderInspector(makeBridge([makeGoal("G1")]), makeSubmit(), PROJECT, true);
+    expect(await screen.findByText("Goal G1")).toBeTruthy();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    on.unmount();
+
+    renderInspector(makeBridge([makeGoal("G1")]), makeSubmit(), PROJECT, null);
+    expect(await screen.findByText("Goal G1")).toBeTruthy();
+    expect(screen.queryByText(NOTICE)).toBeNull();
   });
 });
 

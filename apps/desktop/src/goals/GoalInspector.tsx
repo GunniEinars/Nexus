@@ -28,6 +28,9 @@ const MAX_EDIT_TEXT = 4000;
 const PENDING_TEXT = "Accepted by NEXUS — waiting for the supervisor";
 const NO_PROJECT_TEXT = "Select a project to inspect goals.";
 const PRE_V4_TEXT = "This project's store predates goals; goals are not available yet.";
+/** H2: with automatic activation off the supervisor cannot continue goals; saved is not worked on. */
+const AUTOMATION_OFF_TEXT = "Goals are saved but will not be worked on automatically while continuation is off "
+  + "(Settings → Runtime).";
 
 type View =
   | { kind: "none" }
@@ -183,8 +186,10 @@ export function GoalInspector(props: {
   projectId: string | null;
   submit: (kind: CommandKind, args?: Record<string, unknown>) => Promise<void> | void;
   tasks: TaskView[];
+  /** H2: the project's automatic principal setting; `undefined`/`null` is unknown and shows no claim. */
+  autoPrincipal?: boolean | null;
 }): JSX.Element {
-  const { bridge, projectId, submit, tasks } = props;
+  const { bridge, projectId, submit, tasks, autoPrincipal } = props;
 
   const [view, setView] = useState<View>({ kind: projectId === null ? "none" : "loading" });
   const [serverTree, setServerTree] = useState<GoalTreeInfo | null>(null);
@@ -638,6 +643,9 @@ export function GoalInspector(props: {
 
   return (
     <div className="gi">
+      {autoPrincipal === false && (
+        <p className="gi-inactive-notice" role="status">{AUTOMATION_OFF_TEXT}</p>
+      )}
       {roots.truncated && (
         <p className="gi-truncated" role="status">
           The hierarchy is large: showing at most 500 goals and 6 nesting levels.
