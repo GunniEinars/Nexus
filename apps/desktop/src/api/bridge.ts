@@ -52,6 +52,76 @@ export interface UpdateInfo {
   message: string | null;
 }
 
+/* ---------------------------------------------------------------------------------------------------------------
+ * FINISH_PLAN contracts (2026-12-10). The principal defines and wires these routes/actions; workers build the views
+ * against them (FakeBridge below). Everything shown to the owner is plain words: never raw ids or decision numbers.
+ * ------------------------------------------------------------------------------------------------------------- */
+/** G3: `GET /v1/projects/{id}/merge-status` (read-only). */
+export interface MergeStatus {
+  integration_branch: string; main_branch: string;
+  /** commits on the integration branch not on main, and the reverse (the owner's own work on main, R13) */
+  ahead: number; behind: number;
+  /** files that would conflict if merged now; empty = clean */
+  conflicts: string[];
+  main_checked_out: boolean; main_dirty: boolean;
+  can_merge: boolean;
+  /** why merging is not possible now, in plain words; null when can_merge */
+  problem: string | null;
+}
+/** G3: `GET /v1/projects/{id}/integration-diff` (read-only): the integration branch against main, unified diff text
+ *  per file (for `@git-diff-view/react`), bounded. */
+export interface IntegrationDiffFile { path: string; status: "added" | "modified" | "deleted" | "renamed"; patch: string }
+export interface IntegrationDiff { base: string; head: string; files: IntegrationDiffFile[]; truncated: boolean }
+/** Owner actions with arguments (Tauri `owner_action`, audited by the launcher). */
+export type OwnerAction = "merge_integration" | "push_main" | "switch_claude_account" | "create_project";
+export interface OwnerActionResult { ok: boolean; message: string; details?: Record<string, unknown> }
+/** G4: `GET /v1/projects/{id}/git-state` (read-only; the gitstate module's shape). */
+export interface GitState {
+  branch: string | null; head: string | null; dirty_files: number;
+  remote: { name: string | null; url: string | null }; upstream: string | null;
+  ahead: number | null; behind: number | null;
+  main: { exists: boolean; ahead_of_integration: number | null; behind_integration: number | null };
+  integration: { exists: boolean; ahead: number | null; behind: number | null };
+  last_fetch_utc: string | null; errors: string[];
+}
+/** G4: `create_project` arguments. */
+export interface ProjectCreateRequest {
+  mode: "existing" | "clone" | "new"; id: string;
+  path?: string; url?: string; parent?: string; name?: string; template?: string;
+  /** brand-new only: also create a private GitHub repository through the owner's Git sign-in (D168-6) */
+  github_private_repo?: boolean;
+  build_command?: string; test_command?: string; integration_branch?: string; auto_principal?: boolean;
+}
+/** G4: `GET /v1/toolchain?path=<absolute path>` (read-only): what a Low worker can use for that repository. */
+export interface ToolchainInfo { tools: { tool: string; version: string | null; available_at_low: boolean; note: string | null }[] }
+/** G6: `GET /v1/projects/{id}/liveness` (read-only). */
+export interface LivenessRun {
+  kind: "worker" | "principal"; id: string;
+  state: "working" | "quiet" | "stalled" | "waiting_lane" | "parked_limit" | "ended";
+  reason: string; since_utc: string | null; resume_utc: string | null;
+}
+export interface LivenessInfo { runs: LivenessRun[] }
+/** G5: `GET /v1/claude-accounts` (read-only; usage from Claude Code's own rate-limit events per account folder). */
+export interface UsageWindow { utilization: number; resets_utc: string | null; status: string }
+export interface ClaudeAccount {
+  name: string; signed_in: boolean; active: boolean;
+  five_hour: UsageWindow | null; seven_day: UsageWindow | null; observed_utc: string | null;
+}
+export interface ClaudeAccountsInfo { accounts: ClaudeAccount[]; reserve: number }
+/** G7: `GET /v1/providers/deepseek/balance` (read-only; the key never reaches the app). */
+export interface DeepSeekBalance {
+  available: boolean | null; balances: { currency: string; total: string }[]; checked_utc: string | null; error: string | null;
+}
+/** G8: `GET /v1/projects/{id}/morning-report?since=<ISO UTC>` (read-only). */
+export interface MorningReport {
+  since_utc: string;
+  done: { task: string; title: string; evidence: string }[];
+  rejected: { task: string; reason: string }[];
+  parked: { task: string; reason: string }[];
+  usage: UsageReport | null;
+  hours_unattended: number | null;
+}
+
 /** D148: a provider that refused for lack of credit; `GET /v1/provider-holds` (read-only). */
 export interface ProviderHold {
   provider: string; label?: string; since?: string; message?: string; refusals?: number; first?: string;
@@ -155,6 +225,16 @@ export interface Bridge {
   gates(): Promise<GatesInfo | null>;
   /** CP4: the NEXUS update/rollback status (`GET /v1/update`). An older API without the route resolves to null. */
   update(): Promise<UpdateInfo | null>;
+  /** FINISH_PLAN contracts (see the types above). An older API resolves each read to null. */
+  mergeStatus(projectId: string): Promise<MergeStatus | null>;
+  integrationDiff(projectId: string): Promise<IntegrationDiff | null>;
+  ownerAction(action: OwnerAction, args: Record<string, unknown>, projectId?: string): Promise<OwnerActionResult>;
+  gitState(projectId: string): Promise<GitState | null>;
+  toolchain(path: string): Promise<ToolchainInfo | null>;
+  liveness(projectId: string): Promise<LivenessInfo | null>;
+  claudeAccounts(): Promise<ClaudeAccountsInfo | null>;
+  deepseekBalance(): Promise<DeepSeekBalance | null>;
+  morningReport(projectId: string, sinceUtc?: string): Promise<MorningReport | null>;
   /** D148: providers out of credit (dispatch to them paused). An older API resolves to null. */
   providerHolds(): Promise<ProviderHoldsInfo | null>;
   /** D152/D154: owner alerts. An older API resolves to null. */
@@ -451,6 +531,37 @@ export class TauriBridge implements Bridge {
   /** CP4: the update status. An older API without the route answers 404, which `getOrNull` maps to null. */
   update(): Promise<UpdateInfo | null> {
     return this.getOrNull<UpdateInfo>("/v1/update");
+  }
+
+  mergeStatus(projectId: string): Promise<MergeStatus | null> {
+    return this.getOrNull<MergeStatus>(`/v1/projects/${assertProjectId(projectId)}/merge-status`);
+  }
+  integrationDiff(projectId: string): Promise<IntegrationDiff | null> {
+    return this.getOrNull<IntegrationDiff>(`/v1/projects/${assertProjectId(projectId)}/integration-diff`);
+  }
+  async ownerAction(action: OwnerAction, args: Record<string, unknown>, projectId?: string): Promise<OwnerActionResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const text = await invoke<string>("owner_action", { action, projectId: projectId ?? null, args: JSON.stringify(args) });
+    return JSON.parse(text) as OwnerActionResult;
+  }
+  gitState(projectId: string): Promise<GitState | null> {
+    return this.getOrNull<GitState>(`/v1/projects/${assertProjectId(projectId)}/git-state`);
+  }
+  toolchain(path: string): Promise<ToolchainInfo | null> {
+    return this.getOrNull<ToolchainInfo>(`/v1/toolchain?path=${encodeURIComponent(path)}`);
+  }
+  liveness(projectId: string): Promise<LivenessInfo | null> {
+    return this.getOrNull<LivenessInfo>(`/v1/projects/${assertProjectId(projectId)}/liveness`);
+  }
+  claudeAccounts(): Promise<ClaudeAccountsInfo | null> {
+    return this.getOrNull<ClaudeAccountsInfo>("/v1/claude-accounts");
+  }
+  deepseekBalance(): Promise<DeepSeekBalance | null> {
+    return this.getOrNull<DeepSeekBalance>("/v1/providers/deepseek/balance");
+  }
+  morningReport(projectId: string, sinceUtc?: string): Promise<MorningReport | null> {
+    const q = sinceUtc ? `?since=${encodeURIComponent(sinceUtc)}` : "";
+    return this.getOrNull<MorningReport>(`/v1/projects/${assertProjectId(projectId)}/morning-report${q}`);
   }
 
   providerHolds(): Promise<ProviderHoldsInfo | null> {
@@ -797,6 +908,18 @@ export class FakeBridge implements Bridge {
                              checkpointsInfo?: Record<string, CheckpointsInfo | null>;
                              /** R14F: activation reports keyed by project id; null/absent = old API without the route. */
                              activationsInfo?: Record<string, ActivationInfo | null>;
+                             /** FINISH_PLAN contracts; each keyed by project id where per project; absent = old API. */
+                             mergeStatusInfo?: Record<string, MergeStatus | null>;
+                             integrationDiffInfo?: Record<string, IntegrationDiff | null>;
+                             gitStateInfo?: Record<string, GitState | null>;
+                             toolchainInfo?: ToolchainInfo | null;
+                             livenessInfo?: Record<string, LivenessInfo | null>;
+                             claudeAccountsInfo?: ClaudeAccountsInfo | null;
+                             deepseekBalanceInfo?: DeepSeekBalance | null;
+                             morningReportInfo?: Record<string, MorningReport | null>;
+                             /** the answer the fake gives to ownerAction (default ok); every call is recorded */
+                             ownerActionResult?: OwnerActionResult;
+                             ownerActionCalls?: { action: OwnerAction; args: Record<string, unknown>; projectId?: string }[];
                              /** CP12: the server usage report keyed by project id; null/absent = old API. */
                              usageReportInfo?: Record<string, UsageReport | null>;
                              /** R20A/D117: runtime settings reports keyed by project id; absent = old API. */
@@ -987,6 +1110,22 @@ export class FakeBridge implements Bridge {
   /** CP4: the seeded update status. Null/absent is an older API without the route. */
   async update(): Promise<UpdateInfo | null> {
     return this.data.updateInfo ?? null;
+  }
+  async mergeStatus(projectId: string): Promise<MergeStatus | null> { return this.data.mergeStatusInfo?.[projectId] ?? null; }
+  async integrationDiff(projectId: string): Promise<IntegrationDiff | null> {
+    return this.data.integrationDiffInfo?.[projectId] ?? null;
+  }
+  async ownerAction(action: OwnerAction, args: Record<string, unknown>, projectId?: string): Promise<OwnerActionResult> {
+    (this.data.ownerActionCalls ??= []).push({ action, args, projectId });
+    return this.data.ownerActionResult ?? { ok: true, message: `${action} ok` };
+  }
+  async gitState(projectId: string): Promise<GitState | null> { return this.data.gitStateInfo?.[projectId] ?? null; }
+  async toolchain(_path: string): Promise<ToolchainInfo | null> { return this.data.toolchainInfo ?? null; }
+  async liveness(projectId: string): Promise<LivenessInfo | null> { return this.data.livenessInfo?.[projectId] ?? null; }
+  async claudeAccounts(): Promise<ClaudeAccountsInfo | null> { return this.data.claudeAccountsInfo ?? null; }
+  async deepseekBalance(): Promise<DeepSeekBalance | null> { return this.data.deepseekBalanceInfo ?? null; }
+  async morningReport(projectId: string, _sinceUtc?: string): Promise<MorningReport | null> {
+    return this.data.morningReportInfo?.[projectId] ?? null;
   }
   async providerHolds(): Promise<ProviderHoldsInfo | null> {
     return this.data.providerHoldsInfo ?? null;
