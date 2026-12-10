@@ -25,7 +25,10 @@ def test_the_app_drops_webview_debug_overrides_unless_the_owner_flag_is_set():
     env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
     cargo = shutil.which("cargo", path=env["PATH"])
     assert cargo, "cargo is required on the canonical gate's host (a skip here would hide the D160 check)"
-    data = Path(os.environ.get("DCC_DATA_ROOT") or Path.home() / ".dcc")
+    dist = TAURI.parent / "dist"  # the app embeds the built frontend; a fresh worktree has none (dist/ is ignored)
+    if not dist.is_dir():
+        dist.mkdir()
+        (dist / "index.html").write_text("<!doctype html><title>test build</title>", encoding="utf-8")
     env.setdefault("CARGO_TARGET_DIR", str(Path(os.environ.get("TEMP", str(TAURI))) / "nexus-cargo-test-target"))
     r = subprocess.run([cargo, "test", "--quiet", "webview_debug_overrides"], cwd=str(TAURI), env=env,
                        capture_output=True, text=True, timeout=1800)
