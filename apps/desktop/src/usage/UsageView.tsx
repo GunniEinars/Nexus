@@ -5,11 +5,13 @@
 // bases or currencies are never added together. Nothing is estimated from tokens, and no API or runtime value is read.
 import { useMemo, type ReactNode } from "react";
 import { Coins, Gauge, ReceiptText } from "lucide-react";
+import type { Bridge } from "../api/bridge";
 import type { DccEvent } from "../api/types";
 import { Empty, Mono, Unknown } from "../design/primitives";
 import {
   COST_NOT_REPORTED, costBasisLabel, usageReport, type CostTotals, type UsageReport, type UsageRow,
 } from "./model";
+import { UsageReportPanel } from "./UsageReportPanel";
 import "./UsageView.css";
 
 /** Grouping only; the underlying value stays the reported number. */
@@ -153,13 +155,17 @@ function GroupTable({ rows, labelHeader }: { rows: UsageRow[]; labelHeader: stri
 
 /**
  * Usage view. `events` is the retained live buffer; `now` pins "today" in tests and defaults to the wall clock.
- * Built only from what the API already returned — no new request, no derived price.
+ * Built only from what the API already returned — no new request, no derived price. When `bridge` and the selected
+ * `projectId` are supplied, the server's own usage report (CP12) is shown at the top for the chosen window.
  */
-export function UsageView({ events, now }: { events: DccEvent[]; now?: number }) {
+export function UsageView({ events, now, bridge, projectId }: {
+  events: DccEvent[]; now?: number; bridge?: Bridge; projectId?: string | null;
+}) {
   const report = useMemo(() => usageReport(events, now), [events, now]);
   const span = timeRange(report.from, report.to);
   return (
     <div className="usage2">
+      {bridge && projectId && <UsageReportPanel bridge={bridge} projectId={projectId} />}
       <p className="qu-window">
         <span className="dot tone-cyan" aria-hidden="true" />
         {report.observations.length === 0

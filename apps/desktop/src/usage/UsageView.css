@@ -37,3 +37,24 @@
   .qu-body { padding: 0 var(--s-4) var(--s-4); }
   .qu-table-wrap { margin: 0 calc(-1 * var(--s-4)); padding: 0 var(--s-4); }
 }
+
+/* CP12: the server's usage report (per role, model and task), every cost carrying the server's label. */
+.ur-panel { display: flex; flex-direction: column; gap: var(--s-4); }
+.ur-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.ur-title { margin: 0; font-size: var(--t-h3, 1rem); color: var(--fg-strong); }
+.ur-window { display: flex; align-items: center; gap: var(--s-2); color: var(--fg-muted); font-size: var(--t-small); }
+.ur-window select { font: inherit; color: var(--fg); background: var(--bg-raised); border: 1px solid var(--line-strong);
+                     border-radius: var(--r-sm); padding: var(--s-1) var(--s-2); }
+
+.ur-totals { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); margin: 0; }
+.ur-totals > div { display: flex; flex-direction: column; gap: 2px; }
+.ur-totals dt { font-size: var(--t-micro); letter-spacing: 0.06em; color: var(--fg-faint); text-transform: uppercase; }
+.ur-totals dd { margin: 0; color: var(--fg-strong); font-variant-numeric: tabular-nums; }
+
+.ur-token-label { margin: 0 0 var(--s-2); color: var(--fg-muted); font-size: var(--t-small); }
+.ur-cost { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1); }
+.ur-cost .mono { color: var(--fg-strong); font-variant-numeric: tabular-nums; }
+.ur-label { color: var(--fg-muted); font-size: var(--t-micro); }
+.ur-cost-none { color: var(--fg-faint); font-style: italic; }
+.ur-notes { margin: 0; padding-left: var(--s-5); color: var(--fg-muted); font-size: var(--t-small); }
+
