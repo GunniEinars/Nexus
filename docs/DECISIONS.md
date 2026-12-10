@@ -4081,3 +4081,18 @@ never silently using a possibly wrong base.
   Gemini key is set in the environment. Whether Kilo's sign-in store held one is unverified (not opened).
 - Kilo's retained logs (16 files) show **no successful indexing line in any NEXUS location**. They do show indexing
   activity in the owner's own, non-NEXUS Kilo sessions.
+
+## D164 — The agents' root label is applied once, not on every dispatch
+
+**Found 2026-12-10.**
+- A dispatch took 10 minutes (10:03:41 → 10:13:24) with no other supervisor tick. A sandbox and a Low merge gate
+  would wait the same way.
+- The cause: `ensure_agent_clone` and `low_exec_checkout` re-applied the inheritable Low label to the whole agents'
+  root on every call. Windows then rewalked the tree: 4.9 GB, tens of thousands of files after one night.
+
+**Decision.**
+- `ensure_low_root` reads the root's label and sets it only when it is missing. New folders inherit it at creation
+  (verified live: the root `S:AI(ML;OICI;NW;;;LW)`, a new agent folder `OICIID;NW;;;LW`).
+- Test: set once, not re-applied when present.
+- Mutation: `agent-root-relabelled-every-dispatch`.
+- Later list: prune the agent folders of merged tasks (disk and walk time).

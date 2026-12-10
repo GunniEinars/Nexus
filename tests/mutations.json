@@ -662,6 +662,16 @@
     "tests/test_kilo_safety_settings.py::test_kilos_effective_config_for_a_worker_has_all_three_off_and_no_indexing",
     "tests/test_kilo_safety_settings.py::test_worker_environments_disable_kilos_default_plugins"
    ]
+  },
+  {
+   "id": "agent-root-relabelled-every-dispatch",
+   "guards": "the agents' root Low label is applied only when missing, never re-walked on every dispatch (D164)",
+   "file": "src/command_center/orch.py",
+   "old": "    if \"LW\" in current and \"NW\" in current and \"OICI\" in current:\n        return False\n",
+   "new": "    if False:\n        return False\n",
+   "tests": [
+    "tests/test_low_root_label.py::test_the_root_label_is_set_once_and_new_folders_inherit_it"
+   ]
   }
  ],
  "_equivalent": [

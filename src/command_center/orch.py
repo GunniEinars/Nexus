@@ -522,6 +522,19 @@ def mode1_refusal(cfg: dict) -> str | None:
     return None
 
 
+def ensure_low_root(root: Path) -> bool:
+    """The agents' root carries an inheritable Low label (new agent folders inherit it when created). Set it only when
+    it is missing: re-applying it on every dispatch made Windows walk the whole tree (4.9 GB, tens of thousands of
+    files after one night) and blocked the supervisor for 10 minutes per dispatch (D164, 2026-12-10). Returns whether
+    the label was (re)applied."""
+    import lowil
+    current = lowil.label_of(root)
+    if "LW" in current and "NW" in current and "OICI" in current:
+        return False
+    lowil.set_label(root, "LW", no_write_up=True)
+    return True
+
+
 def ensure_agent_clone(task: dict, cfg: dict) -> Path:
     """restricted-workers: the agent's own clone in a Low-labelled folder. Built at Medium in a staging folder no agent can
     write (fresh, trusted), then moved into place and relabelled Low. A retry or correction keeps the existing clone."""
@@ -533,7 +546,7 @@ def ensure_agent_clone(task: dict, cfg: dict) -> Path:
     if clone.exists():
         return ad
     root.mkdir(parents=True, exist_ok=True)
-    lowil.set_label(root, "LW", no_write_up=True)
+    ensure_low_root(root)
     stage = STATE / "agent-staging" / task["id"]
     if stage.exists():
         remove_tree(stage)
@@ -701,7 +714,7 @@ def low_exec_checkout(name: str, commit: str, cfg: dict) -> Path:
     if ad.exists():
         remove_tree(ad)
     root.mkdir(parents=True, exist_ok=True)
-    lowil.set_label(agents_root(cfg), "LW", no_write_up=True)
+    ensure_low_root(agents_root(cfg))
     stage = STATE / "agent-staging" / f"exec-{name}"
     if stage.exists():
         remove_tree(stage)
