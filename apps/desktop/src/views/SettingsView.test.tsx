@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Snapshot } from "../api/types";
+import { FakeBridge } from "../api/bridge";
+import type { CredentialService, ProvidersInfo, RuntimeSettingsInfo, Snapshot } from "../api/types";
 import type { Shortcut } from "../shell/preferences";
 import { SettingsView } from "./SettingsView";
 
@@ -29,6 +30,39 @@ const shortcuts: Shortcut[] = [
   { keys: ["Ctrl", "K"], action: "Command palette" },
   { keys: ["Alt", "1"], action: "Mission Control" },
 ];
+
+const runtimeSettings: RuntimeSettingsInfo = {
+  settings: [
+    { key: "auto_architect", group: "autonomy", type: "bool",
+      label: "Automatic principal", value: false, default: false },
+  ],
+  groups: ["autonomy"],
+  applies: "next supervisor tick",
+};
+
+const providersInfo: ProvidersInfo = {
+  providers: [
+    { provider: "deepseek", mode: "paid_capped", configured_mode: "paid_capped", mechanism: "prepaid",
+      budgets: { daily: 20 }, models: ["deepseek-chat"], problems: [] },
+  ],
+  legacy: "providers without an entry keep their existing behaviour",
+  modes: ["disabled", "free_only", "paid_uncapped", "paid_capped"],
+  mechanisms: ["free_tier", "prepaid", "pay_as_you_go", "subscription", "local"],
+};
+
+const services: CredentialService[] = [
+  { name: "deepseek", label: "DeepSeek API", used_by: "Kilo workers", env: "DEEPSEEK_API_KEY",
+    url: "https://platform.deepseek.com/api_keys", present: true, set_utc: "2026-12-07T23:12:13Z" },
+];
+
+function bridgeWith(): FakeBridge {
+  return new FakeBridge({
+    projects: [], snapshots: {}, events: {},
+    runtimeSettingsInfo: { p1: runtimeSettings },
+    providersInfo,
+    credentialServicesInfo: services.map((s) => ({ ...s })),
+  });
+}
 
 function view(over: Partial<Parameters<typeof SettingsView>[0]> = {}) {
   return (
@@ -163,5 +197,48 @@ describe("SettingsView categories and provenance", () => {
     expect(within(capacity).queryByText("configured")).toBeNull();
     expect(within(capacity).queryByText("observed")).toBeNull();
     expect(within(capacity).getAllByText("unavailable")).toHaveLength(3);
+  });
+});
+
+describe("SettingsView finished panels", () => {
+  function category(container: HTMLElement, id: string): HTMLElement {
+    return container.querySelector(`[data-cat="${id}"]`) as HTMLElement;
+  }
+
+  it("mounts runtime settings, provider usage policy and service keys in their categories", async () => {
+    const { container } = render(view({ bridge: bridgeWith() }));
+
+    const runtime = category(container, "runtime");
+    expect(await within(runtime).findByRole("heading", { name: "Operations" })).toBeTruthy();
+    // The runtime panel read the registry for the selected project (p1), not another project.
+    expect(within(runtime).getByLabelText("Automatic principal (auto_architect)")).toBeTruthy();
+
+    const providers = category(container, "providers");
+    expect(await within(providers).findByRole("table", { name: "Provider usage policies" })).toBeTruthy();
+
+    const security = category(container, "security");
+    expect(await within(security).findByRole("table", { name: "Service keys" })).toBeTruthy();
+  });
+
+  it("does not mount panels that need a selected project while there is no snapshot", async () => {
+    const { container } = render(view({ snapshot: null, bridge: bridgeWith() }));
+
+    const runtime = category(container, "runtime");
+    expect(within(runtime).queryByRole("heading", { name: "Operations" })).toBeNull();
+
+    const providers = category(container, "providers");
+    expect(within(providers).queryByRole("table", { name: "Provider usage policies" })).toBeNull();
+
+    // Service keys needs only the bridge, so it stays available.
+    const security = category(container, "security");
+    expect(await within(security).findByRole("table", { name: "Service keys" })).toBeTruthy();
+  });
+
+  it("does not mount bridge panels without a bridge", () => {
+    const { container } = render(view());
+
+    expect(within(category(container, "runtime")).queryByRole("heading", { name: "Operations" })).toBeNull();
+    expect(within(category(container, "providers")).queryByRole("table", { name: "Provider usage policies" })).toBeNull();
+    expect(within(category(container, "security")).queryByRole("table", { name: "Service keys" })).toBeNull();
   });
 });
