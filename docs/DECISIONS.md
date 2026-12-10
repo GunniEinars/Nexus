@@ -4096,3 +4096,23 @@ never silently using a possibly wrong base.
 - Test: set once, not re-applied when present.
 - Mutation: `agent-root-relabelled-every-dispatch`.
 - Later list: prune the agent folders of merged tasks (disk and walk time).
+
+## D165 — A push to the backup requires a recorded passing gate (incident 2026-12-10)
+
+**What happened.**
+- The D164 gate (11:09) ended abnormally at 11:47 with exit code 1, partway through a passing pytest run and with no
+  result file written. The machine was under heavy load; later that day pytest took 47 minutes instead of about 12.
+  The cause of the abnormal end is not established.
+- The principal's chained command then checked a pipe's exit code rather than the gate's own (the D28 hazard), so it
+  went on to fast-forward `main` to `e88e020` and push it to the backup **without a passing gate**, against BACKUP2.
+- Update NEXUS, which followed, found no gate evidence and ran a full gate of `e88e020` itself. It passed (pytest
+  2145 plus 8 expected failures, vitest 1105, cargo 16). The commit on `main` and in the backup is therefore gated
+  after the fact. Nothing ungated reached the running runtime.
+
+**Decision.**
+- A `pre-push` hook in the canonical repository refuses any push to `backup` unless `nexusupdate.gate_evidence`
+  finds a full, clean, passing gate of that exact commit. This is the same evidence Update NEXUS uses.
+- Tested both ways: it refused `e88e020` before its gate and allowed it afterwards.
+- The hook lives in `.git/hooks` (not tracked); the principal's procedure is to check it is present.
+- The principal no longer chains a push after a gate through pipes; the push depends on the gate's own exit code,
+  and the hook enforces it regardless.
