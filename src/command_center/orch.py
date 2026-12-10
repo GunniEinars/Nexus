@@ -596,6 +596,7 @@ def isolate_kilo_config_home(env: dict, run_id: str) -> None:
     only its own KILO_CONFIG applies: the owner's other projects' plugins never load into NEXUS workers, and nothing
     NEXUS does is written there. A Low worker's environment (its own redirected home and XDG folders) is kept. The
     provider sign-in store (XDG_DATA_HOME) is not moved."""
+    env["KILO_DISABLE_DEFAULT_PLUGINS"] = "1"  # D163: no default plugins (kilo-indexing would send file chunks out)
     if env.get("USERPROFILE") and env.get("USERPROFILE") != os.environ.get("USERPROFILE") and env.get("XDG_CONFIG_HOME"):
         return  # a Low worker: low_worker_env already gave it its own config home
     d = STATE / "kilo-xdg" / re.sub(r"[^A-Za-z0-9._-]", "_", run_id)[:80]
@@ -630,7 +631,11 @@ def mode1_kilo_config(model: str) -> dict:
            "permission": {"read": "allow", "glob": "allow", "grep": "allow", "list": "allow", "edit": "allow",
                           "bash": bash, "external_directory": "allow", "skill": "deny", "task": "allow",
                           "doom_loop": "allow"},
-           "experimental": {"continue_loop_on_deny": True}}
+           # D163 (owner, KILOSETTINGS): a refusal ends that line of work (stop-on-refusal, D152); no web search
+           # (queries would leave the machine); no OpenTelemetry export. Indexing is off because NEXUS runs disable
+           # Kilo's default plugins (KILO_DISABLE_DEFAULT_PLUGINS, set with the worker's environment).
+           "experimental": {"continue_loop_on_deny": False, "openTelemetry": False},
+           "web_search": False}
     if prov:
         out["enabled_providers"] = [prov]
     import path_boundary  # D114: the filesystem boundary plugin (also reaches ACP runs through acp_kilo_config)
@@ -934,7 +939,8 @@ def low_worker_env(env: dict, ad: Path) -> dict:
                LOCALAPPDATA=str(home / "AppData" / "Local"), TEMP=str(ad / "tmp"), TMP=str(ad / "tmp"),
                XDG_CONFIG_HOME=str(ad / "xdg" / "config"), XDG_DATA_HOME=str(ad / "xdg" / "data"),
                XDG_STATE_HOME=str(ad / "xdg" / "state"), XDG_CACHE_HOME=str(ad / "xdg" / "cache"),
-               KILO_DISABLE_AUTOUPDATE="1")
+               KILO_DISABLE_AUTOUPDATE="1",
+               KILO_DISABLE_DEFAULT_PLUGINS="1")  # D163: no kilo-indexing (file chunks to an embedding API)
     sysroot = os.environ.get("SystemRoot", r"C:\Windows")
     path = [str(Path(sysroot) / "System32"), sysroot, str(Path(sysroot) / "System32" / "WindowsPowerShell" / "v1.0")]
     agit = agent_git(config())

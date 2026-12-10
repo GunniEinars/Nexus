@@ -194,6 +194,8 @@ def kilo_config(model: str, cfg: dict) -> dict:
     return path_boundary.with_boundary({
         "$schema": "https://app.kilo.ai/config.json",
         **lean,
+        "experimental": {"continue_loop_on_deny": False, "openTelemetry": False},  # D163
+        "web_search": False,
         "enabled_providers": [prov],
         "provider": {prov: {
             "npm": "@ai-sdk/openai-compatible",

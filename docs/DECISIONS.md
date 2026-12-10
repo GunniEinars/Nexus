@@ -4056,3 +4056,28 @@ never silently using a possibly wrong base.
 - The audit instance's end at about 23:5x (2026-12-09): Windows recorded no crash or error report. The likely cause
   is the inspection tool closing the page after its stuck click; unconfirmed.
 - Mutation: `app-exit-watch-blind`.
+
+## D163 — NEXUS workers: no continue-after-refusal, no web search, no indexing, no telemetry (owner, KILOSETTINGS)
+
+**Found (2026-12-10).** A real worker folder's effective Kilo configuration (`kilo debug config`, read-only):
+- `experimental.continue_loop_on_deny` was **true**, set by NEXUS's own `mode1_kilo_config`, not inherited;
+- `@kilocode/kilo-indexing` was loaded as one of Kilo's **default plugins**, but with no indexing configuration or
+  key, so it could not embed anything;
+- web search had no setting in NEXUS's config, so Kilo's default applied;
+- `experimental.openTelemetry` was on by default.
+
+**Decision.**
+- Every NEXUS Kilo config (Low, Medium, ACP and local) sets `continue_loop_on_deny: false`, `web_search: false` and
+  `openTelemetry: false`.
+- Every NEXUS Kilo run sets `KILO_DISABLE_DEFAULT_PLUGINS=1`, which leaves only NEXUS's boundary plugin.
+- This matches the D152/D153 stop-on-refusal standing rule: a refusal ends that line of work.
+- The owner's global Kilo config and Teikningayfirferð's settings are untouched (D151).
+- Tests check NEXUS's configs and worker environments, and the real Kilo's effective configuration.
+- Mutations: `worker-continues-after-refusal`, `worker-loads-kilo-indexing`.
+
+**History.**
+- Low workers (since D150) had their own data folder, and a config without indexing.
+- Medium workers before D151 used the owner's global config. Its indexing block names Gemini but holds no key, and no
+  Gemini key is set in the environment. Whether Kilo's sign-in store held one is unverified (not opened).
+- Kilo's retained logs (16 files) show **no successful indexing line in any NEXUS location**. They do show indexing
+  activity in the owner's own, non-NEXUS Kilo sessions.

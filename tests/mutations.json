@@ -641,6 +641,27 @@
    "tests": [
     "tests/test_integrate_flow.py::test_an_owner_edit_after_the_dirty_check_is_never_reset"
    ]
+  },
+  {
+   "id": "worker-continues-after-refusal",
+   "guards": "NEXUS workers stop that line of work on a refusal: continue_loop_on_deny is off (D163, D152)",
+   "file": "src/command_center/orch.py",
+   "old": "           \"experimental\": {\"continue_loop_on_deny\": False, \"openTelemetry\": False},\n",
+   "new": "           \"experimental\": {\"continue_loop_on_deny\": True, \"openTelemetry\": False},\n",
+   "tests": [
+    "tests/test_kilo_safety_settings.py::test_every_nexus_kilo_config_has_the_three_settings_off"
+   ]
+  },
+  {
+   "id": "worker-loads-kilo-indexing",
+   "guards": "Low workers run with Kilo's default plugins disabled, so kilo-indexing never sends file chunks out (D163)",
+   "file": "src/command_center/orch.py",
+   "old": "               KILO_DISABLE_AUTOUPDATE=\"1\",\n               KILO_DISABLE_DEFAULT_PLUGINS=\"1\")  # D163",
+   "new": "               KILO_DISABLE_AUTOUPDATE=\"1\",\n               )  # D163",
+   "tests": [
+    "tests/test_kilo_safety_settings.py::test_kilos_effective_config_for_a_worker_has_all_three_off_and_no_indexing",
+    "tests/test_kilo_safety_settings.py::test_worker_environments_disable_kilos_default_plugins"
+   ]
   }
  ],
  "_equivalent": [
