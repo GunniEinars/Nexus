@@ -134,6 +134,32 @@ def _empty_result() -> dict:
     return {"totals": _Accumulator().result(), "by_role": {}, "by_model": {}, "by_task": {}, "notes": []}
 
 
+def _claude_cost_deltas(conn: sqlite3.Connection, rows: list) -> dict:
+    """Claude Code's `total_cost_usd` is the running total of the whole session, and the principal resumes one
+    session across activations, so summing it multiplies the figure (found live 2026-12-10: 169.35, 169.60, ...
+    171.34 summed to 2,864). Per Claude event (by seq): its increase over the previous cost of the same session,
+    across the whole store (so a window that starts mid-session is still right). A drop means a new running total
+    (the session restarted): the value itself counts."""
+    sessions = {r[7] for r in rows if r[7] and _is_claude(r[2], r[3], r[4])}
+    if not sessions:
+        return {}
+    marks = ",".join("?" * len(sessions))
+    out, last = {}, {}
+    for seq, sid, payload_json in conn.execute(
+            f"SELECT seq, session_id, payload_json FROM events WHERE kind='usage.observed' AND session_id IN ({marks}) "
+            "ORDER BY seq", list(sessions)):
+        try:
+            cost = json.loads(payload_json).get("cost")
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if not _is_number(cost):
+            continue
+        prev = last.get(sid)
+        out[seq] = cost if prev is None or cost < prev else round(cost - prev, 10)
+        last[sid] = cost
+    return out
+
+
 def summarize(db_path: Path, *, since_utc: str | None = None, until_utc: str | None = None,
               task_ids: list[str] | None = None) -> dict:
     """Sum ``usage.observed`` events, optionally restricted by an inclusive UTC window and/or task ids.
@@ -165,7 +191,7 @@ def summarize(db_path: Path, *, since_utc: str | None = None, until_utc: str | N
             notes.append(f"store has no events table: {path}")
             return result
 
-        sql = ("SELECT event_id, task_id, actor_role, provider, model, payload_json "
+        sql = ("SELECT event_id, task_id, actor_role, provider, model, payload_json, seq, session_id "
                "FROM events WHERE kind='usage.observed'")
         args: list[object] = []
         if since_utc is not None:
@@ -183,6 +209,7 @@ def summarize(db_path: Path, *, since_utc: str | None = None, until_utc: str | N
 
         try:
             rows = conn.execute(sql, args).fetchall()
+            claude_deltas = _claude_cost_deltas(conn, rows)
         except sqlite3.Error as exc:
             notes.append(f"cannot read usage events: {exc}")
             return result
@@ -194,7 +221,7 @@ def summarize(db_path: Path, *, since_utc: str | None = None, until_utc: str | N
     by_model: dict[str, _Accumulator] = {}
     by_task: dict[str, _Accumulator] = {}
 
-    for event_id, task_id, role, provider, model, payload_json in rows:
+    for event_id, task_id, role, provider, model, payload_json, seq, _session in rows:
         try:
             payload = json.loads(payload_json)
         except (TypeError, ValueError):
@@ -209,6 +236,8 @@ def summarize(db_path: Path, *, since_utc: str | None = None, until_utc: str | N
         if bad:
             notes.append(f"ignored non-numeric {sorted(bad)} at event {event_id}")
 
+        if seq in claude_deltas:  # Claude Code reports the session's running total, not this step's cost
+            payload = {**payload, "cost": claude_deltas[seq]}
         totals.add(payload, role, provider, model)
         by_role.setdefault(_role_key(role), _Accumulator()).add(payload, role, provider, model)
         by_model.setdefault(_model_key(provider, model), _Accumulator()).add(payload, role, provider, model)

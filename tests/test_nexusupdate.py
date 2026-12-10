@@ -105,7 +105,7 @@ def test_an_updater_that_died_mid_way_is_not_shown_as_running(tmp_path):
     (tmp_path / "update" / "lock").write_text(json.dumps({"pid": _dead_pid()}), encoding="utf-8")
     got = nu.read_status(tmp_path)
     assert got["state"] == "failed" and "Nothing was changed" in got["message"]
-    st["steps"][1] = {"name": "promote", "label": "z", "state": "running", "detail": None}
+    st["steps"][1] = {"name": "build_app", "label": "z", "state": "running", "detail": None}
     (tmp_path / "update" / "status.json").write_text(json.dumps(st), encoding="utf-8")
     assert "Roll back" in nu.read_status(tmp_path)["message"]
 
@@ -227,3 +227,10 @@ def test_a_docs_only_commit_is_not_offered_as_an_update(tmp_path):
     git("add", "-A", cwd=repo)
     git("-c", "user.name=o", "-c", "user.email=o@x.invalid", "commit", "-q", "-m", "real change", cwd=repo)
     assert "real change" in nu.info(root)["available"]["label"]   # the legitimate path (D26)
+
+
+def test_a_refused_promotion_changed_nothing(tmp_path):
+    """promote switches versions in one atomic write at its end; a refusal (e.g. the host lane busy) is not 'after the
+    switch' (found 2026-12-10)."""
+    st = nu.run(tmp_path, "update", steps([], fail="promote"))
+    assert st["state"] == "failed" and "Nothing was changed" in st["message"] and "Roll back" not in st["message"]

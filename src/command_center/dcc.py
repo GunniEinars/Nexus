@@ -628,15 +628,23 @@ def update_steps(action: str):
         runtime_snapshot(ctx["source"], ctx["commit"])
 
     def promote(ctx):
-        try:
-            if action == "update":
-                runtime_promote(ctx["commit"][:12], None)
-            else:
-                p = ctx["prev"]
-                runtime_promote(ctx["commit12"], f"rollback to a runtime that passed its promotion tests "
-                                                 f"({p.get('tests', 'recorded')}) on {p.get('time')}")
-        except SystemExit as e:
-            raise nu.StepFailed(f"Switching versions was refused: {str(e)[:200]}")
+        """The promotion suite needs the host heavy lane; another NEXUS job holding it is a reason to wait (up to
+        45 minutes), not to fail (found 2026-12-10: a dcc-auto merge gate held it and the update gave up at once)."""
+        deadline = time.time() + 2700
+        while True:
+            try:
+                if action == "update":
+                    runtime_promote(ctx["commit"][:12], None)
+                else:
+                    p = ctx["prev"]
+                    runtime_promote(ctx["commit12"], f"rollback to a runtime that passed its promotion tests "
+                                                     f"({p.get('tests', 'recorded')}) on {p.get('time')}")
+                return None
+            except SystemExit as e:
+                if "host heavy lane is held" in str(e) and time.time() < deadline:
+                    time.sleep(30)
+                    continue
+                raise nu.StepFailed(f"Switching versions was refused: {str(e)[:200]}. Nothing was changed.")
 
     def build_app(ctx):
         import appinstall

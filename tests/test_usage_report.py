@@ -195,3 +195,24 @@ def test_database_is_opened_read_only(db):
             conn.execute("DELETE FROM events")
     finally:
         conn.close()
+
+
+def test_claude_running_session_totals_are_counted_as_increases(tmp_path):
+    """Claude Code reports the session's running total; summing it multiplied tonight's figure (2,864 instead of
+    about 9.6). Each event counts its increase over the previous total of the same session, even across a window."""
+    def ev(at, key, total):
+        return c.make_event("usage.observed", project_id="p1", source="claude", actor_role="principal",
+                            payload={"cost": total, "cost_basis": "unknown", "output_tokens": 10},
+                            provider="claude", model="claude-opus", observed_at_utc=at, idempotency_key=key,
+                            session_id="S1")
+    path = tmp_path / "dcc.sqlite3"
+    s = st.Store(path, "p1")
+    try:
+        s.append([ev("2026-12-10T00:00:00.000Z", "s1", 1.00), ev("2026-12-10T01:00:00.000Z", "s2", 1.25),
+                  ev("2026-12-10T02:00:00.000Z", "s3", 1.75)])
+    finally:
+        s.close()
+    assert ur.summarize(path)["by_role"]["principal"]["cost"] == pytest.approx(1.75)
+    window = ur.summarize(path, since_utc="2026-12-10T00:30:00Z")
+    assert window["by_role"]["principal"]["cost"] == pytest.approx(0.75)   # increases inside the window only
+    assert window["by_role"]["principal"]["output_tokens"] == 20            # tokens are per step: summed

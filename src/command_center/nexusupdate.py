@@ -39,7 +39,9 @@ ROLLBACK_STEPS = [("check", "Check the previous version"), ("promote", "Switch b
 #: a gate counts as evidence only when every step ran (a partial `--only` gate does not)
 FULL_GATE = {"pytest", "tsc", "vitest", "cargo"}
 #: steps after which the running NEXUS has changed (a failure from here on is not "nothing changed")
-CHANGING = {"promote", "build_app", "install_app", "restart", "verify_app"}
+# promote switches versions in one atomic write at its very end (current.json), so a failed or interrupted promotion
+# has changed nothing (found 2026-12-10: a refused promotion was reported as "failed after the switch")
+CHANGING = {"build_app", "install_app", "restart", "verify_app"}
 
 
 class StepFailed(Exception):
