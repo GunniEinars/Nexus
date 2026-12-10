@@ -13,7 +13,7 @@ import { isPlanHeld, PLAN_HELD_LABEL, planHolds } from "../plans/holds";
 import type { OpStatus } from "../shell/status";
 import { principalWorking } from "../shell/status";
 import { criticalPath } from "./PlanView";
-import { classifyTestReceipts, testReceipts } from "./quality";
+import { classifyTestReceipts } from "./quality";
 
 export function stateCounts(tasks: TaskView[]): [UiState, number][] {
   const c = new Map<UiState, number>();
@@ -115,49 +115,6 @@ function finishTitle(raw: string): string {
   return capitaliseTitle(capText(raw, TITLE_MAX));
 }
 
-const DAY_MS = 24 * 60 * 60_000;
-const ATTENTION_REASON_MAX = 160;
-/** localStorage key for attention items the owner hid here. Namespaced per project below. */
-const DISMISS_KEY = "dcc.missionControl.dismissedAttention";
-
-/** Read the owner's dismissed attention keys. Storage can be unavailable or hold corrupt data; then nothing is hidden. */
-function loadDismissed(): Set<string> {
-  try {
-    const raw = localStorage.getItem(DISMISS_KEY);
-    if (!raw) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((value): value is string => typeof value === "string"));
-  } catch {
-    return new Set();
-  }
-}
-
-/** Remember a dismissed key. A refused or unavailable store is ignored: dismissing still hides it for this session. */
-function saveDismissed(keys: Set<string>): void {
-  try {
-    localStorage.setItem(DISMISS_KEY, JSON.stringify([...keys]));
-  } catch {
-    // A view-only preference must never break the view.
-  }
-}
-
-/** True only when the timestamp is valid and the item is more than 24 hours old. Unknown ages are never dismissible. */
-function olderThanDay(iso: string | null | undefined, now: number): boolean {
-  if (!iso) return false;
-  const t = Date.parse(iso);
-  return Number.isFinite(t) && now - t > DAY_MS;
-}
-
-interface AttentionItem {
-  key: string;
-  state: string;
-  text: string;
-  tone: string;
-  /** When the item arose, when known; null means its age is unknown and it cannot be dismissed. */
-  at: string | null;
-}
-
 /**
  * Short title for the Mission Control hero, derived only from the mission text (untrusted display data).
  * Delegated missions begin with a provenance preface ending in `):`; the title is what follows the last such
@@ -219,7 +176,6 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
   bridge?: Bridge; projectId?: string; status?: OpStatus; onOpenOps?: () => void;
 }) {
   const now = useNow(5000);
-  const [dismissed, setDismissed] = useState<Set<string>>(() => loadDismissed());
   const tasks = snapshot.tasks;
   const counts = useMemo(() => stateCounts(tasks), [tasks]);
   const path = useMemo(() => criticalPath(tasks), [tasks]);
@@ -239,95 +195,21 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
   const activations = useMemo(() => events.filter((e) => e.kind === "session.started" && e.actor_role === "principal").length, [events]);
   const sparkMerges = useMemo(() => histogram(events, now, 12, 2 * 3600_000, isMerge), [events, now]);
   const sparkActivity = useMemo(() => histogram(events, now, 24, 5 * 60_000), [events, now]);
-  // The newest failed receipt fixes the age of the receipt attention item. Unknown or invalid times stay unknown.
-  const failedReceiptAt = useMemo(
-    () => testReceipts(events).rows.find((r) => r.result === "failed")?.at ?? null,
-    [events],
-  );
-  // When each task entered a failed/blocked state, from the retained events (newest seq wins). Used only for age.
-  const taskProblemAt = useMemo(() => {
-    const m = new Map<string, { at: string; seq: number }>();
-    for (const e of events) {
-      if (!e.task_id) continue;
-      const to = e.kind === "task.transition" ? pl(e).to_state : undefined;
-      const problem = e.kind === "provider_out_of_credit"
-        || (typeof to === "string" && ["blocked", "failed"].includes(stateVisual(to).ui));
-      if (!problem) continue;
-      const prev = m.get(e.task_id);
-      if (!prev || e.seq >= prev.seq) m.set(e.task_id, { at: e.observed_at_utc, seq: e.seq });
-    }
-    return m;
-  }, [events]);
-  // The plain-English reason a provider hold recorded (credit.py's message), when one is in the window.
-  const holdReasonByTask = useMemo(() => {
-    const m = new Map<string, { message: string; at: string; seq: number }>();
-    for (const e of events) {
-      if (e.kind !== "provider_out_of_credit" || !e.task_id) continue;
-      const rawMessage = pl(e).message;
-      const message = typeof rawMessage === "string" ? rawMessage.trim() : "";
-      if (!message) continue;
-      const prev = m.get(e.task_id);
-      if (!prev || e.seq >= prev.seq) m.set(e.task_id, { message, at: e.observed_at_utc, seq: e.seq });
-    }
-    return m;
-  }, [events]);
-  const attention = useMemo<AttentionItem[]>(() => {
-    const items: AttentionItem[] = [];
-    if (receiptCounts.failed > 0) {
-      items.push({
-        key: "test-receipts", state: "WORKER_FAILED",
-        text: `${receiptCounts.failed} failed test receipt${receiptCounts.failed === 1 ? "" : "s"}`,
-        tone: "rose", at: failedReceiptAt,
-      });
-    }
-    for (const t of tasks) {
-      const ui = stateVisual(t.state).ui;
-      if (ui === "failed") {
-        items.push({
-          key: t.id, state: t.state, text: `${t.id} failed — needs principal review`,
-          tone: "rose", at: taskProblemAt.get(t.id)?.at ?? t.started ?? null,
-        });
-      } else if (ui === "blocked") {
-        const planHeld = isPlanHeld(planHoldState, t.id);
-        const reason = holdReasonByTask.get(t.id)?.message ?? null;
-        const opened = planHeld
-          ? planHoldState.open.find((hold) => hold.messageId === planHoldState.heldFor[t.id])?.openedUtc
-          : undefined;
-        const verb = t.state === "PARKED" ? "is paused" : "is on hold";
-        items.push({
-          key: t.id, state: t.state,
-          text: planHeld
-            ? `${t.id} is ${PLAN_HELD_LABEL}`
-            : `${t.id} ${verb}${reason ? ` — ${capText(reason, ATTENTION_REASON_MAX)}` : ""}`,
-          tone: "amber",
-          at: opened || holdReasonByTask.get(t.id)?.at || taskProblemAt.get(t.id)?.at || t.started || null,
-        });
-      }
-    }
-    if (snapshot.auth_hold) {
-      items.push({ key: "auth", state: "HOLD", text: `The principal cannot start right now: ${snapshot.auth_hold}`, tone: "rose", at: null });
-    }
-    if (snapshot.drift && snapshot.drift.length) {
-      items.push({
-        key: "drift", state: "HOLD", tone: "amber", at: null,
-        text: `The task list and the event log disagree (${snapshot.drift.length} difference${snapshot.drift.length === 1 ? "" : "s"})`,
-      });
-    }
-    return items;
-  }, [receiptCounts.failed, failedReceiptAt, tasks, planHoldState, holdReasonByTask, taskProblemAt, snapshot.auth_hold, snapshot.drift]);
-  // The dismissal key includes the item's age, so hiding one stale item never hides a later problem on the same task.
-  const dismissedPrefix = `${snapshot.project_id}::`;
-  const dismissalKey = (item: AttentionItem) => `${dismissedPrefix}${item.key}::${item.at ?? ""}`;
-  const visibleAttention = attention.filter((item) => !dismissed.has(dismissalKey(item)));
-  const hiddenAttention = attention.length - visibleAttention.length;
-  const dismiss = (item: AttentionItem) => {
-    setDismissed((prev) => {
-      const next = new Set(prev);
-      next.add(dismissalKey(item));
-      saveDismissed(next);
-      return next;
-    });
-  };
+  const attention = [
+    ...(receiptCounts.failed > 0 ? [{
+      key: "test-receipts", state: "WORKER_FAILED",
+      text: `${receiptCounts.failed} failed test receipt${receiptCounts.failed === 1 ? "" : "s"}`,
+      tone: "rose",
+    }] : []),
+    ...tasks.filter((t) => stateVisual(t.state).ui === "failed").map((t) => ({ key: t.id, state: t.state, text: `${t.id} failed — needs principal review`, tone: "rose" })),
+    ...tasks.filter((t) => stateVisual(t.state).ui === "blocked").map((t) => ({
+      key: t.id, state: t.state,
+      text: isPlanHeld(planHoldState, t.id) ? `${t.id} is ${PLAN_HELD_LABEL}` : `${t.id} is ${t.state.toLowerCase()}`,
+      tone: "amber",
+    })),
+    ...(snapshot.auth_hold ? [{ key: "auth", state: "HOLD", text: `Principal activations halted: ${snapshot.auth_hold}`, tone: "rose" }] : []),
+    ...(snapshot.drift && snapshot.drift.length ? [{ key: "drift", state: "HOLD", text: `State drift: ${snapshot.drift.join(", ")}`, tone: "amber" }] : []),
+  ];
   const feed = useMemo(() => groupActivity(events.slice(-600), { includeLow: true, limit: 40 }).filter((x) => x.importance !== "low").slice(0, 12), [events]);
   const latestByTask = useMemo(() => {
     const m = new Map<string, DccEvent>();
@@ -339,16 +221,11 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
     for (const r of snapshot.runs) if (r.task_id && r.role !== "principal") m.set(r.task_id, r);
     return m;
   }, [snapshot.runs]);
-  const autoPrincipal = snapshot.configured?.auto_architect;
-  const maxWorkers = snapshot.configured?.max_workers;
+  const maxWorkers = snapshot.configured.max_workers;
   const donutParts = counts.map(([s, n]) => ({ tone: TONE_OF[s], n, label: LABEL_OF(s) }));
   const progress = tasks.length ? Math.round((mergedTotal / tasks.length) * 100) : null;
   const outstanding = tasks.filter((t) => !["integrated", "cancelled"].includes(stateVisual(t.state).ui)).length;
   const complete = tasks.length > 0 && outstanding === 0;
-  // With no delivered mission, say what did happen: integrated work is not the same as "no mission delivered yet".
-  const noMissionTitle = mergedTotal > 0
-    ? `${mergedTotal} change${mergedTotal === 1 ? "" : "s"} integrated; no mission from you yet`
-    : "No mission delivered yet";
   const recentWorkers = useMemo(() => snapshot.runs.filter((r) => r.role !== "principal" && r.ended_utc).slice(-6).reverse(), [snapshot.runs]);
 
   return (
@@ -361,7 +238,7 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
             <span className={`eyebrow ${complete ? "eyebrow-done" : ""}`}>{!mission ? "Mission" : complete ? "Mission complete" : pl(mission).mode === "message" ? "Latest instruction" : "Current mission"}</span>
             {mission && <span className="muted small">delivered <Timestamp iso={mission.observed_at_utc} /></span>}
           </div>
-          <h2 className="hero-title">{headline?.title ?? (!mission ? noMissionTitle : complete ? "Owner mission delivered and integrated" : "Owner mission in progress")}</h2>
+          <h2 className="hero-title">{headline?.title ?? (!mission ? "No mission delivered yet" : complete ? "Owner mission delivered and integrated" : "Owner mission in progress")}</h2>
           {headline?.provenance && <p className="muted small">{headline.provenance}</p>}
           <p className="hero-sub">{mission
             ? <>{tasks.length} task{tasks.length === 1 ? "" : "s"} planned · {mergedTotal} integrated{outstanding ? ` · ${outstanding} outstanding` : " · nothing outstanding"}</>
@@ -406,11 +283,7 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
           <Sparkline values={sparkMerges} tone="emerald" label="Integrations per 2 hours, last 24 hours" />
         </Kpi>
         <Kpi icon={<CircleAlert size={15} aria-hidden />} tone={attention.length ? "rose" : "slate"} label="Attention items" value={String(attention.length)}
-             sub={visibleAttention.length
-               ? visibleAttention[0].text
-               : hiddenAttention
-                 ? `${hiddenAttention} older item${hiddenAttention === 1 ? "" : "s"} hidden here`
-                 : "no failures, holds or drift"} />
+             sub={attention.length ? attention[0].text : "no failures, holds or drift"} />
         <Kpi icon={<FlaskConical size={15} aria-hidden />} tone={receiptCounts.failed ? "amber" : "cyan"} label="Test receipts" value={String(receiptCounts.total)}
              sub={receiptCounts.total
                ? `${receiptCounts.passed} passed · ${receiptCounts.failed} failed · ${receiptCounts.unknown} unknown`
@@ -440,10 +313,7 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
                     {pWorking ? "Working" : snapshot.supervisor.running ? "Idle" : "Offline"}</span>
                 </div>
                 <div className="agent-doing">{pWorking ? "Planning, reviewing or integrating"
-                  : !snapshot.supervisor.running ? "supervisor not running"
-                    : autoPrincipal === false
-                      ? "The principal only works when you ask it to here — automatic activation is off for this project (Settings → Runtime)"
-                      : autoPrincipal === true ? "idle — woken by handbacks and owner messages" : "idle"}</div>
+                  : snapshot.supervisor.running ? "idle — woken by handbacks and owner messages" : "supervisor not running"}</div>
                 <div className="agent-foot muted">{lastPrincipal ? <>last activity <Timestamp iso={lastPrincipal.observed_at_utc} /></> : "no activity"}</div>
               </div>
               {running.map((t) => {
@@ -505,23 +375,8 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
             <header className="card-head"><h3 className="card-title">Needs attention</h3>
               {attention.length > 0 && <span className="count-chip tone-rose">{attention.length}</span>}</header>
             {attention.length ? (
-              <ul className="attn2">
-                {visibleAttention.map((a) => (
-                  <li key={a.key} className={`tone-${a.tone}`}>
-                    <StatusBadge state={a.state} compact /> <span>{a.text}</span>
-                    {olderThanDay(a.at, now) && (
-                      <button type="button" className="btn ghost" aria-label={`Dismiss ${a.text}`} onClick={() => dismiss(a)}>
-                        Dismiss
-                      </button>
-                    )}
-                  </li>
-                ))}
-                {hiddenAttention > 0 && (
-                  <li className="tone-slate"><span className="muted small">
-                    {hiddenAttention} older item{hiddenAttention === 1 ? "" : "s"} hidden here. Nothing changed in NEXUS.
-                  </span></li>
-                )}
-              </ul>
+              <ul className="attn2">{attention.map((a) => (
+                <li key={a.key} className={`tone-${a.tone}`}><StatusBadge state={a.state} compact /> <span>{a.text}</span></li>))}</ul>
             ) : (
               <div className="all-clear"><CheckCircle2 size={18} aria-hidden /><div><div className="all-clear-title">Nothing needs you</div>
                 <div className="muted small">No failures, holds or drift.</div></div></div>
