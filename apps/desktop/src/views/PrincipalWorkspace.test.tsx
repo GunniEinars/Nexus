@@ -492,6 +492,49 @@ describe("principal workspace (Signal 2)", () => {
     expect(screen.getByLabelText("Message to the principal")).toBeTruthy();     // nothing else breaks
   });
 
+  it("warns when automatic activation is off, keeps sending, and never promises delivery", async () => {
+    const { calls } = setup({ snap: { configured: { ...baseSnap.configured, auto_architect: false } } });
+    const notice = "Automatic activation is off for this project. Your message is saved, but the principal "
+      + "will not act on it until activation is turned on (Settings → Runtime).";
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(screen.getByText("Stored durably. Automatic activation is off, so the principal will not act on it.")).toBeTruthy();
+    expect(screen.queryByText(/delivered at the principal's next activation/)).toBeNull();
+
+    const ta = screen.getByLabelText("Message to the principal");
+    fireEvent.change(ta, { target: { value: "still saved please" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Send/ })); });
+    expect(calls).toEqual([{ kind: "owner_message", args: { text: "still saved please", mode: "message" } }]);
+    expect(screen.getByText("Stored in the inbox. Automatic activation is off, so the principal will not act on it yet.")).toBeTruthy();
+  });
+
+  it("shows no automatic-activation notice when the setting is unknown", () => {
+    setup({ snap: { configured: { ...baseSnap.configured, auto_architect: null } } });
+    expect(screen.queryByText(/Automatic activation is off for this project/)).toBeNull();
+    expect(screen.getByText("Stored durably and delivered at the principal's next activation.")).toBeTruthy();
+  });
+
+  it("says the principal has not run yet instead of guessing model or session with zero activations", async () => {
+    setup({ conversation: {
+      next_after: 1,
+      messages: [{ message_id: "M1", created_utc: now, path: null, state: "queued", command_id: null, activation: null, session_id: null }],
+      items: [item(1, "owner.instruction", "owner", { content: "hello", payload: { message_id: "M1", mode: "message" } })],
+    } });
+    expect(await screen.findByText(/The principal has not run for this project yet\./)).toBeTruthy();
+    expect(screen.queryByText("model observed on next activation")).toBeNull();
+  });
+
+  it("passes the automatic-activation setting into Goals", async () => {
+    const goal = makeGoal({ goal_id: "G-OFF", level: "mission", title: "Ship it later" });
+    setup({
+      snap: { configured: { ...baseSnap.configured, auto_architect: false } },
+      goals: { schema: "v4", goals: [goal] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Goals" }));
+    expect(await screen.findByText("Ship it later")).toBeTruthy();
+    expect(screen.getByText("Goals are saved but will not be worked on automatically while continuation is off "
+      + "(Settings → Runtime).")).toBeTruthy();
+  });
+
   it("lays the thread above the composer and goal form, never under them (D10)", async () => {
     const { container } = setup();
     const conv = container.querySelector(".pw-conv") as HTMLElement;
