@@ -160,11 +160,22 @@ def test_r14_sleep_or_network_loss_parks_with_the_reason_shown(make_env):
     assert hasattr(orch, "host_resume_check")
 
 
-@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R15: Claude usage limit handled like out of credit)")
-def test_r15_claude_usage_limit_raises_an_alert_and_resumes(tmp_path):
+def test_r15_a_claude_usage_limit_parks_the_principal_and_it_resumes(make_env, tmp_path, monkeypatch):
+    """D159: a limit is a normal state: parked with the reset time and an owner alert, pending work kept, resumed by
+    itself after the reset (stub principal reporting a limit once)."""
     import alerts
-    assert hasattr(orch, "principal_usage_limit_hold")
-    assert alerts.active(tmp_path) is not None
+    root = tmp_path / "data"
+    root.mkdir()
+    monkeypatch.setenv("DCC_DATA_ROOT", str(root))
+    monkeypatch.setenv("ADCC_STUB_ARCH_LIMIT_ONCE", str(tmp_path / "limited.flag"))
+    e = make_env(runtime={"auto_architect": True, "principal_limit_jitter_s": 0})
+    (e.state / "architect_prompt.md").write_text("synthetic architect prompt\n", encoding="utf-8")
+    orch.emit("supervisor_error", "ARCHITECT", error="scenario R15")
+    e.drive(lambda: (e.state / "PRINCIPAL_LIMIT").exists(), timeout=60)
+    assert any(a["id"].startswith("claude-limit-") for a in alerts.active(root))
+    e.drive(lambda: bool(e.events("principal_limit_resumed")), timeout=60)
+    assert not (e.state / "PRINCIPAL_LIMIT").exists()
+    e.wait_runners_gone()
 
 
 # R12 (works today) ------------------------------------------------------------------------------------------------
