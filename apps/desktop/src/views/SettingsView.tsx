@@ -16,6 +16,9 @@ import { Empty, Kbd, Mono, Unknown } from "../design/primitives";
 import { ServiceHealth } from "../health/ServiceHealth";
 import { UpdatePanel } from "../update/UpdatePanel";
 import { PrincipalActivity } from "../settings/PrincipalActivity";
+import { RuntimeSettings } from "../settings/RuntimeSettings";
+import { ServiceKeys } from "../settings/ServiceKeys";
+import { UsagePolicy } from "../connections/UsagePolicy";
 import type { MotionPref, Shortcut, Theme } from "../shell/preferences";
 import "../shell/motion.css";
 import "./SettingsView.css";
@@ -265,6 +268,11 @@ export function SettingsView({
             <Row label="OpenRouter" description="Billed third-party model route."
                  value={<span>Not used</span>} kind="authorization" />
           </Group>
+          {/* R20A/D113: the provider usage policy report. Without a bridge or a selected project there is no
+              report to read, so the panel is not mounted. */}
+          {bridge && snapshot?.project_id && (
+            <UsagePolicy bridge={bridge} projectId={snapshot.project_id} />
+          )}
         </Category>
 
         <Category id="principal">
@@ -313,6 +321,11 @@ export function SettingsView({
             <Row label="Task state source" description="The authoritative task store."
                  value={snapshot ? <span>{snapshot.tasks_source}</span> : <NoSnapshot />} kind={snapshot ? "observed" : "unavailable"} />
           </Group>
+          {/* R20A/D117: the owner-adjustable runtime settings registry. Without a bridge or a selected project there
+              is no registry to read, so the panel is not mounted. */}
+          {bridge && snapshot?.project_id && (
+            <RuntimeSettings bridge={bridge} projectId={snapshot.project_id} />
+          )}
           {/* R13D: keeper/service health. Read-only; the panel never starts, stops or restarts a service.
               Without a bridge there is no data source, so the panel is not mounted (the App always supplies one). */}
           {bridge && <ServiceHealth bridge={bridge} />}
@@ -331,6 +344,9 @@ export function SettingsView({
             <Row label="Process control" description="Only NEXUS's ownership-verified cancellation may end a run it started (D33, D34)."
                  value={<span>Owner commands only</span>} kind="configured" />
           </Group>
+          {/* R22A/D123: service keys for the services NEXUS calls. The panel's data comes from the launcher through
+              the bridge; without a bridge there is no source, so it is not mounted. */}
+          {bridge && <ServiceKeys bridge={bridge} />}
         </Category>
 
         <Category id="policies">
