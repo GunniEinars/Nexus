@@ -672,6 +672,26 @@
    "tests": [
     "tests/test_low_root_label.py::test_the_root_label_is_set_once_and_new_folders_inherit_it"
    ]
+  },
+  {
+   "id": "principal-config-keeps-third-party-hooks",
+   "guards": "the principal's own Claude config drops third-party (Orca) hooks and keeps the owner's own guards (D166)",
+   "file": "src/command_center/principal_account.py",
+   "old": "                     if not THIRD_PARTY_HOOK.search(json.dumps(h))]",
+   "new": "                     if True]",
+   "tests": [
+    "tests/test_principal_account.py::test_third_party_hooks_go_and_the_owners_guards_stay"
+   ]
+  },
+  {
+   "id": "known-flaky-retry-removed",
+   "guards": "a test labelled known_flaky gets one tracked retry; others none (D167)",
+   "file": "tests/flaky_plugin.py",
+   "old": "    if any(r.failed for r in reports):\n        reports = runtestprotocol(item, nextitem=nextitem, log=False)\n",
+   "new": "    if False:\n        reports = runtestprotocol(item, nextitem=nextitem, log=False)\n",
+   "tests": [
+    "tests/test_flaky_plugin.py::test_one_tracked_retry_only_for_labelled_tests"
+   ]
   }
  ],
  "_equivalent": [

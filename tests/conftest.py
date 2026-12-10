@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+pytest_plugins = ["flaky_plugin"]  # D167: one tracked retry for tests labelled known_flaky
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "command_center"
 STUBS = Path(__file__).resolve().parent / "stubs"

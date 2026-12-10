@@ -75,6 +75,7 @@ DEFAULT_RUNTIME = {
     "local_lean_agent": False,               # D68/D69: opt-in lean Kilo agent (short prompt, minimal tools)
     "goal_verifications": {},               # D53 G2b: OWNER allow-list {name: {argv: [...], timeout_s, max_output_kb}}
     "visual_max_mb": 2048,                   # D58: refuse new captures when <state>/visual/ PNGs exceed this
+    "principal_weekly_reserve": 0.9,         # D159/D166 (owner A4): park the principal at this share of the weekly Claude cap
     "goal_continuation": False,              # D53 G3: wake the principal for active goals with unmet criteria (opt-in)
     "goal_continue_cooldown_s": 900,         # minimum time between continuations of one goal
     "goal_max_continuations": 10,            # default per-goal limit (a goal's limits.max_continuations overrides)

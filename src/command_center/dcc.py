@@ -1565,6 +1565,9 @@ def main(argv: list[str] | None = None) -> int:
         ru.add_argument("--dry-run", action="store_true", help="print the steps without doing anything")
         ru.add_argument("--background", action="store_true", help="start detached and return at once (the app)")
     rt.add_parser("update-status", help="CP4: the progress of the last update or rollback")
+    pa = sub.add_parser("principal-account", help="D166: the principal's own Claude config folder (account, settings)")
+    pa.add_argument("op", choices=["prepare", "status"])
+    pa.add_argument("--name", default="team")
     sp = sub.add_parser("supervisor").add_subparsers(dest="op", required=True)
     s1 = sp.add_parser("start"); s1.add_argument("id"); s1.add_argument("--runtime"); s1.add_argument("--wait", type=float, default=60)
     s2 = sp.add_parser("stop"); s2.add_argument("id"); s2.add_argument("--wait", type=float, default=120)
@@ -1770,6 +1773,17 @@ def main(argv: list[str] | None = None) -> int:
             for d in sorted(runtime_root().glob("*/MANIFEST.json")) if runtime_root().is_dir() else []:
                 m = read_json(d)
                 print(f"{d.parent.name}{' *current' if d.parent.name == cur else ''}  created {m['created']}  ref {m['ref']}")
+    elif ns.cmd == "principal-account":  # D166
+        sys.path.insert(0, str(HERE))
+        import principal_account
+        if ns.op == "prepare":
+            refuse_inside_worker("prepare the principal's Claude account folder")
+            print(json.dumps(principal_account.prepare(data_root(), ns.name), indent=2))
+        else:
+            cfg = read_json(data_root() / "config.json") if (data_root() / "config.json").is_file() else {}
+            d = cfg.get("principal_claude_config_dir")
+            print(json.dumps({"folder": d, "exists": bool(d) and Path(d).is_dir(),
+                              "signed_in": bool(d) and (Path(d) / ".credentials.json").is_file()}, indent=2))
     elif ns.cmd == "supervisor":
         if ns.op == "start":
             supervisor_start(ns.id, ns.runtime, ns.wait)

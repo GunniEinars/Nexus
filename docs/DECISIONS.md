@@ -4116,3 +4116,47 @@ never silently using a possibly wrong base.
 - The hook lives in `.git/hooks` (not tracked); the principal's procedure is to check it is present.
 - The principal no longer chains a push after a gate through pipes; the push depends on the gate's own exit code,
   and the hook enforces it regardless.
+
+## D166 — The principal's own Claude config folder (owner A1: keep Orca's hooks; ACCOUNTS)
+
+- **Folder.** `dcc principal-account prepare --name <name>` creates `<data root>\claude\<name>`. It writes a
+  `settings.json` that is the owner's global settings without third-party (Orca) hooks and without Orca's status line.
+  The owner's own guards are kept, including Teikningayfirferð's privacy hook.
+- **Protection.** The folder is labelled no-read-up for Low (it will hold the account's sign-in).
+- **Wiring.** The folder is named in `<data root>\config.json` `principal_claude_config_dir`. The supervisor passes it
+  to every principal activation as `CLAUDE_CONFIG_DIR`.
+- **Sign-in.** The owner signs in once, interactively, with that variable set.
+- **Sessions.** A session is resumed only in the folder it began in, so switching accounts starts a fresh principal
+  session instead of failing on resume.
+- **Orca.** Orca's hooks stay in the owner's global config for the owner's own sessions.
+- **Tests and mutation.** Tests cover the folder, the hook filtering and the wiring. Mutation:
+  `principal-config-keeps-third-party-hooks`.
+- **What remains of CP17.** This is its foundation: the one-click account switch in the app and the per-account usage
+  are still to come.
+
+## D167 — Known-flaky tests get one tracked retry (owner A7, D149)
+
+- A test labelled `known_flaky(reason)` gets exactly one retry after a failure (pytest plugin `tests/flaky_plugin.py`),
+  in every suite, including dcc-auto's Low merge gates. The retry is recorded in the report.
+- Unlabelled tests are never retried.
+- First label: `test_merge_gate::test_a_passing_gate_is_bound_to_the_head_and_wakes_the_principal`, which reverted the
+  H1 and H3 merges under load. It is on the must-fix-before-"ready" list.
+- Mutation: `known-flaky-retry-removed`.
+
+## D168 — The owner's decisions of 2026-12-10 (from the night report's parked list)
+
+1. Orca's global hooks are kept; the principal gets its own config instead (D166).
+2. Orca: borrow its ideas now (the usage view from Claude's status-line figures, inline diff comments, a mobile thin
+   viewer, ordered model fallback). Trial Orca as a cockpit after "ready".
+3. The qualification projects toy-calc, nexus-low-qual and nexus-m1-qual are archived. Archived projects are hidden
+   from the app's lists; files are kept, and archiving is reversible.
+4. The 90 % weekly reserve stays, now an owner setting in Runtime settings (`principal_weekly_reserve`, 0.5–1.0).
+5. The global worker cap stays at 3 until gate throughput improves (FINISH_PLAN, faster gating), then rises.
+6. **GitHub repository creation through Git Credential Manager is approved**, under these conditions:
+   - started only by the owner from the app;
+   - minimal scope (create one private repository in the owner's account);
+   - a short-lived token obtained from GCM for the one call, never stored or logged;
+   - audited;
+   - a mutation entry.
+   Built by the principal (security path), as part of CP2/R1c.
+7. Known-flaky tests are labelled and tracked (D167) and fixed before "ready".

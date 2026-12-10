@@ -3633,6 +3633,18 @@ def park_principal_on_limit(lim: dict) -> None:
         pass
 
 
+def principal_claude_config_dir() -> str | None:
+    """D166 (owner A1 + ACCOUNTS): the principal's own Claude Code config folder (its account sign-in, its settings),
+    named by the owner in `<data root>/config.json` `principal_claude_config_dir`. None: the user's global one."""
+    root = _data_root()
+    try:
+        v = json.loads((root / "config.json").read_text(encoding="utf-8")).get("principal_claude_config_dir") \
+            if root else None
+    except (OSError, ValueError):
+        return None
+    return str(v) if v and Path(v).is_dir() else None
+
+
 def maybe_activate_architect(cfg: dict) -> None:
     if not cfg["auto_architect"] or not lease_free(cfg):
         return
@@ -3707,8 +3719,8 @@ def maybe_activate_architect(cfg: dict) -> None:
     args += [str(a) for a in cfg.get("architect_extra_args") or []]
     exec_argv, exec_records = principal_execution(cfg)  # D46; raises profiles.Unsupported before any launch
     args += exec_argv
-    if cfg.get("architect_session"):
-        args += ["--resume", cfg["architect_session"]]
+    if cfg.get("architect_session") and cfg.get("architect_session_config") == principal_claude_config_dir():
+        args += ["--resume", cfg["architect_session"]]  # D166: a session exists only in the account folder it began in
     arch_logs = STATE / "arch-logs"  # architect output is kept apart from raw worker transcripts (logs/)
     arch_logs.mkdir(parents=True, exist_ok=True)
     out = arch_logs / f"architect-{datetime.now().strftime('%Y%m%dT%H%M%S')}.jsonl"
@@ -4138,6 +4150,9 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
             profiles.adjust_env(env, exec_records)
             exec_file.write_text(json.dumps(exec_records, indent=2), encoding="utf-8")
         env["ADCC_ROLE"] = "principal"  # dcc.py refuses supervisor/runtime changes from a principal (D17, D21)
+        cdir = principal_claude_config_dir()
+        if cdir:  # D166: the principal's own Claude config (account, settings without third-party hooks)
+            env["CLAUDE_CONFIG_DIR"] = cdir
         if S.extra_path:  # D99: the principal resolves `python` like the workers do (never a broken Store alias)
             env["PATH"] = os.pathsep.join(S.extra_path + [env.get("PATH", "")])
         if "--input-format" in args:
@@ -4173,6 +4188,7 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
     if sid:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
         cfg["architect_session"] = sid
+        cfg["architect_session_config"] = principal_claude_config_dir()  # D166
         write_json_atomic(CONFIG, cfg)  # R16A: a reader must never see an empty config.json (test_goals flake)
     if S.event_store:
         _live_ingest(Path(out))  # final flush of the stream into the store

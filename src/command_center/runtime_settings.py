@@ -53,6 +53,8 @@ REGISTRY: dict[str, dict] = {
     # Autonomy (SETTINGS_AUDIT #9)
     "auto_architect": {"group": "autonomy", "type": "bool",
                        "label": "Wake the principal automatically when events wait"},
+    "principal_weekly_reserve": {"group": "autonomy", "type": "float", "min": 0.5, "max": 1.0,
+                                 "label": "Park the principal when weekly Claude usage reaches this share (0.9 = 90 %)"},
     "goal_continuation": {"group": "autonomy", "type": "bool",
                           "label": "Wake the principal for active goals with unmet criteria"},
     "goal_continue_cooldown_s": {"group": "autonomy", "type": "int", "min": 0, "max": 86400,

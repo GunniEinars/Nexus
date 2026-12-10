@@ -82,3 +82,11 @@ def test_the_weekly_reserve_parks_before_the_shared_weekly_cap_is_exhausted(tmp_
                                                        "utilization": 0.91}
     assert orch.principal_limit_from_log(log, 0.95) is None              # below the reserve: keep working
     assert orch.principal_limit_from_log(log) is None                    # no reserve configured
+
+
+def test_the_weekly_reserve_is_an_owner_setting_with_a_90_percent_default():
+    import runtime_settings as rs
+    eff = {x["key"]: x for x in rs.effective({})["settings"]}
+    assert eff["principal_weekly_reserve"]["default"] == 0.9 and eff["principal_weekly_reserve"]["group"] == "autonomy"
+    assert rs._check("principal_weekly_reserve", 0.95, rs.REGISTRY["principal_weekly_reserve"]) is None
+    assert rs._check("principal_weekly_reserve", 0.2, rs.REGISTRY["principal_weekly_reserve"])  # below 50 %: refused
