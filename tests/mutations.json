@@ -631,6 +631,16 @@
    "tests": [
     "tests/test_appinstall.py::test_an_app_that_ended_without_its_clean_exit_mark_is_reported"
    ]
+  },
+  {
+   "id": "merge-resets-owner-worktree",
+   "guards": "a merge into main never resets the owner's working tree; an edit made during the merge survives byte-for-byte (R13, C3A)",
+   "file": "src/command_center/integrate_flow.py",
+   "old": "        if regenerated.returncode != 0:\n            reverted = _git(repo, \"update-ref\", f\"refs/heads/{main}\", old, new)\n",
+   "new": "        if regenerated.returncode != 0:\n            _git(repo, \"read-tree\", \"--reset\", \"-u\", new)\n            reverted = _git(repo, \"update-ref\", f\"refs/heads/{main}\", old, new)\n",
+   "tests": [
+    "tests/test_integrate_flow.py::test_an_owner_edit_after_the_dirty_check_is_never_reset"
+   ]
   }
  ],
  "_equivalent": [
