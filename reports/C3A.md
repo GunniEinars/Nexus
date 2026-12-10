@@ -64,8 +64,15 @@ git call is an argv list without a shell.
 
 Run from the worktree `C:/Users/goe/.nexus-agents/dcc-auto/C3A/repo` with git 2.52.0.windows.1, Python 3.12:
 
-- `python -m pytest -q tests/test_integrate_flow.py` → **17 passed** after the review fix below (and 16 passed
-  before it, including a post-commit run on head `2f01bef`); see the completion receipt for the final head.
+- `python -m pytest -q tests/test_integrate_flow.py` → **17 passed** in 30.06s after the review fix below (and 16
+  passed before it, including a post-commit run on head `2f01bef`). That 17-pass run used exactly the
+  `src/command_center/integrate_flow.py` and `tests/test_integrate_flow.py` bytes committed at the fix head; only
+  this report changed afterwards.
+- **Post-commit reruns were refused by the host heavy lane (D144).** After the fix commit, every attempt to rerun the
+  same command exited 4 with "the host heavy lane is held by gate/promote ... ad-hoc tests wait for it", for about an
+  hour across `GATE-…`, promote `be2b9d733a36` (update build) and further gates. Per the standing rule the refusal
+  was not worked around; the earlier 17-pass run on identical code stands as the receipt, and the principal's gate
+  re-runs it at Medium.
 - `python -m pytest -q tests/test_integrate.py` (existing scope-gate tests) was attempted while the principal's merge
   gate held the host heavy lane and was refused by `tests/conftest.py` (D144, exit 4) — no result to report.
 - `python -m pytest -q` (whole suite) was attempted before that gate started and had to be aborted at the 15-minute
