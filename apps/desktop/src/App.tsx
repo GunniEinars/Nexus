@@ -1,10 +1,11 @@
+import { GettingStarted } from "./guide/GettingStarted";
 import { reportHeartbeat } from "./shell/heartbeat";
 import { AutonomyBanner, useAutonomy } from "./shell/AutonomyBanner";
 import { GateBanner } from "./shell/GateBanner";
 import { CreditBanner } from "./shell/CreditBanner";
 import { AlertBanner } from "./shell/AlertBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Bot, ChartColumn, CirclePlay, FolderKanban, Gauge, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
+import { Activity, BookOpen, Bot, ChartColumn, CirclePlay, FolderKanban, Gauge, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
   Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, SquareTerminal, Users, UsersRound, Waves } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
@@ -64,6 +65,8 @@ export const SECTIONS = [
   { id: "terminal", label: "Terminal", icon: SquareTerminal, group: "Engineer", subtitle: "Owner shell or a Low clone of one task" },
   // Appended for the same reason; the sidebar groups it with Operate.
   { id: "usage", label: "Usage", icon: Gauge, group: "Operate", subtitle: "Tokens and reported cost, per run, task and provider" },
+  // Appended likewise (owner request GETTING STARTED); the sidebar groups it with Workspace.
+  { id: "guide", label: "Getting started", icon: BookOpen, group: "Workspace", subtitle: "First steps, good goals, overnight runs and the morning check" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -307,7 +310,8 @@ export function App({ bridge }: { bridge: Bridge }) {
                                                onOpenRun={(id) => { setRunId(id); setSection("runs"); }} />}
               {section === "visual" && <VisualView bridge={bridge} projectId={selected} snapshot={snap} submit={submit} />}
               {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
-              {section === "usage" && <div className="page-body"><UsageView events={project.events} /></div>}
+              {section === "usage" && <div className="page-body"><UsageView events={project.events} bridge={bridge} projectId={selected} /></div>}
+              {section === "guide" && <div className="page-body"><GettingStarted /></div>}
               {section === "terminal" && <TerminalView bridge={terminalBridge} projectId={selected} snapshot={snap}
                                                         onOpenRuns={() => setSection("runs")} />}
             </>

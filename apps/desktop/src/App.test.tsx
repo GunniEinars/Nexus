@@ -304,3 +304,20 @@ describe("R5 sections: Team, Quality, Settings", () => {
     expect(screen.getByText("deepseek/deepseek-flash")).toBeTruthy();
   });
 });
+
+// Night audit 2026-12-10: the usage report panel and the guide must be reachable in the running app, not only in their
+// own tests (the panel shipped unmounted because App gave UsageView no bridge).
+describe("wiring of night features", () => {
+  it("shows the server usage report in Usage and the Getting started guide", async () => {
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+      usageReportInfo: { p1: { totals: { steps: 1, input_tokens: 10, output_tokens: 5, reasoning_tokens: 0, cache_read_tokens: 0,
+        cache_write_tokens: 0, tokens_label: "measured", cost: 0.0305, cost_label: "estimated (Kilo price table)" },
+        by_role: {}, by_model: {}, by_task: {}, notes: [] } } });
+    render(<App bridge={b} />);
+    const rail = await screen.findByRole("navigation", { name: "Sections" });
+    fireEvent.click(within(rail).getByRole("button", { name: "Usage" }));
+    expect((await screen.findAllByText(/estimated \(Kilo price table\)/)).length).toBeGreaterThan(0);
+    fireEvent.click(within(rail).getByRole("button", { name: "Getting started" }));
+    expect(await screen.findByText(/Writing a good goal/i)).toBeTruthy();
+  });
+});
