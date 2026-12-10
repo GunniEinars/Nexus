@@ -123,7 +123,7 @@ describe("Mission Control plan holds", () => {
     expect(within(attention).queryByText("P1 is hold")).toBeNull();
   });
 
-  it("keeps an ordinary HOLD task created before the hold as 'is hold' (D26)", () => {
+  it("shows an ordinary HOLD task created before the hold as on hold, not plan-held (D26)", () => {
     renderView(
       [created(1, "P0", "HOLD"), opened(2, "M1"), created(3, "P1", "HOLD")],
       [task("P0", "HOLD"), task("P1", "HOLD")],
@@ -131,7 +131,8 @@ describe("Mission Control plan holds", () => {
 
     expect(screen.getByText("Plan awaiting your approval")).toBeTruthy();
     const attention = screen.getByRole("region", { name: "Needs attention" });
-    expect(within(attention).getByText("P0 is hold")).toBeTruthy();
+    expect(within(attention).getByText("P0 is on hold")).toBeTruthy();
+    expect(within(attention).queryByText("P0 is hold")).toBeNull();
     expect(within(attention).getByText("P1 is held for plan approval")).toBeTruthy();
   });
 
