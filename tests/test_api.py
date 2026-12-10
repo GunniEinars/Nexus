@@ -1079,3 +1079,21 @@ def test_provider_holds_are_reported_read_only(served):
     h = get(srv, "/v1/provider-holds")[1]["holds"]
     assert len(h) == 1 and h[0]["message"] == "DeepSeek credit exhausted: top up to continue"
     assert post(srv, "/v1/provider-holds", {"resume": "deepseek"})[0] in (404, 405)
+
+
+# D161: one source for the base branch (the supervisor's own config); a disagreeing registry copy is reported and the
+# diff refuses instead of silently using a possibly wrong base (app audit 2026-12-09, androidcontrol).
+def test_the_base_branch_comes_from_the_supervisor_and_a_mismatch_is_refused(served):
+    srv, s, state = served
+    install = state.parent / "command_center.json"
+    cfg = json.loads(install.read_text(encoding="utf-8"))
+    reg = json.loads((state.parent / "project.json").read_text(encoding="utf-8"))
+    projects = {p["id"]: p for p in get(srv, "/v1/projects")[1]["projects"]}
+    assert projects["proj"]["base_branch"] == cfg["base_branch"] and projects["proj"]["base_branch_problem"] is None
+    reg["base_branch"] = "nexus/qualification"                       # the stale registry copy the audit found
+    (state.parent / "project.json").write_text(json.dumps(reg), encoding="utf-8")
+    projects = {p["id"]: p for p in get(srv, "/v1/projects")[1]["projects"]}
+    assert projects["proj"]["base_branch"] == cfg["base_branch"]
+    assert "set differently" in projects["proj"]["base_branch_problem"]
+    body = get(srv, "/v1/projects/proj/tasks/T1/diff")[1]
+    assert "set differently" in json.dumps(body)

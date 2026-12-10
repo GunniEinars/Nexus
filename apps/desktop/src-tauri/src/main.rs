@@ -648,7 +648,42 @@ fn app_heartbeat(window: tauri::Window, api_ok: bool, projects: u32) -> Result<(
     std::fs::rename(&tmp, dir.join(format!("{pid}.json"))).map_err(|e| e.to_string())
 }
 
+/// D160 (owner, 2026-12-10): WebView2 honours environment overrides such as WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+/// (`--remote-debugging-port=...` lets any local process, a Low worker included, drive the app). Normal starts drop
+/// them before any webview exists; only the explicit owner/test flag NEXUS_ALLOW_WEBVIEW_DEBUG=1 keeps them.
+const WEBVIEW_OVERRIDES: &[&str] = &[
+    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+    "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+    "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER",
+];
+
+/// D162 (app audit #3): on a normal exit the app marks its heartbeat "exited", so the keeper can tell a clean close
+/// from an unexpected end (crash, killed, or a debugging tool closing the page).
+fn record_clean_exit() {
+    let f = data_root().join("app").join("heartbeats").join(format!("{}.json", std::process::id()));
+    if let Ok(text) = std::fs::read_to_string(&f) {
+        if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&text) {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            v["exited"] = serde_json::json!(true);
+            v["exit_unix_time"] = serde_json::json!(t);
+            let _ = std::fs::write(&f, v.to_string());
+        }
+    }
+}
+
+fn webview_overrides_to_drop(allow_flag: Option<&str>) -> &'static [&'static str] {
+    if allow_flag == Some("1") {
+        &[]
+    } else {
+        WEBVIEW_OVERRIDES
+    }
+}
+
 fn main() {
+    let allow = std::env::var("NEXUS_ALLOW_WEBVIEW_DEBUG").ok();
+    for name in webview_overrides_to_drop(allow.as_deref()) {
+        std::env::remove_var(name);
+    }
     tauri::Builder::default()
         .manage(Streams::default())
         .manage(terminal::Terminals::default())
@@ -658,13 +693,28 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, credential_services, credential_set, credential_remove, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list, app_heartbeat])
-        .run(tauri::generate_context!())
-        .expect("error while running the Development Command Center");
+        .build(tauri::generate_context!())
+        .expect("error while building the Development Command Center")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                record_clean_exit();
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webview_debug_overrides_are_dropped_unless_the_owner_flag_is_set() {
+        for flag in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
+            let drop = webview_overrides_to_drop(flag);
+            assert!(drop.contains(&"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"), "flag {flag:?}");
+            assert!(drop.contains(&"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"), "flag {flag:?}");
+        }
+        assert!(webview_overrides_to_drop(Some("1")).is_empty()); // the explicit owner/test flag (D26)
+    }
 
     #[test]
     fn onboarding_arguments_are_restricted() {

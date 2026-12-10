@@ -591,6 +591,46 @@
    "tests": [
     "tests/test_principal_limit.py::test_the_weekly_reserve_parks_before_the_shared_weekly_cap_is_exhausted"
    ]
+  },
+  {
+   "id": "webview-debug-overrides-kept",
+   "guards": "the app drops WebView2 debugging overrides unless NEXUS_ALLOW_WEBVIEW_DEBUG=1 (D160)",
+   "file": "apps/desktop/src-tauri/src/main.rs",
+   "old": "    if allow_flag == Some(\"1\") {\n        &[]\n",
+   "new": "    if allow_flag != Some(\"never\") {\n        &[]\n",
+   "tests": [
+    "tests/test_webview_debug.py::test_the_app_drops_webview_debug_overrides_unless_the_owner_flag_is_set"
+   ]
+  },
+  {
+   "id": "start-check-ignores-debug-port",
+   "guards": "every update's start check fails an installed app that opens a requested WebView2 debugging port (D160)",
+   "file": "src/command_center/appinstall.py",
+   "old": "        if _port_open(probe_port):\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_webview_debug.py::test_the_start_check_fails_an_app_that_opens_a_requested_debugging_port"
+   ]
+  },
+  {
+   "id": "base-branch-mismatch-ignored",
+   "guards": "a disagreement between the supervisor's and the registry's base branch is reported and the diff refuses (D161)",
+   "file": "src/command_center/api.py",
+   "old": "        if sup and reg and sup != reg:\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_api.py::test_the_base_branch_comes_from_the_supervisor_and_a_mismatch_is_refused"
+   ]
+  },
+  {
+   "id": "app-exit-watch-blind",
+   "guards": "an app instance that ended without its clean-exit mark is reported to the owner (D162, app audit #3)",
+   "file": "src/command_center/appinstall.py",
+   "old": "        if rec.get(\"exited\"):\n            out[\"clean\"] += 1\n",
+   "new": "        if True:\n            out[\"clean\"] += 1\n",
+   "tests": [
+    "tests/test_appinstall.py::test_an_app_that_ended_without_its_clean_exit_mark_is_reported"
+   ]
   }
  ],
  "_equivalent": [

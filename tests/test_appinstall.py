@@ -404,3 +404,16 @@ def test_the_smoke_check_refuses_an_install_that_cannot_start(tmp_path):
         (appinstall.app_root(root) / "0123456789ab" / c.name).unlink()  # the first CP4 install's state
     ok, detail = appinstall.smoke(root)
     assert not ok and "cannot start: missing" in detail
+
+
+# D162 (app audit #3): the keeper tells a clean close from an unexpected end.
+def test_an_app_that_ended_without_its_clean_exit_mark_is_reported(tmp_path):
+    hb = appinstall.app_root(tmp_path) / "heartbeats"
+    hb.mkdir(parents=True)
+    (hb / "101.json").write_text(json.dumps({"pid": 101, "unix_time": 1, "exited": True}), encoding="utf-8")
+    (hb / "102.json").write_text(json.dumps({"pid": 102, "unix_time": 2}), encoding="utf-8")       # vanished
+    (hb / "103.json").write_text(json.dumps({"pid": 103, "unix_time": 3}), encoding="utf-8")       # still open
+    out = appinstall.exit_watch(tmp_path, alive=lambda pid: pid == 103)
+    assert [r["pid"] for r in out["unexpected"]] == [102] and out["clean"] == 1 and out["running"] == 1
+    assert sorted(p.name for p in (hb / "ended").iterdir()) == ["101.json", "102.json"]
+    assert appinstall.exit_watch(tmp_path, alive=lambda pid: pid == 103)["unexpected"] == []     # reported once

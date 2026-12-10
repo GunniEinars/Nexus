@@ -187,7 +187,11 @@ def smoke(data_root: Path, timeout: float = 120.0, argv: list[str] | None = None
         return False, f"the installed app cannot start: missing {', '.join(missing)}"
     hb_dir = app_root(data_root) / "heartbeats"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ADCC_", "NEXUS_IN_HOST_LANE"))}
+    env.pop("NEXUS_ALLOW_WEBVIEW_DEBUG", None)
     env["DCC_DATA_ROOT"] = str(data_root)
+    # D160: ask for a WebView2 debugging port the way a hostile local process would; the installed app must ignore it
+    probe_port = _free_port()
+    env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={probe_port}"
     t0 = time.time()
     proc = sp.Popen(argv or [str(exe)], cwd=str(exe.parent), env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL,
                     stderr=sp.DEVNULL)
@@ -210,6 +214,9 @@ def smoke(data_root: Path, timeout: float = 120.0, argv: list[str] | None = None
         if not beat.get("api_ok"):
             return False, "the app started but could not reach the local API"
         took = time.time() - t0
+        if _port_open(probe_port):
+            return False, ("the app opened a WebView2 debugging port when asked through the environment; any local "
+                           "process could drive it (D160)")
         closed = _close_windows(proc.pid)
         if not closed:
             return False, "the app loaded but showed no window"
@@ -224,6 +231,53 @@ def smoke(data_root: Path, timeout: float = 120.0, argv: list[str] | None = None
             proc.kill()  # our own child only (D34)
             proc.wait(10)
         hb.unlink(missing_ok=True)
+
+
+def exit_watch(data_root: Path, alive) -> dict:
+    """D162 (app audit #3): heartbeats of app instances that are no longer running. One without the app's own clean
+    exit mark ended unexpectedly (crash, killed, or a debugging tool closing the page). Records are moved to
+    `heartbeats/ended/` once judged. Returns {"unexpected": [records], "clean": n, "running": n}. `alive(pid)` is
+    injected (the keeper passes a pid-liveness check; tests a fake)."""
+    hb = app_root(data_root) / "heartbeats"
+    out = {"unexpected": [], "clean": 0, "running": 0}
+    if not hb.is_dir():
+        return out
+    ended = hb / "ended"
+    for f in sorted(hb.glob("*.json")):
+        try:
+            rec = _read_json(f)
+            pid = int(rec.get("pid"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if alive(pid):
+            out["running"] += 1
+            continue
+        if rec.get("exited"):
+            out["clean"] += 1
+        else:
+            out["unexpected"].append(rec)
+        ended.mkdir(exist_ok=True)
+        try:
+            os.replace(f, ended / f.name)
+        except OSError:
+            pass
+    return out
+
+
+def _free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _port_open(port: int) -> bool:
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1.0):
+            return True
+    except OSError:
+        return False
 
 
 def _close_windows(pid: int) -> int:

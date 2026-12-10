@@ -1287,6 +1287,21 @@ def keeper_run(once: bool = False) -> int:
                         k.log(service="hostlabels", action="pass", counts=lab)
                 except Exception as exc:  # noqa: BLE001 - a label pass never stops the keeper; it is logged
                     k.log(service="hostlabels", action="pass_failed", error=type(exc).__name__)
+                try:  # D162 (app audit #3): an app that ended without its clean-exit mark raises an owner alert
+                    import alerts
+                    import appinstall
+                    w = appinstall.exit_watch(data_root(), lambda pid: _alive(pid, None))
+                    if w["unexpected"]:
+                        last = w["unexpected"][-1]
+                        when = datetime.fromtimestamp(last.get("unix_time") or time.time()).strftime("%a %H:%M")
+                        alerts.raise_alert(data_root(), "app-exit", f"The NEXUS app (started {when}) ended "
+                                           "unexpectedly, without closing normally. Reopen it from the shortcut; if "
+                                           "this repeats, tell the principal.")
+                        k.log(service="app", action="unexpected_exit", count=len(w["unexpected"]))
+                    elif w["running"]:
+                        alerts.clear(data_root(), "app-exit")
+                except Exception as exc:  # noqa: BLE001 - the watch never stops the keeper; it is logged
+                    k.log(service="app", action="watch_failed", error=type(exc).__name__)
                 try:
                     res = tailnet.check(tailnet.expected_port(data_root()))
                     act = tailnet.enforce(data_root(), res, gateway.RemoteState(data_root()))

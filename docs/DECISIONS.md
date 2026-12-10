@@ -4021,3 +4021,38 @@ execution cannot proceed because WebView2Loader.dll was not found."
 - **Tests.** Park, then resume, with a stub principal that reports a limit once; not woken before the reset, with the
   work kept; a normal run does not park; parsing of Claude Code's own events.
 - **Mutation.** `principal-woken-during-limit`.
+
+## D160 — The WebView2 debugging port is off unless the owner explicitly enables it
+
+**How it came to be open (2026-12-09 22:55).** For the app audit, the principal launched one extra instance of the
+installed app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`. Normal installs and the
+shortcuts never set it, and it was not set in the owner's user or machine environment. But WebView2 honours that
+variable for any launch, so any process able to start NEXUS with it set (a Low worker included) could open a port
+that drives the app.
+
+**Decision.**
+- At start, before any webview exists, the app removes `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`,
+  `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` and `WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER`.
+- Only the explicit owner/test flag `NEXUS_ALLOW_WEBVIEW_DEBUG=1` keeps them.
+- Every update's start check launches the installed app with a debugging port requested, and fails (then rolls back)
+  if that port opens.
+- Tests: a Rust unit test (run through pytest), and the start check against a stand-in app that opens the port.
+- Mutations: `webview-debug-overrides-kept`, `start-check-ignores-debug-port`.
+
+## D161 — One source for a project's base branch
+
+The supervisor's own configuration (`command_center.json`) is the only source. The registry copy (`project.json`) must
+agree. A disagreement is reported in the project list (`base_branch_problem`), and the diff and file views refuse,
+never silently using a possibly wrong base.
+- Found by the app audit: androidcontrol's registry still said `nexus/qualification` after the principal had moved
+  the supervisor to `nexus/integration`. The registry value was corrected (backup kept).
+- Mutation: `base-branch-mismatch-ignored`.
+
+## D162 — The app records a clean exit; the keeper reports an unexpected end
+
+- On a normal exit the app marks its heartbeat "exited".
+- The keeper's 5-minute pass looks at the heartbeats of instances that are no longer running. One without the mark
+  raises the owner alert "The NEXUS app ended unexpectedly"; the alert clears when the app runs again.
+- The audit instance's end at about 23:5x (2026-12-09): Windows recorded no crash or error report. The likely cause
+  is the inspection tool closing the page after its stuck click; unconfirmed.
+- Mutation: `app-exit-watch-blind`.

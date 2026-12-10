@@ -202,3 +202,28 @@ def test_the_start_check_failure_is_the_owners_message(tmp_path):
     st = nu.run(tmp_path, "update", steps(calls, fail="verify_app"))
     assert st["state"] == "failed" and st["message"] == "verify_app broke"
     assert calls[-1] == "verify_app"
+
+
+# App audit #7: Update NEXUS offers an update only when commits since the running version change the runtime or app.
+def test_a_docs_only_commit_is_not_offered_as_an_update(tmp_path):
+    from conftest import git
+    repo = tmp_path / "src-repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "docs").mkdir()
+    git("init", "-q", "-b", "main", str(repo))
+    (repo / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("-c", "user.name=o", "-c", "user.email=o@x.invalid", "commit", "-q", "-m", "code", cwd=repo)
+    cur = git("rev-parse", "HEAD", cwd=repo).strip()
+    root = tmp_path / "data"
+    (root / "runtime").mkdir(parents=True)
+    (root / "runtime" / "current.json").write_text(json.dumps({"runtime": cur[:12]}), encoding="utf-8")
+    (root / "config.json").write_text(json.dumps({"nexus_source": str(repo)}), encoding="utf-8")
+    (repo / "docs" / "n.md").write_text("notes\n", encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("-c", "user.name=o", "-c", "user.email=o@x.invalid", "commit", "-q", "-m", "docs only", cwd=repo)
+    assert nu.info(root)["available"] is None                     # nothing to update
+    (repo / "src" / "a.py").write_text("x = 2\n", encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("-c", "user.name=o", "-c", "user.email=o@x.invalid", "commit", "-q", "-m", "real change", cwd=repo)
+    assert "real change" in nu.info(root)["available"]["label"]   # the legitimate path (D26)

@@ -256,10 +256,29 @@ class Backend:
             head = db.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0] if db else None
             if db:
                 db.close()
+            base, mismatch = self.base_branch(pid)
             out.append({"id": pid, "name": proj.get("name"), "repo": proj.get("repo"),
-                        "base_branch": proj.get("base_branch"), "supervisor": self.supervisor(pid),
+                        "base_branch": base, "base_branch_problem": mismatch, "supervisor": self.supervisor(pid),
                         "event_store": db is not None, "head_seq": head})
         return out
+
+    def base_branch(self, pid: str) -> tuple[str, str | None]:
+        """D161: the base branch the supervisor actually uses (its command_center.json) is the only source. The
+        registry copy (project.json) must agree; a disagreement is returned as a plain-English problem and the
+        views that depend on it refuse, never silently picking one (found by the app audit, 2026-12-09)."""
+        d = self._pdir(pid)
+
+        def read(name: str) -> str | None:
+            try:
+                v = json.loads((d / name).read_text(encoding="utf-8")).get("base_branch")
+            except (OSError, ValueError):
+                return None
+            return v if isinstance(v, str) and v else None
+        sup, reg = read("command_center.json"), read("project.json")
+        if sup and reg and sup != reg:
+            return sup, (f"The base branch is set differently in two places (the supervisor uses {sup}, the "
+                         f"project registry says {reg}); fix the project's settings before reviewing.")
+        return sup or reg or "main", None
 
     def snapshot(self, pid: str) -> dict:
         state = self._pdir(pid) / "state"
@@ -730,7 +749,10 @@ class Backend:
         if t is None or not t.get("branch"):
             return None, None
         proj = json.loads((self._pdir(pid) / "project.json").read_text(encoding="utf-8"))
-        name = t["branch"] if ref == "branch" else (t.get("base") or proj.get("base_branch") or "main")
+        base, mismatch = self.base_branch(pid)
+        if ref != "branch" and not t.get("base") and mismatch:
+            return None, None  # D161: never show a possibly wrong base
+        name = t["branch"] if ref == "branch" else (t.get("base") or base)
         if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", name) or name.startswith("-") or ".." in name:
             return None, None
 
@@ -828,7 +850,10 @@ class Backend:
         if t is None or not t.get("branch"):
             return None
         proj = json.loads((self._pdir(pid) / "project.json").read_text(encoding="utf-8"))
-        repo, base, branch = proj["repo"], t.get("base") or proj.get("base_branch") or "main", t["branch"]
+        project_base, mismatch = self.base_branch(pid)
+        if not t.get("base") and mismatch:
+            return {"error": mismatch}  # D161: refuse rather than diff against a possibly wrong base
+        repo, base, branch = proj["repo"], t.get("base") or project_base, t["branch"]
         for ref in (base, branch):
             if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", ref) or ref.startswith("-") or ".." in ref:
                 return {"error": "unsafe ref"}

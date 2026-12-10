@@ -286,6 +286,21 @@ def _git_version(source: Path | None, ref: str) -> tuple[str, dict] | None:
     return commit, {"label": version_label(when, subject), "when": when}
 
 
+#: paths whose changes alter what NEXUS runs (the runtime snapshot's paths, plus the desktop app)
+RUNTIME_PATHS = ("src", "privacy", "templates", "config", "pyproject.toml", "apps/desktop")
+
+
+def _changes_runtime(source: Path | None, old: str, new: str) -> bool:
+    """App audit #7: offer an update only when commits since the running version change the runtime or the app;
+    a docs-only commit is not an update. On any doubt (no source, git error) offer it."""
+    import subprocess
+    if source is None:
+        return True
+    r = subprocess.run(["git", "diff", "--quiet", old, new, "--", *RUNTIME_PATHS], cwd=str(source),
+                       capture_output=True, creationflags=0x08000000 if os.name == "nt" else 0)
+    return r.returncode != 0
+
+
 def info(root: Path) -> dict:
     """What the app's Update panel shows (contract in READY_PLAN CP4 / task C4B). Read-only; labels, never ids."""
     st = read_status(root)
@@ -307,7 +322,8 @@ def info(root: Path) -> dict:
             source = None
     current = _git_version(source, cur)[1] if cur and _git_version(source, cur) else None
     main = _git_version(source, "main")
-    available = main[1] if main and cur and not main[0].startswith(cur) else None
+    newer = bool(main and cur and not main[0].startswith(cur))
+    available = main[1] if newer and _changes_runtime(source, cur, main[0]) else None
     try:
         recs = [json.loads(x) for x in (rt / "promotions.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     except (OSError, ValueError):
