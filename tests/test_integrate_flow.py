@@ -172,6 +172,29 @@ def test_a_dirty_checkout_of_main_is_refused(tmp_path, change):
     assert not (repo / "feature.txt").exists()
 
 
+def test_an_owner_edit_after_the_dirty_check_is_never_reset(tmp_path, monkeypatch):
+    """The dirty check runs before the commit is built; an owner edit made in that gap must survive byte-for-byte
+    when read-tree then refuses, and only the ref may be moved back."""
+    repo = _init(tmp_path)
+    _integration = _commit(repo, {"base.txt": "integration\n"}, "integration edits base",
+                           branch="nexus/integration")
+    git("checkout", "-q", "main", cwd=repo)
+    main_before = _commit(repo, {"other.txt": "other\n"}, "main adds other")
+
+    def clean_but_edited(_repo):
+        (repo / "base.txt").write_bytes(b"owner edit\n")
+        return ""                                              # the dirty check says the checkout is clean
+
+    monkeypatch.setattr(fl, "_porcelain", clean_but_edited)
+    out = _merge(repo)
+
+    assert out["merged"] is False
+    assert "overwritten" in out["reason"]
+    assert (repo / "base.txt").read_bytes() == b"owner edit\n"
+    assert git("rev-parse", "main", cwd=repo).strip() == main_before
+    assert "base.txt" in git("status", "--porcelain", cwd=repo)
+
+
 def test_merge_with_main_not_checked_out_advances_the_ref_only(tmp_path):
     repo = _init(tmp_path)
     main_before, integration = _clean_divergence(repo)

@@ -14,11 +14,15 @@ in the owner's local repository. This module performs that merge and can never o
 6. when ``main`` is checked out and clean, the working files are brought up to date with
    ``git read-tree -m -u <old> <new>`` *after* the ref moved. ``git merge --ff-only <new>`` is wrong here because the
    ref already points at the merge commit; ``read-tree`` updates index and worktree from the old tree to the new one
-   and refuses on its own if local changes would be overwritten. A failure there is rolled back (worktree to old,
-   ref CAS back to old) so the checkout is not left half-advanced.
+   and refuses on its own if local changes would be overwritten. If it fails (the checkout changed after the dirty
+   check), the index and working files are left exactly as they are and only the ref is moved back with the
+   compare-and-swap ``git update-ref refs/heads/<main> <old> <new>``; nothing is ever reset, so an owner edit made
+   in between is never destroyed. If that compare-and-swap also fails (``main`` moved again), nothing is touched and
+   the refusal says ``main`` was left at the merge commit and the checkout needs the owner's attention.
 
-Every refusal returns ``{"merged": False, "reason": ..., "conflicts": [...]}`` and leaves refs, index and files
-untouched.
+Every refusal returns ``{"merged": False, "reason": ..., "conflicts": [...]}``; it never resets the index or a working
+file. Refs are left untouched except when ``main`` had already been advanced before a failed working-tree update (then
+the engine moves it back) or that compare-and-swap also failed (documented above).
 """
 from __future__ import annotations
 
@@ -226,8 +230,11 @@ def merge(repo: Path, integration: str, main: str = "main", *, message: str,
     if checked_out:
         regenerated = _git(repo, "read-tree", "-m", "-u", old, new)
         if regenerated.returncode != 0:
-            _git(repo, "read-tree", "--reset", "-u", old)
-            _git(repo, "update-ref", f"refs/heads/{main}", old, new)
-            return _refusal("could not update the working tree safely: "
-                            f"{_decode(regenerated.stderr).strip()[:300]}")
+            reverted = _git(repo, "update-ref", f"refs/heads/{main}", old, new)
+            if reverted.returncode != 0:
+                return _refusal(f"the checkout of {main} changed during the merge, so its working tree was left "
+                                f"untouched; {main} could not be moved back and is still at the merge commit {new} "
+                                f"- the checkout needs the owner's attention")
+            return _refusal(f"the checkout of {main} changed during the merge (the working tree was not updated); "
+                            f"nothing was overwritten: {_decode(regenerated.stderr).strip()[:300]}")
     return {"merged": True, "commit": new, "files_changed": files_changed}

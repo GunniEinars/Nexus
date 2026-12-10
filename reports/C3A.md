@@ -36,10 +36,11 @@ git call is an argv list without a shell.
 - **Ordering for the checked-out case.** The ref is advanced first with the compare-and-swap `update-ref`, then the
   worktree/index is updated with `git read-tree -m -u <old> <new>`. `git merge --ff-only <new>` cannot be used after
   the ref moved (it is already at `<new>`), and running it before the CAS would mutate the checkout even if the owner
-  moved `main` in between. `read-tree` is the two-tree update and refuses on its own if local changes would be lost;
-  because a dirty checkout was already refused, it is safe. If it unexpectedly fails, the engine attempts a
-  best-effort rollback (`read-tree --reset -u <old>`, then CAS the ref back) and returns a refusal rather than
-  leaving a half-advanced checkout.
+  moved `main` in between. `read-tree` is the two-tree update and refuses on its own if local changes would be lost.
+  If it fails (the owner edited a file between the dirty check and the update), the index and working files are left
+  exactly as they are and only the ref is moved back with the CAS `update-ref <old> <new>`; nothing is reset, so the
+  owner's edit survives. If that CAS also fails (`main` moved again), nothing is touched and the refusal says `main`
+  was left at the merge commit and the checkout needs the owner's attention, including the merge commit id.
 - **`expected_main` keyword.** The task's listed signature has no way to pass the expectation captured at check time,
   so `merge` takes an optional keyword-only `expected_main`. When given and different from current `main`, the merge
   is refused up front ("moved since the check"); the final `update-ref` still CASes against the resolved old value,
@@ -63,8 +64,8 @@ git call is an argv list without a shell.
 
 Run from the worktree `C:/Users/goe/.nexus-agents/dcc-auto/C3A/repo` with git 2.52.0.windows.1, Python 3.12:
 
-- `python -m pytest -q tests/test_integrate_flow.py` → **16 passed** (37.37s; repeated after a merge gate released
-  the host heavy lane: **16 passed** in 32.91s; and once more on the committed head: see the completion receipt).
+- `python -m pytest -q tests/test_integrate_flow.py` → **17 passed** after the review fix below (and 16 passed
+  before it, including a post-commit run on head `2f01bef`); see the completion receipt for the final head.
 - `python -m pytest -q tests/test_integrate.py` (existing scope-gate tests) was attempted while the principal's merge
   gate held the host heavy lane and was refused by `tests/conftest.py` (D144, exit 4) — no result to report.
 - `python -m pytest -q` (whole suite) was attempted before that gate started and had to be aborted at the 15-minute
@@ -72,12 +73,28 @@ Run from the worktree `C:/Users/goe/.nexus-agents/dcc-auto/C3A/repo` with git 2.
   that), so its failures are not evidence about this change and are **not** claimed as passing or failing results.
   The targeted suite and the existing `tests/test_integrate.py` are the relevant checks for this task.
 
+## Review fix 1 — never reset the owner's working tree
+
+Review of head `2f01bef` found that a failed `read-tree -m -u <old> <new>` was followed by
+`git read-tree --reset -u <old>`, which discards index and working-tree changes; an owner edit made between the dirty
+check and the update would be silently destroyed. The `--reset` call is removed. On a failed update the engine now
+touches no index entry and no working file: it only moves the ref back with the compare-and-swap
+`git update-ref refs/heads/<main> <old> <new>` and refuses with a plain-English reason that the checkout changed
+during the merge and nothing was overwritten. If that compare-and-swap also fails (`main` moved again), nothing is
+reset; the refusal says `main` was left at the merge commit and the checkout needs the owner's attention, and names
+the merge commit id. The module docstring (point 6) now describes this instead of claiming a worktree rollback.
+
+New test `test_an_owner_edit_after_the_dirty_check_is_never_reset` monkeypatches `integrate_flow._porcelain` so the
+dirty check reports clean while it writes `owner edit\n` into `base.txt`, a tracked file the merge changes. It asserts
+the result is `merged: False`, the file bytes are exactly `b"owner edit\n"`, `refs/heads/main` is back at the old
+commit, and `git status --porcelain` still shows the owner's modification.
+
 ## Limitations and open questions
 
 - A detached HEAD sitting on the same commit as `main` is reported as "main not checked out", so the ref is advanced
   without touching that worktree. A linked worktree that has `main` checked out is likewise not updated; only the
   repository `repo` is inspected, as specified.
-- The rollback after an unexpected `read-tree` failure is best-effort; it is not exercised by a test because the
-  clean-checkout precondition makes it unreachable through normal input.
+- When the working-tree update fails and the CAS back also fails, `main` stays at the merge commit by design (never
+  reset); no test drives that double-failure path, but it is reported to the owner as needing attention.
 - Wiring into `api.py`/`orch.py`/the app and the D137 approval decision record are outside this task's allowed files;
   the principal wires the engine and records the behaviour change in `docs/DECISIONS.md`.
