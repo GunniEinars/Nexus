@@ -58,7 +58,7 @@ export function AboutDialog({ open, onClose, runtime, apiReachable }: {
           <dt>Runtime</dt><dd>{runtime ? <span className="mono">{runtime}</span> : "not reported by the selected project"}</dd>
           <dt>Local API</dt><dd>{apiReachable === null ? "connecting" : apiReachable ? "connected (loopback only)" : "not reachable"}</dd>
           <dt>Internal name</dt><dd>{PRODUCT.internalName} — runtime, <span className="mono">dcc</span> CLI, data root and database identities keep this name</dd>
-          <dt>Distribution</dt><dd>Private build for the owner's workstation; no installer; not for publication or redistribution.</dd>
+          <dt>Installation</dt><dd>Installed for this user with Start-menu and desktop shortcuts; updated from Settings → Update NEXUS.</dd>
         </dl>
         <div className="about-foot"><BrandMark size={20} /> Principal + parallel AI workers, governed by evidence.</div>
       </section>

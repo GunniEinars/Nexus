@@ -107,6 +107,12 @@ const EXECUTE_DIRECT_HELP = "Skips the plan: the principal plans, dispatches and
 const GOAL_HELP = "Define a goal; completion is decided by the evidence gate.";
 /** Shown when the last activation recorded no observed model; the text itself is the full hover value (D8). */
 const OBSERVED_MODEL_PENDING = "model observed on next activation";
+/** H2: honest wording when automatic activation is off; stored is not delivered. */
+const AUTOMATIC_OFF_NOTICE = "Automatic activation is off for this project. Your message is saved, but the principal "
+  + "will not act on it until activation is turned on (Settings → Runtime).";
+const AUTOMATIC_OFF_HINT = "Stored durably. Automatic activation is off, so the principal will not act on it.";
+const AUTOMATIC_OFF_SENT = "Stored in the inbox. Automatic activation is off, so the principal will not act on it yet.";
+const NOT_RUN_TEXT = "The principal has not run for this project yet.";
 
 const STARTERS: { title: string; text: string; mode: "chat" | "plan" }[] = [
   { title: "Status report", mode: "chat",
@@ -325,6 +331,10 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     return undefined;
   }, [page.items]);
   const working = principalWorking(snapshot);
+  // H2: a missing snapshot value is "unknown", never "off": only an explicit false disables the promise of action.
+  const autoPrincipalOff = snapshot?.configured?.auto_architect === false;
+  // Zero activations means no principal turn of any kind (session, tools or answer), not merely no recorded session.
+  const hasPrincipalActivity = turns.some((t) => t.type !== "owner");
   const visible = turns.length > limit ? turns.slice(turns.length - limit) : turns;
   const hidden = turns.length - visible.length;
 
@@ -561,11 +571,15 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   }
 
   const supervisorRunning = !!snapshot?.supervisor.running;
-  const modeHint = mode === "plan"
-    ? (executeDirect ? EXECUTE_DIRECT_HELP : PLAN_HELP)
-    : "Stored durably and delivered at the principal's next activation.";
-  const hint = sendState.kind === "sent" ? "Stored in the inbox. The supervisor delivers it at the principal's next activation."
+  const modeHint = autoPrincipalOff
+    ? AUTOMATIC_OFF_HINT
+    : mode === "plan"
+      ? (executeDirect ? EXECUTE_DIRECT_HELP : PLAN_HELP)
+      : "Stored durably and delivered at the principal's next activation.";
+  const hint = sendState.kind === "sent"
+    ? (autoPrincipalOff ? AUTOMATIC_OFF_SENT : "Stored in the inbox. The supervisor delivers it at the principal's next activation.")
     : sendState.kind === "error" ? `Not sent: ${sendState.detail}`
+    : autoPrincipalOff ? AUTOMATIC_OFF_HINT
     : !supervisorRunning ? "Supervisor not running: the message waits in the inbox until it starts."
     : modeHint;
 
@@ -576,15 +590,19 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
           <div className="pw-bar-meta">
             <span className="pw-bar-title">Conversation</span>
             {turns.length > 0 && <span className="pw-bar-sub">{page.messages.length} owner message{page.messages.length === 1 ? "" : "s"}
-              {lastSession?.session_id ? (
-                <> · session <Mono title={lastSession.session_id}>{lastSession.session_id.slice(0, 8)}</Mono>
-                  <InlineCopy text={lastSession.session_id} label="Copy session id" /></>
-              ) : null}
               {lastSession ? (
-                <> · model <Mono title={lastSession.model ?? OBSERVED_MODEL_PENDING}>{lastSession.model ?? OBSERVED_MODEL_PENDING}</Mono>
-                  {lastSession.model && <InlineCopy text={lastSession.model} label="Copy model id" />}</>
-              ) : (
+                <>
+                  {lastSession.session_id ? (
+                    <> · session <Mono title={lastSession.session_id}>{lastSession.session_id.slice(0, 8)}</Mono>
+                      <InlineCopy text={lastSession.session_id} label="Copy session id" /></>
+                  ) : null}
+                  <> · model <Mono title={lastSession.model ?? OBSERVED_MODEL_PENDING}>{lastSession.model ?? OBSERVED_MODEL_PENDING}</Mono>
+                    {lastSession.model && <InlineCopy text={lastSession.model} label="Copy model id" />}</>
+                </>
+              ) : hasPrincipalActivity ? (
                 <> · model <Mono title={OBSERVED_MODEL_PENDING}>{OBSERVED_MODEL_PENDING}</Mono></>
+              ) : (
+                <> · {NOT_RUN_TEXT}</>
               )}</span>}
           </div>
           {working && <span className="state-chip tone-violet live pw-bar-chip">Principal working</span>}
@@ -601,8 +619,9 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
               <div className="pw-empty" role="status">
                 <div className="pw-empty-mark"><AgentMark role="principal" size={52} /></div>
                 <h2 className="pw-empty-title">Talk to your principal engineer</h2>
-                <p className="pw-empty-detail">Messages you send are stored durably and delivered to the principal at its next activation.
-                  Answers appear here as the principal writes them.</p>
+                <p className="pw-empty-detail">{autoPrincipalOff
+                  ? "Messages you send are stored durably. Automatic activation is off, so the principal will not act on them until it is turned on in Settings → Runtime."
+                  : "Messages you send are stored durably and delivered to the principal at its next activation. Answers appear here as the principal writes them."}</p>
                 <div className="pw-starters" aria-label="Suggested prompts">
                   {STARTERS.map((s) => (
                     <button type="button" key={s.title} className="pw-starter" onClick={() => applyStarter(s)}>
@@ -690,6 +709,12 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
             )}
           </div>
 
+          {autoPrincipalOff && (
+            <div className="pw-mode-toolbar">
+              <p className="pw-hold-inline" role="status">{AUTOMATIC_OFF_NOTICE}</p>
+            </div>
+          )}
+
           {mode === "goal" ? (
             <div className="pw-goal-dock">
               <GoalForm tasks={snapshot?.tasks ?? []} goals={formGoals} onSubmit={createGoal} busy={goalBusy} />
@@ -741,7 +766,8 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
               </button>
               {goalsOpen && (
                 <div className="pw-goals-body" id="pw-goals">
-                  <GoalInspector bridge={bridge} projectId={projectId} submit={submit} tasks={snapshot?.tasks ?? []} />
+                  <GoalInspector bridge={bridge} projectId={projectId} submit={submit} tasks={snapshot?.tasks ?? []}
+                                 autoPrincipal={snapshot?.configured?.auto_architect ?? null} />
                 </div>
               )}
             </section>

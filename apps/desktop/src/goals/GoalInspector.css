@@ -43,6 +43,12 @@
   margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--amber-soft);
   color: var(--fg); font-size: var(--t-small);
 }
+/* H2: honest notice when automatic activation (and therefore goal continuation) is off. */
+.gi-inactive-notice {
+  margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--amber-soft);
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
+  color: var(--fg); font-size: var(--t-small); line-height: 1.45;
+}
 .gi-blocked { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--rose-soft);
               color: var(--fg); font-size: var(--t-small); overflow-wrap: anywhere; }
 .gi-blocked strong { color: var(--rose); }

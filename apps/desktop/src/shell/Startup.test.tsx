@@ -43,7 +43,8 @@ describe("NEXUS identity (D43)", () => {
     const about = screen.getByRole("dialog", { name: "About NEXUS" });
     expect(about.textContent).toContain("AI Development Command Center");
     expect(about.textContent).toContain("r1");
-    expect(about.textContent).toContain("no installer");
+    expect(about.textContent).toContain("Start-menu and desktop shortcuts");
+    expect(about.textContent).toContain("Settings → Update NEXUS");
   });
 
   it("About states connection truthfully", () => {
