@@ -17,14 +17,14 @@ TAURI = ROOT / "apps" / "desktop" / "src-tauri"
 
 
 @pytest.mark.needs_medium  # Rust is not qualified at Low (D153); the canonical gate runs it
+@pytest.mark.real_home("cargo and its toolchain live in the owner's ~/.cargo")
 @pytest.mark.skipif(not (TAURI / "Cargo.toml").is_file(), reason="no desktop sources in this checkout")
 def test_the_app_drops_webview_debug_overrides_unless_the_owner_flag_is_set():
     env = dict(os.environ)
     extra = [str(p) for p in (Path.home() / ".cargo" / "bin", Path("C:/msys64/mingw64/bin")) if p.is_dir()]
     env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
     cargo = shutil.which("cargo", path=env["PATH"])
-    if not cargo:
-        pytest.skip("cargo is not installed")
+    assert cargo, "cargo is required on the canonical gate's host (a skip here would hide the D160 check)"
     data = Path(os.environ.get("DCC_DATA_ROOT") or Path.home() / ".dcc")
     env.setdefault("CARGO_TARGET_DIR", str(Path(os.environ.get("TEMP", str(TAURI))) / "nexus-cargo-test-target"))
     r = subprocess.run([cargo, "test", "--quiet", "webview_debug_overrides"], cwd=str(TAURI), env=env,
