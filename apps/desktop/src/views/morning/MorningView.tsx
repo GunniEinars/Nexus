@@ -5,9 +5,9 @@
 import type { JSX } from "react";
 import type { Bridge, OwnerQuestion } from "../../api/bridge";
 import type { Snapshot } from "../../api/types";
-import { Panel } from "../../design/primitives";
 import { MorningReportPanel } from "../../morning/MorningReportPanel";
 import { UnblockQueue } from "../../unblock/UnblockQueue";
+import { OwnerQuestionsPanel } from "../../decisions/OwnerQuestionsPanel";
 import type { UnblockSection } from "../../unblock/UnblockQueue";
 import "./MorningView.css";
 
@@ -24,24 +24,6 @@ export interface MorningViewProps {
   onOpen: (section: MorningSection) => void;
 }
 
-/**
- * N61 placeholder: the questions panel ships with the decisions module (N40), whose folder is not in this
- * checkout yet. The slot keeps the page whole and takes the same `onAnswer` the real panel expects, so the
- * principal can swap this one element for `OwnerQuestionsPanel` after the parts are merged. It is deliberately
- * passive: no fake questions, no fake answer button.
- */
-function QuestionsPlaceholder({ onAnswer }: {
-  onAnswer: (question: OwnerQuestion) => void;
-}): JSX.Element {
-  // The real panel calls this for each "Answer"; the placeholder has nothing to answer yet.
-  void onAnswer;
-  return (
-    <Panel title="Questions waiting for you">
-      <p className="muted" role="status">Questions waiting for you will appear here.</p>
-    </Panel>
-  );
-}
-
 export function MorningView({ bridge, projectId, snapshot, onAnswer, onOpen }: MorningViewProps): JSX.Element {
   return (
     <div className="morning-view">
@@ -52,7 +34,7 @@ export function MorningView({ bridge, projectId, snapshot, onAnswer, onOpen }: M
 
       <section className="morning-waiting" aria-label="What waits for you">
         <UnblockQueue bridge={bridge} projectId={projectId} snapshot={snapshot} onOpen={onOpen} />
-        <QuestionsPlaceholder onAnswer={onAnswer} />
+        <OwnerQuestionsPanel bridge={bridge} projectId={projectId} onAnswer={onAnswer} />
       </section>
 
       <MorningReportPanel bridge={bridge} projectId={projectId} />

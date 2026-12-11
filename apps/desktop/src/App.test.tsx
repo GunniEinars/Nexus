@@ -338,6 +338,8 @@ describe("wiring of night features", () => {
     expect((await screen.findAllByLabelText("Today")).length).toBeGreaterThan(0);  // N24 in the header
     fireEvent.click(within(rail).getByRole("button", { name: "Principal" }));
     expect((await screen.findAllByLabelText("Mission readiness")).length).toBeGreaterThan(0);  // N23
+    fireEvent.click(within(rail).getByRole("button", { name: "Morning check" }));
+    expect(await screen.findByText("Your morning check")).toBeTruthy();  // N61 with N25, N40, N17
     fireEvent.click(within(rail).getByRole("button", { name: "Team" }));
     expect((await screen.findAllByText("Who is active")).length).toBeGreaterThan(0);  // N15 mounted
     fireEvent.click(within(rail).getByRole("button", { name: "Connections" }));

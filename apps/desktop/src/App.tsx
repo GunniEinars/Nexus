@@ -6,7 +6,7 @@ import { CreditBanner } from "./shell/CreditBanner";
 import { AlertBanner } from "./shell/AlertBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, BookOpen, Bot, ChartColumn, CirclePlay, FolderKanban, Gauge, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
-  Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, SquareTerminal, Users, UsersRound, Waves } from "lucide-react";
+  Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, SquareTerminal, Sunrise, Users, UsersRound, Waves } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
 import { HealthBar } from "./components/HealthBar";
@@ -39,6 +39,7 @@ import { MissionReadiness } from "./principal/readiness/MissionReadiness";
 import { LandedCard } from "./projects/landed/LandedCard";
 import { ReviewPanel } from "./review2/ReviewPanel";
 import { OwnerActionsPanel } from "./audit/OwnerActionsPanel";
+import { MorningView } from "./views/morning/MorningView";
 import { LivenessPanel } from "./liveness/LivenessPanel";
 import { AccountsPanel } from "./accounts/AccountsPanel";
 import { DeepSeekBalance } from "./connections/balance/DeepSeekBalance";
@@ -79,6 +80,7 @@ export const SECTIONS = [
   { id: "usage", label: "Usage", icon: Gauge, group: "Operate", subtitle: "Tokens and reported cost, per run, task and provider" },
   // Appended likewise (owner request GETTING STARTED); the sidebar groups it with Workspace.
   { id: "guide", label: "Getting started", icon: BookOpen, group: "Workspace", subtitle: "First steps, good goals, overnight runs and the morning check" },
+  { id: "morning", label: "Morning check", icon: Sunrise, group: "Operate", subtitle: "What waits for you and what happened overnight" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -333,6 +335,8 @@ export function App({ bridge }: { bridge: Bridge }) {
               {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
               {section === "usage" && <div className="page-body"><UsageView events={project.events} bridge={bridge} projectId={selected} /></div>}
               {section === "guide" && <div className="page-body"><GettingStarted /></div>}
+              {section === "morning" && <div className="page-body"><MorningView bridge={bridge} projectId={selected} snapshot={snap}
+                onAnswer={() => setSection("principal")} onOpen={(s) => setSection(s as typeof section)} /></div>}
               {section === "terminal" && <TerminalView bridge={terminalBridge} projectId={selected} snapshot={snap}
                                                         onOpenRuns={() => setSection("runs")} />}
             </>
