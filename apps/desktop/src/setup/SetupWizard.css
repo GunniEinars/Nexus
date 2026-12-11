@@ -1,0 +1,27 @@
+/* Project setup wizard (G4). Tokens only; the shared .card, .field, .field-grid and .btn classes come from the app. */
+.setup-wizard { max-width: 900px; padding: var(--s-5) var(--s-6) var(--s-4); box-shadow: var(--glow-brand), var(--shadow-card); }
+.setup-head { margin-bottom: var(--s-4); }
+.setup-body { display: flex; flex-direction: column; gap: var(--s-4); }
+.setup-modes { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: 0; padding: 0; border: 0; }
+.setup-modes legend { width: 100%; padding: 0 0 var(--s-2); font-size: var(--t-small); font-weight: 600; color: var(--fg-strong); }
+.setup-mode { display: inline-flex; align-items: center; gap: var(--s-2); padding: 7px var(--s-3); border: 1px solid var(--line);
+              border-radius: var(--r-pill); color: var(--fg-muted); font-size: var(--t-small); cursor: pointer; }
+.setup-mode:has(input:checked) { color: var(--fg-strong); border-color: var(--line-glow); background: var(--blue-soft); }
+.setup-mode input { accent-color: var(--blue); }
+.setup-check { display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-small); color: var(--fg-strong); }
+.setup-check input { accent-color: var(--blue); }
+.setup-toolchain { display: flex; flex-direction: column; gap: var(--s-2); }
+.setup-tools { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: var(--t-small); }
+.setup-tools li { padding: 6px var(--s-3); border-radius: var(--r-md); background: var(--bg-raised); color: var(--fg-muted); }
+.setup-tools strong { color: var(--fg-strong); }
+.setup-result { padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--bg-raised); }
+.setup-result p { margin: 0; }
+.setup-result .error { color: var(--rose); }
+.setup-foot { display: flex; justify-content: flex-end; margin-top: var(--s-4); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.setup-confirm { display: block; margin-top: var(--s-3); padding: var(--s-4); border: 1px solid var(--line-glow); border-radius: var(--r-md);
+                 background: var(--bg-raised); }
+.setup-confirm p { margin: 0 0 var(--s-2); font-weight: 600; color: var(--fg-strong); }
+.setup-confirm .btn { margin-right: var(--s-2); }
+.setup-summary { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px var(--s-3); margin: 0 0 var(--s-3); font-size: var(--t-small); }
+.setup-summary dt { color: var(--fg-faint); }
+.setup-summary dd { margin: 0; color: var(--fg-strong); word-break: break-word; }
