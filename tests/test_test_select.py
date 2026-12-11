@@ -257,6 +257,63 @@ def test_package_and_lock_files_ask_for_the_full_suite(repo, rel):
     assert rel in result["reason"]
 
 
+@pytest.mark.parametrize("rel", [
+    "src/command_center/test_select.py",
+    "src/command_center/targeted_gate.py",
+    "src/command_center/review_guard.py",
+    "tests/flaky_plugin.py",
+    "tests/mutations.json",
+    "runtime/snapshot/test_select.py",
+])
+def test_gate_file_asks_for_the_full_suite(repo, rel):
+    result = select(repo, [rel])
+    assert result["full"] is True
+    assert result["reason"].startswith("full test suite:")
+    assert f"the test selection or gate changed ({rel})" in result["reason"]
+    assert result["pytest"] == sorted(SMOKE_LIST)
+    assert result["vitest"] == []
+
+
+@pytest.mark.parametrize("rel", [
+    "apps/desktop/src-tauri/src/main.rs",
+    "apps/desktop/src-tauri/build.rs",
+    "apps/desktop/src-tauri/tauri.conf.json",
+    "apps/desktop/src-tauri/capabilities/default.json",
+    "apps/desktop/src-tauri/icons/icon.ico",
+    "apps/desktop/src-tauri",
+    "apps/desktop/src-tauri/",
+])
+def test_desktop_launcher_change_asks_for_the_full_suite(repo, rel):
+    result = select(repo, [rel])
+    assert result["full"] is True
+    assert result["reason"].startswith("full test suite:")
+    assert "the desktop launcher (Rust)" in result["reason"]
+    assert "apps/desktop/src-tauri" in result["reason"]
+    assert result["pytest"] == sorted(SMOKE_LIST)
+    assert result["vitest"] == []
+
+
+def test_full_suite_triggers_win_over_a_targeted_desktop_selection(repo):
+    write(repo, "apps/desktop/src/widgets/Card.test.tsx", "it('renders', () => {})\n")
+    result = select(repo, ["apps/desktop/src/widgets/Card.test.tsx", "apps/desktop/src-tauri/src/lib.rs"])
+    assert result["full"] is True
+    assert "the desktop launcher (Rust) changed (apps/desktop/src-tauri/src/lib.rs)" in result["reason"]
+    assert result["vitest"] == []
+    assert result["pytest"] == sorted(SMOKE_LIST)
+
+
+def test_gate_and_launcher_lookalikes_stay_targeted(repo):
+    result = select(repo, [
+        "tests/flaky_plugin_helpers.py",
+        "tests/mutations.json.bak",
+        "apps/desktop/src-tauri-notes/readme.md",
+        "src/command_center/test_selection.py",
+    ])
+    assert_targeted(result)
+    assert result["pytest"] == sorted(SMOKE_LIST)
+    assert result["vitest"] == []
+
+
 def test_more_than_25_changed_files_asks_for_the_full_suite(repo):
     changed = [f"docs/file{i}.md" for i in range(26)]
     result = select(repo, changed)
@@ -312,7 +369,7 @@ def test_duplicate_results_are_collapsed(repo):
 
 
 def test_unrelated_changed_files_select_only_the_smoke_set(repo):
-    result = select(repo, ["docs/readme.md", "apps/desktop/src-tauri/src/lib.rs",
+    result = select(repo, ["docs/readme.md", "tools/check.ps1",
                            "src/command_center/kilo_plugins/plugin.js"])
     assert_targeted(result)
     assert result["pytest"] == sorted(SMOKE_LIST)
