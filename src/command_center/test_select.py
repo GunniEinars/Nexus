@@ -2,8 +2,9 @@
 
 Given the files a task changed, :func:`select` names the pytest and vitest files that can plausibly exercise them, so
 a merge gate can run minutes instead of the whole suite. The mapping is static and read-only. A change to a core
-file, a package/lock file or more than :data:`MAX_CHANGED` files asks for the full suite instead, and a fixed smoke
-set is always returned so the durable-record guards run even when no import points at them.
+file, the test selection or gate itself, the Rust/launcher shell, a package/lock file or more than
+:data:`MAX_CHANGED` files asks for the full suite instead, and a fixed smoke set is always returned so the
+durable-record guards run even when no import points at them.
 
 The mapping is static and read-only. Python tests are matched by parsing their import statements (``import X`` /
 ``from X import``); desktop tests by the import specifiers of the ``.test.ts`` / ``.test.tsx`` files under
@@ -30,6 +31,17 @@ CORE_PATHS = frozenset({
     "apps/desktop/src/api/bridge.ts",
     "apps/desktop/src/App.tsx",
 })
+
+#: The test selection and the gate around it: a change here can change which tests run or how they are retried, so
+#: a targeted selection can no longer be trusted. ``mutations.json`` decides which breakages the suite must catch.
+#: Matched by basename at any depth, like :data:`CORE_BASENAMES`, because a runtime snapshot can carry the same file.
+GATE_BASENAMES = frozenset({
+    "test_select.py", "targeted_gate.py", "review_guard.py", "flaky_plugin.py", "mutations.json",
+})
+
+#: The desktop launcher is Rust plus Tauri configuration; neither pytest nor vitest can exercise it, so any change
+#: under this directory runs the full suite.
+TAURI_DIR = "apps/desktop/src-tauri"
 
 #: Package manifests and lock files: a dependency or toolchain change can invalidate any test selection.
 PACKAGE_BASENAMES = frozenset({
@@ -102,8 +114,14 @@ def _full_reasons(changed: list[str]) -> list[str]:
         name = PurePosixPath(rel).name
         if rel in CORE_PATHS or name in CORE_BASENAMES:
             reasons.append(f"core file {rel}")
+        elif name in GATE_BASENAMES:
+            reasons.append(f"the test selection or gate changed ({rel})")
         elif name in PACKAGE_BASENAMES:
             reasons.append(f"package or lock file {rel}")
+        elif rel == TAURI_DIR or rel.startswith(TAURI_DIR + "/"):
+            # After the package rule: a Cargo.toml/Cargo.lock here is already a full-suite trigger above and keeps
+            # its "package or lock file" reason. Every other launcher file needs this rule.
+            reasons.append(f"the desktop launcher (Rust) changed ({rel})")
     if len(changed) > MAX_CHANGED:
         reasons.append(f"{len(changed)} files changed (more than {MAX_CHANGED})")
     return reasons
