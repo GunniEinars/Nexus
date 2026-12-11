@@ -57,7 +57,7 @@ def test_a_core_change_runs_the_full_suite(tmp_path):
 def test_a_desktop_change_runs_vitest_for_it_and_tsc(tmp_path):
     repo = merged_repo(tmp_path, {"apps/desktop/src/x/Panel.tsx": "export const P = 2\n"})
     steps, _ = tg.plan(repo, python="py")
-    assert steps[1][0] == "@apps/desktop" and steps[1][2:] == ["test", "--", "src/x/Panel.test.tsx"]
+    assert steps[1][0] == "@apps/desktop" and steps[1][2:] == ["test", "--", "src/x/Panel.test.tsx", "--fsModuleCache=false"]
     assert steps[2][0] == "@apps/desktop" and steps[2][2:] == ["tsc", "--noEmit"]
 
 
