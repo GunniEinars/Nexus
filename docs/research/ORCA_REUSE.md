@@ -108,11 +108,11 @@ and E2EE ideas only if a non-Tailscale route is approved, reimplemented with Web
 
 ## Ranked by value for NEXUS vs effort
 
+Estimated ranking of the findings above (all **NOT CHECKED**):
+
 1. **Diff comment model + formatter** — high / very low: copy ~2.7 KB, no deps, fits NEXUS's line-note flow.
 2. **Four-state status vocabulary + provenance** — medium-high / low: borrow the model; optional ~7.4 KB copy.
 3. **Terminal option UX** — medium / low: flags only on the existing xterm.
 4. **Split-tree layout/tab-kind model** — medium / medium: reimplement a small model, not the 170-file directory.
 5. **Mobile pairing/E2EE patterns** — medium / high: only for an approved remote route; never the hosted relay.
 6. **Wholesale Orca panes/status/terminal/mobile code** — low / very high: Electron, node-pty and Expo make it a port.
-
-All rankings are **NOT CHECKED** (estimates).
