@@ -14,6 +14,7 @@ Read-only: it runs `git diff` in the worktree and reads files; it never changes 
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -42,6 +43,16 @@ RISKY_LINES = [
      "privilege, labels or secrets"),
 ]
 
+# The privilege/secret rule alone ignores prose: a comment or a docstring saying "token" is not code that uses one.
+# The overwrite, delete, push and merge rules still fire on every added line (N36).
+PRIVILEGE_REASON = "privilege, labels or secrets"
+_TRIPLES = ('"""', "'''")
+# A quoted literal that names a test file, e.g. an entry in a list: `"tests/test_docs_integrity.py",`.
+_TEST_PATH_RE = re.compile(
+    r"(^|/)(?:tests?|__tests__)/|(^|/)test_[A-Za-z0-9_]+\.(?:py|tsx?|jsx?)$|\.(?:test|spec)\.[A-Za-z0-9]+$",
+    re.I)
+_LITERAL_RE = re.compile(r"""^(?:[rRbBuU]{0,2})(?P<q>\"\"\"|'''|\"|')(?P<body>.*)(?P=q)$""", re.S)
+
 CHECKLIST = """\
 - Name the test that fails without this change, run it on the base branch (or with the change reverted) and quote the
   failure. No such test means NEEDS_FIX, not acceptance.
@@ -69,8 +80,55 @@ def is_test_file(rel: str) -> bool:
     return bool(re.search(r"(\.test\.|\.spec\.|/__tests__/|/test/|/tests/)", rel))
 
 
-def risk_reasons(changed: list[str], added_lines: list[str]) -> list[str]:
-    """Plain-words reasons the diff needs the stronger review (empty when none)."""
+def _string_literal_body(text: str) -> str | None:
+    """The body of a line that is nothing but one quoted literal (an optional trailing comma allowed), else None."""
+    s = text.strip()
+    if s.endswith(","):
+        s = s[:-1].rstrip()
+    m = _LITERAL_RE.match(s)
+    return m.group("body") if m else None
+
+
+def _is_test_path_literal(text: str) -> bool:
+    """Whether this line is only a string literal naming a test file (test data, not code that uses a word)."""
+    body = _string_literal_body(text)
+    return body is not None and bool(_TEST_PATH_RE.search(body))
+
+
+def _comment_or_docstring(text: str, state: dict) -> bool:
+    """True when the added line is only prose: a comment, a docstring line, or a test-file path literal.
+
+    `state["doc"]` carries an open triple-quoted string across consecutive added lines (reset at each hunk by the
+    caller), so a docstring body does not trigger the privilege/secret rule. Code lines -- including a code line with
+    a trailing comment -- are never prose, so a real use of `icacls`, `token =` or `get_secret(` still fires.
+    """
+    s = text.strip()
+    if not s:
+        return True
+    if state.get("doc"):
+        if any(q in s for q in _TRIPLES):
+            state["doc"] = False
+        return True
+    if s.startswith(("#", "//", "/*", "*/")):
+        return True
+    if re.match(r"^\*(?:\s|/|$)", s):  # a C-style block comment continuation
+        return True
+    for q in _TRIPLES:
+        if s.startswith(q):
+            if q not in s[len(q):]:  # an opening delimiter: the rest of the docstring follows on later lines
+                state["doc"] = True
+                return True
+            pattern = r"(?:[rRbBuU]{0,2})" + re.escape(q) + r".*" + re.escape(q)
+            return bool(re.fullmatch(pattern, s, re.S))  # prose only when the line is nothing but the literal
+    return _is_test_path_literal(s)
+
+
+def risk_reasons(changed: list[str], added_lines: list) -> list[str]:
+    """Plain-words reasons the diff needs the stronger review (empty when none).
+
+    `added_lines` holds plain strings or `(path, line)` pairs (and, from `inspect`, `(path, line, prose)` triples).
+    A finding names its file path when one is known, so the principal can go straight to it.
+    """
     out: list[str] = []
     for path in changed:
         for rx, why in RISKY_PATHS:
@@ -78,11 +136,30 @@ def risk_reasons(changed: list[str], added_lines: list[str]) -> list[str]:
                 out.append(f"{path}: {why}")
                 break
     seen = set()
-    for line in added_lines:
+    state = {"doc": False}
+    last_path: str | None = None
+    for item in added_lines:
+        prose: bool | None = None
+        if isinstance(item, tuple):
+            if len(item) == 3:
+                path, line, prose = item
+            else:
+                path, line = item
+        else:
+            path, line = "", item
+        if prose is None:
+            if path != last_path:
+                state = {"doc": False}
+                last_path = path
+            prose = _comment_or_docstring(line, state)
         for rx, why in RISKY_LINES:
-            if why not in seen and rx.search(line):
-                seen.add(why)
-                out.append(f"added code {why}: `{line.strip()[:120]}`")
+            key = (path, why)
+            if key in seen or (prose and why == PRIVILEGE_REASON):
+                continue
+            if rx.search(line):
+                seen.add(key)
+                where = f"{path}: " if path else ""
+                out.append(f"{where}added code {why}: `{line.strip()[:120]}`")
     return out
 
 
@@ -131,13 +208,47 @@ def unreachable_components(root: Path, added: list[str]) -> list[str]:
     return [a for a in cands if (root / a).resolve() not in live]
 
 
+def _diff_path(raw: str) -> str:
+    """The repository-relative path from a `+++ b/...` header (empty for `/dev/null`)."""
+    raw = raw.strip()
+    if raw == "/dev/null":
+        return ""
+    if raw.startswith('"') and raw.endswith('"'):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = raw[1:-1]
+    return raw[2:] if raw.startswith(("a/", "b/")) else raw
+
+
+def _added_lines_with_path(diff_text: str) -> list[tuple[str, str, bool]]:
+    """Added lines as `(path, text, prose)`, with the docstring state reset at every file and hunk boundary.
+
+    Resetting per hunk keeps an unclosed docstring in one hunk from swallowing a real code line in the next.
+    """
+    out: list[tuple[str, str, bool]] = []
+    path = ""
+    state = {"doc": False}
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            path, state = "", {"doc": False}
+        elif line.startswith("@@"):
+            state = {"doc": False}
+        elif line.startswith("+++ "):
+            path = _diff_path(line[4:])
+        elif line.startswith("+") and not line.startswith("+++"):
+            text = line[1:]
+            out.append((path, text, _comment_or_docstring(text, state)))
+    return out
+
+
 def inspect(worktree: Path, base: str) -> dict:
     """The mechanical review findings for a task's worktree against `base` (merge-base diff)."""
     wt = Path(worktree)
     changed = [line for line in _git(wt, "diff", "--name-only", f"{base}...HEAD").splitlines() if line]
     added = [line for line in _git(wt, "diff", "--name-only", "--diff-filter=A", f"{base}...HEAD").splitlines() if line]
-    lines = [line[1:] for line in _git(wt, "diff", "-U0", f"{base}...HEAD", "--", ".", ":(exclude)*.md").splitlines()
-             if line.startswith("+") and not line.startswith("+++")]
+    lines = _added_lines_with_path(
+        _git(wt, "diff", "-U0", f"{base}...HEAD", "--", ".", ":(exclude)*.md"))
     return {"risks": risk_reasons(changed, lines), "unreachable": unreachable_components(wt, added),
             "changed": len(changed)}
 

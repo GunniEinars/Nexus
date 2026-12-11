@@ -91,6 +91,73 @@ def test_usage_token_counts_do_not_trigger_the_secret_rule():
     assert rg.risk_reasons([], ["headers['Authorization'] = token"])
 
 
+def test_comments_and_docstrings_do_not_trigger_the_privilege_or_secret_rule():
+    """N36: a comment or a docstring that says "token" is prose, not code that uses a secret."""
+    prose = ["# integrity of the token store: keep the secret",
+             "// api_key and token live here",
+             "/* credential handling */",
+             " * secret token",
+             '"""Reads the token and the secret."""',
+             "    '''No api_key here.'''"]
+    assert rg.risk_reasons([], prose) == []
+    assert rg.risk_reasons([], ['def f():', '    """Helper.', '    Uses the token.', '    """', "    return 1"]) == []
+
+
+def test_a_test_file_path_literal_does_not_trigger_the_privilege_or_secret_rule():
+    """N36: a list entry naming a test file is test data, even when the file name contains "integrity" or "token"."""
+    literals = ['    "tests/test_docs_integrity.py",',
+                '"tests/test_secret_guard.py"',
+                "'src/command_center/test_token_reader.py'"]
+    assert rg.risk_reasons([], literals) == []
+    assert rg.risk_reasons([], [("src/command_center/x.py", 'open("tests/test_docs_integrity.py")')])
+
+
+def test_the_privilege_filter_does_not_hide_destructive_rules_in_prose():
+    """N36: comments, docstrings and test-path literals still trigger overwrite, delete, push and merge."""
+    for line in ["# shutil.rmtree(owner_dir)",
+                 "// os.remove(path)",
+                 '"""git push --force origin main"""',
+                 "/* merge --strategy ours */"]:
+        assert rg.risk_reasons([], [line]), line
+
+
+def test_a_real_privilege_use_still_fires():
+    """D26: a code line that really uses the words still gets the finding (this kills the comment-filter mutation)."""
+    for code in ["subprocess.run(['icacls', path])",
+                 "secret = get_secret(root)",
+                 "headers['Authorization'] = token",
+                 "token = read_value()",
+                 "value = 1  # token stays",
+                 '"""label""" + token']:
+        reasons = rg.risk_reasons([], [("src/command_center/x.py", code)])
+        assert any(r.startswith("src/command_center/x.py: ") and "privilege, labels or secrets" in r
+                   for r in reasons), code
+
+
+def test_a_finding_names_its_file_path():
+    assert rg.risk_reasons([], [("src/command_center/x.py", "os.remove(path)")]) == [
+        "src/command_center/x.py: added code deletes files: `os.remove(path)`"]
+
+
+def test_a_real_diff_names_each_file_and_ignores_prose(tmp_path):
+    """N36: inspect attributes each added-line finding to its path, and a comment/docstring/test-path diff is quiet."""
+    wt = repo_with_branch(tmp_path, {"a.py": "x = 1\n", "b.py": "y = 1\n"},
+                          {"a.py": "shutil.rmtree(a)\n", "b.py": "shutil.rmtree(b)\n"})
+    risks = rg.inspect(wt, "main")["risks"]
+    assert any(r.startswith("a.py: ") and "deletes files" in r for r in risks)
+    assert any(r.startswith("b.py: ") and "deletes files" in r for r in risks)
+    prose = {"src/command_center/notes.py": '# integrity token secret\n'
+                                            '"""Reads the api_key for the owner.\n\n'
+                                            'Uses the token.\n"""\n'
+                                            "NAMES = [\n"
+                                            '    "tests/test_docs_integrity.py",\n'
+                                            "]\n"}
+    prose_root = tmp_path / "prose-wt"
+    prose_root.mkdir()
+    quiet_wt = repo_with_branch(prose_root, {"keep.py": "pass\n"}, prose)
+    assert rg.inspect(quiet_wt, "main")["risks"] == []
+
+
 def test_the_principal_prompt_carries_the_findings_for_finished_tasks(make_env, tmp_path, monkeypatch):
     """Wiring: a worker_done activation's prompt contains the mechanical findings; an owner-message-free activation
     without them stays the base prompt."""
