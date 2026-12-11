@@ -1152,3 +1152,104 @@ def test_merge_status_for_a_project_that_merges_straight_into_main(served):
     assert code == 200 and ms["can_merge"] is False and "straight into main" in ms["problem"]
     assert get(srv, "/v1/projects/proj/integration-diff")[0] == 404
     assert get(srv, "/v1/projects/nope/merge-status")[0] == 404
+
+
+def test_morning_report_route_lists_the_night_and_defaults_to_twelve_hours(served):
+    srv, _, state = served
+    tasks = json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+    tasks["T1"]["state"] = "MERGED"
+    tasks["T1"]["history"] = ["2099-01-01T00:00:00+00:00 architect -> MERGED merged abc"]
+    (state / "tasks.json").write_text(json.dumps(tasks), encoding="utf-8")
+    code, rep, _ = get(srv, "/v1/projects/proj/morning-report?since=2098-12-31T00:00:00Z")
+    assert code == 200 and rep["since_utc"] == "2098-12-31T00:00:00Z"
+    assert set(rep) >= {"done", "rejected", "parked", "usage", "hours_unattended"}
+    code, rep, _ = get(srv, "/v1/projects/proj/morning-report")
+    assert code == 200 and rep["since_utc"].endswith("Z")
+    assert get(srv, "/v1/projects/nope/morning-report")[0] == 404
+
+
+def test_liveness_lists_running_work_and_marks_a_silent_idle_worker_stalled(served, monkeypatch):
+    """G6: a RUNNING task whose runner has neither events nor CPU activity for 15 min is stalled; one with a recent
+    event and a busy runner is working."""
+    import proc_activity
+    srv, _, state = served
+    tasks = json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+    old = "2000-01-01T00:00:00+00:00"
+    tasks["T1"].update(state="RUNNING", started=old, history=[f"{old} dispatched attempt 1 runner pid 222"])
+    tasks["T2"].update(state="RUNNING", started=old, history=[f"{old} dispatched attempt 1 runner pid 111"])
+    (state / "tasks.json").write_text(json.dumps(tasks), encoding="utf-8")
+    cpu = {111: [0.0, 0.0], 222: [1.0, 5.0]}
+    monkeypatch.setattr(proc_activity, "tree", lambda p: [p])
+    monkeypatch.setattr(proc_activity, "cpu_seconds", lambda ps: cpu[ps[0]].pop(0))
+    code, body, _ = get(srv, "/v1/projects/proj/liveness")
+    assert code == 200
+    states = {r["id"]: r["state"] for r in body["runs"]}
+    assert states == {"T1": "working", "T2": "stalled"}       # T1: a recent event and CPU; T2: neither since 2000
+    assert body["runs"][0]["id"] == "T2"                         # stalled first
+    assert get(srv, "/v1/projects/nope/liveness")[0] == 404
+
+
+def test_claude_accounts_route_shows_sign_in_and_the_active_windows_without_reading_credentials(served, monkeypatch):
+    srv, _, state = served
+    root = state.parent.parent.parent
+    for name in ("team", "personal"):
+        (root / "claude" / name).mkdir(parents=True)
+    (root / "claude" / "team" / ".credentials.json").write_text("NEVER-SHOWN", encoding="utf-8")
+    (root / "config.json").write_text(json.dumps({"principal_claude_config_dir": str(root / "claude" / "team")}),
+                                      encoding="utf-8")
+    logs = state / "arch-logs"
+    logs.mkdir(exist_ok=True)
+    ev = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+        "five_hour": {"utilization": 0.1, "resetsAt": 1796968200, "status": "allowed"},
+        "seven_day": {"utilization": 0.93, "resetsAt": 1797238800, "status": "allowed_warning"}}}}
+    (logs / "architect-20261211T000000.jsonl").write_text(json.dumps(ev) + "\n", encoding="utf-8")
+    code, body, _ = get(srv, "/v1/claude-accounts")
+    assert code == 200
+    acc = {a["name"]: a for a in body["accounts"]}
+    assert acc["team"]["signed_in"] is True and acc["team"]["active"] is True
+    assert acc["personal"]["signed_in"] is False and acc["personal"]["active"] is False
+    assert acc["team"]["seven_day"]["utilization"] == 0.93 and acc["personal"]["seven_day"] is None
+    assert "NEVER-SHOWN" not in json.dumps(body)
+
+
+def test_deepseek_balance_route_never_returns_the_key(served, monkeypatch):
+    import credstore
+    import urllib.request
+    srv, _, _ = served
+    api.Backend._balance_cache = None
+    monkeypatch.setattr(credstore, "get_secret", lambda root, name: "sk-test-SECRET-KEY-123" if name == "deepseek" else None)
+    seen = {}
+
+    class Resp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            return json.dumps({"is_available": True, "balance_infos": [{"currency": "USD", "total_balance": "7.42",
+                               "granted_balance": "0", "topped_up_balance": "7.42"}]}).encode()
+
+    def fake_urlopen(req, timeout):
+        seen["auth"] = req.get_header("Authorization")
+        return Resp()
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    code, body, _ = get(srv, "/v1/providers/deepseek/balance")
+    assert code == 200 and body["available"] is True and body["balances"] == [{"currency": "USD", "total": "7.42"}]
+    assert seen["auth"] == "Bearer sk-test-SECRET-KEY-123"             # used for the call only
+    assert "SECRET" not in json.dumps(body)
+    api.Backend._balance_cache = None
+
+
+def test_toolchain_route_reports_needs_and_refuses_non_folders(served, tmp_path):
+    srv, _, _ = served
+    repo = tmp_path / "webapp"
+    repo.mkdir()
+    (repo / "package.json").write_text("{}", encoding="utf-8")
+    code, body, _ = get(srv, "/v1/toolchain?path=" + str(repo).replace("\\", "/"))
+    assert code == 200 and "node" in {t["tool"] for t in body["tools"]}
+    assert get(srv, "/v1/toolchain?path=relative/x")[0] == 400
+    assert get(srv, "/v1/toolchain")[0] == 400

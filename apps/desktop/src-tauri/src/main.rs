@@ -388,6 +388,48 @@ fn credential_remove(name: String) -> Result<String, String> {
     if out.status.success() { Ok(text) } else { Err(text + &String::from_utf8_lossy(&out.stderr)) }
 }
 
+/// FINISH_PLAN (G3/G4/G5): owner actions with arguments: merge the integration branch into main, push main, switch
+/// the principal's Claude account, create a project. The app confirms first; here the action name and project id are
+/// checked and the arguments must be a JSON object. The request reaches the launcher only on its standard input
+/// (never argv, so no value can become an option); the launcher validates, runs and audits it (`dcc owner-action`).
+#[tauri::command(async)]
+fn owner_action(action: String, project_id: Option<String>, args: String) -> Result<String, String> {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    const ACTIONS: [&str; 4] = ["merge_integration", "push_main", "switch_claude_account", "create_project"];
+    if !ACTIONS.contains(&action.as_str()) {
+        return Err("unknown owner action".into());
+    }
+    if let Some(p) = &project_id {
+        if !valid_project(p) {
+            return Err("invalid project id".into());
+        }
+    }
+    if args.len() > 16384 {
+        return Err("the arguments are too large".into());
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&args).map_err(|_| "invalid arguments".to_string())?;
+    if !parsed.is_object() {
+        return Err("invalid arguments".into());
+    }
+    let request = serde_json::json!({"action": action, "project_id": project_id, "args": parsed}).to_string();
+    let (launcher, python) = launcher_python()?;
+    let mut child = std::process::Command::new(python).arg(&launcher).arg("owner-action")
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| format!("could not run the DCC launcher: {e}"))?;
+    {
+        let mut stdin = child.stdin.take().ok_or("no stdin")?;
+        stdin.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() && serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+        Ok(text)
+    } else {
+        Err(text + &String::from_utf8_lossy(&out.stderr))
+    }
+}
+
 /// Absolute local Windows path typed by the owner: drive-letter form, bounded, no control characters.
 fn valid_repo_path(p: &str) -> bool {
     let b = p.as_bytes();
@@ -692,7 +734,7 @@ fn main() {
                 window.app_handle().state::<terminal::Terminals>().close_where(None, None);
             }
         })
-        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, credential_services, credential_set, credential_remove, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list, app_heartbeat])
+        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, credential_services, credential_set, credential_remove, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list, app_heartbeat, owner_action])
         .build(tauri::generate_context!())
         .expect("error while building the Development Command Center")
         .run(|_app, event| {

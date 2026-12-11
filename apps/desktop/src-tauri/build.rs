@@ -5,7 +5,7 @@ const COMMANDS: &[&str] = &[
     "api_get", "api_post_command", "api_remote_confirm", "api_preview_control", "dcc_control", "dcc_project",
     "credential_services", "credential_set", "credential_remove", "api_subscribe", "api_unsubscribe",
     "terminal_open", "terminal_write", "terminal_resize", "terminal_close", "terminal_close_project",
-    "terminal_close_all", "terminal_list", "app_heartbeat",
+    "terminal_close_all", "terminal_list", "app_heartbeat", "owner_action",
 ];
 
 fn main() {
