@@ -6,6 +6,7 @@ import type { CommandKind, DccEvent, EventContent, RunView } from "../api/types"
 import { type ActivityEntry, groupActivity } from "../activity/describe";
 import { agentIdentity } from "../design/agents";
 import { AgentMark, Empty, Mono, Timestamp, Unknown } from "../design/primitives";
+import { humanizeCost, humanizeTime, shortModel } from "../shell/humanize";
 import { DiffView } from "../review/DiffView";
 import { FileBrowser } from "../review/FileBrowser";
 import { PreviewsPanel } from "./PreviewsPanel";
@@ -300,7 +301,7 @@ export function RunInspector(props: {
             <h2 className="ri-title">{identity.label}{run.task_id && run.role !== "worker" ? ` · ${run.task_id}` : ""}</h2>
             <div className="ri-sub">
               <span className="ri-model">
-                {run.model ? <Mono>{run.model}</Mono> : <Unknown what="model" />}
+                {run.model ? <Mono title={run.model}>{shortModel(run.model)}</Mono> : <Unknown what="model" />}
                 <span className="ri-prov">observed</span>
               </span>
               <span className="ri-sep" aria-hidden>·</span>
@@ -333,9 +334,9 @@ export function RunInspector(props: {
           <dt>Run id</dt><dd><Mono>{fmt(run.run_id)}</Mono></dd>
           <dt>Task</dt><dd>{fmt(run.task_id)}</dd>
           <dt>Session id</dt><dd><Mono>{fmt(run.session_id)}</Mono></dd>
-          <dt>Started</dt><dd><Mono>{fmt(run.started_utc)}</Mono></dd>
-          <dt>Ended</dt><dd><Mono>{fmt(run.ended_utc)}</Mono></dd>
-          <dt>Provider / model</dt><dd>{fmt(run.provider)} / {fmt(run.model)}</dd>
+          <dt>Started</dt><dd><time dateTime={run.started_utc ?? undefined} title={run.started_utc ?? undefined}>{humanizeTime(run.started_utc)}</time></dd>
+          <dt>Ended</dt><dd><time dateTime={run.ended_utc ?? undefined} title={run.ended_utc ?? undefined}>{humanizeTime(run.ended_utc)}</time></dd>
+          <dt>Provider / model</dt><dd>{fmt(run.provider)} / <span title={run.model ?? undefined}>{shortModel(run.model)}</span></dd>
         </dl>
       </section>
 
@@ -486,7 +487,7 @@ export function RunInspector(props: {
             <section aria-label="Usage" className="card ri-panel" role="tabpanel" id="ri-panel-usage">
               <div className="card-head"><div>
                 <h3 className="card-title">Usage</h3>
-                <div className="card-sub">One row per usage observation, verbatim. Different cost bases are never added together.</div>
+                <div className="card-sub">One row per usage observation. Each cost keeps its own basis in plain words; different bases are never added together.</div>
               </div></div>
               {usageRows.length === 0 ? (
                 <p className="ri-side-empty">No usage observed.</p>
@@ -495,7 +496,7 @@ export function RunInspector(props: {
                   <table className="ri-table">
                     <thead>
                       <tr>
-                        <th>Seq</th><th>Cost basis</th><th>Input</th><th>Output</th><th>Reasoning</th>
+                        <th>Seq</th><th>Input</th><th>Output</th><th>Reasoning</th>
                         <th>Cache read</th><th>Cache write</th><th>Cost</th><th>Currency</th>
                       </tr>
                     </thead>
@@ -503,13 +504,12 @@ export function RunInspector(props: {
                       {usageRows.map((e) => (
                         <tr key={e.seq}>
                           <td><Mono>#{e.seq}</Mono></td>
-                          <td><span className="ri-basis">{fmt(e.payload.cost_basis)}</span></td>
                           <td className="num">{fmt(e.payload.input_tokens)}</td>
                           <td className="num">{fmt(e.payload.output_tokens)}</td>
                           <td className="num">{fmt(e.payload.reasoning_tokens)}</td>
                           <td className="num">{fmt(e.payload.cache_read_tokens)}</td>
                           <td className="num">{fmt(e.payload.cache_write_tokens)}</td>
-                          <td className="num">{fmt(e.payload.cost)}</td>
+                          <td><span className="ri-basis">{humanizeCost(asNumber(e.payload.cost), asString(e.payload.cost_basis))}</span></td>
                           <td>{fmt(e.payload.currency)}</td>
                         </tr>
                       ))}
@@ -529,7 +529,9 @@ export function RunInspector(props: {
               <ol className="events ri-events">
                 {(events ?? []).map((e) => (
                   <li key={e.seq}>
-                    <code>#{e.seq}</code> <span className="ri-ev-time">{e.observed_at_utc}</span> <b>{e.kind}</b>{" "}
+                    <code>#{e.seq}</code>{" "}
+                    <time className="ri-ev-time" dateTime={e.observed_at_utc} title={e.observed_at_utc}>{humanizeTime(e.observed_at_utc)}</time>{" "}
+                    <b>{e.kind}</b>{" "}
                     <span className="muted">{e.provenance}</span>
                   </li>
                 ))}
