@@ -6,6 +6,7 @@ import type { DccEvent, Snapshot, TaskView } from "../api/types";
 import { Empty, Mono, StateGlyph, StatusBadge, Timestamp, Unknown } from "../design/primitives";
 import { STATE_ORDER as UI_STATE_ORDER, stateVisual, type StateVisual, type UiState } from "../design/states";
 import { PLAN_HELD_LABEL, isPlanHeld, planHolds, type PlanHoldState } from "../plans/holds";
+import { WaitingNote } from "../plan/waiting/WaitingNote";
 import "./PlanView.css";
 
 /** Shown for anything DCC does not know. Never replace with a guess. */
@@ -760,6 +761,9 @@ export function PlanView(props: { snapshot: Snapshot; events: DccEvent[] }): JSX
                             <li key={index}>{reason}</li>
                           ))}
                         </ul>
+                      )}
+                      {(task.state === "READY" || task.state === "CONTINUE") && (
+                        <WaitingNote task={task} tasks={snapshot.tasks} maxWorkers={snapshot.configured?.max_workers ?? null} />
                       )}
                     </li>
                   );
