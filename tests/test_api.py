@@ -1166,3 +1166,24 @@ def test_morning_report_route_lists_the_night_and_defaults_to_twelve_hours(serve
     code, rep, _ = get(srv, "/v1/projects/proj/morning-report")
     assert code == 200 and rep["since_utc"].endswith("Z")
     assert get(srv, "/v1/projects/nope/morning-report")[0] == 404
+
+
+def test_liveness_lists_running_work_and_marks_a_silent_idle_worker_stalled(served, monkeypatch):
+    """G6: a RUNNING task whose runner has neither events nor CPU activity for 15 min is stalled; one with a recent
+    event and a busy runner is working."""
+    import proc_activity
+    srv, _, state = served
+    tasks = json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+    old = "2000-01-01T00:00:00+00:00"
+    tasks["T1"].update(state="RUNNING", started=old, history=[f"{old} dispatched attempt 1 runner pid 222"])
+    tasks["T2"].update(state="RUNNING", started=old, history=[f"{old} dispatched attempt 1 runner pid 111"])
+    (state / "tasks.json").write_text(json.dumps(tasks), encoding="utf-8")
+    cpu = {111: [0.0, 0.0], 222: [1.0, 5.0]}
+    monkeypatch.setattr(proc_activity, "tree", lambda p: [p])
+    monkeypatch.setattr(proc_activity, "cpu_seconds", lambda ps: cpu[ps[0]].pop(0))
+    code, body, _ = get(srv, "/v1/projects/proj/liveness")
+    assert code == 200
+    states = {r["id"]: r["state"] for r in body["runs"]}
+    assert states == {"T1": "working", "T2": "stalled"}       # T1: a recent event and CPU; T2: neither since 2000
+    assert body["runs"][0]["id"] == "T2"                         # stalled first
+    assert get(srv, "/v1/projects/nope/liveness")[0] == 404

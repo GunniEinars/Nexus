@@ -361,6 +361,71 @@ class Backend:
         base, _ = self.base_branch(pid)
         return gitstate.state(repo, base if base != "main" else "nexus/integration")
 
+    def liveness(self, pid: str, window_s: float = 1.0) -> dict:
+        """G6 (contract LivenessInfo): what is working, quiet, stalled or parked right now, from the task registry,
+        the newest event per task, the principal's lease and limit file, and one shared CPU sample of each run's
+        process tree (proc_activity, CP15). Read-only."""
+        import liveness_report
+        import proc_activity
+        state = self._pdir(pid) / "state"
+        try:
+            registry = json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            registry = {}
+
+        def epoch(iso: str | None) -> float | None:
+            try:
+                return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp() if iso else None
+            except ValueError:
+                return None
+        db = self._db(pid)
+        last: dict[str, float | None] = {}
+        runs: list[dict] = []
+        for tid, t in sorted(registry.items()):
+            if not isinstance(t, dict) or t.get("state") != "RUNNING":
+                continue
+            rpid = None
+            for h in reversed(t.get("history") or []):
+                m = re.search(r"runner pid (\d+)", str(h))
+                if m:
+                    rpid = int(m.group(1))
+                    break
+            if db is not None:
+                row = db.execute("SELECT MAX(observed_at_utc) FROM events WHERE task_id=?", (tid,)).fetchone()
+                last[tid] = epoch(row[0]) if row else None
+            runs.append({"kind": "worker", "id": tid, "pid": rpid, "last_event_epoch": last.get(tid),
+                         "started_epoch": epoch(t.get("started")), "ended": False, "waiting_lane": False})
+        try:
+            lease = json.loads((state / "architect.lease").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            lease = None
+        if isinstance(lease, dict) and str(lease.get("holder", "")).startswith("headless-runner-"):
+            ppid = lease.get("pid")
+            pl = None
+            if db is not None:
+                row = db.execute("SELECT MAX(observed_at_utc) FROM events WHERE actor_role='principal'").fetchone()
+                pl = epoch(row[0]) if row else None
+            runs.append({"kind": "principal", "id": "principal", "pid": ppid if isinstance(ppid, int) else None,
+                         "last_event_epoch": pl, "started_epoch": epoch(lease.get("acquired")), "ended": False,
+                         "waiting_lane": False})
+        if db is not None:
+            db.close()
+        trees = {r["pid"]: proc_activity.tree(r["pid"]) for r in runs if r.get("pid")}
+        before = {p: proc_activity.cpu_seconds(ts) for p, ts in trees.items()}
+        if trees:
+            time.sleep(window_s)
+        moved = {p: proc_activity.cpu_seconds(ts) - before[p] for p, ts in trees.items()}
+        limit = None
+        try:
+            lim = json.loads((state / "PRINCIPAL_LIMIT").read_text(encoding="utf-8"))
+            resets = lim.get("resets_at")
+            limit = {"resume_utc": datetime.fromtimestamp(float(resets), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                     if resets else None, "reason": "the Claude usage limit was reached"}
+        except (OSError, ValueError, TypeError):
+            pass
+        return liveness_report.report(time.time(), runs, lambda p: moved.get(p, 0.0) >= 0.05 * max(window_s, 0.1),
+                                      limit, {"sleep_gap_s": None, "network_ok": None})
+
     def snapshot(self, pid: str) -> dict:
         state = self._pdir(pid) / "state"
         try:
@@ -1308,10 +1373,10 @@ class Handler(BaseHTTPRequestHandler):
                     tasks = [t for t in (q.get("tasks") or "").split(",") if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", t)]
                     return self._send(200, usage_report.summarize(db, since_utc=q.get("since"), until_utc=q.get("until"),
                                                                  task_ids=tasks or None))
-                if rest in (["merge-status"], ["integration-diff"], ["git-state"]):  # G3/G4 contracts (read-only)
+                if rest in (["merge-status"], ["integration-diff"], ["git-state"], ["liveness"]):  # contracts (read-only)
                     try:
                         fn = {"merge-status": self.backend.merge_status, "integration-diff": self.backend.integration_diff,
-                              "git-state": self.backend.git_state}[rest[0]]
+                              "git-state": self.backend.git_state, "liveness": self.backend.liveness}[rest[0]]
                         out = fn(pid)
                     except KeyError:
                         return self._send(404, {"error": "no such project"})

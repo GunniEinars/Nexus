@@ -32,6 +32,7 @@ import { PrincipalWorkspace } from "./views/PrincipalWorkspace";
 import { ProjectsView } from "./views/ProjectsView";
 import { GitCard } from "./projects/gitcard/GitCard";
 import { MergePanel } from "./merge/MergePanel";
+import { LivenessPanel } from "./liveness/LivenessPanel";
 import { QualityView } from "./views/QualityView";
 import { RunsView } from "./views/RunsView";  // R14B/D111: RunInspector plus the task's checkpoints
 import { SettingsView } from "./views/SettingsView";
@@ -308,8 +309,11 @@ export function App({ bridge }: { bridge: Bridge }) {
                 </div>
               )}
               {section === "activity" && <div className="page-body"><ActivityView events={project.events} /></div>}
-              {section === "team" && <TeamView snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
-                                               onOpenRun={(id) => { setRunId(id); setSection("runs"); }} />}
+              {section === "team" && <>
+                <div className="page-body"><LivenessPanel key={`live-${selected}`} bridge={bridge} projectId={selected} /></div>
+                <TeamView snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
+                          onOpenRun={(id) => { setRunId(id); setSection("runs"); }} />
+              </>}
               {section === "visual" && <VisualView bridge={bridge} projectId={selected} snapshot={snap} submit={submit} />}
               {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
               {section === "usage" && <div className="page-body"><UsageView events={project.events} bridge={bridge} projectId={selected} /></div>}
