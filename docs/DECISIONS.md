@@ -4160,3 +4160,24 @@ never silently using a possibly wrong base.
    - a mutation entry.
    Built by the principal (security path), as part of CP2/R1c.
 7. Known-flaky tests are labelled and tracked (D167) and fixed before "ready".
+
+## D169 — Stronger principal review for merge, data and safety paths; the wiring check (G1)
+
+- **Why.** On 2026-12-10 the headless principal accepted C3A with a data-loss path (`git read-tree --reset -u` over the
+  owner's worktree) and C12B with a panel no screen mounted. Both were caught later by the canonical principal.
+- **What.** `review_guard` inspects a finished task's diff mechanically (read-only):
+  - merge, git, update, protected and security modules (by path) and added lines that overwrite a worktree or the
+    index, delete files, push or rewrite refs, merge, or touch labels, privileges or secrets get a **stronger review
+    checklist**: name the test that fails without the change and see it fail; refusal and legitimate-path tests
+    (D26); a mutation entry for each guard; no secret in prompts or logs; no weakened guard;
+  - a new non-test `.tsx` under `apps/desktop/src` that no import chain from `main.tsx`/`App.tsx` reaches is a
+    **blocking wiring finding** (imports made by tests never count as mounting).
+- **Wiring.** The supervisor appends the findings for every `worker_done` task to the principal's activation prompt
+  (`review_findings`, through `compose_principal_prompt`). Until the next NEXUS update reaches the runtime, the
+  principal prompt files of dcc-auto and androidcontrol tell the principal to run the same check from the command line
+  (`review_guard.py <ID> <worktree> <base>`). A UI task whose write scope excludes the app shell is accepted on its
+  other criteria and listed in `<state>/wiring-todo.md` for the canonical principal to mount.
+- **Replays.** Tests replay both misses (C3A: the worktree overwrite gets the checklist; C12B: an unmounted panel is
+  blocking) and the legitimate path (a mounted UI change gets no finding).
+- **Mutations.** `review-guard-ignores-worktree-overwrite`, `review-guard-test-imports-mount`,
+  `review-findings-not-in-principal-prompt`.

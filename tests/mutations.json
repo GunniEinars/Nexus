@@ -692,6 +692,36 @@
    "tests": [
     "tests/test_flaky_plugin.py::test_one_tracked_retry_only_for_labelled_tests"
    ]
+  },
+  {
+   "id": "review-guard-ignores-worktree-overwrite",
+   "guards": "a diff that overwrites a worktree or the index gets the stronger principal review (G1, C3A miss)",
+   "file": "src/command_center/review_guard.py",
+   "old": "    (re.compile(r\"read-tree|reset\\s+--hard|",
+   "new": "    (re.compile(r\"NEVER-MATCHES|reset\\s+--hard|",
+   "tests": [
+    "tests/test_review_guard.py::test_c3a_replay_the_worktree_overwrite_gets_the_stronger_review"
+   ]
+  },
+  {
+   "id": "review-guard-test-imports-mount",
+   "guards": "a UI component imported only by tests is reported as unmounted (G1, C12B miss)",
+   "file": "src/command_center/review_guard.py",
+   "old": "        if is_test_file(cur.relative_to(root.resolve()).as_posix()):\n            continue\n",
+   "new": "        if False:\n            continue\n",
+   "tests": [
+    "tests/test_review_guard.py::test_a_test_file_import_never_counts_as_mounting"
+   ]
+  },
+  {
+   "id": "review-findings-not-in-principal-prompt",
+   "guards": "the principal's prompt carries the mechanical review findings for finished tasks (G1)",
+   "file": "src/command_center/orch.py",
+   "old": "    brief = goal_brief() + review_findings(trigger_events)\n",
+   "new": "    brief = goal_brief()\n",
+   "tests": [
+    "tests/test_review_guard.py::test_the_principal_prompt_carries_the_findings_for_finished_tasks"
+   ]
   }
  ],
  "_equivalent": [

@@ -1,0 +1,109 @@
+"""G1: the stronger principal review for merge, data and safety paths, and the UI wiring check (review_guard)."""
+import subprocess
+from pathlib import Path
+
+import orch
+import review_guard as rg
+
+
+def git(wt, *a):
+    subprocess.run(["git", "-C", str(wt), *a], check=True, capture_output=True, text=True)
+
+
+def repo_with_branch(tmp_path, files_base: dict, files_task: dict) -> Path:
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    git(wt, "init", "-q", "-b", "main")
+    git(wt, "config", "user.email", "t@example.invalid")
+    git(wt, "config", "user.name", "t")
+    for rel, text in files_base.items():
+        (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+        (wt / rel).write_text(text, encoding="utf-8")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "base")
+    git(wt, "checkout", "-q", "-b", "task")
+    for rel, text in files_task.items():
+        (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+        (wt / rel).write_text(text, encoding="utf-8")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "task")
+    return wt
+
+
+UI_BASE = {
+    "apps/desktop/src/main.tsx": 'import App from "./App";\n',
+    "apps/desktop/src/App.tsx": 'import { Shell } from "./shell/Shell";\nexport default function App() { return null }\n',
+    "apps/desktop/src/shell/Shell.tsx": "export function Shell() { return null }\n",
+}
+
+
+def test_c3a_replay_the_worktree_overwrite_gets_the_stronger_review(tmp_path):
+    """Last night's miss (C3A): `git read-tree --reset -u` over the owner's worktree must trigger the checklist."""
+    wt = repo_with_branch(tmp_path, {"src/command_center/x.py": "pass\n"},
+                          {"src/command_center/x.py": 'run(["git", "read-tree", "--reset", "-u", ref])\n'})
+    section = rg.review_section("C3A", wt, "main")
+    assert "stronger review required" in section
+    assert "overwrites a worktree or the index" in section
+    assert "test that fails without this change" in section
+
+
+def test_a_risky_path_is_flagged_by_file_even_without_risky_lines(tmp_path):
+    wt = repo_with_branch(tmp_path, {"src/command_center/integrate_flow.py": "a = 1\n"},
+                          {"src/command_center/integrate_flow.py": "a = 2\n"})
+    f = rg.inspect(wt, "main")
+    assert any("merge / git / update path" in r for r in f["risks"])
+
+
+def test_c12b_replay_an_unmounted_panel_is_a_blocking_wiring_finding(tmp_path):
+    """Last night's miss (C12B): a new panel imported only by its own test is not reachable from App."""
+    task = {"apps/desktop/src/usage/UsagePanel.tsx": "export function UsagePanel() { return null }\n",
+            "apps/desktop/src/usage/UsagePanel.test.tsx": 'import { UsagePanel } from "./UsagePanel";\n'}
+    wt = repo_with_branch(tmp_path, UI_BASE, task)
+    f = rg.inspect(wt, "main")
+    assert f["unreachable"] == ["apps/desktop/src/usage/UsagePanel.tsx"]
+    assert "Wiring: blocking" in rg.review_section("C12B", wt, "main")
+
+
+def test_legitimate_path_a_mounted_ui_change_needs_no_extra_review(tmp_path):
+    """D26: a plain UI task whose component App reaches (through an index file) gets no finding at all."""
+    base = dict(UI_BASE)
+    base["apps/desktop/src/App.tsx"] = ('import { Shell } from "./shell/Shell";\nimport { UsagePanel } from "./usage";\n'
+                                        "export default function App() { return null }\n")
+    task = {"apps/desktop/src/usage/index.ts": 'export { UsagePanel } from "./UsagePanel";\n',
+            "apps/desktop/src/usage/UsagePanel.tsx": "export function UsagePanel() { return <div>usage</div> }\n",
+            "apps/desktop/src/usage/UsagePanel.test.tsx": 'import { UsagePanel } from "./UsagePanel";\n'}
+    wt = repo_with_branch(tmp_path, base, task)
+    assert rg.inspect(wt, "main") == {"risks": [], "unreachable": [], "changed": 3}
+    assert rg.review_section("N13", wt, "main") == ""
+
+
+def test_a_test_file_import_never_counts_as_mounting(tmp_path):
+    """The reachability walk ignores imports made by tests, even a test imported from an entry by mistake."""
+    base = dict(UI_BASE)
+    base["apps/desktop/src/App.tsx"] = 'import "./App.test";\nexport default function App() { return null }\n'
+    base["apps/desktop/src/App.test.tsx"] = 'import { Lost } from "./Lost";\n'
+    wt = repo_with_branch(tmp_path, base, {"apps/desktop/src/Lost.tsx": "export function Lost() { return null }\n"})
+    assert rg.inspect(wt, "main")["unreachable"] == ["apps/desktop/src/Lost.tsx"]
+
+
+def test_usage_token_counts_do_not_trigger_the_secret_rule():
+    assert rg.risk_reasons(["src/command_center/usage_report.py"], ["total = r['input_tokens'] + r['output_tokens']"]) == []
+    assert rg.risk_reasons([], ["headers['Authorization'] = token"])
+
+
+def test_the_principal_prompt_carries_the_findings_for_finished_tasks(make_env, tmp_path, monkeypatch):
+    """Wiring: a worker_done activation's prompt contains the mechanical findings; an owner-message-free activation
+    without them stays the base prompt."""
+    make_env()
+    wt = repo_with_branch(tmp_path, {"a.py": "x = 1\n"}, {"a.py": "shutil.rmtree(owner_dir)\n"})
+    monkeypatch.setattr(orch, "load_tasks", lambda: {"T1": {"id": "T1", "worktree": str(wt)}})
+    monkeypatch.setattr(orch, "goal_brief", lambda: "")
+    monkeypatch.setattr(orch.S, "base_branch", "main")
+    base = tmp_path / "base.md"
+    base.write_text("BASE", encoding="utf-8")
+    composed, _ = orch.compose_principal_prompt(base, [{"kind": "worker_done", "task": "T1", "id": "e1"}],
+                                                tmp_path / "a.jsonl")
+    text = composed.read_text(encoding="utf-8")
+    assert text.startswith("BASE") and "T1: stronger review required" in text and "deletes files" in text
+    plain, _ = orch.compose_principal_prompt(base, [{"kind": "gate_finished", "id": "e2"}], tmp_path / "b.jsonl")
+    assert plain == base
