@@ -105,3 +105,78 @@ export function humanizeKind(kind: string): string {
   const rest = words(raw);
   return rest.length ? capitalize(rest.join(" ")) : raw;
 }
+
+const UNKNOWN_TIME = "unknown";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function hhmm(d: Date): string {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * Local date and time for an ISO timestamp: "today 14:32", "yesterday 09:10", otherwise "Dec 4 14:32"
+ * (the year is added when it differs from `now`'s year). Missing or unparseable input is "unknown".
+ * `now` is injectable so the relative day is deterministic in tests.
+ */
+export function humanizeTime(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return UNKNOWN_TIME;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return UNKNOWN_TIME;
+  const d = new Date(t);
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayDiff = Math.round((todayStart - dayStart) / 86_400_000);
+  const time = hhmm(d);
+  if (dayDiff === 0) return `today ${time}`;
+  if (dayDiff === 1) return `yesterday ${time}`;
+  const date = `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  return d.getFullYear() === now.getFullYear() ? `${date} ${time}` : `${date}, ${d.getFullYear()} ${time}`;
+}
+
+/** Plain words for the usage `cost_basis` tokens the server emits; any other label is humanised as-is. */
+const COST_BASIS_LABELS: Record<string, string> = {
+  provider_reported: "reported by the provider",
+  estimated_subscription: "estimated (subscription)",
+  unknown: "not measured",
+};
+
+/** At most 4 decimal places, trimming trailing zeros; a tiny nonzero amount keeps 4 significant digits. */
+function formatCost(value: number): string {
+  let text = Math.abs(value) >= 0.0001 || value === 0 ? value.toFixed(4) : value.toPrecision(4);
+  if (text.includes(".")) text = text.replace(/0+$/, "").replace(/\.$/, "");
+  return text;
+}
+
+/**
+ * A cost figure with its basis in plain words: "$0.0507 · estimated (Kilo price table)". At most 4 decimal
+ * places. A missing figure shows only the basis ("not measured"), never a misleading zero.
+ */
+export function humanizeCost(value: number | null | undefined, label: string | null | undefined): string {
+  const rawLabel = typeof label === "string" ? label.trim() : "";
+  const basis = rawLabel
+    ? (Object.prototype.hasOwnProperty.call(COST_BASIS_LABELS, rawLabel)
+        ? COST_BASIS_LABELS[rawLabel] : words(rawLabel).join(" "))
+    : "";
+  if (value === null || value === undefined || !Number.isFinite(value)) return basis || "unknown";
+  const amount = `$${formatCost(value)}`;
+  return basis ? `${amount} · ${basis}` : amount;
+}
+
+const MODEL_NAME_MAX = 48;
+
+/**
+ * A model id fit for display: short ids pass through unchanged; a 64-hex id or a very long id is shortened to
+ * the readable last path segment (when that is itself short) or to its first 8 characters plus "…".
+ */
+export function shortModel(id: string | null | undefined): string {
+  const raw = typeof id === "string" ? id.trim() : "";
+  if (!raw) return "unknown";
+  const hex64 = /^[0-9a-f]{64}$/i.test(raw);
+  if (!hex64 && raw.length <= MODEL_NAME_MAX) return raw;
+  const slash = raw.lastIndexOf("/");
+  if (slash > 0 && slash < raw.length - 1) {
+    const tail = raw.slice(slash + 1);
+    if (!hex64 && tail.length <= MODEL_NAME_MAX && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(tail)) return tail;
+  }
+  return `${raw.slice(0, 8)}…`;
+}

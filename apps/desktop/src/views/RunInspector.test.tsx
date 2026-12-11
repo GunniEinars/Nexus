@@ -158,11 +158,11 @@ describe("RunInspector", () => {
     expect(requested).toHaveLength(20);
   });
 
-  it("shows usage rows verbatim and never adds different cost bases together", async () => {
+  it("shows usage rows in plain words and never adds different cost bases together", async () => {
     const bridge = bridgeWith([
       ev(1, "usage.observed", {
         cost_basis: "provider_reported", input_tokens: 10, output_tokens: 20, reasoning_tokens: 0,
-        cache_read_tokens: 3, cache_write_tokens: 4, cost: 0.0123, currency: "USD",
+        cache_read_tokens: 3, cache_write_tokens: 4, cost: 0.01234567, currency: "USD",
       }),
       ev(2, "usage.observed", { cost_basis: "estimated_subscription", input_tokens: 100, output_tokens: 200 }),
     ]);
@@ -170,12 +170,13 @@ describe("RunInspector", () => {
 
     fireEvent.click(await screen.findByRole("tab", { name: /^Usage/ }));
     const usage = screen.getByLabelText("Usage");
-    expect(within(usage).getByText("provider_reported")).toBeTruthy();
-    expect(within(usage).getByText("estimated_subscription")).toBeTruthy();
-    expect(within(usage).getByText("0.0123")).toBeTruthy();
+    expect(within(usage).queryByText("provider_reported")).toBeNull();
+    expect(within(usage).queryByText("estimated_subscription")).toBeNull();
+    expect(within(usage).getByText("$0.0123 · reported by the provider")).toBeTruthy();
+    expect(within(usage).getByText("estimated (subscription)")).toBeTruthy();
     expect(within(usage).getByText("USD")).toBeTruthy();
-    // Five fields are absent from the second row: reasoning, both cache token counts, cost and currency.
-    expect(within(usage).getAllByText("unknown")).toHaveLength(5);
+    // Four fields are absent from the second row: reasoning, both cache token counts and currency.
+    expect(within(usage).getAllByText("unknown")).toHaveLength(4);
     expect(within(usage).queryByText(/total/i)).toBeNull();
   });
 
@@ -256,6 +257,40 @@ describe("RunInspector Signal 2 header and timeline", () => {
     fireEvent.keyDown(first, { key: "ArrowLeft" });
     expect(screen.getByRole("tab", { name: /^Raw events/ }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByLabelText("Run events")).toBeTruthy();
+  });
+});
+
+describe("RunInspector humanized values", () => {
+  it("humanizes ISO timestamps, long model ids and cost bases", async () => {
+    const now = new Date();
+    const started = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 5, 0);
+    const startedIso = started.toISOString();
+    const longModel = "a1b2c3d4".repeat(8);
+    const humanRun: RunView = { ...run, model: longModel, started_utc: startedIso, ended_utc: null };
+    const bridge = bridgeWith([
+      ev(1, "usage.observed", {
+        cost_basis: "provider_reported", input_tokens: 1, cost: 0.01234567, currency: "USD",
+      }, { observed_at_utc: startedIso }),
+    ]);
+    render(<RunInspector bridge={bridge} projectId={PROJECT} run={humanRun} />);
+
+    const header = screen.getByLabelText("Run");
+    expect(within(header).getAllByText("a1b2c3d4…").length).toBeGreaterThan(0);
+    expect(within(header).queryByText(longModel)).toBeNull();
+    expect(within(header).getByText(/09:05$/)).toBeTruthy();
+    expect(within(header).queryByText(startedIso)).toBeNull();
+
+    fireEvent.click(await screen.findByRole("tab", { name: /^Raw events/ }));
+    const raw = screen.getByLabelText("Run events");
+    const shown = raw.querySelector("time");
+    expect(shown?.getAttribute("dateTime")).toBe(startedIso);
+    expect(shown?.textContent).toMatch(/09:05$/);
+    expect(within(raw).queryByText(startedIso)).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Usage/ }));
+    const usage = screen.getByLabelText("Usage");
+    expect(within(usage).getByText("$0.0123 · reported by the provider")).toBeTruthy();
+    expect(within(usage).queryByText("provider_reported")).toBeNull();
   });
 });
 
