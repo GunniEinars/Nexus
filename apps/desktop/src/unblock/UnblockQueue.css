@@ -1,0 +1,53 @@
+/* N25: the unblock-me queue. It reuses the shell card and button styles; these rules only lay out the rows. */
+.unblock-queue .unblock-state {
+  margin: 0;
+  padding: 0 var(--s-5) var(--s-4);
+}
+
+.unblock-queue .unblock-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--s-5) var(--s-2);
+  display: flex;
+  flex-direction: column;
+}
+
+.unblock-queue .unblock-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.unblock-queue .unblock-item:first-child {
+  border-top: none;
+}
+
+.unblock-queue .unblock-item-main {
+  min-width: 0;
+}
+
+.unblock-queue .unblock-item-title {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+
+.unblock-queue .unblock-item-detail {
+  margin-top: 2px;
+  font-size: var(--t-small);
+}
+
+.unblock-queue .unblock-item-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: none;
+}
+
+.unblock-queue .unblock-item-question {
+  margin: 0 var(--s-2) 0 0;
+  font-size: var(--t-small);
+  color: var(--fg-muted);
+}
