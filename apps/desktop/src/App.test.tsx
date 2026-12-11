@@ -333,5 +333,8 @@ describe("wiring of night features", () => {
     expect((await screen.findAllByText("Merge to main")).length).toBeGreaterThan(0);  // N02 mounted
     fireEvent.click(within(rail).getByRole("button", { name: "Team" }));
     expect((await screen.findAllByText("Who is active")).length).toBeGreaterThan(0);  // N15 mounted
+    fireEvent.click(within(rail).getByRole("button", { name: "Connections" }));
+    expect((await screen.findAllByText("Claude accounts")).length).toBeGreaterThan(0);  // N07 mounted
+    expect((await screen.findAllByText("DeepSeek balance")).length).toBeGreaterThan(0);  // N08 mounted
   });
 });

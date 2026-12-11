@@ -33,6 +33,8 @@ import { ProjectsView } from "./views/ProjectsView";
 import { GitCard } from "./projects/gitcard/GitCard";
 import { MergePanel } from "./merge/MergePanel";
 import { LivenessPanel } from "./liveness/LivenessPanel";
+import { AccountsPanel } from "./accounts/AccountsPanel";
+import { DeepSeekBalance } from "./connections/balance/DeepSeekBalance";
 import { QualityView } from "./views/QualityView";
 import { RunsView } from "./views/RunsView";  // R14B/D111: RunInspector plus the task's checkpoints
 import { SettingsView } from "./views/SettingsView";
@@ -333,7 +335,10 @@ export function App({ bridge }: { bridge: Bridge }) {
                 <MergePanel key={`merge-${selected}`} bridge={bridge} projectId={selected} /></div>}
             </>
           )}
-          {section === "connections" && <ConnectionsView bridge={bridge} />}
+          {section === "connections" && <>
+            <div className="page-body"><AccountsPanel bridge={bridge} /><DeepSeekBalance bridge={bridge} /></div>
+            <ConnectionsView bridge={bridge} />
+          </>}
           {section === "teambuilder" && selected && <TeamBuilder bridge={bridge} projectId={selected} submit={submit} />}
         </main>
       </div>
