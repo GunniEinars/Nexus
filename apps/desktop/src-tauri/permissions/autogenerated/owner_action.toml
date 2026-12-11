@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-owner-action"
+description = "Enables the owner_action command without any pre-configured scope."
+commands.allow = ["owner_action"]
+
+[[permission]]
+identifier = "deny-owner-action"
+description = "Denies the owner_action command without any pre-configured scope."
+commands.deny = ["owner_action"]
