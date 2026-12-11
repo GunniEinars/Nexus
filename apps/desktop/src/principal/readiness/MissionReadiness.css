@@ -1,0 +1,17 @@
+/* Mission readiness (N23): a compact strip meant to sit above the Send button. Tokens only. */
+.readiness { display: flex; flex-direction: column; gap: 4px; padding: var(--s-2) var(--s-3);
+             border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-raised);
+             font-size: var(--t-small); }
+.readiness.is-checking, .readiness.is-unknown { color: var(--fg-muted); }
+.readiness.is-ready { border-color: color-mix(in srgb, var(--emerald) 40%, var(--line));
+                      background: var(--emerald-soft); color: var(--emerald); }
+.readiness.is-blocked { border-color: color-mix(in srgb, var(--amber) 45%, var(--line));
+                        background: var(--amber-soft); color: var(--fg-strong); }
+.readiness p { margin: 0; }
+.readiness-heading { font-weight: 650; color: var(--amber); }
+.readiness-ready { font-weight: 600; }
+.readiness-blockers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.readiness-blockers li { display: flex; flex-wrap: wrap; gap: 4px; }
+.readiness-reason { font-weight: 600; color: var(--fg-strong); }
+.readiness-fix { color: var(--fg-muted); }
+.readiness-note { color: var(--fg-muted); font-style: italic; }
