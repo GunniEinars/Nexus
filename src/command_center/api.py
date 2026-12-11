@@ -1316,6 +1316,15 @@ class Handler(BaseHTTPRequestHandler):
                     except KeyError:
                         return self._send(404, {"error": "no such project"})
                     return self._send(200, out) if out is not None else self._send(404, {"error": "no data"})
+                if rest == ["morning-report"]:  # G8 (contract MorningReport): read-only; default window the last 12 h
+                    import morning_report
+                    try:
+                        state = self.backend._pdir(pid) / "state"
+                    except KeyError:
+                        return self._send(404, {"error": "no such project"})
+                    since = q.get("since") or datetime.fromtimestamp(time.time() - 12 * 3600, timezone.utc) \
+                        .strftime("%Y-%m-%dT%H:%M:%SZ")
+                    return self._send(200, morning_report.build(state, since))
                 if rest == ["snapshot"]:
                     return self._send(200, self.backend.snapshot(pid))
                 if rest == ["execution"]:

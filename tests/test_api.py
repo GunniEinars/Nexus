@@ -1152,3 +1152,17 @@ def test_merge_status_for_a_project_that_merges_straight_into_main(served):
     assert code == 200 and ms["can_merge"] is False and "straight into main" in ms["problem"]
     assert get(srv, "/v1/projects/proj/integration-diff")[0] == 404
     assert get(srv, "/v1/projects/nope/merge-status")[0] == 404
+
+
+def test_morning_report_route_lists_the_night_and_defaults_to_twelve_hours(served):
+    srv, _, state = served
+    tasks = json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+    tasks["T1"]["state"] = "MERGED"
+    tasks["T1"]["history"] = ["2099-01-01T00:00:00+00:00 architect -> MERGED merged abc"]
+    (state / "tasks.json").write_text(json.dumps(tasks), encoding="utf-8")
+    code, rep, _ = get(srv, "/v1/projects/proj/morning-report?since=2098-12-31T00:00:00Z")
+    assert code == 200 and rep["since_utc"] == "2098-12-31T00:00:00Z"
+    assert set(rep) >= {"done", "rejected", "parked", "usage", "hours_unattended"}
+    code, rep, _ = get(srv, "/v1/projects/proj/morning-report")
+    assert code == 200 and rep["since_utc"].endswith("Z")
+    assert get(srv, "/v1/projects/nope/morning-report")[0] == 404
