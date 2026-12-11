@@ -361,6 +361,86 @@ class Backend:
         base, _ = self.base_branch(pid)
         return gitstate.state(repo, base if base != "main" else "nexus/integration")
 
+    def claude_accounts(self) -> dict:
+        """G5 (contract ClaudeAccountsInfo): the principal's account folders (D166), sign-in by file existence only,
+        and the active account's 5-hour and weekly windows from the newest principal stream (Claude Code's own
+        rate_limit_event). Read-only; never reads a credentials file."""
+        import claude_accounts
+        try:
+            cfg = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+        active = cfg.get("principal_claude_config_dir") if isinstance(cfg.get("principal_claude_config_dir"), str) else None
+        accounts = claude_accounts.accounts(self.root, active)
+        logs = sorted((p for pid in self.project_ids()
+                       for p in (self.root / "projects" / pid / "state" / "arch-logs").glob("architect-*.jsonl")),
+                      key=lambda p: p.stat().st_mtime, reverse=True)[:1]
+        reserve = 0.9
+        for pid in self.project_ids():
+            try:
+                v = json.loads((self.root / "projects" / pid / "state" / "config.json").read_text(encoding="utf-8"))
+                reserve = float(v.get("principal_weekly_reserve", reserve))
+                break
+            except (OSError, ValueError, TypeError):
+                continue
+        for a in accounts:
+            if a.get("active") and active and logs:
+                u = claude_accounts.usage_for(active, [(logs[0], active)])
+                if u:
+                    a.update(five_hour=u.get("five_hour"), seven_day=u.get("seven_day"),
+                             observed_utc=u.get("observed_utc"))
+        return {"accounts": accounts, "reserve": reserve}
+
+    def toolchain(self, path: str | None) -> dict | None:
+        """G4 (contract ToolchainInfo): what a repository needs and whether NEXUS's Low workers have it (the Low
+        PATH folders the owner configured for the registered projects). Read-only; runs only `<tool> --version`."""
+        import toolchain
+        if not isinstance(path, str) or not re.fullmatch(r"[A-Za-z]:[\\/][^\x00-\x1f]{0,1000}", path) \
+                or not Path(path).is_dir():
+            return None
+        dirs: list[str] = []
+        for pid in self.project_ids():
+            try:
+                rt = json.loads((self._pdir(pid) / "command_center.json").read_text(encoding="utf-8")).get("runtime") or {}
+            except (OSError, ValueError, KeyError):
+                continue
+            tc = rt.get("low_toolchain") or {}
+            dirs += [os.path.expandvars(os.path.expanduser(str(d))) for d in tc.get("path_dirs") or []]
+            for home in ("java_home", "gradle_home"):
+                if tc.get(home):
+                    dirs.append(str(Path(os.path.expandvars(os.path.expanduser(str(tc[home])))) / "bin"))
+        import subprocess
+
+        def runner(argv):
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=15, encoding="utf-8", errors="replace",
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return r.returncode, (r.stdout or "") + (r.stderr or "")
+        return toolchain.info(Path(path), list(dict.fromkeys(dirs)), runner)
+
+    _balance_cache: tuple[float, dict] | None = None
+
+    def deepseek_balance(self) -> dict:
+        """G7 (contract DeepSeekBalance): DeepSeek's own balance answer, fetched here with the owner's stored key
+        (credstore, DPAPI). The key never leaves this function; the result is cached for 5 minutes."""
+        import credstore
+        import deepseek_balance
+        import urllib.error
+        import urllib.request
+        now = time.time()
+        if Backend._balance_cache and now - Backend._balance_cache[0] < 300:
+            return Backend._balance_cache[1]
+
+        def http_get(url, headers, timeout_s):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout_s) as r:
+                    return r.status, r.read(65536).decode("utf-8", "replace")
+            except urllib.error.HTTPError as exc:
+                return exc.code, ""
+        out = deepseek_balance.fetch(lambda: credstore.get_secret(self.root, "deepseek"), http_get,
+                                     lambda: datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        Backend._balance_cache = (now, out)
+        return out
+
     def liveness(self, pid: str, window_s: float = 1.0) -> dict:
         """G6 (contract LivenessInfo): what is working, quiet, stalled or parked right now, from the task registry,
         the newest event per task, the principal's lease and limit file, and one shared CPU sample of each run's
@@ -1314,6 +1394,13 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["v1", "update"]:  # CP4: Update NEXUS progress and versions (read-only; started by the owner)
                 import nexusupdate
                 return self._send(200, nexusupdate.info(self.backend.root))
+            if parts == ["v1", "claude-accounts"]:  # G5: account folders, sign-in state, the active account's windows
+                return self._send(200, self.backend.claude_accounts())
+            if parts == ["v1", "toolchain"]:  # G4: what a repository needs and what Low workers have (read-only)
+                out = self.backend.toolchain(q.get("path"))
+                return self._send(200, out) if out is not None else self._send(400, {"error": "not a local folder"})
+            if parts == ["v1", "providers", "deepseek", "balance"]:  # G7: the key never reaches the app
+                return self._send(200, self.backend.deepseek_balance())
             if parts == ["v1", "provider-holds"]:  # D148: providers out of credit (read-only; resumed by the owner)
                 import credit
                 return self._send(200, {"holds": [h for h in credit.holds(self.backend.root) if h]})
