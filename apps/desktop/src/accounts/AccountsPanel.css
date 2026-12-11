@@ -1,0 +1,48 @@
+/* G5/CP17: the Claude accounts panel. Signal 2 tokens only (V01): no colour literal is written here. */
+.accounts-panel { display: flex; flex-direction: column; gap: var(--s-3); }
+.accounts-panel h2 { margin: 0; font-size: var(--t-heading); color: var(--fg-strong); }
+
+.accounts-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+
+.acct-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-raised);
+}
+.acct-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.acct-name { font-weight: 600; color: var(--fg-strong); }
+.acct-status { font-size: var(--t-small); color: var(--emerald); }
+
+.acct-usage { display: flex; flex-direction: column; gap: var(--s-2); }
+
+.acct-window {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: var(--t-small);
+}
+.acct-window-label { min-width: 96px; color: var(--fg-muted); }
+.acct-bar {
+  flex: 1 1 140px;
+  height: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--bg-sunken);
+}
+.acct-bar-fill { display: block; height: 100%; background: var(--blue); }
+.acct-window-value { min-width: 44px; text-align: right; color: var(--fg-strong); font-variant-numeric: tabular-nums; }
+.acct-window-reset { color: var(--fg-faint); font-size: var(--t-micro); }
+
+.accounts-reserve { margin: 0; color: var(--fg-muted); font-size: var(--t-small); }
+
+@media (max-width: 760px) {
+  .acct-window-label { min-width: 0; }
+  .acct-bar { flex-basis: 100%; }
+}
