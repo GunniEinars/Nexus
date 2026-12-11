@@ -1,0 +1,8 @@
+/* G4: the repository state card reuses the panel, definition-list and banner primitives; only spacing is local. */
+.git-card .git-compare h3 {
+  margin: var(--s-4) 0 var(--s-2); color: var(--fg-muted); font-size: var(--text-xs);
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+.git-card .git-compare ul { margin: 0; padding-left: var(--s-4); display: grid; gap: var(--s-1); }
+.git-card .banner { align-items: flex-start; flex-wrap: wrap; margin: var(--s-3) 0 0; }
+.git-card .banner ul { margin: var(--s-1) 0 0; padding-left: var(--s-4); }
