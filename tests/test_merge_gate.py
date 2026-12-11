@@ -2,8 +2,10 @@
 a clean integration checkout before and after) and reports exactly once through a principal-triggering event."""
 from __future__ import annotations
 
-import pytest
+import os
 import sys
+
+import pytest
 
 import orch
 from conftest import git
@@ -21,13 +23,41 @@ def finished(e, timeout=40.0):
     return evs[0]
 
 
-@pytest.mark.known_flaky("fails under load in Low merge gates (reverted H1 and H3, 2026-12-10); fix before ready")
-def test_a_passing_gate_is_bound_to_the_head_and_wakes_the_principal(make_env):
+def wait_for_the_run_record(tmp_path, monkeypatch, record):
+    """N16 (D167): `orch.merge_gates` starts the detached gate runner and only then writes the gate's ``running``
+    record; the runner reads that record once, before it runs the suite. On a loaded host the runner could reach its
+    read first; it would then finish with no `head_before`, and `_gate_verdict` would call a passing suite
+    "invalidated" ("the base head moved during the run" — the H3 gate, 2026-12-10, and the same failure reproduced
+    with the record write delayed by 0.8 s). The test needs the record to exist before the runner reads it, so it
+    waits for that condition instead of a fixed time: every Python the supervisor starts inherits this environment,
+    and imports `sitecustomize` before the runner imports its work; that small module polls, with a thirty-second
+    deadline, until the supervisor's record is there with its head. Production code is not touched."""
+    sync = tmp_path / "gate-sync"
+    sync.mkdir()
+    (sync / "sitecustomize.py").write_text(
+        "import json, os, time\n"
+        "from pathlib import Path\n"
+        "_rec = Path(os.environ.get('N16_GATE_RECORD', ''))\n"
+        "_end = time.time() + 30\n"
+        "while _rec and time.time() < _end:\n"
+        "    try:\n"
+        "        if json.loads(_rec.read_text(encoding='utf-8')).get('head_before'):\n"
+        "            break\n"
+        "    except (OSError, ValueError):\n"
+        "        pass\n"
+        "    time.sleep(0.02)\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(
+        p for p in (os.environ.get("PYTHONPATH"), str(sync)) if p))
+    monkeypatch.setenv("N16_GATE_RECORD", str(record))
+
+
+def test_a_passing_gate_is_bound_to_the_head_and_wakes_the_principal(make_env, tmp_path, monkeypatch):
     e = gate_env(make_env, sleep=0.5)
+    head = git("rev-parse", "main", cwd=e.repo).strip()
     r = e.cli("gate", "--task", "T1", "--note", "merge of t1")          # the requester exits at once
     assert r.returncode == 0 and "requested" in r.stdout
+    wait_for_the_run_record(tmp_path, monkeypatch, e.state / "verify" / f"GATE-{head[:12]}.json")
     ev = finished(e)
-    head = git("rev-parse", "main", cwd=e.repo).strip()
     assert ev["verdict"] == "passed" and ev["task"] == "T1" and ev["exit_code"] == 0
     assert ev["head_before"] == ev["head_after"] == head and ev["tree_before"] == ev["tree_after"] == "clean"
     assert ev["summary"] == "1 passed" and ev["note"] == "merge of t1"
