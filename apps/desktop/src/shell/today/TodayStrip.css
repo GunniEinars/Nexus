@@ -1,0 +1,4 @@
+/* N24: the header's "today" line stays one compact row at 1280 px; tokens only (V01). */
+.today-strip { display: inline-flex; align-items: center; gap: var(--s-1); flex-wrap: nowrap; min-width: 0; }
+.today-strip .btn.today-item { height: 28px; padding: 0 var(--s-2); font-size: var(--t-small); white-space: nowrap; }
+.today-strip-note { color: var(--fg-faint); font-size: var(--t-micro); white-space: nowrap; }
