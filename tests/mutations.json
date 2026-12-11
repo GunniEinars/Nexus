@@ -697,8 +697,8 @@
    "id": "review-guard-ignores-worktree-overwrite",
    "guards": "a diff that overwrites a worktree or the index gets the stronger principal review (G1, C3A miss)",
    "file": "src/command_center/review_guard.py",
-   "old": "    (re.compile(r\"read-tree|reset\\s+--hard|",
-   "new": "    (re.compile(r\"NEVER-MATCHES|reset\\s+--hard|",
+   "old": "    (re.compile(r\"read-tree|reset\\s+--hard|\\breset\\b.*-u\\b|checkout\\s+(-f|--force|--\\s)|\\bclean\\s+-[a-z]*f\"),\n",
+   "new": "    (re.compile(r\"(?!x)x\"),\n",
    "tests": [
     "tests/test_review_guard.py::test_c3a_replay_the_worktree_overwrite_gets_the_stronger_review"
    ]
