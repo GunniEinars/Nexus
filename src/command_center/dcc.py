@@ -1635,6 +1635,7 @@ def main(argv: list[str] | None = None) -> int:
     ig.add_argument("project"); ig.add_argument("task")
     ig.add_argument("--into", help="target repository (default: the project repository's origin)")
     ig.add_argument("--dry-run", action="store_true")
+    sub.add_parser("owner-action", help="FINISH_PLAN: one owner action from the app (JSON request on stdin)")
     th = sub.add_parser("terminal-host", help="D90: Low task-sandbox shell inside the desktop's pseudo console")
     th.add_argument("project"); th.add_argument("task")
     ns = ap.parse_args(argv)
@@ -1965,6 +1966,15 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             secret = None  # noqa: F841 - drop the reference
         print(json.dumps(out))
+    elif ns.cmd == "owner-action":  # the desktop's owner_action; the request comes on stdin, never argv
+        sys.path.insert(0, str(HERE))
+        import owner_action
+        refuse_inside_worker("run an owner action")
+        try:
+            req = json.loads(sys.stdin.read(65536) or "{}")
+        except ValueError:
+            req = {}
+        print(json.dumps(owner_action.run(data_root(), req if isinstance(req, dict) else {})))
     elif ns.cmd == "integrate":
         sys.path.insert(0, str(HERE))
         import integrate as ig_mod

@@ -732,6 +732,26 @@
    "tests": [
     "tests/test_targeted_gate.py::test_any_failing_step_fails_the_gate_and_a_passing_run_passes"
    ]
+  },
+  {
+   "id": "owner-push-ignores-behind",
+   "guards": "Push main is refused when main is behind its upstream (never forced, never over others' work)",
+   "file": "src/command_center/owner_action.py",
+   "old": "    if behind:\n        return _result(False, f\"main is {behind}",
+   "new": "    if False:\n        return _result(False, f\"main is {behind}",
+   "tests": [
+    "tests/test_owner_action.py::test_push_main_refuses_when_behind_and_without_upstream"
+   ]
+  },
+  {
+   "id": "owner-switch-unsigned-account",
+   "guards": "the principal is switched only to a signed-in account folder (D166)",
+   "file": "src/command_center/owner_action.py",
+   "old": "    if not (folder / \".credentials.json\").is_file():  # existence only; never read\n",
+   "new": "    if False:  # existence only; never read\n",
+   "tests": [
+    "tests/test_owner_action.py::test_switch_account_needs_a_signed_in_folder_and_never_reads_the_credentials"
+   ]
   }
  ],
  "_equivalent": [

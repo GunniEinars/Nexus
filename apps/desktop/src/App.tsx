@@ -30,6 +30,7 @@ import { MissionControl } from "./views/MissionControl";
 import { PlanView } from "./views/PlanView";
 import { PrincipalWorkspace } from "./views/PrincipalWorkspace";
 import { ProjectsView } from "./views/ProjectsView";
+import { GitCard } from "./projects/gitcard/GitCard";
 import { QualityView } from "./views/QualityView";
 import { RunsView } from "./views/RunsView";  // R14B/D111: RunInspector plus the task's checkpoints
 import { SettingsView } from "./views/SettingsView";
@@ -321,7 +322,10 @@ export function App({ bridge }: { bridge: Bridge }) {
                           snapshot={selected ? snap : null} shortcuts={SHORTCUTS} bridge={bridge} />
           )}
           {section === "projects" && projects && (
-            <ProjectsView projects={projects} selected={selected} bridge={bridge} defaults={snap?.configured ?? null} onOpen={(id) => { openProject(id); setSection("mission"); }} />
+            <>
+              <ProjectsView projects={projects} selected={selected} bridge={bridge} defaults={snap?.configured ?? null} onOpen={(id) => { openProject(id); setSection("mission"); }} />
+              {selected && <div className="page-body"><GitCard key={selected} bridge={bridge} projectId={selected} /></div>}
+            </>
           )}
           {section === "connections" && <ConnectionsView bridge={bridge} />}
           {section === "teambuilder" && selected && <TeamBuilder bridge={bridge} projectId={selected} submit={submit} />}

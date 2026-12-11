@@ -25,6 +25,7 @@
     "allow-terminal-close-project",
     "allow-terminal-close-all",
     "allow-terminal-list",
-    "allow-app-heartbeat"
+    "allow-app-heartbeat",
+    "allow-owner-action"
   ]
 }

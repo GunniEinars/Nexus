@@ -4196,3 +4196,21 @@ never silently using a possibly wrong base.
 - **The full gate stays.** Update NEXUS still requires (or runs) a full clean passing gate of the exact commit
   (pytest, tsc, vitest, cargo; `nexusupdate.FULL_GATE`), and the pre-push guard still demands one (D165).
 - **Mutation.** `targeted-gate-hides-failures`.
+
+## D171 — Owner actions from the app: merge to main, push main, switch the principal's account (G3/G5)
+
+- **Path.** The app's `ownerAction` calls the Tauri command `owner_action` (declared in `build.rs`, granted only to
+  the local main window). It checks the action name and project id and that the arguments are a JSON object, then
+  hands `{"action", "project_id", "args"}` to `dcc owner-action` on standard input only. `owner_action.py` validates
+  again, runs the action and appends an audit line to `<data root>/owner-actions.jsonl` (no secrets). Managed agents
+  are refused (D17/D21).
+- **merge_integration** merges the integration branch into `main` with `integrate_flow` (refuses conflicts, a dirty
+  checked-out `main`, and a `main` that moved since the owner looked).
+- **push_main** runs `git push <remote> refs/heads/main:refs/heads/main` to main's own upstream only: never forced,
+  never another branch, refused when `main` is behind or has nothing new. Sign-in is Git Credential Manager's; NEXUS
+  sees no token. NEXUS's agents still never push owner projects; this is the owner's button.
+- **switch_claude_account** points `principal_claude_config_dir` at `<data root>\claude\<name>` only when that folder
+  exists and holds a sign-in (file existence only; never read).
+- **create_project** is refused with a plain reason until its security review (GitHub repository creation, D168-6).
+  The setup wizard and the accounts panel stay unmounted until their routes and this action are complete (honest UI).
+- **Mutations.** `owner-push-ignores-behind`, `owner-switch-unsigned-account`.

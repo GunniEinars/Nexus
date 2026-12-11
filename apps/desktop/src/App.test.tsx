@@ -320,4 +320,15 @@ describe("wiring of night features", () => {
     fireEvent.click(within(rail).getByRole("button", { name: "Getting started" }));
     expect(await screen.findByText(/Writing a good goal/i)).toBeTruthy();
   });
+
+  it("shows the selected project's repository state on Projects (N05 mounted)", async () => {
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+      gitStateInfo: { p1: { branch: "main", head: "abc1234", dirty_files: 2, remote: { name: "origin", url: "https://example.invalid/r.git" },
+        upstream: "origin/main", ahead: 0, behind: 0, main: { exists: true, ahead_of_integration: 0, behind_integration: 1 },
+        integration: { exists: true, ahead: 1, behind: 0 }, last_fetch_utc: null, errors: [] } } });
+    render(<App bridge={b} />);
+    const rail = await screen.findByRole("navigation", { name: "Sections" });
+    fireEvent.click(within(rail).getByRole("button", { name: "Projects" }));
+    expect(await screen.findByText("Repository state")).toBeTruthy();
+  });
 });
