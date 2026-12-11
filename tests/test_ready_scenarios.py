@@ -68,15 +68,61 @@ def test_r1_configuration_and_git_state_in_the_app(served):  # noqa: F811
 
 # R2, R3 -----------------------------------------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=NOT_YET + " (H1.4: owner approval, local merge to main, owner Push)")
-def test_r2_owner_approval_merges_locally_and_push_needs_confirmation(served):  # noqa: F811
+def owner_action(root: Path, action: str, args: dict, project: str = "proj") -> dict:
+    """The app's owner action, exactly as the desktop launcher sends it: JSON on the launcher's standard input."""
+    env = {k: v for k, v in os.environ.items() if k not in ("ADCC_ROLE", "ADCC_TASK_ID")}
+    env["DCC_DATA_ROOT"] = str(root)
+    r = subprocess.run([sys.executable, str(SRC / "dcc.py"), "owner-action"], capture_output=True, text=True, env=env,
+                       timeout=180, input=json.dumps({"action": action, "project_id": project, "args": args}))
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def integration_project(state: Path, *, owner_edit: bool = False) -> Path:
+    """The served project with NEXUS's work on `nexus/integration` and (optionally) the owner's own commit on main
+    touching the same file, plus a bare remote as main's upstream."""
+    repo = Path(json.loads((state.parent / "command_center.json").read_text(encoding="utf-8"))["repo"])
+    gid = ["-c", "user.name=owner", "-c", "user.email=o@example.invalid"]
+    remote = repo.parent / "remote.git"
+    git("init", "-q", "--bare", "-b", "main", str(remote))
+    git("remote", "add", "origin", str(remote), cwd=repo)
+    git("push", "-q", "-u", "origin", "main", cwd=repo)
+    git("checkout", "-q", "-b", "nexus/integration", cwd=repo)
+    (repo / "README.md").write_text("improved by NEXUS\n", encoding="utf-8")
+    git(*gid, "commit", "-q", "-am", "NEXUS work", cwd=repo)
+    git("checkout", "-q", "main", cwd=repo)
+    if owner_edit:
+        (repo / "README.md").write_text("the owner's own edit\n", encoding="utf-8")
+        git(*gid, "commit", "-q", "-am", "owner work", cwd=repo)
+    for name in ("command_center.json", "project.json"):
+        f = state.parent / name
+        d = json.loads(f.read_text(encoding="utf-8"))
+        d["base_branch"] = "nexus/integration"
+        f.write_text(json.dumps(d), encoding="utf-8")
+    return repo
+
+
+def test_r2_owner_reviews_the_diff_merges_locally_and_pushes_main(served):  # noqa: F811
+    """R2 (merge part, D171): the diff is shown, the owner's merge lands on local main, Push sends main to its own
+    upstream only (the app asks for confirmation before both: MergePanel tests)."""
     srv, s, state = served
-    code, body = post(srv, "/v1/projects/proj/commands",
-                      {"command_id": "desktop-approve-0001", "kind": "owner_approve_merge", "args": {"task": "T1"}})
-    assert code == 202, body
-    code, body = post(srv, "/v1/projects/proj/commands",
-                      {"command_id": "desktop-push-0001", "kind": "owner_push", "args": {"confirmed": False}})
-    assert code == 400 and "confirm" in json.dumps(body)                      # never without confirmation
+    root = state.parent.parent.parent
+    repo = integration_project(state)
+    ms = get(srv, "/v1/projects/proj/merge-status")[1]
+    assert ms["can_merge"] is True and ms["ahead"] == 1
+    diff = get(srv, "/v1/projects/proj/integration-diff")[1]
+    assert [f["path"] for f in diff["files"]] == ["README.md"] and "+improved by NEXUS" in diff["files"][0]["patch"]
+    r = owner_action(root, "merge_integration", {})
+    assert r["ok"] is True, r
+    assert (repo / "README.md").read_text(encoding="utf-8") == "improved by NEXUS\n"
+    r = owner_action(root, "push_main", {})
+    assert r["ok"] is True and r["details"]["remote"] == "origin", r
+    remote_main = subprocess.run(["git", "-C", str(repo.parent / "remote.git"), "rev-parse", "main"],
+                                 capture_output=True, text=True).stdout.strip()
+    assert remote_main == subprocess.run(["git", "-C", str(repo), "rev-parse", "main"], capture_output=True,
+                                         text=True).stdout.strip()
+    audit = (root / "owner-actions.jsonl").read_text(encoding="utf-8")
+    assert '"merge_integration"' in audit and '"push_main"' in audit
 
 
 @pytest.mark.xfail(strict=True, reason=NOT_YET + " (H1.4: reject with a note, rework)")
@@ -147,11 +193,18 @@ def test_r6_update_nexus_from_the_app_without_ids(served, tmp_path):  # noqa: F8
 
 # R13, R14, R15 ----------------------------------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R13: owner commits to main during a mission)")
 def test_r13_owner_work_on_main_is_detected_before_approval(served):  # noqa: F811
+    """R13: the owner's own commit on main conflicting with NEXUS's work is shown in plain words and the merge is
+    refused; main keeps the owner's version (never a silent overwrite)."""
     srv, s, state = served
-    snap = get(srv, "/v1/projects/proj/snapshot")[1]
-    assert "integration_conflict" in snap["git"]
+    root = state.parent.parent.parent
+    repo = integration_project(state, owner_edit=True)
+    ms = get(srv, "/v1/projects/proj/merge-status")[1]
+    assert ms["can_merge"] is False and ms["conflicts"] == ["README.md"] and ms["behind"] == 1
+    assert "changed both on main and by NEXUS" in ms["problem"]
+    r = owner_action(root, "merge_integration", {})
+    assert r["ok"] is False and r["details"]["conflicts"] == ["README.md"]
+    assert (repo / "README.md").read_text(encoding="utf-8") == "the owner's own edit\n"
 
 
 @pytest.mark.xfail(strict=True, reason=NOT_YET + " (R14: sleep or network loss mid-run is shown and parked cleanly)")
