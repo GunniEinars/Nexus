@@ -151,6 +151,29 @@ describe("MergePanel", () => {
     expect(merge.disabled).toBe(true);
   });
 
+  it("never enables the merge over conflicts even when the server says it can merge", async () => {
+    const bridge = bridgeWith({
+      [PROJECT]: status({ can_merge: true, conflicts: ["README.md"], main_dirty: false, problem: null }),
+    }, { [PROJECT]: gitState() });
+    render(<MergePanel bridge={bridge} projectId={PROJECT} />);
+
+    const merge = await screen.findByRole("button", { name: "Merge into main" }) as HTMLButtonElement;
+    expect(merge.disabled).toBe(true);
+    fireEvent.click(merge);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(bridge.data.ownerActionCalls ?? []).toEqual([]);
+  });
+
+  it("does not offer Push main while main is checked out and up to date, with no merge in this session", async () => {
+    render(<MergePanel bridge={bridgeWith({
+      [PROJECT]: status({ ahead: 0, can_merge: false, problem: "Nothing to merge: main already has all of NEXUS's work." }),
+    }, { [PROJECT]: gitState({ branch: "main", ahead: 0, behind: 0 }) })} projectId={PROJECT} />);
+
+    expect(await screen.findByText(changesReadyText(0, "nexus/integration"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Push main" })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
   it("offers Push main when main is ahead of its remote, names the remote and confirms first", async () => {
     const bridge = bridgeWith({
       [PROJECT]: status({ ahead: 0, can_merge: false, problem: "Nothing to merge: main already has all of NEXUS's work." }),
