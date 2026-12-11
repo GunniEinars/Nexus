@@ -1,0 +1,52 @@
+/* G3 integration review: the existing .card, .btn, .muted, .error, .mono and token styles come from the app. */
+
+.review-panel { padding: var(--s-4) var(--s-5); gap: var(--s-3); }
+.review-head { display: flex; flex-direction: column; gap: 2px; }
+.review-loading { display: flex; align-items: center; gap: var(--s-2); margin: 0; }
+.review-empty { margin: 0; padding: var(--s-5); text-align: center; color: var(--fg-muted); }
+
+.review-summary { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-3); }
+.review-totals { font-size: var(--t-small); font-weight: 600; color: var(--fg-strong); font-variant-numeric: tabular-nums; }
+.review-truncated { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md);
+                    border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent); background: var(--amber-soft);
+                    color: var(--fg); font-size: var(--t-small); }
+
+.review-body { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+.review-files { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-raised); padding: var(--s-2); }
+.review-file-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.review-file { display: flex; align-items: baseline; gap: var(--s-2); padding: 5px var(--s-2); border-radius: var(--r-md);
+               font-size: var(--t-small); min-width: 0; }
+.review-file:hover { background: var(--bg-hover); }
+.review-path { min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
+.review-status { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px;
+                 border-radius: var(--r-sm); font-size: var(--text-xs); font-weight: 700; }
+.review-status-added { color: var(--emerald); background: var(--emerald-soft); }
+.review-status-modified { color: var(--amber); background: var(--amber-soft); }
+.review-status-deleted { color: var(--rose); background: var(--rose-soft); }
+.review-status-renamed { color: var(--blue); background: var(--blue-soft); }
+
+.review-diffs { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
+.review-file-diff { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-panel); overflow: hidden; }
+.review-file-head { display: flex; align-items: baseline; gap: var(--s-2); padding: var(--s-2) var(--s-3);
+                    border-bottom: 1px solid var(--line); background: var(--bg-raised); font-size: var(--t-small); }
+.review-file-label { flex: none; color: var(--fg-muted); font-size: var(--t-micro); text-transform: uppercase;
+                     letter-spacing: 0.08em; }
+.review-no-text { margin: 0; padding: var(--s-3); font-size: var(--t-small); }
+
+.review-actions { display: flex; flex-direction: column; gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.review-note { display: flex; flex-direction: column; gap: 4px; }
+.review-note label { font-size: var(--t-small); font-weight: 600; color: var(--fg-strong); }
+.review-note textarea { width: 100%; resize: vertical; min-height: 64px; padding: var(--s-2) var(--s-3);
+                        border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--bg-canvas);
+                        color: var(--fg); }
+.review-buttons { display: flex; justify-content: flex-end; gap: var(--s-2); }
+.review-confirm { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-4);
+                  border: 1px solid var(--line-glow); border-radius: var(--r-md); background: var(--bg-raised); }
+.review-confirm p { margin: 0; font-size: var(--t-small); }
+.review-confirm p:first-child { font-weight: 600; color: var(--fg-strong); }
+.review-confirm .btn { align-self: flex-start; }
+.review-sent { margin: 0; color: var(--emerald); font-size: var(--t-small); }
+
+@media (max-width: 820px) {
+  .review-body { grid-template-columns: minmax(0, 1fr); }
+}

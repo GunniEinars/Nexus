@@ -1,0 +1,26 @@
+/* N47: the owner's action history. Signal 2 tokens only (V01): no colour literal is written here. */
+.owner-actions-panel { display: flex; flex-direction: column; gap: var(--s-3); }
+.owner-actions-panel h2 { margin: 0; font-size: var(--t-heading); color: var(--fg-strong); }
+
+.owner-actions-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+
+.owner-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-raised);
+}
+.owner-action-label { font-weight: 600; color: var(--fg-strong); }
+.owner-action-project { color: var(--fg-muted); font-size: var(--t-small); }
+.owner-action-time { color: var(--fg-faint); font-size: var(--t-micro); font-variant-numeric: tabular-nums; }
+.owner-action-outcome { margin-left: auto; }
+.owner-action-ok { color: var(--emerald); font-weight: 700; }
+.owner-action-refused { color: var(--rose); font-size: var(--t-small); }
+
+@media (max-width: 760px) {
+  .owner-action-outcome { margin-left: 0; flex-basis: 100%; }
+}

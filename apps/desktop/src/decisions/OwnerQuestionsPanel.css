@@ -1,0 +1,37 @@
+/* N40: the principal's parked questions. Signal 2 tokens only (V01): no colour literal is written here. */
+.owner-questions-list { display: flex; flex-direction: column; gap: var(--s-3); }
+
+.owner-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-raised);
+}
+
+.owner-question-title { margin: 0; font-size: var(--t-heading); color: var(--fg-strong); }
+
+.owner-question-date { margin: 0; font-size: var(--t-small); color: var(--fg-muted); }
+
+.owner-question-text { margin: 0; color: var(--fg); line-height: var(--lh-reading); overflow-wrap: anywhere; }
+.owner-question-text.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.owner-question-toggle { align-self: flex-start; }
+.owner-question-answer { align-self: flex-start; }
+
+.owner-questions-answered { margin-top: var(--s-4); }
+.owner-questions-answered > summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+  font-size: var(--t-small);
+  padding: var(--s-2) 0;
+}
+.owner-questions-answered[open] > summary { margin-bottom: var(--s-2); }
