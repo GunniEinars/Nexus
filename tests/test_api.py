@@ -1253,3 +1253,15 @@ def test_toolchain_route_reports_needs_and_refuses_non_folders(served, tmp_path)
     assert code == 200 and "node" in {t["tool"] for t in body["tools"]}
     assert get(srv, "/v1/toolchain?path=relative/x")[0] == 400
     assert get(srv, "/v1/toolchain")[0] == 400
+
+
+def test_owner_action_log_route_lists_the_newest_first_and_skips_bad_lines(served):
+    srv, _, state = served
+    root = state.parent.parent.parent
+    (root / "owner-actions.jsonl").write_text(
+        json.dumps({"time_utc": "2026-12-11T01:00:00Z", "action": "merge_integration", "project": "p", "ok": True,
+                    "message": "Merged"}) + "\nnot json\n" +
+        json.dumps({"time_utc": "2026-12-11T02:00:00Z", "action": "push_main", "project": "p", "ok": False,
+                    "message": "behind"}) + "\n", encoding="utf-8")
+    code, body, _ = get(srv, "/v1/owner-actions")
+    assert code == 200 and [a["action"] for a in body["actions"]] == ["push_main", "merge_integration"]

@@ -32,6 +32,7 @@ import { PrincipalWorkspace } from "./views/PrincipalWorkspace";
 import { ProjectsView } from "./views/ProjectsView";
 import { GitCard } from "./projects/gitcard/GitCard";
 import { MergePanel } from "./merge/MergePanel";
+import { SetupWizard } from "./setup/SetupWizard";
 import { LivenessPanel } from "./liveness/LivenessPanel";
 import { AccountsPanel } from "./accounts/AccountsPanel";
 import { DeepSeekBalance } from "./connections/balance/DeepSeekBalance";
@@ -333,6 +334,7 @@ export function App({ bridge }: { bridge: Bridge }) {
               <ProjectsView projects={projects} selected={selected} bridge={bridge} defaults={snap?.configured ?? null} onOpen={(id) => { openProject(id); setSection("mission"); }} />
               {selected && <div className="page-body"><GitCard key={selected} bridge={bridge} projectId={selected} />
                 <MergePanel key={`merge-${selected}`} bridge={bridge} projectId={selected} /></div>}
+              <div className="page-body"><SetupWizard bridge={bridge} onDone={() => void bridge.projects().then(setProjects).catch(() => undefined)} /></div>
             </>
           )}
           {section === "connections" && <>

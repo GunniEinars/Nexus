@@ -1394,6 +1394,20 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["v1", "update"]:  # CP4: Update NEXUS progress and versions (read-only; started by the owner)
                 import nexusupdate
                 return self._send(200, nexusupdate.info(self.backend.root))
+            if parts == ["v1", "owner-actions"]:  # D171 audit trail of the owner's own actions (read-only)
+                recs = []
+                try:
+                    lines = (self.backend.root / "owner-actions.jsonl").read_text(encoding="utf-8").splitlines()
+                except OSError:
+                    lines = []
+                for line in reversed(lines[-200:]):
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict):
+                        recs.append({k: r.get(k) for k in ("time_utc", "action", "project", "ok", "message")})
+                return self._send(200, {"actions": recs})
             if parts == ["v1", "claude-accounts"]:  # G5: account folders, sign-in state, the active account's windows
                 return self._send(200, self.backend.claude_accounts())
             if parts == ["v1", "toolchain"]:  # G4: what a repository needs and what Low workers have (read-only)
