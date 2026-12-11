@@ -1,0 +1,7 @@
+/* 4.3: the landed card reuses the panel and definition-list primitives; only the folder row needs room for its
+   copy button, and a long Windows path must wrap rather than clip the button away. */
+.landed-card .kv dd {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); overflow: visible;
+}
+.landed-card .kv dd .mono { min-width: 0; overflow-wrap: anywhere; }
+.landed-card > .panel-body > p { margin: var(--s-3) 0 0; }
