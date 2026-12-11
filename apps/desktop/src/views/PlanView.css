@@ -140,7 +140,6 @@
 .plan-card-deps { color: var(--fg-muted); overflow-wrap: anywhere; }
 .plan-reasons { margin: 2px 0 0; padding: var(--s-2) var(--s-2) var(--s-2) var(--s-5); border-radius: var(--r-sm); background: var(--amber-soft);
                 color: var(--fg); font-size: var(--t-small); }
-.plan-card .waiting-note { margin: 0; font-size: var(--t-small); }
 
 /* ---------- plan holds (D66): a wait for owner approval, not an ordinary HOLD ---------- */
 .pv-plan-held { --tone: var(--indigo); --tone-soft: var(--indigo-soft); }
