@@ -61,3 +61,15 @@ build before I approve):
 STANDING (keep): record date/estimate changes as dated addenda, not
 edits; ask me only what only I can do; no building before I approve
 the order.
+
+APPEND (owner, Fri 11 Dec 13:32):
+OBSERVED 13:32 while the principal is parked until Mon 09:00 UTC (weekly
+reserve, 98%): Mission Control shows no banner and says "Idle", "Everyone
+is idle — ready for the next mission", with "Start a mission" fully
+enabled. Nothing says the principal is parked or until when. A mission
+sent now would sit unread. Add to the plan's silent-stall requirements
+and acceptance tests: a parked principal is shown on Mission Control and
+Principal as "Parked until <time> (reason)", the idle text must not say
+"ready", and Start a mission / Autopilot either warns or queues
+explicitly ("will start at <time>"). Also explain on Monday why R03 shows
+HOLD again after its rerun handed back.
