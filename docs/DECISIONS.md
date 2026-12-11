@@ -4181,3 +4181,18 @@ never silently using a possibly wrong base.
   blocking) and the legitimate path (a mounted UI change gets no finding).
 - **Mutations.** `review-guard-ignores-worktree-overwrite`, `review-guard-test-imports-mount`,
   `review-findings-not-in-principal-prompt`.
+
+## D170 — Targeted merge gates (G2)
+
+- **Why.** Merge gates ran the whole suite (13–20 min) and held the host heavy lane, so worker sandboxes, principal
+  reproductions and the next merge all waited (night of 2026-12-10/11: the gate was the bottleneck).
+- **What.** `targeted_gate.py` runs in the gate's fresh Low clone of the merged head: the files the merge brought in
+  (`HEAD^1..HEAD`) go to `test_select` (N09); it runs the selected pytest files plus the smoke set
+  (`test_docs_integrity`, `test_mutation_catalogue`), and for desktop changes the selected vitest files and
+  `tsc --noEmit`. A core file (`orch`, `api`, `store`, `commands`, `dcc`, `contracts`, `conftest`, the bridge), a
+  package file or more than 25 changed files runs the complete suite. Any failing step fails the gate.
+- **Wiring.** A project opts in through its `merge_gate` setting (`<state>/config.json`, argv
+  `[<service python>, "src/command_center/targeted_gate.py"]`); without it the full suite runs as before.
+- **The full gate stays.** Update NEXUS still requires (or runs) a full clean passing gate of the exact commit
+  (pytest, tsc, vitest, cargo; `nexusupdate.FULL_GATE`), and the pre-push guard still demands one (D165).
+- **Mutation.** `targeted-gate-hides-failures`.

@@ -722,6 +722,16 @@
    "tests": [
     "tests/test_review_guard.py::test_the_principal_prompt_carries_the_findings_for_finished_tasks"
    ]
+  },
+  {
+   "id": "targeted-gate-hides-failures",
+   "guards": "the targeted merge gate fails when any of its steps fails (G2)",
+   "file": "src/command_center/targeted_gate.py",
+   "old": "        worst = worst or code\n",
+   "new": "        worst = code\n",
+   "tests": [
+    "tests/test_targeted_gate.py::test_any_failing_step_fails_the_gate_and_a_passing_run_passes"
+   ]
   }
  ],
  "_equivalent": [
