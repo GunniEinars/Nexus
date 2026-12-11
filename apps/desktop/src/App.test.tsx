@@ -330,5 +330,6 @@ describe("wiring of night features", () => {
     const rail = await screen.findByRole("navigation", { name: "Sections" });
     fireEvent.click(within(rail).getByRole("button", { name: "Projects" }));
     expect(await screen.findByText("Repository state")).toBeTruthy();
+    expect((await screen.findAllByText("Merge to main")).length).toBeGreaterThan(0);  // N02 mounted
   });
 });
