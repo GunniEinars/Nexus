@@ -734,6 +734,16 @@
    ]
   },
   {
+   "id": "review-guard-block-comment-swallows-code",
+   "guards": "a line opening a block comment is prose only when nothing follows the closing */; code after it still fires (N36 fix 1)",
+   "file": "src/command_center/review_guard.py",
+   "old": "    if s.startswith(\"/*\"):\n        end = s.find(\"*/\")\n        return end == -1 or not s[end + 2:].strip()\n",
+   "new": "    if s.startswith(\"/*\"):\n        return True\n",
+   "tests": [
+    "tests/test_review_guard.py::test_ts_private_fields_and_code_after_comments_still_fire"
+   ]
+  },
+  {
    "id": "targeted-gate-hides-failures",
    "guards": "the targeted merge gate fails when any of its steps fails (G2)",
    "file": "src/command_center/targeted_gate.py",

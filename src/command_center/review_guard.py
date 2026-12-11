@@ -52,6 +52,7 @@ _TEST_PATH_RE = re.compile(
     r"(^|/)(?:tests?|__tests__)/|(^|/)test_[A-Za-z0-9_]+\.(?:py|tsx?|jsx?)$|\.(?:test|spec)\.[A-Za-z0-9]+$",
     re.I)
 _LITERAL_RE = re.compile(r"""^(?:[rRbBuU]{0,2})(?P<q>\"\"\"|'''|\"|')(?P<body>.*)(?P=q)$""", re.S)
+_JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 
 CHECKLIST = """\
 - Name the test that fails without this change, run it on the base branch (or with the change reverted) and quote the
@@ -95,12 +96,13 @@ def _is_test_path_literal(text: str) -> bool:
     return body is not None and bool(_TEST_PATH_RE.search(body))
 
 
-def _comment_or_docstring(text: str, state: dict) -> bool:
+def _comment_or_docstring(path: str, text: str, state: dict) -> bool:
     """True when the added line is only prose: a comment, a docstring line, or a test-file path literal.
 
     `state["doc"]` carries an open triple-quoted string across consecutive added lines (reset at each hunk by the
     caller), so a docstring body does not trigger the privilege/secret rule. Code lines -- including a code line with
-    a trailing comment -- are never prose, so a real use of `icacls`, `token =` or `get_secret(` still fires.
+    a trailing comment, a TS/JS `#private` field, or code after a closed block comment -- are never prose, so a real
+    use of `icacls`, `token =` or `get_secret(` still fires.
     """
     s = text.strip()
     if not s:
@@ -109,7 +111,16 @@ def _comment_or_docstring(text: str, state: dict) -> bool:
         if any(q in s for q in _TRIPLES):
             state["doc"] = False
         return True
-    if s.startswith(("#", "//", "/*", "*/")):
+    if s.startswith("//"):
+        return True
+    if s.startswith("/*"):
+        end = s.find("*/")
+        return end == -1 or not s[end + 2:].strip()
+    if s.startswith("*/"):
+        return not s[2:].strip()
+    if s.startswith("#"):
+        if path.lower().endswith(_JS_SUFFIXES):
+            return len(s) == 1 or s[1].isspace() or s[1] == "!"  # `#private` is TS/JS code, not a comment
         return True
     if re.match(r"^\*(?:\s|/|$)", s):  # a C-style block comment continuation
         return True
@@ -151,7 +162,7 @@ def risk_reasons(changed: list[str], added_lines: list) -> list[str]:
             if path != last_path:
                 state = {"doc": False}
                 last_path = path
-            prose = _comment_or_docstring(line, state)
+            prose = _comment_or_docstring(path, line, state)
         for rx, why in RISKY_LINES:
             key = (path, why)
             if key in seen or (prose and why == PRIVILEGE_REASON):
@@ -238,7 +249,7 @@ def _added_lines_with_path(diff_text: str) -> list[tuple[str, str, bool]]:
             path = _diff_path(line[4:])
         elif line.startswith("+") and not line.startswith("+++"):
             text = line[1:]
-            out.append((path, text, _comment_or_docstring(text, state)))
+            out.append((path, text, _comment_or_docstring(path, text, state)))
     return out
 
 

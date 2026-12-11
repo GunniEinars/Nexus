@@ -121,6 +121,32 @@ def test_the_privilege_filter_does_not_hide_destructive_rules_in_prose():
         assert rg.risk_reasons([], [line]), line
 
 
+def test_ts_private_fields_and_code_after_comments_still_fire():
+    """N36 fix 1: `#name` in TS/JS is code, and anything after a closing block comment is code."""
+    for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
+        reasons = rg.risk_reasons([], [(f"app{ext}", "#token = getSecret();")])
+        assert any(f"app{ext}: " in r and "privilege, labels or secrets" in r for r in reasons), ext
+    for path, line in [("app.ts", "#token = getSecret();"),
+                       ("app.ts", "/* note */ const token = getSecret();"),
+                       ("app.ts", "*/ icacls(path, '/grant');")]:
+        reasons = rg.risk_reasons([], [(path, line)])
+        assert any(r.startswith(f"{path}: ") and "privilege, labels or secrets" in r for r in reasons), line
+
+
+def test_comment_prose_stays_silent():
+    """D26 other way: real comments, block-comment prose and Python comments do not fire the privilege rule."""
+    silent = [("app.ts", "// the token is read elsewhere"),
+              ("app.ts", "/* the token */"),
+              ("app.ts", "/* opening a block"),
+              ("app.ts", " * continuation token"),
+              ("app.ts", "*/"),
+              ("app.ts", "# token comment"),
+              ("app.ts", "#!/usr/bin/env node"),
+              ("src/command_center/x.py", "# a python token comment")]
+    for path, line in silent:
+        assert rg.risk_reasons([], [(path, line)]) == [], (path, line)
+
+
 def test_a_real_privilege_use_still_fires():
     """D26: a code line that really uses the words still gets the finding (this kills the comment-filter mutation)."""
     for code in ["subprocess.run(['icacls', path])",
