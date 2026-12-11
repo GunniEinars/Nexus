@@ -752,6 +752,16 @@
    "tests": [
     "tests/test_owner_action.py::test_switch_account_needs_a_signed_in_folder_and_never_reads_the_credentials"
    ]
+  },
+  {
+   "id": "owner-create-github-not-refused",
+   "guards": "creating a GitHub repository from the app is refused until its security review (D168-6), before anything is created",
+   "file": "src/command_center/owner_action.py",
+   "old": "    if args.get(\"github_private_repo\"):\n",
+   "new": "    if False:\n",
+   "tests": [
+    "tests/test_owner_action.py::test_invalid_requests_are_refused_and_audited"
+   ]
   }
  ],
  "_equivalent": [

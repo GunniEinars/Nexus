@@ -4214,3 +4214,16 @@ never silently using a possibly wrong base.
 - **create_project** is refused with a plain reason until its security review (GitHub repository creation, D168-6).
   The setup wizard and the accounts panel stay unmounted until their routes and this action are complete (honest UI).
 - **Mutations.** `owner-push-ignores-behind`, `owner-switch-unsigned-account`.
+
+## D172 — Project setup from the app (R1, R1c; G4)
+
+- The owner action `create_project` (D171 path) registers an existing Git repository, clones an `https://` or `git@`
+  URL (Git Credential Manager signs in; no other scheme), or creates a brand-new project (`newproject`), always into
+  a folder the owner names.
+- It creates the integration branch (default `nexus/integration`) from the current branch when missing and registers
+  the project with the launcher's own `project_init` (owner-authorized roots, Low workers by default, DeepSeek
+  workers, Opus principal, two workers). The owner's build and test commands are stored; the automatic principal is
+  turned on only when asked.
+- GitHub repository creation (D168-6) is refused before anything is created until its own security work is done
+  (token from GCM for one call, never stored).
+- Mutation: `owner-create-github-not-refused`.

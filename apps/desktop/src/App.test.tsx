@@ -331,6 +331,7 @@ describe("wiring of night features", () => {
     fireEvent.click(within(rail).getByRole("button", { name: "Projects" }));
     expect(await screen.findByText("Repository state")).toBeTruthy();
     expect((await screen.findAllByText("Merge to main")).length).toBeGreaterThan(0);  // N02 mounted
+    expect((await screen.findAllByText("Set up a project")).length).toBeGreaterThan(0);  // N04 mounted (D172)
     fireEvent.click(within(rail).getByRole("button", { name: "Team" }));
     expect((await screen.findAllByText("Who is active")).length).toBeGreaterThan(0);  // N15 mounted
     fireEvent.click(within(rail).getByRole("button", { name: "Connections" }));
