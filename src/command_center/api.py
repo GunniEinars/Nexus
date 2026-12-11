@@ -417,29 +417,31 @@ class Backend:
             return r.returncode, (r.stdout or "") + (r.stderr or "")
         return toolchain.info(Path(path), list(dict.fromkeys(dirs)), runner)
 
-    _balance_cache: tuple[float, dict] | None = None
-
-    def deepseek_balance(self) -> dict:
-        """G7 (contract DeepSeekBalance): DeepSeek's own balance answer, fetched here with the owner's stored key
-        (credstore, DPAPI). The key never leaves this function; the result is cached for 5 minutes."""
-        import credstore
-        import deepseek_balance
-        import urllib.error
-        import urllib.request
-        now = time.time()
-        if Backend._balance_cache and now - Backend._balance_cache[0] < 300:
-            return Backend._balance_cache[1]
-
-        def http_get(url, headers, timeout_s):
+    def deepseek_balance(self, max_age_s: float = 300) -> dict:
+        """G7 (contract DeepSeekBalance): the key-free answer the launcher writes (`dcc provider balance deepseek`,
+        which alone uses the owner's stored key; R22GO: this process never loads keys). A missing or stale file is
+        refreshed by running the launcher once (bounded)."""
+        import subprocess
+        import sys
+        f = self.root / "providers" / "deepseek-balance.json"
+        try:
+            fresh = time.time() - f.stat().st_mtime < max_age_s
+        except OSError:
+            fresh = False
+        if not fresh:
+            env = {k: v for k, v in os.environ.items() if k not in ("ADCC_ROLE", "ADCC_TASK_ID")}
+            env["DCC_DATA_ROOT"] = str(self.root)
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout_s) as r:
-                    return r.status, r.read(65536).decode("utf-8", "replace")
-            except urllib.error.HTTPError as exc:
-                return exc.code, ""
-        out = deepseek_balance.fetch(lambda: credstore.get_secret(self.root, "deepseek"), http_get,
-                                     lambda: datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
-        Backend._balance_cache = (now, out)
-        return out
+                subprocess.run([sys.executable, str(Path(__file__).with_name("dcc.py")), "provider", "balance",
+                                "deepseek"], capture_output=True, timeout=30, env=env, stdin=subprocess.DEVNULL,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except (OSError, subprocess.SubprocessError):
+                pass
+        try:
+            return json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"available": None, "balances": [], "checked_utc": None,
+                    "error": "The balance could not be checked just now."}
 
     def liveness(self, pid: str, window_s: float = 1.0) -> dict:
         """G6 (contract LivenessInfo): what is working, quiet, stalled or parked right now, from the task registry,

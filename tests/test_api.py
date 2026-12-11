@@ -1212,12 +1212,13 @@ def test_claude_accounts_route_shows_sign_in_and_the_active_windows_without_read
     assert "NEVER-SHOWN" not in json.dumps(body)
 
 
-def test_deepseek_balance_route_never_returns_the_key(served, monkeypatch):
+def test_deepseek_balance_is_fetched_by_the_launcher_and_served_without_the_key(served, monkeypatch):
+    """G7 + R22GO: only the launcher uses the stored key; it writes a key-free answer the API serves."""
     import credstore
     import urllib.request
-    srv, _, _ = served
-    api.Backend._balance_cache = None
-    monkeypatch.setattr(credstore, "get_secret", lambda root, name: "sk-test-SECRET-KEY-123" if name == "deepseek" else None)
+    srv, _, state = served
+    root = state.parent.parent.parent
+    monkeypatch.setattr(credstore, "get_secret", lambda r, name: "sk-test-SECRET-KEY-123" if name == "deepseek" else None)
     seen = {}
 
     class Resp:
@@ -1237,11 +1238,12 @@ def test_deepseek_balance_route_never_returns_the_key(served, monkeypatch):
         seen["auth"] = req.get_header("Authorization")
         return Resp()
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    code, body, _ = get(srv, "/v1/providers/deepseek/balance")
-    assert code == 200 and body["available"] is True and body["balances"] == [{"currency": "USD", "total": "7.42"}]
-    assert seen["auth"] == "Bearer sk-test-SECRET-KEY-123"             # used for the call only
-    assert "SECRET" not in json.dumps(body)
-    api.Backend._balance_cache = None
+    out = dcc.provider_balance(root)
+    assert seen["auth"] == "Bearer sk-test-SECRET-KEY-123" and out["balances"] == [{"currency": "USD", "total": "7.42"}]
+    cached = (root / "providers" / "deepseek-balance.json").read_text(encoding="utf-8")
+    assert "SECRET" not in cached
+    code, body, _ = get(srv, "/v1/providers/deepseek/balance")              # fresh file: served, nothing spawned
+    assert code == 200 and body["available"] is True and "SECRET" not in json.dumps(body)
 
 
 def test_toolchain_route_reports_needs_and_refuses_non_folders(served, tmp_path):
