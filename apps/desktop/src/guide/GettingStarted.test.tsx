@@ -6,8 +6,14 @@ afterEach(cleanup);
 
 const SECTION_HEADINGS = [
   "First steps",
+  "Setting up a project",
+  "Reviewing and merging",
   "Writing a good goal",
   "Overnight runs and limits",
+  "Who is active on Team",
+  "Claude accounts and the weekly reserve",
+  "DeepSeek balance",
+  "The morning check",
   "In the morning",
   "Keeping NEXUS up to date",
   "If something looks wrong",
@@ -39,6 +45,58 @@ describe("GettingStarted", () => {
     expect(body).toMatch(/Connections/);
     expect(body).toMatch(/Claude Code and DeepSeek both show as connected/);
     expect(body).toMatch(/Principal view/);
+  });
+
+  it("explains setting up a project", () => {
+    const body = text();
+    expect(body).toMatch(/Projects and choose Set up a project/);
+    expect(body).toMatch(/an existing folder already on this computer/);
+    expect(body).toMatch(/a clone of a repository from its web address/);
+    expect(body).toMatch(/a brand-new project/);
+    expect(body).toMatch(/integration branch/);
+    expect(body).toMatch(/automatic principal starts with the project/);
+  });
+
+  it("explains reviewing and merging", () => {
+    const body = text();
+    expect(body).toMatch(/Projects to see the repository state/);
+    expect(body).toMatch(/Merge to main brings NEXUS's work into your main branch/);
+    expect(body).toMatch(/NEXUS never merges into main and never pushes to your remote by itself/);
+    expect(body).toMatch(/Your merge and your push each ask for confirmation first/);
+  });
+
+  it("explains what Who is active means on Team", () => {
+    const body = text();
+    expect(body).toMatch(/"Who is active" list shows the principal and any workers/);
+    expect(body).toMatch(/Working: the run is making progress now/);
+    expect(body).toMatch(/Quiet: the run is still alive but has nothing new to report/);
+    expect(body).toMatch(/Stalled: there has been no progress for a while/);
+    expect(body).toMatch(/Parked: the run is waiting out a Claude limit/);
+  });
+
+  it("explains Claude accounts and the weekly reserve", () => {
+    const body = text();
+    expect(body).toMatch(/Open Connections to see each Claude account/);
+    expect(body).toMatch(/five-hour and weekly limits/);
+    expect(body).toMatch(/weekly reserve is the point you set, shown as a percentage/);
+    expect(body).toMatch(/"Use for the principal" switches the account for the next principal run/);
+    expect(body).toMatch(/a run already in progress is never interrupted/);
+  });
+
+  it("explains the DeepSeek balance", () => {
+    const body = text();
+    expect(body).toMatch(/Open Connections to see the DeepSeek balance/);
+    expect(body).toMatch(/DeepSeek is prepaid credit/);
+    expect(body).toMatch(/A low balance is called out there/);
+    expect(body).toMatch(/The key stays on this computer and is never shown/);
+  });
+
+  it("explains the morning check", () => {
+    const body = text();
+    expect(body).toMatch(/morning report tells you what happened while you were away/);
+    expect(body).toMatch(/What ran overnight, with the tests that passed/);
+    expect(body).toMatch(/What was sent back for you to look at/);
+    expect(body).toMatch(/What waits for you: the questions the team set aside/);
   });
 
   it("explains how to write a good goal", () => {
