@@ -110,7 +110,7 @@ describe("MorningView", () => {
     expect(await screen.findByText("Some checks need a newer NEXUS")).toBeTruthy();
     expect(await screen.findByText("Morning reports need a newer NEXUS")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText("Questions waiting for you will appear here.")).toBeTruthy();
+    expect(await screen.findByText("Questions waiting for you need a newer NEXUS")).toBeTruthy();
   });
 
   // The decisions folder (N40's OwnerQuestionsPanel) is not in this checkout, so the page keeps a passive questions
@@ -120,7 +120,7 @@ describe("MorningView", () => {
   it("accepts onAnswer for the questions slot and calls nothing on load", async () => {
     const { onAnswer } = show(bridgeWith());
 
-    expect(await screen.findByText("Questions waiting for you will appear here.")).toBeTruthy();
+    expect(await screen.findByText("Questions waiting for you need a newer NEXUS")).toBeTruthy();
     const headings = Array.from(document.querySelectorAll(".morning-view h2"))
       .map((heading) => heading.textContent);
     expect(headings[0]).toBe("Waiting on you");

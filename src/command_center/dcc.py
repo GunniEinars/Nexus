@@ -455,6 +455,31 @@ sys.exit(subprocess.call([sys.executable, str(root / "runtime" / rid / "src" / "
 
 
 # ------------------------------------------------------------------ CP4: Update NEXUS / Roll back (nexusupdate.py)
+def provider_balance(root: Path) -> dict:
+    """G7: DeepSeek's balance answer fetched with the owner's stored key (credstore, DPAPI) and written, without the
+    key, to `<data root>/providers/deepseek-balance.json` for the API to serve (R22GO: the API never loads keys)."""
+    sys.path.insert(0, str(HERE))
+    import credstore
+    import deepseek_balance
+    import urllib.error
+    import urllib.request
+
+    def http_get(url, headers, timeout_s):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout_s) as r:
+                return r.status, r.read(65536).decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            return exc.code, ""
+    out = deepseek_balance.fetch(lambda: credstore.get_secret(root, "deepseek"), http_get,
+                                 lambda: datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    f = root / "providers" / "deepseek-balance.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(out), encoding="utf-8")
+    os.replace(tmp, f)
+    return out
+
+
 def nexus_source() -> Path:
     """The canonical NEXUS checkout updates come from: `<data root>/config.json` `nexus_source`, else the source the
     promoted runtime was snapshotted from, else this file's own checkout."""
@@ -1608,6 +1633,8 @@ def main(argv: list[str] | None = None) -> int:
     pvx.add_parser("holds")
     pvr = pvx.add_parser("resume", help="owner only, audited: after a top-up, release the hold and the parked tasks")
     pvr.add_argument("provider"); pvr.add_argument("--reason", default="owner topped up")
+    pvb = pvx.add_parser("balance", help="G7: ask DeepSeek for the balance with the stored key; writes a key-free file")
+    pvb.add_argument("provider", choices=["deepseek"])
     aut = sub.add_parser("autonomy", help="D139: pause or resume all autonomy (every project and principal)")
     aut.add_argument("op", choices=["pause", "resume", "status"]); aut.add_argument("--reason", default="")
     gtx = sub.add_parser("gate", help="D144: the full test gate, serially, under the host heavy lane").add_subparsers(dest="op", required=True)
@@ -1911,6 +1938,9 @@ def main(argv: list[str] | None = None) -> int:
         import credit
         if ns.op == "holds":
             print(json.dumps({"holds": credit.holds(data_root())}, indent=2))
+            return 0
+        if ns.op == "balance":  # G7: the key is used here, in the launcher, never in the API process (R22GO)
+            print(json.dumps(provider_balance(data_root())))
             return 0
         refuse_inside_worker("resume a provider")  # D148: the owner's action after a top-up
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", ns.provider):

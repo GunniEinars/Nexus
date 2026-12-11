@@ -6,7 +6,7 @@ import { CreditBanner } from "./shell/CreditBanner";
 import { AlertBanner } from "./shell/AlertBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, BookOpen, Bot, ChartColumn, CirclePlay, FolderKanban, Gauge, LayoutDashboard, MessagesSquare, Moon, Network, OctagonX,
-  Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, SquareTerminal, Users, UsersRound, Waves } from "lucide-react";
+  Pause, PanelLeft, Plug, Play, Power, RotateCcw, ScanEye, Settings, Square, SquareTerminal, Sunrise, Users, UsersRound, Waves } from "lucide-react";
 import type { Bridge } from "./api/bridge";
 import type { ProjectSummary } from "./api/types";
 import { HealthBar } from "./components/HealthBar";
@@ -33,6 +33,13 @@ import { ProjectsView } from "./views/ProjectsView";
 import { GitCard } from "./projects/gitcard/GitCard";
 import { MergePanel } from "./merge/MergePanel";
 import { SetupWizard } from "./setup/SetupWizard";
+import { TodayStrip } from "./shell/today/TodayStrip";
+import { DiscoveryNotice } from "./shell/discovery/useAutoDiscovery";
+import { MissionReadiness } from "./principal/readiness/MissionReadiness";
+import { LandedCard } from "./projects/landed/LandedCard";
+import { ReviewPanel } from "./review2/ReviewPanel";
+import { OwnerActionsPanel } from "./audit/OwnerActionsPanel";
+import { MorningView } from "./views/morning/MorningView";
 import { LivenessPanel } from "./liveness/LivenessPanel";
 import { AccountsPanel } from "./accounts/AccountsPanel";
 import { DeepSeekBalance } from "./connections/balance/DeepSeekBalance";
@@ -73,6 +80,7 @@ export const SECTIONS = [
   { id: "usage", label: "Usage", icon: Gauge, group: "Operate", subtitle: "Tokens and reported cost, per run, task and provider" },
   // Appended likewise (owner request GETTING STARTED); the sidebar groups it with Workspace.
   { id: "guide", label: "Getting started", icon: BookOpen, group: "Workspace", subtitle: "First steps, good goals, overnight runs and the morning check" },
+  { id: "morning", label: "Morning check", icon: Sunrise, group: "Operate", subtitle: "What waits for you and what happened overnight" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -246,6 +254,8 @@ export function App({ bridge }: { bridge: Bridge }) {
               ? <>{selectedProject.name ?? selectedProject.id} · {status.detail}</> : current.subtitle}</div>
           </div>
           <div className="page-actions">
+            {selected && snap && <TodayStrip bridge={bridge} projectId={selected} snapshot={snap}
+                                             onOpen={(s) => setSection(s as typeof section)} />}
             <button className="search-btn" onClick={() => setPaletteOpen(true)} aria-label="Search and commands">
               <span>Search or run a command…</span><kbd className="kbd">Ctrl K</kbd>
             </button>
@@ -256,6 +266,7 @@ export function App({ bridge }: { bridge: Bridge }) {
         <GateBanner bridge={bridge} />
         <CreditBanner bridge={bridge} />
         <AlertBanner bridge={bridge} />
+        {apiReachable === true && <DiscoveryNotice bridge={bridge} />}
         {snap?.auth_hold && (
           <div role="alert" className="banner banner-rose"><strong>Auth hold — principal activations halted:</strong> <span>{snap.auth_hold}</span>
             <button className="btn ghost" onClick={() => setOpsOpen(true)}>Diagnostics</button></div>
@@ -286,8 +297,11 @@ export function App({ bridge }: { bridge: Bridge }) {
               {section === "mission" && <MissionControl snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
                                                         bridge={bridge} projectId={selected} status={status}
                                                         onOpen={(v) => setSection(v)} onOpenOps={() => setOpsOpen(true)} />}
-              {section === "principal" && <PrincipalWorkspace bridge={bridge} projectId={selected} snapshot={snap}
-                                                              liveTick={project.status.lastSeq} submit={submit} events={project.events} />}
+              {section === "principal" && <>
+                <div className="page-body"><MissionReadiness bridge={bridge} projectId={selected} snapshot={snap} /></div>
+                <PrincipalWorkspace bridge={bridge} projectId={selected} snapshot={snap}
+                                    liveTick={project.status.lastSeq} submit={submit} events={project.events} />
+              </>}
               {section === "plan" && <div className="page-body"><PlanView snapshot={snap} events={project.events} /></div>}
               {section === "runs" && (
                 <div className="runs-split">
@@ -321,6 +335,8 @@ export function App({ bridge }: { bridge: Bridge }) {
               {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
               {section === "usage" && <div className="page-body"><UsageView events={project.events} bridge={bridge} projectId={selected} /></div>}
               {section === "guide" && <div className="page-body"><GettingStarted /></div>}
+              {section === "morning" && <div className="page-body"><MorningView bridge={bridge} projectId={selected} snapshot={snap}
+                onAnswer={() => setSection("principal")} onOpen={(s) => setSection(s as typeof section)} /></div>}
               {section === "terminal" && <TerminalView bridge={terminalBridge} projectId={selected} snapshot={snap}
                                                         onOpenRuns={() => setSection("runs")} />}
             </>
@@ -332,9 +348,12 @@ export function App({ bridge }: { bridge: Bridge }) {
           {section === "projects" && projects && (
             <>
               <ProjectsView projects={projects} selected={selected} bridge={bridge} defaults={snap?.configured ?? null} onOpen={(id) => { openProject(id); setSection("mission"); }} />
-              {selected && <div className="page-body"><GitCard key={selected} bridge={bridge} projectId={selected} />
+              {selected && <div className="page-body"><LandedCard key={`landed-${selected}`} bridge={bridge} projectId={selected} />
+                <ReviewPanel key={`review-${selected}`} bridge={bridge} projectId={selected} />
+                <GitCard key={selected} bridge={bridge} projectId={selected} />
                 <MergePanel key={`merge-${selected}`} bridge={bridge} projectId={selected} /></div>}
-              <div className="page-body"><SetupWizard bridge={bridge} onDone={() => void bridge.projects().then(setProjects).catch(() => undefined)} /></div>
+              <div className="page-body"><SetupWizard bridge={bridge} onDone={() => void bridge.projects().then(setProjects).catch(() => undefined)} />
+                <OwnerActionsPanel bridge={bridge} /></div>
             </>
           )}
           {section === "connections" && <>
