@@ -33,8 +33,8 @@ owner trial is measured. The lead engineer can sign the CP11 statement.
 ## 3. Critical path and dates (estimates)
 
 G1 + G2 (tonight and tomorrow) → G3 and G4 in parallel (2–3 days) → G5–G7 alongside → G8 (1–2 days) → G11.
-- **Thin slice usable on the owner's own projects** (G3 + G4): about **Tue 15 Dec** (weekday corrected 11 Dec: 14 Dec 2026 is a Monday; superseded by docs/plan/APP_VISION_GAP.md).
-- **"Ready" (CP11):** about **Sat 19 Dec** (weekday corrected), range 17–23 Dec; superseded by docs/plan/APP_VISION_GAP.md.
+- **Thin slice usable on the owner's own projects** (G3 + G4): about **Mon 15 Dec**.
+- **"Ready" (CP11):** about **Fri 19 Dec**, range 17–23 Dec.
 
 ## 4. Tonight's worker backlog (registered on HOLD until "GO")
 
