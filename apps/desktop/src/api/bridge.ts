@@ -121,6 +121,10 @@ export interface MorningReport {
   usage: UsageReport | null;
   hours_unattended: number | null;
 }
+/** `GET /v1/projects/{id}/owner-decisions` (read-only): the questions the principal parked for the owner
+ *  (`<state>/owner-decisions.md`), newest first. `answered` when a later answer names the question. */
+export interface OwnerQuestion { id: string; date: string | null; title: string; text: string; answered: boolean }
+export interface OwnerQuestions { questions: OwnerQuestion[] }
 
 /** D148: a provider that refused for lack of credit; `GET /v1/provider-holds` (read-only). */
 export interface ProviderHold {
@@ -235,6 +239,7 @@ export interface Bridge {
   claudeAccounts(): Promise<ClaudeAccountsInfo | null>;
   deepseekBalance(): Promise<DeepSeekBalance | null>;
   morningReport(projectId: string, sinceUtc?: string): Promise<MorningReport | null>;
+  ownerQuestions(projectId: string): Promise<OwnerQuestions | null>;
   /** D148: providers out of credit (dispatch to them paused). An older API resolves to null. */
   providerHolds(): Promise<ProviderHoldsInfo | null>;
   /** D152/D154: owner alerts. An older API resolves to null. */
@@ -562,6 +567,9 @@ export class TauriBridge implements Bridge {
   morningReport(projectId: string, sinceUtc?: string): Promise<MorningReport | null> {
     const q = sinceUtc ? `?since=${encodeURIComponent(sinceUtc)}` : "";
     return this.getOrNull<MorningReport>(`/v1/projects/${assertProjectId(projectId)}/morning-report${q}`);
+  }
+  ownerQuestions(projectId: string): Promise<OwnerQuestions | null> {
+    return this.getOrNull<OwnerQuestions>(`/v1/projects/${assertProjectId(projectId)}/owner-decisions`);
   }
 
   providerHolds(): Promise<ProviderHoldsInfo | null> {
@@ -917,6 +925,7 @@ export class FakeBridge implements Bridge {
                              claudeAccountsInfo?: ClaudeAccountsInfo | null;
                              deepseekBalanceInfo?: DeepSeekBalance | null;
                              morningReportInfo?: Record<string, MorningReport | null>;
+                             ownerQuestionsInfo?: Record<string, OwnerQuestions | null>;
                              /** the answer the fake gives to ownerAction (default ok); every call is recorded */
                              ownerActionResult?: OwnerActionResult;
                              ownerActionCalls?: { action: OwnerAction; args: Record<string, unknown>; projectId?: string }[];
@@ -1126,6 +1135,9 @@ export class FakeBridge implements Bridge {
   async deepseekBalance(): Promise<DeepSeekBalance | null> { return this.data.deepseekBalanceInfo ?? null; }
   async morningReport(projectId: string, _sinceUtc?: string): Promise<MorningReport | null> {
     return this.data.morningReportInfo?.[projectId] ?? null;
+  }
+  async ownerQuestions(projectId: string): Promise<OwnerQuestions | null> {
+    return this.data.ownerQuestionsInfo?.[projectId] ?? null;
   }
   async providerHolds(): Promise<ProviderHoldsInfo | null> {
     return this.data.providerHoldsInfo ?? null;
