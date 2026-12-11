@@ -116,22 +116,92 @@ export function describeEvent(e: DccEvent): Described {
   return { ...base, title: humanizeKind(e.kind), tone: "slate", importance: "normal" };
 }
 
+/** A deploy restarts the supervisor and the local API inside a short window (audit #12). Its stop/start events are
+ *  one owner-facing fact, not four rows of noise. */
+const RESTART_WINDOW_MS = 2 * 60 * 1000;
+
+interface RestartMark { service: "supervisor" | "api"; start: boolean }
+
+/** Classify a lifecycle kind as a supervisor/API start or stop; anything else is not part of a restart burst. */
+function restartMark(kind: string): RestartMark | null {
+  const m = /^(?:legacy\.)?(supervisor|keeper|api)[._](started|stopped|start|stop)$/.exec(kind.toLowerCase());
+  if (!m) return null;
+  const service = m[1] === "api" ? "api" : "supervisor";
+  return { service, start: m[2] === "started" || m[2] === "start" };
+}
+
+function isRestartBurst(run: DccEvent[]): boolean {
+  if (run.length < 2) return false;
+  const marks = run.map((e) => restartMark(e.kind));
+  if (marks.some((m) => m === null)) return false;
+  return marks.some((m) => !m!.start) && marks.some((m) => m!.start);
+}
+
+function describeRestartBurst(run: DccEvent[]): Described {
+  const services = [...new Set(run.map((e) => restartMark(e.kind)!.service))];
+  const names = services.map((s) => (s === "api" ? "the local API" : "the supervisor"));
+  const detail = names.length === 2 ? names.join(" and ") : names.join(", ");
+  return {
+    title: `NEXUS was updated and restarted (${services.length} ${services.length === 1 ? "service" : "services"})`,
+    detail,
+    tone: "slate",
+    importance: "normal",
+    actorRole: "supervisor",
+    actorId: null,
+  };
+}
+
 /** Newest-first activity entries. Consecutive low-importance events of the same actor collapse into one entry;
- *  high/normal events are always individual. `includeLow=false` drops collapsed noise groups entirely. */
+ *  high/normal events are always individual, except a supervisor/API stop+start burst within two minutes (a deploy),
+ *  which becomes one expandable entry. `includeLow=false` drops collapsed noise groups entirely. */
 export function groupActivity(events: DccEvent[], opts: { includeLow?: boolean; limit?: number } = {}): ActivityEntry[] {
   const { includeLow = true, limit = 200 } = opts;
   const out: ActivityEntry[] = [];
-  for (const e of events) {
+
+  const pushOne = (e: DccEvent) => {
     const d = describeEvent(e);
     const actorKey = `${d.actorRole}:${e.run_id ?? e.task_id ?? ""}`;
     const last = out[out.length - 1];
     if (d.importance === "low" && last && last.importance === "low" && last.key.startsWith(actorKey + "#")) {
       last.count += 1; last.raw.push(e); last.at = e.observed_at_utc; last.seq = e.seq;
       last.title = `${who(e)} worked through ${last.count} steps`;
-      continue;
+      return;
     }
     out.push({ ...d, key: `${actorKey}#${e.seq}`, at: e.observed_at_utc, seq: e.seq, count: 1, raw: [e] });
+  };
+
+  let run: DccEvent[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    if (isRestartBurst(run)) {
+      const first = run[0], last = run[run.length - 1];
+      out.push({
+        ...describeRestartBurst(run),
+        key: `restart#${first.seq}-${last.seq}`,
+        at: last.observed_at_utc, seq: last.seq, count: run.length, raw: run,
+      });
+    } else {
+      for (const e of run) pushOne(e);
+    }
+    run = [];
+  };
+
+  for (const e of events) {
+    if (restartMark(e.kind)) {
+      if (run.length) {
+        const gap = Date.parse(e.observed_at_utc) - Date.parse(run[run.length - 1].observed_at_utc);
+        const span = Date.parse(e.observed_at_utc) - Date.parse(run[0].observed_at_utc);
+        // A gap or an overall span beyond the window is a different deploy (or an isolated restart).
+        if (!Number.isFinite(gap) || !Number.isFinite(span) || gap > RESTART_WINDOW_MS || span > RESTART_WINDOW_MS) flush();
+      }
+      run.push(e);
+      continue;
+    }
+    flush();
+    pushOne(e);
   }
+  flush();
+
   const filtered = includeLow ? out : out.filter((x) => x.importance !== "low");
   return filtered.slice(-limit).reverse();
 }
