@@ -46,7 +46,8 @@ def plan(repo: Path, python: str = sys.executable) -> tuple[list[list[str]], str
         npx = "npx.cmd" if os.name == "nt" else "npx"
         if sel["vitest"]:
             rel = [v[len("apps/desktop/"):] for v in sel["vitest"]]
-            steps.append(["@apps/desktop", npm, "test", "--", *rel])
+            # the clone's node_modules is a read-only link at Low: vitest must not touch its module cache there
+            steps.append(["@apps/desktop", npm, "test", "--", *rel, "--fsModuleCache=false"])
         steps.append(["@apps/desktop", npx, "tsc", "--noEmit"])
     return steps, sel["reason"]
 
