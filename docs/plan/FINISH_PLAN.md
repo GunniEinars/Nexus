@@ -62,3 +62,9 @@ frontend tasks write only their own folders.
 
 Ordering for GO: N06, N09, N10 first (backend, no contracts), then N01, N02, N04, N05, N07, N08, N11, N12, N15, N13,
 N14, N16, N03.
+
+## Addendum 2026-12-11 (Fri): dates corrected
+
+14 Dec 2026 is a **Monday**: §3's "Mon 15 Dec" is **Tue 15 Dec** and "Fri 19 Dec" is **Sat 19 Dec** (weekday errors;
+the original text is left as written). The estimates move behind the weekly Claude reset (Mon 14 Dec 09:00 UTC); see
+the addendum to `docs/status/NIGHT_2026-12-10.md` and `docs/plan/APP_VISION_GAP.md`, which supersedes them.
