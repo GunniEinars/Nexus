@@ -47,6 +47,7 @@ def _kilo() -> str | None:
 
 
 @pytest.mark.real_home("Kilo is installed in the owner's profile (Trae extension)")
+@pytest.mark.needs_medium  # D158: a Low merge gate cannot see the owner's Trae extension; the canonical gate runs it
 @pytest.mark.skipif(os.name != "nt", reason="Windows Kilo")
 def test_kilos_effective_config_for_a_worker_has_all_three_off_and_no_indexing(make_env, tmp_path):
     make_env()

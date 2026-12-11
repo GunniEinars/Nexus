@@ -280,6 +280,87 @@ class Backend:
                          f"project registry says {reg}); fix the project's settings before reviewing.")
         return sup or reg or "main", None
 
+    def _repo(self, pid: str) -> Path | None:
+        try:
+            r = json.loads((self._pdir(pid) / "command_center.json").read_text(encoding="utf-8")).get("repo")
+        except (OSError, ValueError):
+            return None
+        return Path(r) if isinstance(r, str) and r else None
+
+    def merge_status(self, pid: str) -> dict:
+        """G3 (FINISH_PLAN contract MergeStatus): can the integration branch merge into main now? Read-only."""
+        import integrate_flow
+        base, problem = self.base_branch(pid)
+        out = {"integration_branch": base, "main_branch": "main", "ahead": 0, "behind": 0, "conflicts": [],
+               "main_checked_out": False, "main_dirty": False, "can_merge": False, "problem": problem}
+        repo = self._repo(pid)
+        if problem:
+            return out
+        if repo is None:
+            out["problem"] = "This project has no repository on record."
+            return out
+        if base == "main":
+            out["problem"] = ("NEXUS merges this project's work straight into main, so there is no separate "
+                              "integration branch to merge.")
+            return out
+        try:
+            st = integrate_flow.status(repo, base, "main")
+        except integrate_flow.Refused as exc:
+            out["problem"] = str(exc)
+            return out
+        out.update(ahead=st["ahead"], behind=st["behind"], conflicts=list(st["conflicts"]),
+                   main_checked_out=st["main_checked_out"], main_dirty=st["main_checked_out"] and st["dirty"])
+        if out["conflicts"]:
+            out["problem"] = (f"{len(out['conflicts'])} file(s) were changed both on main and by NEXUS; ask the "
+                              "principal to update the integration branch first.")
+        elif out["main_dirty"]:
+            out["problem"] = "main has uncommitted changes in your checkout; commit or stash them first."
+        elif not out["ahead"]:
+            out["problem"] = "Nothing to merge: main already has all of NEXUS's work."
+        out["can_merge"] = out["problem"] is None
+        return out
+
+    def integration_diff(self, pid: str, max_files: int = 300, max_bytes: int = 2_000_000) -> dict | None:
+        """G3 (contract IntegrationDiff): main...integration as unified patches per file, bounded. Read-only."""
+        import subprocess
+        base, problem = self.base_branch(pid)
+        repo = self._repo(pid)
+        if problem or repo is None or base == "main":
+            return None
+
+        def git(*a: str) -> str | None:
+            r = subprocess.run(["git", "-C", str(repo), *a], capture_output=True, timeout=60)
+            return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+        rng = f"main...{base}"
+        names = git("diff", "--name-status", "-M", rng)
+        if names is None:
+            return None
+        kinds = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed"}
+        files, used, truncated = [], 0, False
+        for line in names.splitlines():
+            cols = line.split("\t")
+            if len(cols) < 2:
+                continue
+            if len(files) >= max_files or used >= max_bytes:
+                truncated = True
+                break
+            path = cols[-1]
+            patch = git("diff", "-M", rng, "--", *cols[1:]) or ""
+            if used + len(patch) > max_bytes:
+                patch, truncated = "", True
+            used += len(patch)
+            files.append({"path": path, "status": kinds.get(cols[0][:1], "modified"), "patch": patch})
+        return {"base": "main", "head": base, "files": files, "truncated": truncated}
+
+    def git_state(self, pid: str) -> dict | None:
+        """G4 (contract GitState): the project's repository state (gitstate), read-only."""
+        import gitstate
+        repo = self._repo(pid)
+        if repo is None:
+            return None
+        base, _ = self.base_branch(pid)
+        return gitstate.state(repo, base if base != "main" else "nexus/integration")
+
     def snapshot(self, pid: str) -> dict:
         state = self._pdir(pid) / "state"
         try:
@@ -1227,6 +1308,14 @@ class Handler(BaseHTTPRequestHandler):
                     tasks = [t for t in (q.get("tasks") or "").split(",") if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", t)]
                     return self._send(200, usage_report.summarize(db, since_utc=q.get("since"), until_utc=q.get("until"),
                                                                  task_ids=tasks or None))
+                if rest in (["merge-status"], ["integration-diff"], ["git-state"]):  # G3/G4 contracts (read-only)
+                    try:
+                        fn = {"merge-status": self.backend.merge_status, "integration-diff": self.backend.integration_diff,
+                              "git-state": self.backend.git_state}[rest[0]]
+                        out = fn(pid)
+                    except KeyError:
+                        return self._send(404, {"error": "no such project"})
+                    return self._send(200, out) if out is not None else self._send(404, {"error": "no data"})
                 if rest == ["snapshot"]:
                     return self._send(200, self.backend.snapshot(pid))
                 if rest == ["execution"]:

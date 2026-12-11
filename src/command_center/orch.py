@@ -4074,12 +4074,30 @@ def goal_brief() -> str:
     return "\n".join(lines) + "\n"
 
 
+def review_findings(trigger_events: list[dict]) -> str:
+    """G1: the mechanical review findings (review_guard) for each finished task in this activation: a stronger
+    checklist for merge, data and safety paths and a blocking wiring finding for unmounted UI. Never raises."""
+    done = sorted({e.get("task") for e in trigger_events if e.get("kind") == "worker_done" and e.get("task")})
+    if not done:
+        return ""
+    try:
+        import review_guard
+        tasks = load_tasks()
+        parts = [review_guard.review_section(tid, Path(tasks[tid]["worktree"]), S.base_branch)
+                 for tid in done if tid in tasks and tasks[tid].get("worktree")]
+    except Exception as exc:  # noqa: BLE001
+        return (f"\n\n## Review findings\nThe mechanical review check failed ({type(exc).__name__}); apply the "
+                f"stronger review to every finished task in this activation.\n")
+    text = "".join(p for p in parts if p)
+    return ("\n\n## Review findings (mechanical, G1)\n" + text) if text else ""
+
+
 def compose_principal_prompt(base: Path, trigger_events: list[dict], out: Path) -> tuple[Path, list[str]]:
     """D36: an activation woken by owner messages carries their text, so the principal answers the owner directly
     (its final message is shown in the DCC principal workspace). Returns the prompt file and delivered ids.
     GL7: every activation also carries the durable goal brief."""
     msgs = [e for e in trigger_events if e["kind"] == "owner_instruction"]
-    brief = goal_brief()
+    brief = goal_brief() + review_findings(trigger_events)
     if not msgs:
         if not brief:
             return base, []

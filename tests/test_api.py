@@ -1097,3 +1097,58 @@ def test_the_base_branch_comes_from_the_supervisor_and_a_mismatch_is_refused(ser
     assert "set differently" in projects["proj"]["base_branch_problem"]
     body = get(srv, "/v1/projects/proj/tasks/T1/diff")[1]
     assert "set differently" in json.dumps(body)
+
+
+# G3/G4 (FINISH_PLAN contracts): merge status, integration diff and git state, read-only.
+def _integration_project(state, repo, *, conflict=False):
+    import subprocess
+    gid = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(repo), *gid, *a], check=True, capture_output=True)
+    g("checkout", "-q", "-b", "nexus/integration")
+    (repo / "feature.txt").write_text("from nexus\n", encoding="utf-8")
+    (repo / "README.md").write_text("nexus edit\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-q", "-m", "nexus work")
+    g("checkout", "-q", "main")
+    if conflict:
+        (repo / "README.md").write_text("owner edit\n", encoding="utf-8")
+        g("commit", "-q", "-am", "owner work")
+    for name in ("command_center.json", "project.json"):
+        f = state.parent / name
+        d = json.loads(f.read_text(encoding="utf-8"))
+        d["base_branch"] = "nexus/integration"
+        f.write_text(json.dumps(d), encoding="utf-8")
+
+
+def test_merge_status_and_integration_diff_for_a_clean_integration_branch(served):
+    srv, _, state = served
+    repo = Path(json.loads((state.parent / "command_center.json").read_text(encoding="utf-8"))["repo"])
+    _integration_project(state, repo)
+    code, ms, _ = get(srv, "/v1/projects/proj/merge-status")
+    assert code == 200 and ms["can_merge"] is True and ms["problem"] is None
+    assert (ms["ahead"], ms["behind"], ms["conflicts"]) == (1, 0, [])
+    code, diff, _ = get(srv, "/v1/projects/proj/integration-diff")
+    assert code == 200 and diff["head"] == "nexus/integration" and diff["truncated"] is False
+    assert {f["path"]: f["status"] for f in diff["files"]} == {"README.md": "modified", "feature.txt": "added"}
+    assert "+from nexus" in next(f["patch"] for f in diff["files"] if f["path"] == "feature.txt")
+    code, gs, _ = get(srv, "/v1/projects/proj/git-state")
+    assert code == 200 and gs["branch"] == "main" and gs["integration"]["exists"] is True
+
+
+def test_merge_status_reports_owner_conflicts_in_plain_words_and_refuses(served):
+    srv, _, state = served
+    repo = Path(json.loads((state.parent / "command_center.json").read_text(encoding="utf-8"))["repo"])
+    _integration_project(state, repo, conflict=True)
+    code, ms, _ = get(srv, "/v1/projects/proj/merge-status")
+    assert code == 200 and ms["can_merge"] is False and ms["conflicts"] == ["README.md"]
+    assert "changed both on main and by NEXUS" in ms["problem"]
+
+
+def test_merge_status_for_a_project_that_merges_straight_into_main(served):
+    srv, _, _ = served
+    code, ms, _ = get(srv, "/v1/projects/proj/merge-status")
+    assert code == 200 and ms["can_merge"] is False and "straight into main" in ms["problem"]
+    assert get(srv, "/v1/projects/proj/integration-diff")[0] == 404
+    assert get(srv, "/v1/projects/nope/merge-status")[0] == 404
