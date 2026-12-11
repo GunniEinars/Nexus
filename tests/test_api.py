@@ -1265,3 +1265,13 @@ def test_owner_action_log_route_lists_the_newest_first_and_skips_bad_lines(serve
                     "message": "behind"}) + "\n", encoding="utf-8")
     code, body, _ = get(srv, "/v1/owner-actions")
     assert code == 200 and [a["action"] for a in body["actions"]] == ["push_main", "merge_integration"]
+
+
+def test_owner_decisions_route_parses_the_principals_parked_questions(served):
+    srv, _, state = served
+    (state / "owner-decisions.md").write_text(
+        "## #42 (2026-12-11, deps) A package is not installed\nPlease install it.\n\n"
+        "## Answers\n- #42: done.\n", encoding="utf-8")
+    code, body, _ = get(srv, "/v1/projects/proj/owner-decisions")
+    assert code == 200 and body["questions"][0]["id"] == "42" and body["questions"][0]["answered"] is True
+    assert get(srv, "/v1/projects/nope/owner-decisions")[0] == 404

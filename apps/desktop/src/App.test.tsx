@@ -332,6 +332,12 @@ describe("wiring of night features", () => {
     expect(await screen.findByText("Repository state")).toBeTruthy();
     expect((await screen.findAllByText("Merge to main")).length).toBeGreaterThan(0);  // N02 mounted
     expect((await screen.findAllByText("Set up a project")).length).toBeGreaterThan(0);  // N04 mounted (D172)
+    expect((await screen.findAllByText("Where your work landed")).length).toBeGreaterThan(0);  // N29
+    expect((await screen.findAllByLabelText("Integration review")).length).toBeGreaterThan(0);  // N01
+    expect((await screen.findAllByLabelText("Your actions")).length).toBeGreaterThan(0);  // N47
+    expect((await screen.findAllByLabelText("Today")).length).toBeGreaterThan(0);  // N24 in the header
+    fireEvent.click(within(rail).getByRole("button", { name: "Principal" }));
+    expect((await screen.findAllByLabelText("Mission readiness")).length).toBeGreaterThan(0);  // N23
     fireEvent.click(within(rail).getByRole("button", { name: "Team" }));
     expect((await screen.findAllByText("Who is active")).length).toBeGreaterThan(0);  // N15 mounted
     fireEvent.click(within(rail).getByRole("button", { name: "Connections" }));

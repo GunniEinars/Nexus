@@ -1482,6 +1482,17 @@ class Handler(BaseHTTPRequestHandler):
                     except KeyError:
                         return self._send(404, {"error": "no such project"})
                     return self._send(200, out) if out is not None else self._send(404, {"error": "no data"})
+                if rest == ["owner-decisions"]:  # contract OwnerQuestions: the principal's parked questions (read-only)
+                    import owner_questions
+                    try:
+                        f = self.backend._pdir(pid) / "state" / "owner-decisions.md"
+                    except KeyError:
+                        return self._send(404, {"error": "no such project"})
+                    try:
+                        text = f.read_text(encoding="utf-8")
+                    except OSError:
+                        text = ""
+                    return self._send(200, owner_questions.parse(text))
                 if rest == ["morning-report"]:  # G8 (contract MorningReport): read-only; default window the last 12 h
                     import morning_report
                     try:
