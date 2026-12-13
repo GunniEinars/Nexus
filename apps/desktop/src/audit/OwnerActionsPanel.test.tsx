@@ -31,11 +31,12 @@ function bridgeWith(ownerActionLogInfo?: OwnerActionLog | null): FakeBridge {
   return new FakeBridge({ projects: [], snapshots: {}, events: {}, ownerActionLogInfo });
 }
 
-/** Render with a frozen clock so "today"/"yesterday" are deterministic, then restore real timers. */
+/** Render with a clock fixed at NOW that keeps advancing, so "today"/"yesterday" stay deterministic through the
+ *  asynchronous load (the times are formatted after the data arrives); afterEach restores real timers. Restoring
+ *  them right after the first render made the test pass only on 11 Dec 2026 (found by the gate on 13 Dec). */
 function renderAtNow(log: OwnerActionLog | null, bridge: FakeBridge = bridgeWith(log)) {
-  vi.useFakeTimers({ now: NOW });
+  vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
   const view = render(<OwnerActionsPanel bridge={bridge} />);
-  vi.useRealTimers();
   return view;
 }
 
