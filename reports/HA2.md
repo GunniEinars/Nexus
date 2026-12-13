@@ -55,11 +55,23 @@ All measured in this session.
 
 - `python -m pytest -q tests/test_binding_rules_present.py` -> `29 passed in 1.86s`, exit 0 (0 failed, 0 skipped,
   0 errors). Run at code commit `27da7e5` while holding the project heavy lane through the broker.
+- The same command at the report head `9f7797e` -> `29 passed in 0.38s`, exit 0.
+- `python -m pytest -q tests/test_mutation_catalogue.py` -> `2 failed, 2 passed in 5.00s`, exit 1; both failures
+  are `FileNotFoundError` launching `sys.executable` (interpreter alias, see the note below), not catalogue
+  content, and neither test reads the new entry.
+- `py -m pytest -q tests/test_mutation_catalogue.py` (user-space Python 3.14.10) -> `4 passed in 6.79s`, exit 0.
 - `python -c "import mutation, pathlib; print(mutation.check_catalogue(pathlib.Path('.')))"` -> `[]` (all 79
   catalogue entries, including `binding-rule-removed`, apply exactly once). This is the catalogue checker directly,
   not a pytest run.
 - Direct exercise of the module logic (no pytest, no lane): 26 phrases all present; the list-coverage, uniqueness
   and negative-control tests all returned normally.
+
+Interpreter note: in this restricted run `python` is the Microsoft Store execution alias and `sys.executable`
+resolves inside the run's redirected profile (`.../HA2/home/AppData/Local/Microsoft/WindowsApps/...`), which is not
+an executable file, so a test that spawns `sys.executable` fails with `FileNotFoundError` (D18 virtualization). Only
+the two catalogue tests that spawn pytest are affected; the catalogue file itself passes 4/4 under the user-space
+interpreter (`py`, Python 3.14.10, and `requires-python = ">=3.12"`). The new test spawns nothing, so the required
+run is unaffected.
 
 Notes on the shared host lane (D144): ad-hoc pytest is refused with exit 4 while any gate, sandbox or promotion
 holds the host heavy lane. This session saw the lane held continuously by a "gate run AI Development Command Center"
@@ -81,6 +93,6 @@ killed/survived verdict is produced.
 - The kill verdict for `binding-rule-removed` was not executed here (see the refusal above); the structural check
   passed, and the principal's mutation gate is the evidence for the verdict.
 - The full test suite was not run (the task asks for the single test file, and the host lane is a shared, busy
-  resource); only the new file was run via pytest.
+  resource); pytest was run on the new file and on the mutation-catalogue checker only.
 - The test deliberately relies on exact text, so any future deliberate edit of a rule must update this list in the
   same change. That is the intended failure mode, not a flake.
