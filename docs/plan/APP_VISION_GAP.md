@@ -267,3 +267,18 @@ the owner's Mission 2 answers arrive.
 5. The Mission 2 answers.
 6. Whether workers may ever use REA (default: no).
 7. The "while I'm working" defaults (workers 1 or 2; the daytime Claude stop at 70%?).
+
+## Addendum 2026-12-13 (Sun): harness lessons (owner, from "Unhobbling agent harnesses", 8 Dec 2026)
+
+Proposals; the order of §1 is unchanged except where noted.
+
+| Item | What | Fits in the order |
+|---|---|---|
+| **Problem-report channel** | An unattended principal or worker files a short structured report (missing file, dead credential, silent tool failure, a refused action) through the supervisor. The reports are untrusted data and are shown in the Check-in and the "who must act" alert (§2). | With item 1 (no silent stalls) |
+| **Visible agent meters** | The principal and workers see real meters in their prompt or context, so they budget themselves: elapsed time, Claude 5-hour/weekly from `rate_limit_event`, tokens and spend this activation or run, "Run until" remaining. No hidden time limits. | With items 2–3 (honest status, console) |
+| **Re-audit instructions on each model change** | When the principal or worker model changes (set_model, Autopilot settings), the always-loaded instructions are re-audited against the rubric: Claude models get less scaffolding, DeepSeek workers keep their structure. The audit is a DeepSeek task with a short report; nothing changes without review. | Item 7 (models per role) |
+| **Walk test for a fresh-session handoff** | A fresh principal with no memory reads the handoff, the plan and the state, and reports status and the next step correctly. This is the acceptance test for R15/R16 recovery (icm-architect's idea, decided with R03 on Mon 14 Dec). | With R16 (item 9) |
+| **Slim always-loaded docs** | `CLAUDE.md`/`AGENTS.md` keep gotchas, pointers and binding rules verbatim; detail moves to on-demand docs; an archive with an index; DECISIONS stays append-only. Guarded by a test that binding rules stay present (HA2). Before/after: tokens at start and one standard replay task. | Docs work, from Mon 14 Dec (proposal HA3; measurement HA1) |
+
+**Not loosened:** worker structure, the supervisor, merge gates, the privacy guard, approvals and mutation tests (the
+rubric applies to Claude models only).
