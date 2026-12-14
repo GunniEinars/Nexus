@@ -843,6 +843,36 @@
    "tests": [
     "tests/test_principal_resume.py::test_the_owner_resume_command_lifts_any_park_and_clears_the_alert"
    ]
+  },
+  {
+   "id": "stall-check-never-alerts",
+   "guards": "waiting work with nobody acting raises the owner's stuck alert (D174, 11 Dec stall 1)",
+   "file": "src/command_center/orch.py",
+   "old": "        if res[\"stuck\"]:\n            if aid not in active:",
+   "new": "        if False:\n            if aid not in active:",
+   "tests": [
+    "tests/test_stall_acceptance.py::test_stall_1_a_parked_principal_with_waiting_reviews_alerts_the_owner"
+   ]
+  },
+  {
+   "id": "stuck-alert-never-cleared",
+   "guards": "the stuck alert clears when work moves (D174)",
+   "file": "src/command_center/orch.py",
+   "old": "        elif aid in active:\n            alerts.clear(root, aid)",
+   "new": "        elif False:\n            alerts.clear(root, aid)",
+   "tests": [
+    "tests/test_stall_acceptance.py::test_legitimate_path_running_work_never_alerts_and_movement_clears_the_alert"
+   ]
+  },
+  {
+   "id": "running-gate-counted-as-stuck",
+   "guards": "a running gate counts as acting, so it is not a stall (D174, 11 Dec stall 2)",
+   "file": "src/command_center/stall_watch.py",
+   "old": "and not running and not gate_running and not principal_active",
+   "new": "and not running and not principal_active",
+   "tests": [
+    "tests/test_stall_acceptance.py::test_stall_2_gate_scope_wait_and_hold_alert_once_the_gate_is_gone"
+   ]
   }
  ],
  "_equivalent": [

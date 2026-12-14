@@ -4249,3 +4249,21 @@ never silently using a possibly wrong base.
   (a fresh worktree after verifying its sources). T50 makes the process-activity test independent of the Store
   python alias. The headless principal accepts images through stream-json input (verified with Haiku), so image
   attach joins the console requirements.
+
+## D174 — "Work is waiting and nobody is acting": the supervisor's stall alert (plan item 1)
+
+- **Why.** Two silent stalls on 11 Dec, both found only because the owner asked: a parked principal with waiting
+  reviews (11:31–12:25), and a full gate plus a write-scope wait plus a held task (12:39–12:55).
+- **What.** Each supervisor tick runs `stall_check`, using `stall_watch.blockers` (S2, pure) on cheap facts. The facts
+  are: the task registry, a live running gate record, whether the principal's lease is held by a live process, the
+  park record, and "last progress" from folder and file timestamps (events, gate records, principal output, the task
+  registry, the event store; never transcript contents). When work waits, no worker, gate or principal is acting,
+  and nothing has moved for `stall_alert_minutes` (owner setting, default 10, range 2–240), it raises one owner alert
+  `stuck-<project>`. The alert names up to three blockers with who must act (owner, canonical principal, principal,
+  gate, supervisor). It is raised once per stall, so a desktop notification fires once, and cleared as soon as
+  something acts. A park with a known resume time still alerts when work waits.
+- **Acceptance.** `tests/test_stall_acceptance.py` reproduces both stalls and shows the alert at the default threshold
+  (legitimate paths: running work never alerts, movement clears the alert, the threshold is the owner's).
+- **Mutations.** `stall-check-never-alerts`, `stuck-alert-never-cleared`, `running-gate-counted-as-stuck`.
+- **Not yet.** The desktop notification (S3, then wiring), the "Parked until T" status on Mission Control and Principal
+  (S5 + route + UI), and the app banner's Resume button for `resume_principal` (D173).
