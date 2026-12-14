@@ -792,6 +792,17 @@
    "tests": [
     "tests/test_binding_rules_present.py"
    ]
+  },
+  {
+   "id": "test-select-unmapped-runs-targeted",
+   "guards": "a change the selector cannot map to tests runs the full suite instead of a targeted set (F01)",
+   "file": "src/command_center/test_select.py",
+   "old": "        elif not _mapped(repo, rel):\n",
+   "new": "        elif False:\n",
+   "tests": [
+    "tests/test_test_select.py::test_unmapped_script_change_asks_for_the_full_suite",
+    "tests/test_test_select.py::test_new_module_without_tests_or_importers_asks_for_the_full_suite"
+   ]
   }
  ],
  "_equivalent": [
