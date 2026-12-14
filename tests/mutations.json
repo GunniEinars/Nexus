@@ -933,6 +933,16 @@
    "tests": [
     "tests/test_desknotify.py::test_an_alert_cleared_and_raised_again_is_notified_again"
    ]
+  },
+  {
+   "id": "dispatch-ignores-preconditions",
+   "guards": "a task is never dispatched while its declared inputs are missing (D182)",
+   "file": "src/command_center/orch.py",
+   "old": "                if t.get(\"requires\") and not preconditions_met(tid, t):",
+   "new": "                if False:",
+   "tests": [
+    "tests/test_dispatch_preconditions.py::test_a_task_waits_for_missing_inputs_and_dispatches_once_they_exist"
+   ]
   }
  ],
  "_equivalent": [

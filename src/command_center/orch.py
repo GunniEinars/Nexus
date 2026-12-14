@@ -3331,6 +3331,8 @@ def tick(cfg: dict) -> None:
                     continue
                 if any(tasks.get(d, {}).get("state") not in DEP_SATISFIED for d in t.get("depends_on", [])):
                     continue
+                if t.get("requires") and not preconditions_met(tid, t):
+                    continue  # D182: never dispatch against missing inputs; it dispatches once they exist
                 if cfg.get("enforce_write_scopes"):  # D25: overlapping writers are serialized, never parallel
                     import scope
                     try:
@@ -3713,6 +3715,28 @@ def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict 
     except Exception as exc:  # noqa: BLE001 - the check must never break a tick
         _store_failure(exc) if "_store_failure" in globals() else None
         return None
+
+
+def preconditions_met(tid: str, t: dict) -> bool:
+    """D182 (R01/R03 lesson): a task's declared inputs (repository paths, staged research sources with a minimum file
+    count) are checked before dispatch. Missing inputs keep it READY with a recorded reason (once per change) and an
+    event, so the stall check and the owner can see what it waits for; it dispatches as soon as they exist."""
+    import preconditions
+    root = _data_root()
+    roots = {"repo": Path(S.repo)}
+    if root is not None:
+        roots["research"] = Path(root) / "research-sources"
+    res = preconditions.check(list(t.get("requires") or []), roots)
+    if res["ok"]:
+        if t.pop("precondition_wait", None):
+            history(t, "preconditions met")
+        return True
+    why = "; ".join(m["reason"] for m in res["missing"])[:300]
+    if t.get("precondition_wait") != why:
+        t["precondition_wait"] = why
+        history(t, f"waiting for its inputs: {why}")
+        emit("precondition_missing", tid, missing=why)
+    return False
 
 
 def lift_principal_limit(reason: str, by: str) -> dict | None:

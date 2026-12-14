@@ -4357,3 +4357,15 @@ never silently using a possibly wrong base.
 - **Seen in the demo (correct behaviour).** Toasts are held while the app is open; the owner's window from 20:26 was
   still running, so the toast came when it was closed (22:27:36). Resume through the owner command lifted the park
   and cleared the alert.
+
+## D182 — Task preconditions are checked before dispatch (plan item 4; the R01/R03 lesson)
+
+- **Why.** On 11 Dec R01 and R03 were dispatched while their staged sources were still being cloned; the workers saw
+  empty folders, and the tasks bounced through holds and owner questions.
+- **What.** A task may declare `requires`: repository paths (`--requires PATH`) and staged research sources with a
+  minimum file count (`--requires-research PATH[:MIN_FILES]`), checked by `preconditions` (P1, read-only; absolute
+  paths, `..` and escapes refused). Before dispatch, the supervisor keeps a task with missing inputs READY with a
+  recorded "waiting for its inputs: …" reason and a `precondition_missing` event (once per change). It dispatches as
+  soon as the inputs exist. Tasks without `requires` are unchanged.
+- **Tests and mutation.** `tests/test_dispatch_preconditions.py` (waits, then dispatches; the legitimate path).
+  Mutation `dispatch-ignores-preconditions`.
