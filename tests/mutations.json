@@ -803,6 +803,16 @@
     "tests/test_test_select.py::test_unmapped_script_change_asks_for_the_full_suite",
     "tests/test_test_select.py::test_new_module_without_tests_or_importers_asks_for_the_full_suite"
    ]
+  },
+  {
+   "id": "api-loads-credential-store",
+   "guards": "the local API never loads the credential store; only the launcher uses the key (R22GO, F02)",
+   "file": "src/command_center/api.py",
+   "old": "        f = self.root / \"providers\" / \"deepseek-balance.json\"\n",
+   "new": "        import credstore\n        f = self.root / \"providers\" / \"deepseek-balance.json\"\n",
+   "tests": [
+    "tests/test_r22go_credentials.py::test_the_api_has_no_credential_route_and_its_legitimate_routes_still_answer"
+   ]
   }
  ],
  "_equivalent": [
