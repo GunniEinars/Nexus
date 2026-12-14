@@ -4227,3 +4227,57 @@ never silently using a possibly wrong base.
 - GitHub repository creation (D168-6) is refused before anything is created until its own security work is done
   (token from GCM for one call, never stored).
 - Mutation: `owner-create-github-not-refused`.
+
+## D173 — A park always ends visibly: the owner's Resume command, the reserve re-check, alerts cleared by any route (plan item 1)
+
+- **Why.** On 11 Dec (11:31–12:25) the principal parked on a weekly-reserve limit recorded under the 90 % reserve. The
+  owner raised the reserve to 99 %; the park stayed, nothing told the owner, and the canonical principal lifted it by
+  deleting the park file, which left its alert behind.
+- **What.** `orch.lift_principal_limit(reason, by)` is the one way a park ends: it removes the park, records
+  `principal_limit_resumed` with who and why, and clears the alert. It serves the reset-time route, the new owner
+  command **`resume_principal`** (owner-only, audited, a calm no-op when nothing is parked), and the reserve
+  re-check: after `set_runtime_settings`, a `weekly_reserve` park whose recorded usage is below the new reserve is
+  lifted at once (`park_lifted` in the command result). A reserve still below the usage keeps the park.
+- **Tests and mutations.** `tests/test_principal_resume.py` (raise lifts and clears; a low reserve keeps the park;
+  Resume lifts and clears and is a no-op when not parked; managed agents are refused; the reset route clears).
+  Mutations: `reserve-raise-does-not-recheck-park`, `reserve-park-lifted-below-usage`, `lifted-park-keeps-its-alert`.
+- **Session decisions (canonical principal, 14 Dec, logged per the owner's charter).** The before/after replay of the
+  slimmed instructions ran in scratch clones with planted defects (a destructive reset helper; a guard without a
+  refusal test) and a clean control, each twice per variant. Both variants caught both defects every time. The
+  control was rejected twice for the fixture's own faults (a report without evidence; the spec committed on the task
+  branch), so it was fixed and rerun. The global worker cap is 2 while the owner works. R03 was re-dispatched as R03B
+  (a fresh worktree after verifying its sources). T50 makes the process-activity test independent of the Store
+  python alias. The headless principal accepts images through stream-json input (verified with Haiku), so image
+  attach joins the console requirements.
+
+## D174 — "Work is waiting and nobody is acting": the supervisor's stall alert (plan item 1)
+
+- **Why.** Two silent stalls on 11 Dec, both found only because the owner asked: a parked principal with waiting
+  reviews (11:31–12:25), and a full gate plus a write-scope wait plus a held task (12:39–12:55).
+- **What.** Each supervisor tick runs `stall_check`, using `stall_watch.blockers` (S2, pure) on cheap facts. The facts
+  are: the task registry, a live running gate record, whether the principal's lease is held by a live process, the
+  park record, and "last progress" from folder and file timestamps (events, gate records, principal output, the task
+  registry, the event store; never transcript contents). When work waits, no worker, gate or principal is acting,
+  and nothing has moved for `stall_alert_minutes` (owner setting, default 10, range 2–240), it raises one owner alert
+  `stuck-<project>`. The alert names up to three blockers with who must act (owner, canonical principal, principal,
+  gate, supervisor). It is raised once per stall, so a desktop notification fires once, and cleared as soon as
+  something acts. A park with a known resume time still alerts when work waits.
+- **Acceptance.** `tests/test_stall_acceptance.py` reproduces both stalls and shows the alert at the default threshold
+  (legitimate paths: running work never alerts, movement clears the alert, the threshold is the owner's).
+- **Mutations.** `stall-check-never-alerts`, `stuck-alert-never-cleared`, `running-gate-counted-as-stuck`.
+- **Not yet.** The desktop notification (S3, then wiring), the "Parked until T" status on Mission Control and Principal
+  (S5 + route + UI), and the app banner's Resume button for `resume_principal` (D173).
+
+## D175 — One honest status per project (plan item 2)
+
+- **Why.** On 11 Dec Mission Control said "Idle / Everyone is idle — ready for the next mission" with Start enabled,
+  while the principal was parked until Monday and reviews waited; earlier it said idle while the principal reviewed
+  and while a 20-minute gate ran.
+- **What.** `GET /v1/projects/{id}/status` (contract `HonestStatus`) returns exactly one state: stuck > parked > working
+  > waiting > idle (`honest_status`, S5). It also returns a headline that never says "ready" unless nothing waits,
+  who is working (the principal's model, kind and account folder; the workers), the blockers with who must act
+  (`stall_watch`), and `start_mission`: "ok", "warn" (paused or stuck) or "queue" ("Will start at <time>" when
+  parked with a known resume time). The route is read-only and built from the same facts as the supervisor's stall
+  check.
+- **Tests.** Route tests for a parked project with waiting work (not "ready", queue with a time) and for idle; S5's
+  unit tests.

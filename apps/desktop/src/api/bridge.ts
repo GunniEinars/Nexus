@@ -129,6 +129,17 @@ export interface OwnerQuestions { questions: OwnerQuestion[] }
  *  setup), newest first, at most 200; the audit trail `<data root>/owner-actions.jsonl`. */
 export interface OwnerActionRecord { time_utc: string; action: string; project: string; ok: boolean; message: string }
 export interface OwnerActionLog { actions: OwnerActionRecord[] }
+/** D175 `GET /v1/projects/{id}/status` (read-only): exactly one honest state. `headline` never says "ready" while
+ *  work waits; `blockers` name who must act; `start_mission` says whether a new mission starts now. */
+export type HonestState = "working" | "parked" | "waiting" | "stuck" | "idle";
+export interface StatusBlocker { task: string | null; waits_for: string; who_must_act: string; detail: string }
+export interface HonestStatus {
+  state: HonestState; headline: string;
+  who: { principal: { model: string; kind: string; account: string | null } | null;
+         workers: { task: string; model: string | null; provider: string | null }[] };
+  start_mission: { state: "ok" | "warn" | "queue"; text: string };
+  blockers: StatusBlocker[];
+}
 
 /** D148: a provider that refused for lack of credit; `GET /v1/provider-holds` (read-only). */
 export interface ProviderHold {
@@ -245,6 +256,7 @@ export interface Bridge {
   morningReport(projectId: string, sinceUtc?: string): Promise<MorningReport | null>;
   ownerQuestions(projectId: string): Promise<OwnerQuestions | null>;
   ownerActionLog(): Promise<OwnerActionLog | null>;
+  honestStatus(projectId: string): Promise<HonestStatus | null>;
   /** D148: providers out of credit (dispatch to them paused). An older API resolves to null. */
   providerHolds(): Promise<ProviderHoldsInfo | null>;
   /** D152/D154: owner alerts. An older API resolves to null. */
@@ -578,6 +590,9 @@ export class TauriBridge implements Bridge {
   }
   ownerActionLog(): Promise<OwnerActionLog | null> {
     return this.getOrNull<OwnerActionLog>("/v1/owner-actions");
+  }
+  honestStatus(projectId: string): Promise<HonestStatus | null> {
+    return this.getOrNull<HonestStatus>(`/v1/projects/${assertProjectId(projectId)}/status`);
   }
 
   providerHolds(): Promise<ProviderHoldsInfo | null> {
@@ -935,6 +950,7 @@ export class FakeBridge implements Bridge {
                              morningReportInfo?: Record<string, MorningReport | null>;
                              ownerQuestionsInfo?: Record<string, OwnerQuestions | null>;
                              ownerActionLogInfo?: OwnerActionLog | null;
+                             honestStatusInfo?: Record<string, HonestStatus | null>;
                              /** the answer the fake gives to ownerAction (default ok); every call is recorded */
                              ownerActionResult?: OwnerActionResult;
                              ownerActionCalls?: { action: OwnerAction; args: Record<string, unknown>; projectId?: string }[];
@@ -1149,6 +1165,7 @@ export class FakeBridge implements Bridge {
     return this.data.ownerQuestionsInfo?.[projectId] ?? null;
   }
   async ownerActionLog(): Promise<OwnerActionLog | null> { return this.data.ownerActionLogInfo ?? null; }
+  async honestStatus(projectId: string): Promise<HonestStatus | null> { return this.data.honestStatusInfo?.[projectId] ?? null; }
   async providerHolds(): Promise<ProviderHoldsInfo | null> {
     return this.data.providerHoldsInfo ?? null;
   }

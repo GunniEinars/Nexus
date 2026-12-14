@@ -48,6 +48,7 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
                                  "reason": (str, False)},
     # D117 (SETUI): owner-adjustable runtime settings from runtime_settings.REGISTRY; applied on the next tick
     "set_runtime_settings": {"settings": (dict, True), "reason": (str, False)},
+    "resume_principal": {"reason": (str, False)},
     # D113 (BILLMODES): a provider's usage policy (mode, billing mechanism, models, limits, pricing, budgets) in
     # <data root>/providers.json. Owner-only and desktop-only (not in any gateway tier): enabling paid inference is the
     # owner's financial decision (D14); principals and workers are refused.
@@ -97,7 +98,7 @@ def _validate_annotations(anns) -> list[str]:
 
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
-OWNER_ONLY = frozenset({"approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
+OWNER_ONLY = frozenset({"resume_principal", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
                         "set_runtime_settings", "set_provider_policy", "checkpoint_resume",
                         "checkpoint_worktree_restore",
                         "set_execution",
@@ -368,7 +369,14 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         before, after = runtime_settings.apply(orch.CONFIG, a["settings"], orch.config())
         orch.emit("runtime_settings_changed", "OWNER", keys=",".join(sorted(after))[:400],
                   by=cmd.get("issued_by"), reason=(a.get("reason") or "")[:300])
-        return "succeeded", {"before": before, "after": after, "applies": "next supervisor tick (no restart)"}
+        lifted = orch.recheck_reserve_park(orch.config())  # D173: a raised reserve re-checks an existing park
+        return "succeeded", {"before": before, "after": after, "applies": "next supervisor tick (no restart)",
+                             "park_lifted": bool(lifted)}
+    if kind == "resume_principal":  # D173: the owner's Resume; nobody edits supervisor state by hand
+        lifted = orch.lift_principal_limit((a.get("reason") or "owner resume")[:200], cmd.get("issued_by") or "owner")
+        return "succeeded", {"resumed": bool(lifted), "was": (lifted or {}).get("type"),
+                             "note": "the principal wakes on the next tick if work is waiting" if lifted
+                             else "the principal was not parked"}
     if kind == "checkpoint_create":
         return orch.execute_checkpoint_command(cmd, tasks)
     if kind in ("checkpoint_resume", "checkpoint_worktree_restore"):

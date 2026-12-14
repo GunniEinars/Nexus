@@ -813,6 +813,66 @@
    "tests": [
     "tests/test_r22go_credentials.py::test_the_api_has_no_credential_route_and_its_legitimate_routes_still_answer"
    ]
+  },
+  {
+   "id": "reserve-raise-does-not-recheck-park",
+   "guards": "raising the weekly reserve re-checks an existing reserve park (D173, 11 Dec stall 1)",
+   "file": "src/command_center/commands.py",
+   "old": "        lifted = orch.recheck_reserve_park(orch.config())",
+   "new": "        lifted = None",
+   "tests": [
+    "tests/test_principal_resume.py::test_raising_the_reserve_above_the_recorded_usage_lifts_the_park_and_clears_its_alert"
+   ]
+  },
+  {
+   "id": "reserve-park-lifted-below-usage",
+   "guards": "a reserve still below the recorded usage keeps the park (D173 legitimate path)",
+   "file": "src/command_center/orch.py",
+   "old": "    if used < reserve:\n        return lift_principal_limit(",
+   "new": "    if True:\n        return lift_principal_limit(",
+   "tests": [
+    "tests/test_principal_resume.py::test_a_reserve_still_below_the_usage_keeps_the_park"
+   ]
+  },
+  {
+   "id": "lifted-park-keeps-its-alert",
+   "guards": "every route that lifts a park clears its alert (D173)",
+   "file": "src/command_center/orch.py",
+   "old": "        alerts.clear(_data_root(), _limit_alert_id())\n    except Exception:  # noqa: BLE001\n        pass\n    return lim",
+   "new": "        pass\n    except Exception:  # noqa: BLE001\n        pass\n    return lim",
+   "tests": [
+    "tests/test_principal_resume.py::test_the_owner_resume_command_lifts_any_park_and_clears_the_alert"
+   ]
+  },
+  {
+   "id": "stall-check-never-alerts",
+   "guards": "waiting work with nobody acting raises the owner's stuck alert (D174, 11 Dec stall 1)",
+   "file": "src/command_center/orch.py",
+   "old": "        if res[\"stuck\"]:\n            if aid not in active:",
+   "new": "        if False:\n            if aid not in active:",
+   "tests": [
+    "tests/test_stall_acceptance.py::test_stall_1_a_parked_principal_with_waiting_reviews_alerts_the_owner"
+   ]
+  },
+  {
+   "id": "stuck-alert-never-cleared",
+   "guards": "the stuck alert clears when work moves (D174)",
+   "file": "src/command_center/orch.py",
+   "old": "        elif aid in active:\n            alerts.clear(root, aid)",
+   "new": "        elif False:\n            alerts.clear(root, aid)",
+   "tests": [
+    "tests/test_stall_acceptance.py::test_legitimate_path_running_work_never_alerts_and_movement_clears_the_alert"
+   ]
+  },
+  {
+   "id": "running-gate-counted-as-stuck",
+   "guards": "a running gate counts as acting, so it is not a stall (D174, 11 Dec stall 2)",
+   "file": "src/command_center/stall_watch.py",
+   "old": "and not running and not gate_running and not principal_active",
+   "new": "and not running and not principal_active",
+   "tests": [
+    "tests/test_stall_acceptance.py::test_stall_2_gate_scope_wait_and_hold_alert_once_the_gate_is_gone"
+   ]
   }
  ],
  "_equivalent": [

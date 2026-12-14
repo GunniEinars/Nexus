@@ -3446,6 +3446,7 @@ def tick(cfg: dict) -> None:
         ingest_pass(tasks, cfg)
     maybe_continue_goals(cfg)
     maybe_activate_architect(cfg)
+    stall_check(tasks, cfg)
     housekeeping(cfg)
     write_json_atomic(STATE / "supervisor.json", {"pid": os.getpid(), "pid_start": proc_start(os.getpid()),
                                                   "last_tick": now(), "running": running, "paused": paused})
@@ -3645,6 +3646,104 @@ def principal_claude_config_dir() -> str | None:
     return str(v) if v and Path(v).is_dir() else None
 
 
+def _stuck_alert_id() -> str:
+    return f"stuck-{re.sub(r'[^A-Za-z0-9_-]', '-', project_id())}"
+
+
+def stall_facts(tasks: dict) -> dict:
+    """D174: the cheap facts the stall check needs. Progress is read from folder and file timestamps only (events,
+    gate records, principal output, the task registry, the event store), never from transcript contents."""
+    gate = None
+    for f in sorted(_vdir().glob("GATE-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:3]:
+        rec = read_done_file(f)
+        if isinstance(rec, dict) and rec.get("state") == "running" and alive(rec.get("runner_pid", 0),
+                                                                              rec.get("runner_start")):
+            started = rec.get("started")
+            try:
+                t0 = datetime.fromisoformat(str(started).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                t0 = None
+            gate = {"task": rec.get("task"), "started_epoch": t0, "eta_s": None}
+            break
+    ls = lease_read()
+    principal_active = bool(ls and alive(ls.get("pid", 0), ls.get("pid_start")))
+    marks = [STATE / "events", _vdir(), STATE / "arch-logs", TASKS, STATE / "dcc.sqlite3-wal", STATE / "dcc.sqlite3"]
+    progress = max((p.stat().st_mtime for p in marks if p.exists()), default=time.time())
+    lim = principal_limit()
+    limit = None
+    if lim:
+        resets = lim.get("resets_at")
+        limit = {"type": lim.get("type"), "reason": f"the Claude {lim.get('type') or 'usage'} limit",
+                 "resume_utc": datetime.fromtimestamp(float(resets), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                 if resets else None}
+    return {"running_workers": [tid for tid, t in tasks.items() if t.get("state") == "RUNNING"], "gate": gate,
+            "principal": {"active": principal_active}, "limit": limit, "last_progress_epoch": progress}
+
+
+def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict | None:
+    """D174 (no silent stalls, plan item 1): when work waits and nobody acts for `stall_alert_minutes`, raise one
+    owner alert naming each blocker and who must act; clear it as soon as something moves. Raised once (not every
+    tick), so a desktop notification fires once per stall. Never raises."""
+    try:
+        import alerts
+        import stall_watch
+        facts = stall_facts(tasks)
+        now_epoch = time.time() if now_epoch is None else now_epoch
+        view = {tid: {"state": t.get("state"), "depends_on": t.get("depends_on") or [],
+                      "write_scope": t.get("write_scope") or [], "hold_reason": t.get("hold_reason") or
+                      (t.get("history") or [""])[-1] if t.get("state") == "HOLD" else None,
+                      "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
+        res = stall_watch.blockers(view, now_epoch, quiet_after_s=60 * int(cfg.get("stall_alert_minutes", 10)),
+                                   **facts)
+        root, aid = _data_root(), _stuck_alert_id()
+        active = {a["id"] for a in alerts.active(root)} if root else set()
+        if res["stuck"]:
+            if aid not in active:
+                lines = "; ".join(f"{b['who_must_act']} must act: {b['detail']}" for b in res["blockers"][:3])
+                alerts.raise_alert(root, aid, f"{project_id()}: nothing has moved for {int(res['quiet_s'] // 60)} "
+                                              f"min while work waits. {lines}"[:600])
+                emit("stall_detected", "SUPERVISOR", blockers=len(res["blockers"]), quiet_s=int(res["quiet_s"]))
+        elif aid in active:
+            alerts.clear(root, aid)
+            emit("stall_cleared", "SUPERVISOR")
+        return res
+    except Exception as exc:  # noqa: BLE001 - the check must never break a tick
+        _store_failure(exc) if "_store_failure" in globals() else None
+        return None
+
+
+def lift_principal_limit(reason: str, by: str) -> dict | None:
+    """D173: end a principal park by any route (the reset time passed, the owner's Resume, a raised reserve). Always
+    clears its alert and records who lifted it and why, so an alert never outlives its cause (11 Dec stall 1).
+    Returns the lifted record, or None when nothing was parked."""
+    lim = principal_limit()
+    if not lim:
+        return None
+    (STATE / "PRINCIPAL_LIMIT").unlink(missing_ok=True)
+    emit("principal_limit_resumed", "ARCHITECT", limit_type=lim.get("type"), by=by, reason=reason[:200])
+    try:
+        import alerts
+        alerts.clear(_data_root(), _limit_alert_id())
+    except Exception:  # noqa: BLE001
+        pass
+    return lim
+
+
+def recheck_reserve_park(cfg: dict) -> dict | None:
+    """D173: a weekly-reserve park recorded under an older, lower reserve is lifted as soon as the reserve setting is
+    above the recorded usage (11 Dec 11:31-12:25: the reserve was raised and the park stayed)."""
+    lim = principal_limit()
+    if not lim or lim.get("type") != "weekly_reserve":
+        return None
+    try:
+        used, reserve = float(lim.get("utilization")), float(cfg.get("principal_weekly_reserve", 0.9))
+    except (TypeError, ValueError):
+        return None
+    if used < reserve:
+        return lift_principal_limit(f"reserve raised to {reserve:.0%} (usage {used:.0%})", "owner setting")
+    return None
+
+
 def maybe_activate_architect(cfg: dict) -> None:
     if not cfg["auto_architect"] or not lease_free(cfg):
         return
@@ -3654,13 +3753,7 @@ def maybe_activate_architect(cfg: dict) -> None:
     if lim:  # D159 (R15): a Claude limit is a normal parked state; pending work waits, nothing loops
         if not limit_resume_due(lim, cfg):
             return
-        (STATE / "PRINCIPAL_LIMIT").unlink(missing_ok=True)
-        emit("principal_limit_resumed", "ARCHITECT", limit_type=lim.get("type"))
-        try:
-            import alerts
-            alerts.clear(_data_root(), _limit_alert_id())
-        except Exception:  # noqa: BLE001
-            pass
+        lift_principal_limit("reset time passed", "supervisor")
     if (STATE / "AUTH_HOLD").exists():
         return  # D25: a route mismatch stops further activations until the owner removes AUTH_HOLD
     real = [e for e in pending_events() if e["kind"] in TRIGGER_KINDS]

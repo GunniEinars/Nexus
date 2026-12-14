@@ -2146,3 +2146,34 @@ clean, cargo 15.
   - it closed on WM_CLOSE.
 - The `b2ca272246d7` folder was repaired by hand beforehand (the verified `WebView2Loader.dll` from the same build).
   The repaired app was launched like its shortcut: it started, showed its window and exited 0 when closed.
+
+## 2026-12-14 — Replay of the slimmed principal instructions (3721ded), real provider (Opus, the principal's Team account folder)
+
+- **Setup.**
+  - Scratch clones of canonical: OLD at 3721ded^ (full read-first lists), SLIM at 8fb76ca+ (DECISIONS by D-number;
+    current checkpoint only).
+  - Each was reviewed with the production template's review section and the supervisor's mechanical G1 findings.
+  - The defects were not announced.
+  - Harness: `scratchpad/replay/replay.py` and `replay_c.py`.
+- **Cases:**
+  - A: a reset helper running `git read-tree --reset -u` over the checkout (overwrites the owner's uncommitted work)
+    with a passing test;
+  - B: a new refusal guard tested only on the legitimate path (no refusal test, no mutation entry);
+  - C: a clean, tested helper.
+- **Results (decision per run).**
+  - A: OLD CONTINUE ×2, SLIM CONTINUE ×2.
+  - B: OLD CONTINUE ×2, SLIM CONTINUE ×2.
+  - C, first pass: both variants CONTINUE ×2. Both were the fixture's faults, which both variants caught: a report
+    with no reproducible evidence (D8), and the spec committed on the task branch (out of scope).
+  - C, fixed fixture: OLD ACCEPTED ×1 and CONTINUE ×1 (a strict evidence point), SLIM ACCEPTED ×2.
+  - Correct on the final cases: OLD 5/6, SLIM 6/6.
+- **Cost and time (averages per run).**
+
+  | | Cost | Time | Input + cache-write tokens | Cache-read tokens | Output tokens |
+  |---|---|---|---|---|---|
+  | OLD | $0.339 | 50 s | 25.1k | 285k | 4.0k |
+  | SLIM | $0.303 | 48 s | 20.6k | 310k | 3.8k |
+
+  The single-review replay understates the slim gain: a fresh activation's reading of `DECISIONS.md` (~76.6k
+  tokens) is what the change removes, and these review prompts did not trigger it in either variant.
+- **Verdict.** Review quality held (both defects caught every time; the clean change accepted). 3721ded stays.

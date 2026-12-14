@@ -361,6 +361,90 @@ class Backend:
         base, _ = self.base_branch(pid)
         return gitstate.state(repo, base if base != "main" else "nexus/integration")
 
+    def honest_status(self, pid: str) -> dict:
+        """D175 (plan item 2): exactly one honest state for the project (working / parked / waiting / stuck / idle) with
+        who is working and whether a new mission would start now, from the task registry, a live gate record, the
+        principal's lease and park record, the pause switches and the supervisor's stall facts. Read-only."""
+        import honest_status
+        import orch
+        import stall_watch
+        d = self._pdir(pid)
+        state = d / "state"
+        try:
+            tasks = json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            tasks = {}
+        now_epoch = time.time()
+
+        def epoch(iso):
+            try:
+                return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                return None
+        gate = None
+        vdir = state / "verify"
+        for f in sorted(vdir.glob("GATE-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:3] if vdir.is_dir() else []:
+            try:
+                rec = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if rec.get("state") == "running" and orch.alive(rec.get("runner_pid", 0), rec.get("runner_start")):
+                gate = {"task": rec.get("task"), "started_epoch": epoch(rec.get("started")), "eta_s": None}
+                break
+        try:
+            lease = json.loads((state / "architect.lease").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            lease = None
+        active = bool(lease and orch.alive(lease.get("pid", 0), lease.get("pid_start")))
+        cfg: dict = {}
+        for f, key in ((d / "command_center.json", "runtime"), (state / "config.json", None)):
+            try:
+                v = json.loads(f.read_text(encoding="utf-8"))
+                cfg.update((v.get(key) or {}) if key else v)
+            except (OSError, ValueError, AttributeError):
+                pass
+        try:
+            account = json.loads((self.root / "config.json").read_text(encoding="utf-8")).get("principal_claude_config_dir")
+        except (OSError, ValueError):
+            account = None
+        principal = {"active": active, "kind": "interactive" if (lease or {}).get("mode") == "interactive" else "headless",
+                     "model": str(cfg.get("architect_model") or "opus"),
+                     "account": Path(account).name if isinstance(account, str) and account else None,
+                     "since_epoch": epoch((lease or {}).get("acquired"))}
+        limit = None
+        try:
+            lim = json.loads((state / "PRINCIPAL_LIMIT").read_text(encoding="utf-8"))
+            resets = lim.get("resets_at")
+            limit = {"type": lim.get("type"), "reason": f"the Claude {lim.get('type') or 'usage'} limit",
+                     "resume_utc": datetime.fromtimestamp(float(resets), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                     if resets else None}
+        except (OSError, ValueError, TypeError):
+            pass
+        paused = None
+        if (self.root / "autonomy-paused.json").exists():
+            try:
+                why = json.loads((self.root / "autonomy-paused.json").read_text(encoding="utf-8")).get("reason")
+            except (OSError, ValueError):
+                why = None
+            paused = {"by": "owner", "reason": why or "all autonomy is paused"}
+        elif (state / "PAUSE").exists():
+            paused = {"by": "project", "reason": "this project is paused"}
+        workers = [{"task": tid, "model": t.get("model") or cfg.get("model"), "provider": "kilo"}
+                   for tid, t in tasks.items() if isinstance(t, dict) and t.get("state") == "RUNNING"]
+        marks = [state / "events", vdir, state / "arch-logs", state / "tasks.json", state / "dcc.sqlite3-wal"]
+        progress = max((p.stat().st_mtime for p in marks if p.exists()), default=now_epoch)
+        view = {tid: {"state": t.get("state"), "depends_on": t.get("depends_on") or [],
+                      "write_scope": t.get("write_scope") or [],
+                      "hold_reason": (t.get("hold_reason") or (t.get("history") or [""])[-1]) if t.get("state") == "HOLD" else None,
+                      "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
+        stall = stall_watch.blockers(view, now_epoch, running_workers=[w["task"] for w in workers], gate=gate,
+                                     principal={"active": active}, limit=limit, last_progress_epoch=progress,
+                                     quiet_after_s=60 * int(cfg.get("stall_alert_minutes", 10)))
+        out = honest_status.status(now_epoch, principal=principal, workers=workers, gate=gate, limit=limit,
+                                   paused=paused, stall=stall)
+        out["blockers"] = stall.get("blockers", [])[:6]
+        return out
+
     def claude_accounts(self) -> dict:
         """G5 (contract ClaudeAccountsInfo): the principal's account folders (D166), sign-in by file existence only,
         and the active account's 5-hour and weekly windows from the newest principal stream (Claude Code's own
@@ -1476,10 +1560,11 @@ class Handler(BaseHTTPRequestHandler):
                     tasks = [t for t in (q.get("tasks") or "").split(",") if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", t)]
                     return self._send(200, usage_report.summarize(db, since_utc=q.get("since"), until_utc=q.get("until"),
                                                                  task_ids=tasks or None))
-                if rest in (["merge-status"], ["integration-diff"], ["git-state"], ["liveness"]):  # contracts (read-only)
+                if rest in (["merge-status"], ["integration-diff"], ["git-state"], ["liveness"], ["status"]):  # read-only
                     try:
                         fn = {"merge-status": self.backend.merge_status, "integration-diff": self.backend.integration_diff,
-                              "git-state": self.backend.git_state, "liveness": self.backend.liveness}[rest[0]]
+                              "git-state": self.backend.git_state, "liveness": self.backend.liveness,
+                              "status": self.backend.honest_status}[rest[0]]
                         out = fn(pid)
                     except KeyError:
                         return self._send(404, {"error": "no such project"})

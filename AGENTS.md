@@ -1,7 +1,8 @@
 # AGENTS.md — instructions for coding agents working on this repository
 
 This repository is the orchestration harness itself (supervisor, janitor, native lifecycle, privacy guard). Read
-`README.md`, then `docs/ARCHITECTURE.md` and `docs/DECISIONS.md` before changing behaviour.
+`README.md`, then `docs/ARCHITECTURE.md` before changing behaviour; consult `docs/DECISIONS.md` (append-only, very
+long) by D-number: the newest entries and every Dn the change touches (every rule cites its Dn).
 
 ## Permanent safety rules
 

@@ -55,6 +55,8 @@ REGISTRY: dict[str, dict] = {
                        "label": "Wake the principal automatically when events wait"},
     "principal_weekly_reserve": {"group": "autonomy", "type": "float", "min": 0.5, "max": 1.0,
                                  "label": "Park the principal when weekly Claude usage reaches this share (0.9 = 90 %)"},
+    "stall_alert_minutes": {"group": "autonomy", "type": "int", "min": 2, "max": 240,
+                            "label": "Alert when work waits and nothing has moved for this many minutes"},
     "goal_continuation": {"group": "autonomy", "type": "bool",
                           "label": "Wake the principal for active goals with unmet criteria"},
     "goal_continue_cooldown_s": {"group": "autonomy", "type": "int", "min": 0, "max": 86400,

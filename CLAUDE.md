@@ -1,7 +1,8 @@
 # CLAUDE.md
 
 Instructions for Claude Code sessions in this repository. **`AGENTS.md` is binding and takes precedence**; read it
-first, then `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`.
+first, then `README.md` and `docs/ARCHITECTURE.md`; consult `docs/DECISIONS.md` by D-number on demand (append-only,
+very long).
 
 ## Where things are
 
