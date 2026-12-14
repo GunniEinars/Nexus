@@ -271,8 +271,15 @@ def test_ra_a_mission_from_the_app_is_answered_by_the_headless_principal(make_en
 
 @pytest.mark.xfail(strict=True, reason=NOT_YET + " (R11/CP15: a stuck worker is detected, shown and cancelled)")
 def test_r11_a_stuck_worker_is_detected_with_its_reason(make_env):
+    """A RUNNING worker with no output and no CPU activity for 45 min must be reported as stalled with its reason
+    (and a cancel recommendation), not counted as "acting". D174 alone treats any running worker as acting, so this
+    stays an expected failure until the worker stall policy (N63 + process activity, N10) is wired (14 Dec: the old
+    stub only checked that a function named stall_check existed, which D174 happened to add)."""
+    import time as _t
     make_env()
-    assert hasattr(orch, "stall_check")
+    tasks = {"W1": {"state": "RUNNING", "depends_on": [], "write_scope": ["a.py"]}}
+    res = orch.stall_check(tasks, orch.config(), now_epoch=_t.time() + 45 * 60)
+    assert res and any(b.get("waits_for") == "worker stalled" for b in res["blockers"])
 
 
 @pytest.mark.xfail(strict=True, reason=NOT_YET + " (R16/CP14: an overnight goal ends in a morning report)")

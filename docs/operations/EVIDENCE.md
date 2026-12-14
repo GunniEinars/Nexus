@@ -2177,3 +2177,11 @@ clean, cargo 15.
   The single-review replay understates the slim gain: a fresh activation's reading of `DECISIONS.md` (~76.6k
   tokens) is what the change removes, and these review prompts did not trigger it in either variant.
 - **Verdict.** Review quality held (both defects caught every time; the clean change accepted). 3721ded stays.
+
+### Addendum 2026-12-14 (owner's correction) to the replay entry above
+
+- **Savings.** The replay measured about **10% lower cost per review overall** ($0.339 → $0.303). The "~89.6k →
+  1.5–3.1k tokens per activation" figure is the **startup load only** (what a fresh activation is told to read). It
+  is not the overall saving.
+- **Strength of evidence.** Two runs per case is too few to call the slimmed principal better. The supported claim is
+  **no worse**: it caught every planted defect and accepted the clean control.

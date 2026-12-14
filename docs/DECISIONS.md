@@ -4295,3 +4295,16 @@ never silently using a possibly wrong base.
   Start a mission queues ("Will start at …") or asks first.
 - **Tests.** `tests/test_keeper_notify.py`; desknotify's tests; the whole-app wiring test. Mutation:
   `desktop-alerts-never-sent`.
+
+## D177 — NEXUS may develop work projects; provider data use is accepted (owner, 14 Dec)
+
+- **Decision (owner).** NEXUS will also develop the owner's work projects. Their code may go to the providers the owner
+  uses (DeepSeek, Claude and others). The owner accepts that providers may use submitted data; it is not a blocker
+  for development. This replaces the earlier prompt rule "no client project in NEXUS".
+- **Unchanged.**
+  - AGENTS.md rule 4: no client names, project numbers, real file names, credentials or ids in this repository, its
+    logs or reports.
+  - NEXUS touches only a repository the owner registers: no recursive search of the profile or the corporate
+    OneDrive, no hydration of cloud-only files, no reading of unrelated corporate documents.
+  - Teikningayfirferð's privacy guard and its protected roots (counts only, never paths).
+  - The owner's own rule for the Google free tier: AndroidControl only until billing.

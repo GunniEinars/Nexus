@@ -198,3 +198,8 @@ After each CP milestone, a short report:
 - next.
 
 LIVE_PLAN and CURRENT_STATE are kept in step.
+
+## Addendum 2026-12-14: work projects
+
+Owner decision D177: NEXUS may develop work projects; provider data use is accepted. The earlier "no client project
+in NEXUS" rule (from the owner's prompts) is replaced; AGENTS.md rule 4 and the boundaries in D177 stay.
