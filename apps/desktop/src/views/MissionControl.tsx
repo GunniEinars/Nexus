@@ -3,7 +3,7 @@
 // *idle* layout (achievements, next priorities, actions).
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, CheckCircle2, CircleAlert, FlaskConical, GitMerge, MessagesSquare, Network, Sparkles, Users } from "lucide-react";
-import type { Bridge } from "../api/bridge";
+import type { Bridge, HonestStatus } from "../api/bridge";
 import type { DccEvent, Snapshot, TaskView } from "../api/types";
 import { describeEvent, groupActivity, type ActivityEntry } from "../activity/describe";
 import { AgentMark, Mono, StatusBadge, Timestamp, relativeTime } from "../design/primitives";
@@ -12,6 +12,7 @@ import { PlanHoldBanner } from "../components/PlanHoldBanner";
 import { isPlanHeld, PLAN_HELD_LABEL, planHolds } from "../plans/holds";
 import type { OpStatus } from "../shell/status";
 import { principalWorking } from "../shell/status";
+import { startMissionNotice } from "../shell/status/HonestStatusBar";
 import { criticalPath } from "./PlanView";
 import { classifyTestReceipts, testReceipts } from "./quality";
 
@@ -213,13 +214,17 @@ function useMissionHeadline(bridge: Bridge, projectId: string, mission: DccEvent
   return headline;
 }
 
-export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, projectId, status, onOpenOps }: {
+export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, projectId, status, onOpenOps, honest }: {
   snapshot: Snapshot; events: DccEvent[]; liveSeqs: Set<number>;
   onOpen: (view: "principal" | "plan" | "runs" | "activity" | "team" | "quality") => void;
   bridge?: Bridge; projectId?: string; status?: OpStatus; onOpenOps?: () => void;
+  honest?: HonestStatus | null;
 }) {
   const now = useNow(5000);
   const [dismissed, setDismissed] = useState<Set<string>>(() => loadDismissed());
+  const [startConfirming, setStartConfirming] = useState(false);
+  const startNotice = honest ? startMissionNotice(honest) : null;
+  useEffect(() => { setStartConfirming(false); }, [honest?.state, honest?.start_mission.state, honest?.start_mission.text]);
   const tasks = snapshot.tasks;
   const counts = useMemo(() => stateCounts(tasks), [tasks]);
   const path = useMemo(() => criticalPath(tasks), [tasks]);
@@ -372,10 +377,36 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
             </div>
           )}
           <div className="hero-actions">
-            <button className="btn primary" onClick={() => onOpen("principal")}><MessagesSquare size={14} aria-hidden /> {mission ? "Talk to the principal" : "Start a mission"}</button>
+            <div className="hero-start-wrap" style={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  if (startNotice?.confirm) { setStartConfirming(true); return; }
+                  onOpen("principal");
+                }}
+              >
+                <MessagesSquare size={14} aria-hidden /> {startNotice ? startNotice.label : mission ? "Talk to the principal" : "Start a mission"}
+              </button>
+              {honest?.start_mission.state === "queue" && (
+                <span className="hero-start-note muted small">{honest.start_mission.text}</span>
+              )}
+            </div>
             <button className="btn" onClick={() => onOpen("plan")}><Network size={14} aria-hidden /> Open plan</button>
             <button className="btn ghost" onClick={() => onOpen("team")}><Users size={14} aria-hidden /> Team</button>
           </div>
+          {startConfirming && startNotice?.confirm && (
+            <div className="confirm" role="alertdialog" aria-label="Confirm starting a mission">
+              <p>{startNotice.confirm}</p>
+              <button
+                className="btn primary"
+                autoFocus
+                onClick={() => { setStartConfirming(false); onOpen("principal"); }}
+              >
+                Confirm start
+              </button>
+              <button className="btn ghost" onClick={() => setStartConfirming(false)}>Cancel</button>
+            </div>
+          )}
         </div>
         <div className="hero-orb-wrap">
           <button className={`hero-orb tone-${status?.tone ?? (active ? "blue" : "emerald")} ${active ? "pulsing" : ""}`} onClick={onOpenOps}
@@ -427,7 +458,7 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
           <section className="card team-card" aria-label="Team">
             <header className="card-head">
               <div><h3 className="card-title">{active ? "Live team" : "Team"}</h3>
-                <div className="card-sub">{active ? "Agents working right now, from live events" : "Everyone is idle — ready for the next mission"}</div></div>
+                <div className="card-sub">{active ? "Agents working right now, from live events" : honest ? honest.headline : "Everyone is idle — ready for the next mission"}</div></div>
               <button className="btn ghost" onClick={() => onOpen("team")}>Open team <ArrowRight size={13} aria-hidden /></button>
             </header>
             <div className={`agents ${running.length ? "" : "agents-compact"}`}>
@@ -481,7 +512,7 @@ export function MissionControl({ snapshot, events, liveSeqs, onOpen, bridge, pro
                         <Timestamp iso={r.ended_utc} />
                       </div>
                     );
-                  }) : <div className="muted small">No worker has run yet.{snapshot.supervisor.running ? " Dispatch starts when the plan has ready tasks." : ""}</div>}
+                  }) : <div className="muted small">No worker has run yet.{snapshot.supervisor.running ? honest ? " Dispatch starts when the plan has tasks to run." : " Dispatch starts when the plan has ready tasks." : ""}</div>}
                 </div>
               )}
             </div>
