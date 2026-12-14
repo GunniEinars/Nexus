@@ -1,0 +1,195 @@
+"""Tests for desknotify: toast XML escaping, fixed injection-safe argv, and one-time alert notifications."""
+from __future__ import annotations
+
+import base64
+import json
+
+import desknotify
+
+
+class RecordingRunner:
+    def __init__(self, rc: int = 0):
+        self.calls: list[tuple[list[str], dict]] = []
+        self.rc = rc
+
+    def __call__(self, argv, env):
+        self.calls.append((argv, env))
+        return self.rc
+
+    def decoded_xmls(self) -> list[str]:
+        return [base64.b64decode(env["NEXUS_TOAST_B64"]).decode("utf-8") for _, env in self.calls]
+
+
+def test_toast_xml_escapes_title_and_body():
+    xml = desknotify.toast_xml("a < b & c > d", "x & y < z")
+    assert xml.startswith('<toast><visual><binding template="ToastGeneric">')
+    assert xml.endswith("</binding></visual></toast>")
+    assert "<text>a &lt; b &amp; c &gt; d</text>" in xml
+    assert "<text>x &amp; y &lt; z</text>" in xml
+    assert xml.count("<text>") == 2
+
+
+def test_toast_xml_escapes_quotes():
+    xml = desknotify.toast_xml('say "hi"', "it's fine")
+    assert "&quot;hi&quot;" in xml
+    assert "it&apos;s fine" in xml
+    assert '"hi"' not in xml
+    assert "it's" not in xml
+
+
+def test_toast_xml_truncates_title_and_body():
+    xml = desknotify.toast_xml("t" * 130, "b" * 410)
+    assert "<text>" + "t" * 120 + "</text>" in xml
+    assert "t" * 121 not in xml
+    assert "<text>" + "b" * 400 + "</text>" in xml
+    assert "b" * 401 not in xml
+
+
+def test_toast_xml_truncates_before_escaping():
+    xml = desknotify.toast_xml("&" * 121, "b")
+    assert "<text>" + "&amp;" * 120 + "</text>" in xml
+    assert "&amp;" * 121 not in xml
+
+
+def test_powershell_argv_is_fixed_and_carries_xml_only_in_env():
+    xml = desknotify.toast_xml("Title", "Body")
+    argv, env = desknotify.powershell_argv(xml)
+    assert argv[0] == "powershell.exe"
+    assert argv[1:4] == ["-NoProfile", "-NonInteractive", "-Command"]
+    assert len(argv) == 5
+    assert set(env) == {"NEXUS_TOAST_B64"}
+    assert base64.b64decode(env["NEXUS_TOAST_B64"]).decode("utf-8") == xml
+    script = argv[-1]
+    assert "Windows.UI.Notifications" in script
+    assert "Windows.Data.Xml.Dom" in script
+    assert "NEXUS_TOAST_B64" in script
+    assert desknotify.APP_ID in script
+
+
+def test_injection_title_never_reaches_argv_or_script():
+    title = 'evil"; Remove-Item x; `$(Remove-Item x)` "'
+    xml = desknotify.toast_xml(title, "body")
+    argv, env = desknotify.powershell_argv(xml)
+    joined = "\n".join(argv)
+    assert "Remove-Item" not in joined
+    assert "evil" not in joined
+    assert title not in joined
+    assert "evil" not in argv[-1]
+    decoded = base64.b64decode(env["NEXUS_TOAST_B64"]).decode("utf-8")
+    assert "Remove-Item x" in decoded
+    assert "&quot;" in decoded
+
+
+def test_notify_once_per_id_and_count(tmp_path):
+    state = tmp_path / "toast-state.json"
+    runner = RecordingRunner()
+    alerts = [{"id": "a1", "message": "needs owner", "count": 1, "severity": "action"}]
+    assert desknotify.notify_new(state, alerts, runner, 100.0) == ["a1"]
+    assert desknotify.notify_new(state, alerts, runner, 101.0) == []
+    assert len(runner.calls) == 1
+    assert "needs owner" in runner.decoded_xmls()[0]
+
+
+def test_new_count_notifies_again(tmp_path):
+    state = tmp_path / "toast-state.json"
+    runner = RecordingRunner()
+    first = [{"id": "a1", "message": "m", "count": 1}]
+    second = [{"id": "a1", "message": "m", "count": 2}]
+    assert desknotify.notify_new(state, first, runner, 1.0) == ["a1"]
+    assert desknotify.notify_new(state, second, runner, 2.0) == ["a1"]
+    assert len(runner.calls) == 2
+
+
+def test_info_severity_is_skipped(tmp_path):
+    state = tmp_path / "toast-state.json"
+    runner = RecordingRunner()
+    alerts = [{"id": "i1", "message": "fyi", "count": 1, "severity": "info"}]
+    assert desknotify.notify_new(state, alerts, runner, 1.0) == []
+    assert runner.calls == []
+    assert desknotify.notify_new(state, alerts, runner, 2.0) == []
+
+
+def test_missing_severity_counts_as_action(tmp_path):
+    state = tmp_path / "toast-state.json"
+    runner = RecordingRunner()
+    alerts = [{"id": "a1", "message": "m", "count": 1}]
+    assert desknotify.notify_new(state, alerts, runner, 1.0) == ["a1"]
+    assert len(runner.calls) == 1
+
+
+def test_stopped_severity_notifies(tmp_path):
+    state = tmp_path / "toast-state.json"
+    runner = RecordingRunner()
+    alerts = [{"id": "s1", "message": "task stopped", "count": 1, "severity": "stopped"}]
+    assert desknotify.notify_new(state, alerts, runner, 1.0) == ["s1"]
+    assert len(runner.calls) == 1
+
+
+def test_three_per_call_cap_and_rest_next_call(tmp_path):
+    state = tmp_path / "toast-state.json"
+    runner = RecordingRunner()
+    alerts = [{"id": f"a{i}", "message": f"m{i}", "count": 1} for i in range(5)]
+    assert desknotify.notify_new(state, alerts, runner, 1.0) == ["a0", "a1", "a2"]
+    assert len(runner.calls) == 3
+    assert desknotify.notify_new(state, alerts, runner, 2.0) == ["a3", "a4"]
+    assert len(runner.calls) == 5
+    assert desknotify.notify_new(state, alerts, runner, 3.0) == []
+    assert len(runner.calls) == 5
+
+
+def test_corrupt_state_file_starts_fresh(tmp_path):
+    state = tmp_path / "toast-state.json"
+    state.write_text("{not valid json", encoding="utf-8")
+    runner = RecordingRunner()
+    alerts = [{"id": "a1", "message": "m", "count": 1}]
+    assert desknotify.notify_new(state, alerts, runner, 1.0) == ["a1"]
+    data = json.loads(state.read_text(encoding="utf-8"))
+    assert data["notified"] == [["a1", 1]]
+    assert data["updated"] == 1.0
+
+
+def test_wrong_shape_state_file_starts_fresh(tmp_path):
+    state = tmp_path / "toast-state.json"
+    state.write_text(json.dumps({"notified": "nonsense"}), encoding="utf-8")
+    runner = RecordingRunner()
+    alerts = [{"id": "a1", "message": "m", "count": 1}]
+    assert desknotify.notify_new(state, alerts, runner, 1.0) == ["a1"]
+
+
+def test_missing_state_file_starts_fresh_and_parent_created(tmp_path):
+    state = tmp_path / "sub" / "dir" / "toast-state.json"
+    runner = RecordingRunner()
+    alerts = [{"id": "a1", "message": "m", "count": 1}]
+    assert desknotify.notify_new(state, alerts, runner, 5.0) == ["a1"]
+    assert state.exists()
+    assert json.loads(state.read_text(encoding="utf-8"))["notified"] == [["a1", 1]]
+
+
+def test_failed_runner_is_not_remembered(tmp_path):
+    state = tmp_path / "toast-state.json"
+    failing = RecordingRunner(rc=1)
+    alerts = [{"id": "a1", "message": "m", "count": 1}]
+    assert desknotify.notify_new(state, alerts, failing, 1.0) == []
+    assert len(failing.calls) == 1
+    ok = RecordingRunner()
+    assert desknotify.notify_new(state, alerts, ok, 2.0) == ["a1"]
+    assert len(ok.calls) == 1
+
+
+def test_state_write_leaves_no_temp_files(tmp_path):
+    state = tmp_path / "toast-state.json"
+    runner = RecordingRunner()
+    desknotify.notify_new(state, [{"id": "a1", "message": "m", "count": 1}], runner, 1.0)
+    leftovers = [p.name for p in tmp_path.iterdir() if p.name != state.name]
+    assert leftovers == []
+
+
+def test_duplicate_pair_within_one_call_notifies_once(tmp_path):
+    state = tmp_path / "toast-state.json"
+    runner = RecordingRunner()
+    alerts = [
+        {"id": "a1", "message": "first", "count": 1},
+        {"id": "a1", "message": "second", "count": 1},
+    ]
+    assert desknotify.notify_new(state, alerts, runner, 1.0) == ["a1"]
+    assert len(runner.calls) == 1

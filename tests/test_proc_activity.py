@@ -18,10 +18,42 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows process
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-#: In this Low-integrity run `sys.executable` is a Store-Python alias under the run's own home that CreateProcess
-#: cannot open directly; the interpreter on PATH can start a child and is the same version. Fall back to
-#: `sys.executable` where PATH has no `python`.
-PYTHON = shutil.which("python") or sys.executable
+
+def _candidate_pythons() -> list[str]:
+    raw = [getattr(sys, "_base_executable", None), sys.executable, shutil.which("python")]
+    candidates: list[str] = []
+    for path in raw:
+        if path and path not in candidates and os.path.exists(path):
+            candidates.append(path)
+    return candidates
+
+
+def _probe_python(path: str) -> tuple[bool, str]:
+    try:
+        result = subprocess.run([path, "-c", "pass"], timeout=10, capture_output=True)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+    if result.returncode == 0:
+        return True, ""
+    return False, f"exit code {result.returncode}"
+
+
+def _select_python(candidates: list[str]) -> tuple[str | None, list[str], str]:
+    tried: list[str] = []
+    last_error = "no existing interpreter candidates"
+    for path in candidates:
+        tried.append(path)
+        ok, error = _probe_python(path)
+        if ok:
+            return path, tried, ""
+        last_error = error
+    return None, tried, last_error
+
+
+PYTHON, _PYTHON_TRIED, _PYTHON_ERROR = _select_python(_candidate_pythons())
+requires_python = pytest.mark.skipif(
+    PYTHON is None,
+    reason=f"no python interpreter could start the child probe; tried {_PYTHON_TRIED}; last error: {_PYTHON_ERROR}")
 
 BUSY_CHILD = ("import sys, time\n"
               "print('ready', flush=True)\n"
@@ -59,13 +91,52 @@ def _finish(proc: subprocess.Popen) -> None:
     proc.stderr.close()
 
 
+def _wait_listed(pid: int, timeout_s: float = 5.0) -> None:
+    # A freshly started child can be missing from a first sample; wait for it to be listed before sampling.
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if pid in proc_activity.tree(pid):
+            return
+        if time.monotonic() >= deadline:
+            assert False, f"child pid {pid} was not listed by proc_activity.tree within {timeout_s} s"
+        time.sleep(0.1)
+
+
+def test_select_python_uses_first_candidate_whose_probe_starts(monkeypatch):
+    def fake_run(cmd, timeout, capture_output):
+        if cmd[0] == "first":
+            raise OSError(1920, "a Store alias a Low process cannot start")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    chosen, tried, error = _select_python(["first", "second"])
+    assert chosen == "second"
+    assert tried == ["first", "second"]
+    assert error == ""
+
+
+def test_select_python_returns_none_when_all_candidates_fail(monkeypatch):
+    errors = iter([OSError(1920, "alias"), subprocess.TimeoutExpired("second", 10)])
+
+    def fake_run(cmd, timeout, capture_output):
+        raise next(errors)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    chosen, tried, last_error = _select_python(["first", "second"])
+    assert chosen is None
+    assert tried == ["first", "second"]
+    assert "TimeoutExpired" in last_error
+
+
 # the normal path --------------------------------------------------------------------------------------------
 
 
+@requires_python
 def test_busy_child_is_busy():
     proc = _spawn(BUSY_CHILD)
     try:
         _wait_ready(proc)
+        _wait_listed(proc.pid)
         result = proc_activity.busy(proc.pid, window_s=0.5, min_cpu_s=0.2)
         assert result["busy"] is True
         assert result["cpu_s"] >= 0.2
@@ -74,10 +145,12 @@ def test_busy_child_is_busy():
         _finish(proc)
 
 
+@requires_python
 def test_sleeping_child_is_not_busy():
     proc = _spawn(SLEEPING_CHILD)
     try:
         _wait_ready(proc)
+        _wait_listed(proc.pid)
         result = proc_activity.busy(proc.pid, window_s=0.5, min_cpu_s=0.2)
         assert result["busy"] is False
         assert result["cpu_s"] < 0.2
@@ -86,9 +159,11 @@ def test_sleeping_child_is_not_busy():
         _finish(proc)
 
 
+@requires_python
 def test_tree_includes_root_and_descendants():
     proc = _spawn(TREE_PARENT, PYTHON)
     try:
+        _wait_listed(proc.pid)
         child_pid = int(proc.stdout.readline().strip())
         deadline = time.monotonic() + 5.0
         pids: list[int] = []
