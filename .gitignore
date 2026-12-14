@@ -21,3 +21,5 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 .venv/
+# never committed (owner rule; HA3 2026-12-14)
+.claude/settings.local.json
