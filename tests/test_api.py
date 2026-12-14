@@ -1277,3 +1277,30 @@ def test_owner_decisions_route_parses_the_principals_parked_questions(served):
     code, body, _ = get(srv, "/v1/projects/proj/owner-decisions")
     assert code == 200 and body["questions"][0]["id"] == "42" and body["questions"][0]["answered"] is True
     assert get(srv, "/v1/projects/nope/owner-decisions")[0] == 404
+
+
+# D175 (plan item 2): one honest status per project.
+def test_status_route_says_parked_until_and_never_ready_while_work_waits(served):
+    import time as _t
+    srv, _, state = served
+    (state / "PRINCIPAL_LIMIT").write_text(json.dumps({"type": "weekly_reserve", "resets_at": _t.time() + 3600,
+                                                       "utilization": 0.98}), encoding="utf-8")
+    tasks = json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+    tasks["T1"]["state"] = "WORKER_DONE"
+    (state / "tasks.json").write_text(json.dumps(tasks), encoding="utf-8")
+    code, st_, _ = get(srv, "/v1/projects/proj/status")
+    assert code == 200 and st_["state"] in ("parked", "stuck")
+    assert "ready" not in st_["headline"].lower()
+    assert st_["start_mission"]["state"] == "queue" and "Will start at" in st_["start_mission"]["text"]
+    (state / "PRINCIPAL_LIMIT").unlink()
+
+
+def test_status_route_is_idle_and_ok_when_nothing_waits(served):
+    srv, _, state = served
+    tasks = json.loads((state / "tasks.json").read_text(encoding="utf-8"))
+    for t in tasks.values():
+        t["state"] = "MERGED"
+    (state / "tasks.json").write_text(json.dumps(tasks), encoding="utf-8")
+    code, st_, _ = get(srv, "/v1/projects/proj/status")
+    assert code == 200 and st_["state"] == "idle" and st_["start_mission"]["state"] == "ok"
+    assert get(srv, "/v1/projects/nope/status")[0] == 404

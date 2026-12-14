@@ -4267,3 +4267,17 @@ never silently using a possibly wrong base.
 - **Mutations.** `stall-check-never-alerts`, `stuck-alert-never-cleared`, `running-gate-counted-as-stuck`.
 - **Not yet.** The desktop notification (S3, then wiring), the "Parked until T" status on Mission Control and Principal
   (S5 + route + UI), and the app banner's Resume button for `resume_principal` (D173).
+
+## D175 — One honest status per project (plan item 2)
+
+- **Why.** On 11 Dec Mission Control said "Idle / Everyone is idle — ready for the next mission" with Start enabled,
+  while the principal was parked until Monday and reviews waited; earlier it said idle while the principal reviewed
+  and while a 20-minute gate ran.
+- **What.** `GET /v1/projects/{id}/status` (contract `HonestStatus`) returns exactly one state: stuck > parked > working
+  > waiting > idle (`honest_status`, S5). It also returns a headline that never says "ready" unless nothing waits,
+  who is working (the principal's model, kind and account folder; the workers), the blockers with who must act
+  (`stall_watch`), and `start_mission`: "ok", "warn" (paused or stuck) or "queue" ("Will start at <time>" when
+  parked with a known resume time). The route is read-only and built from the same facts as the supervisor's stall
+  check.
+- **Tests.** Route tests for a parked project with waiting work (not "ready", queue with a time) and for idle; S5's
+  unit tests.
