@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, fmt } from "./App";
 import { FakeBridge } from "./api/bridge";
@@ -319,6 +319,20 @@ describe("wiring of night features", () => {
     expect((await screen.findAllByText(/estimated \(Kilo price table\)/)).length).toBeGreaterThan(0);
     fireEvent.click(within(rail).getByRole("button", { name: "Getting started" }));
     expect(await screen.findByText(/Writing a good goal/i)).toBeTruthy();
+  });
+
+  it("shows a parked principal honestly on Mission Control and Resume sends the owner command (D173/D175)", async () => {
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+      honestStatusInfo: { p1: { state: "parked", headline: "Parked until 09:00 UTC (the Claude weekly_reserve limit)",
+        who: { principal: { model: "opus", kind: "headless", account: "team" }, workers: [] },
+        start_mission: { state: "queue", text: "Will start at 09:00 UTC" },
+        blockers: [{ task: null, waits_for: "principal parked", who_must_act: "owner", detail: "the Claude weekly_reserve limit" }] } } });
+    render(<App bridge={b} />);
+    expect((await screen.findAllByText(/Parked until 09:00 UTC/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/ready for the next mission/i)).toBeNull();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Resume" }))[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm resume" }));
+    await waitFor(() => expect(b.submitted.some((c) => c.kind === "resume_principal")).toBe(true));
   });
 
   it("shows the selected project's repository state on Projects (N05 mounted)", async () => {

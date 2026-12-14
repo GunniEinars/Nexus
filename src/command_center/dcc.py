@@ -1289,6 +1289,22 @@ class _KeeperEnv:
         api_start()
 
 
+def keeper_notify(kd: Path, root: Path, runner, app_open: bool) -> list[str]:
+    """D176 (no silent stalls): while the app is closed, owner alerts that need action reach the desktop as a Windows
+    notification, once per alert occurrence (desknotify). With the app open its banners show them instead."""
+    sys.path.insert(0, str(HERE))
+    import alerts
+    import desknotify
+    if app_open:
+        return []
+    return desknotify.notify_new(kd / "desknotify.json", alerts.active(root), runner, time.time())
+
+
+def _toast_runner(argv: list[str], env: dict) -> int:
+    return subprocess.run(argv, env={**os.environ, **env}, capture_output=True, timeout=30,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
+
+
 def keeper_run(once: bool = False) -> int:
     """The keeper loop: one instance per data root; ends on <data root>/keeper/STOP or when disabled."""
     sys.path.insert(0, str(HERE))
@@ -1306,11 +1322,22 @@ def keeper_run(once: bool = False) -> int:
     import tailnet
     import gateway
     last_route_check = 0.0
+    last_notify = 0.0
     try:
         while True:
             if (kd / "STOP").exists() or not (kd / "enabled").exists():
                 k.log(service="keeper", action="stopped")
                 return 0
+            if time.time() - last_notify >= 60:  # D176: owner alerts reach the desktop while the app is closed
+                last_notify = time.time()
+                try:
+                    import appinstall
+                    app_open = bool(appinstall.exit_watch(data_root(), lambda pid: _alive(pid, None))["running"])
+                    sent = keeper_notify(kd, data_root(), _toast_runner, app_open)
+                    if sent:
+                        k.log(service="notify", action="sent", ids=sent)
+                except Exception as exc:  # noqa: BLE001 - a notification never stops the keeper; it is logged
+                    k.log(service="notify", action="failed", error=type(exc).__name__)
             if time.time() - last_route_check >= 300:  # D133: at start and every 5 minutes
                 last_route_check = time.time()
                 try:  # D154: no-read-up on protected roots and Android device tools; re-applied, else an alert

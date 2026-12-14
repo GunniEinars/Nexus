@@ -50,9 +50,16 @@ def toast_xml(title: str, body: str) -> str:
     )
 
 
+def powershell_exe() -> str:
+    """Windows PowerShell 5.1 by absolute path: a bare `powershell.exe` is not on every process's PATH (found 14 Dec:
+    the first real toast failed with WinError 2 from a process without System32 on its PATH)."""
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+    return os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
 def powershell_argv(xml: str) -> tuple[list[str], dict]:
     """Return the fixed PowerShell 5.1 argv and the environment addition carrying the toast XML."""
-    argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _SCRIPT]
+    argv = [powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", _SCRIPT]
     encoded = base64.b64encode(xml.encode("utf-8")).decode("ascii")
     return argv, {"NEXUS_TOAST_B64": encoded}
 

@@ -4281,3 +4281,17 @@ never silently using a possibly wrong base.
   check.
 - **Tests.** Route tests for a parked project with waiting work (not "ready", queue with a time) and for idle; S5's
   unit tests.
+
+## D176 — Owner alerts on the desktop while the app is closed; the honest status in the app (plan items 1–2)
+
+- **Desktop.** The keeper checks owner alerts once a minute. While the app is closed (the D162 exit watch), each new
+  alert occurrence becomes one Windows notification (`desknotify`, S3): the text goes only through an environment
+  variable, never argv or the script; at most 3 per pass; each (alert, count) once. Windows PowerShell is called by
+  its absolute path: the first real toast failed with WinError 2 from a process without System32 on its PATH. A real
+  test toast was shown on the owner's desktop on 14 Dec (exit 0). With the app open, its banners show the alerts.
+- **App.** The honest status bar (S6) sits on Mission Control and Principal: one state with a colour, who is working
+  (model, kind, account), up to three blockers with who must act, and a confirmed **Resume** that sends the owner
+  command `resume_principal` (D173). Mission Control uses the honest headline (never "ready" while work waits), and
+  Start a mission queues ("Will start at …") or asks first.
+- **Tests.** `tests/test_keeper_notify.py`; desknotify's tests; the whole-app wiring test. Mutation:
+  `desktop-alerts-never-sent`.

@@ -873,6 +873,16 @@
    "tests": [
     "tests/test_stall_acceptance.py::test_stall_2_gate_scope_wait_and_hold_alert_once_the_gate_is_gone"
    ]
+  },
+  {
+   "id": "desktop-alerts-never-sent",
+   "guards": "owner alerts reach the desktop while the app is closed (D176)",
+   "file": "src/command_center/dcc.py",
+   "old": "    return desknotify.notify_new(kd / \"desknotify.json\", alerts.active(root), runner, time.time())",
+   "new": "    return []",
+   "tests": [
+    "tests/test_keeper_notify.py::test_alerts_reach_the_desktop_only_while_the_app_is_closed_and_once"
+   ]
   }
  ],
  "_equivalent": [

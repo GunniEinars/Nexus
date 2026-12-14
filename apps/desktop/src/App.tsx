@@ -40,6 +40,8 @@ import { LandedCard } from "./projects/landed/LandedCard";
 import { ReviewPanel } from "./review2/ReviewPanel";
 import { OwnerActionsPanel } from "./audit/OwnerActionsPanel";
 import { MorningView } from "./views/morning/MorningView";
+import { HonestStatusBar } from "./shell/status/HonestStatusBar";
+import type { HonestStatus } from "./api/bridge";
 import { LivenessPanel } from "./liveness/LivenessPanel";
 import { AccountsPanel } from "./accounts/AccountsPanel";
 import { DeepSeekBalance } from "./connections/balance/DeepSeekBalance";
@@ -114,6 +116,17 @@ export function App({ bridge }: { bridge: Bridge }) {
   useEffect(() => { document.title = PRODUCT.windowTitle; }, []);
 
   const project = useProject(bridge, selected);
+  // D175: one honest status for Mission Control (never "ready" while work waits); refreshed every 15 s.
+  const [honest, setHonest] = useState<HonestStatus | null>(null);
+  useEffect(() => {
+    if (!selected) { setHonest(null); return; }
+    let alive = true;
+    const load = () => bridge.honestStatus(selected).then((h) => { if (alive) setHonest(h); }).catch(() => undefined);
+    load();
+    const t = setInterval(load, 15000);
+    return () => { alive = false; clearInterval(t); };
+  }, [bridge, selected]);
+  const resumePrincipal = useCallback(() => { if (selected) void bridge.command(selected, "resume_principal", { reason: "owner Resume from the app" }); }, [bridge, selected]);
   // The terminal is its own Tauri IPC surface (D90); it is not part of the read-only `Bridge`.
   const terminalBridge = useMemo(() => new TauriTerminalBridge(), []);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);
@@ -294,11 +307,13 @@ export function App({ bridge }: { bridge: Bridge }) {
           {/* With the API down, last-known project views are hidden: the offline card is the truth (found in R6). */}
           {selected && snap && apiReachable !== false && (
             <>
+              {section === "mission" && <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} /></div>}
               {section === "mission" && <MissionControl snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
-                                                        bridge={bridge} projectId={selected} status={status}
+                                                        bridge={bridge} projectId={selected} status={status} honest={honest}
                                                         onOpen={(v) => setSection(v)} onOpenOps={() => setOpsOpen(true)} />}
               {section === "principal" && <>
-                <div className="page-body"><MissionReadiness bridge={bridge} projectId={selected} snapshot={snap} /></div>
+                <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} />
+                  <MissionReadiness bridge={bridge} projectId={selected} snapshot={snap} /></div>
                 <PrincipalWorkspace bridge={bridge} projectId={selected} snapshot={snap}
                                     liveTick={project.status.lastSeq} submit={submit} events={project.events} />
               </>}

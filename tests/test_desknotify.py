@@ -1,6 +1,7 @@
 """Tests for desknotify: toast XML escaping, fixed injection-safe argv, and one-time alert notifications."""
 from __future__ import annotations
 
+import os
 import base64
 import json
 
@@ -54,7 +55,7 @@ def test_toast_xml_truncates_before_escaping():
 def test_powershell_argv_is_fixed_and_carries_xml_only_in_env():
     xml = desknotify.toast_xml("Title", "Body")
     argv, env = desknotify.powershell_argv(xml)
-    assert argv[0] == "powershell.exe"
+    assert argv[0].lower().endswith(r"\windowspowershell\v1.0\powershell.exe") and os.path.isabs(argv[0])
     assert argv[1:4] == ["-NoProfile", "-NonInteractive", "-Command"]
     assert len(argv) == 5
     assert set(env) == {"NEXUS_TOAST_B64"}
