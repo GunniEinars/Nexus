@@ -4369,3 +4369,18 @@ never silently using a possibly wrong base.
   soon as the inputs exist. Tasks without `requires` are unchanged.
 - **Tests and mutation.** `tests/test_dispatch_preconditions.py` (waits, then dispatches; the legitimate path).
   Mutation `dispatch-ignores-preconditions`.
+
+## D183 — The owner can show the principal an image (plan item 3, first piece of the console)
+
+- **Why.** The owner often wants to show a screenshot ("this is what NEXUS shows") rather than describe it. The headless
+  principal accepts images (verified 14 Dec).
+- **What.** The desktop uploads a PNG or JPEG (at most 5 MB, at most 4 per message) through the new Tauri command
+  `api_post_attachment` to `POST /v1/projects/{id}/attachments`. The API checks the type, size and file signature and
+  stores it as `<state>/attachments/<sha256[:32]>.<png|jpg>`, answering its id. `owner_message` takes `attachments`
+  (those ids only). The principal's next activation gets the images as image blocks next to the prompt text.
+  Paths outside `<state>/attachments`, other names and missing files are skipped. Workers never get attachments. A
+  message without attachments is unchanged.
+- **Not yet.** The message-box attach/paste UI (worker task C1) comes next; until it lands the route is only reachable
+  through the API.
+- **Tests and mutation.** `tests/test_image_attach.py` (upload accepted and refused, id validation, image blocks and
+  the compose sidecar, text-only unchanged). Mutation `principal-image-outside-attachments`.

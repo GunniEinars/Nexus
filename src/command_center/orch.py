@@ -4095,7 +4095,22 @@ def cancel_state(target: str, state: str, mechanism: str, **data) -> None:
                             task_id=None if task in PSEUDO_TASKS else task, provenance="supervisor_measured")])
 
 
-def _run_principal_streaming(args: list[str], prompt_text: str, out_f, env: dict) -> int:
+def principal_content(prompt_text: str, images: list[str]) -> str | list:
+    """D183: the user message content: the text alone, or the text plus the owner's images as base64 image blocks
+    (PNG/JPEG under <state>/attachments only; anything else is skipped)."""
+    import base64
+    blocks = []
+    for p in images or []:
+        path = Path(p)
+        if path.parent != STATE / "attachments" or not ATTACH_RE.match(path.name) or not path.is_file():
+            continue
+        media = "image/png" if path.suffix == ".png" else "image/jpeg"
+        blocks.append({"type": "image", "source": {"type": "base64", "media_type": media,
+                                                   "data": base64.b64encode(path.read_bytes()).decode("ascii")}})
+    return [{"type": "text", "text": prompt_text}, *blocks] if blocks else prompt_text
+
+
+def _run_principal_streaming(args: list[str], prompt_text: str, out_f, env: dict, images: list | None = None) -> int:
     """Run the principal with stream-json input: send the prompt as one user message, watch for an owner cancel
     request (<state>/CANCEL_PRINCIPAL) and deliver it as the documented in-band interrupt, close stdin after the
     result so the CLI exits by itself. Nothing is terminated (D1, D27)."""
@@ -4130,7 +4145,7 @@ def _run_principal_streaming(args: list[str], prompt_text: str, out_f, env: dict
                                      detail="input already closed; the run was ending by itself")
             time.sleep(0.5)
 
-    send({"type": "user", "message": {"role": "user", "content": prompt_text}})
+    send({"type": "user", "message": {"role": "user", "content": principal_content(prompt_text, images or [])}})
     threading.Thread(target=watch_cancel, daemon=True).start()
     last_ingest = 0.0
     for line in proc.stdout:
@@ -4232,6 +4247,7 @@ def compose_principal_prompt(base: Path, trigger_events: list[dict], out: Path) 
              "the supervisor and only the owner can release it. The owner approves a plan separately. Your final message "
              "is shown to the owner in the principal workspace, so address the owner in it.\n"]
     ids = []
+    images: list[str] = []
     for e in msgs:
         try:
             text = Path(e["path"]).read_text(encoding="utf-8")
@@ -4239,9 +4255,12 @@ def compose_principal_prompt(base: Path, trigger_events: list[dict], out: Path) 
             continue
         ids.append(e["message_id"])
         parts.append(f"\n### {e['message_id']} ({e.get('mode', 'mission')})\n\n{text}\n")
+        images.extend(str(p) for p in attachment_paths(e.get("attachments") or []))
     composed = out.with_suffix(".prompt.md")
     composed.write_text("".join(parts), encoding="utf-8")
     out.with_suffix(".messages.json").write_text(json.dumps(ids), encoding="utf-8")
+    if images:  # D183: the owner's images go to the principal with the text (stream-json image blocks)
+        out.with_suffix(".images.json").write_text(json.dumps(images[:MAX_ATTACHMENTS]), encoding="utf-8")
     return composed, ids
 
 
@@ -4294,7 +4313,9 @@ def runarchitect(out: str, args_json: str, prompt_file: str) -> None:
         if S.extra_path:  # D99: the principal resolves `python` like the workers do (never a broken Store alias)
             env["PATH"] = os.pathsep.join(S.extra_path + [env.get("PATH", "")])
         if "--input-format" in args:
-            code = _run_principal_streaming(args, prompt.read().decode("utf-8", errors="replace"), f, env)
+            side = Path(out).with_suffix(".images.json")
+            images = json.loads(side.read_text(encoding="utf-8")) if side.is_file() else []
+            code = _run_principal_streaming(args, prompt.read().decode("utf-8", errors="replace"), f, env, images)
         else:
             code = subprocess.run(args, cwd=str(S.main_checkout), stdin=prompt, stdout=f, env=env,
                                   stderr=subprocess.STDOUT, creationflags=0x08000000).returncode
@@ -4467,8 +4488,21 @@ def status() -> None:
         print(f"  {tid:<16} {t.get('state'):<15} att={t.get('attempts', 0)} {t.get('branch', ''):<14}{extra}")
 
 
+ATTACH_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg)$")
+MAX_ATTACHMENTS = 4
+
+
+def attachment_paths(ids: list) -> list[Path]:
+    """D183: owner images stored by the API under <state>/attachments/<sha>.<png|jpg>; only those exact names."""
+    out = []
+    for a in ids or []:
+        if isinstance(a, str) and ATTACH_RE.match(a) and (STATE / "attachments" / a).is_file():
+            out.append(STATE / "attachments" / a)
+    return out[:MAX_ATTACHMENTS]
+
+
 def deliver_owner_text(text: str, mode: str = "message", command_id: str | None = None,
-                       mid: str | None = None) -> str:
+                       mid: str | None = None, attachments: list | None = None) -> str:
     """Durable owner message/mission: stored under <state>/missions/, announced with an `owner_instruction` trigger
     (wakes the principal) and an `owner.instruction` event (delivery state `queued`). Returns the message id."""
     _need()
@@ -4480,8 +4514,9 @@ def deliver_owner_text(text: str, mode: str = "message", command_id: str | None 
     if dest.exists():
         raise SystemExit(f"message {mid} already delivered")
     dest.write_text(text, encoding="utf-8")
+    att = [p.name for p in attachment_paths(attachments or [])]
     emit("owner_instruction", "OWNER", message_id=mid, path=str(dest), chars=len(text), mode=mode,
-         command_id=command_id)
+         command_id=command_id, attachments=att)
     if mode == "plan":
         open_plan_hold(mid)  # D66: supervisor-enforced, not only an instruction to the principal
     if S.event_store:

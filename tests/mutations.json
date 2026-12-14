@@ -943,6 +943,16 @@
    "tests": [
     "tests/test_dispatch_preconditions.py::test_a_task_waits_for_missing_inputs_and_dispatches_once_they_exist"
    ]
+  },
+  {
+   "id": "principal-image-outside-attachments",
+   "guards": "only images the API stored under <state>/attachments reach the principal (D183)",
+   "file": "src/command_center/orch.py",
+   "old": "        if path.parent != STATE / \"attachments\" or not ATTACH_RE.match(path.name) or not path.is_file():",
+   "new": "        if not ATTACH_RE.match(path.name) or not path.is_file():",
+   "tests": [
+    "tests/test_image_attach.py::test_the_principal_gets_the_owners_image_with_the_text_and_nothing_else"
+   ]
   }
  ],
  "_equivalent": [

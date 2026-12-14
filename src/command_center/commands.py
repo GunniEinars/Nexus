@@ -22,7 +22,7 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "set_task_state": {"task": (str, True), "state": (str, True), "note": (str, False)},
     "cancel_task": {"task": (str, True), "reason": (str, False)},
     "cancel_principal": {"reason": (str, False)},
-    "owner_message": {"text": (str, True), "mode": (str, False)},
+    "owner_message": {"text": (str, True), "mode": (str, False), "attachments": (list, False)},
     "approve": {"scope": (str, True), "detail": (str, False), "files": (list, False), "record": (str, False)},
     # D129 (DECIDE8 §5): the PRINCIPAL's own acceptance of a write-scope violation, recorded as such (never the owner
     # channel under general permission). Needs the exact files and a numbered DECISIONS record.
@@ -171,6 +171,9 @@ def validate(kind: str, args: dict) -> list[str]:
             errs.append(f"text must be 1..{MAX_TEXT} characters")
         if args.get("mode", "message") not in ("message", "mission", "plan"):
             errs.append("mode must be 'message', 'mission' or 'plan'")
+        att = args.get("attachments") or []
+        if len(att) > 4 or not all(isinstance(a, str) and re.fullmatch(r"[0-9a-f]{32}\.(png|jpg)", a) for a in att):
+            errs.append("attachments: at most 4 ids from the attachment upload")
     if kind == "set_execution":
         if args["role"] not in ("principal", "worker"):
             errs.append("role must be 'principal' or 'worker'")
@@ -305,7 +308,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         res = orch.request_principal_cancel(a.get("reason", "owner request"))
         return ("succeeded" if res.get("accepted") else "rejected"), res
     if kind == "owner_message":
-        mid = orch.deliver_owner_text(a["text"], a.get("mode", "message"), cmd["command_id"])
+        mid = orch.deliver_owner_text(a["text"], a.get("mode", "message"), cmd["command_id"],
+                                      attachments=a.get("attachments") or [])
         return "succeeded", {"message_id": mid, "delivery": "queued for the principal"}
     if kind == "new_principal_session":
         cfg_file = orch.CONFIG

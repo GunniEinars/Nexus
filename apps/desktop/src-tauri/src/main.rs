@@ -107,6 +107,27 @@ fn api_post_command(project_id: String, body: String) -> Result<String, String> 
     }
 }
 
+/// D183: upload one image (PNG/JPEG, base64 in JSON) for the owner's next principal message. Only the attachments
+/// path is writable; the API checks the type, size and signature and answers `{"id": ...}`.
+#[tauri::command(async)]
+fn api_post_attachment(project_id: String, media_type: String, data_b64: String) -> Result<String, String> {
+    if !valid_project(&project_id) || data_b64.len() > 7_000_000 || !(media_type == "image/png" || media_type == "image/jpeg") {
+        return Err("HTTP 400: a PNG or JPEG image up to 5 MB is required".into());
+    }
+    let ep = endpoint()?;
+    let body = serde_json::json!({"media_type": media_type, "data_b64": data_b64}).to_string();
+    let resp = ureq::post(&format!("{}/v1/projects/{}/attachments", ep.url, project_id))
+        .set("Authorization", &format!("Bearer {}", ep.token))
+        .set("Content-Type", "application/json")
+        .timeout(Duration::from_secs(30))
+        .send_string(&body);
+    match resp {
+        Ok(r) => r.into_string().map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(code, r)) => Err(format!("HTTP {code}: {}", r.into_string().unwrap_or_default())),
+        Err(e) => Err(format!("API unreachable: {e}")),
+    }
+}
+
 /// G6h (D84): the owner confirms a pending mobile device after comparing the device-bound code. Validated here
 /// as strictly as in the API (device id `dev-` + 10 hex, a 6-digit code); same error convention as
 /// `api_post_command` (`HTTP <code>: <body>` on an HTTP error).
@@ -734,7 +755,7 @@ fn main() {
                 window.app_handle().state::<terminal::Terminals>().close_where(None, None);
             }
         })
-        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_remote_confirm, api_preview_control, dcc_control, dcc_project, credential_services, credential_set, credential_remove, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list, app_heartbeat, owner_action])
+        .invoke_handler(tauri::generate_handler![api_get, api_post_command, api_post_attachment, api_remote_confirm, api_preview_control, dcc_control, dcc_project, credential_services, credential_set, credential_remove, api_subscribe, api_unsubscribe, terminal_open, terminal_write, terminal_resize, terminal_close, terminal_close_project, terminal_close_all, terminal_list, app_heartbeat, owner_action])
         .build(tauri::generate_context!())
         .expect("error while building the Development Command Center")
         .run(|_app, event| {
