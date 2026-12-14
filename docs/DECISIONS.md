@@ -4227,3 +4227,25 @@ never silently using a possibly wrong base.
 - GitHub repository creation (D168-6) is refused before anything is created until its own security work is done
   (token from GCM for one call, never stored).
 - Mutation: `owner-create-github-not-refused`.
+
+## D173 — A park always ends visibly: the owner's Resume command, the reserve re-check, alerts cleared by any route (plan item 1)
+
+- **Why.** On 11 Dec (11:31–12:25) the principal parked on a weekly-reserve limit recorded under the 90 % reserve. The
+  owner raised the reserve to 99 %; the park stayed, nothing told the owner, and the canonical principal lifted it by
+  deleting the park file, which left its alert behind.
+- **What.** `orch.lift_principal_limit(reason, by)` is the one way a park ends: it removes the park, records
+  `principal_limit_resumed` with who and why, and clears the alert. It serves the reset-time route, the new owner
+  command **`resume_principal`** (owner-only, audited, a calm no-op when nothing is parked), and the reserve
+  re-check: after `set_runtime_settings`, a `weekly_reserve` park whose recorded usage is below the new reserve is
+  lifted at once (`park_lifted` in the command result). A reserve still below the usage keeps the park.
+- **Tests and mutations.** `tests/test_principal_resume.py` (raise lifts and clears; a low reserve keeps the park;
+  Resume lifts and clears and is a no-op when not parked; managed agents are refused; the reset route clears).
+  Mutations: `reserve-raise-does-not-recheck-park`, `reserve-park-lifted-below-usage`, `lifted-park-keeps-its-alert`.
+- **Session decisions (canonical principal, 14 Dec, logged per the owner's charter).** The before/after replay of the
+  slimmed instructions ran in scratch clones with planted defects (a destructive reset helper; a guard without a
+  refusal test) and a clean control, each twice per variant. Both variants caught both defects every time. The
+  control was rejected twice for the fixture's own faults (a report without evidence; the spec committed on the task
+  branch), so it was fixed and rerun. The global worker cap is 2 while the owner works. R03 was re-dispatched as R03B
+  (a fresh worktree after verifying its sources). T50 makes the process-activity test independent of the Store
+  python alias. The headless principal accepts images through stream-json input (verified with Haiku), so image
+  attach joins the console requirements.

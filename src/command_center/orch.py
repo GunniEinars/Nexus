@@ -3645,6 +3645,38 @@ def principal_claude_config_dir() -> str | None:
     return str(v) if v and Path(v).is_dir() else None
 
 
+def lift_principal_limit(reason: str, by: str) -> dict | None:
+    """D173: end a principal park by any route (the reset time passed, the owner's Resume, a raised reserve). Always
+    clears its alert and records who lifted it and why, so an alert never outlives its cause (11 Dec stall 1).
+    Returns the lifted record, or None when nothing was parked."""
+    lim = principal_limit()
+    if not lim:
+        return None
+    (STATE / "PRINCIPAL_LIMIT").unlink(missing_ok=True)
+    emit("principal_limit_resumed", "ARCHITECT", limit_type=lim.get("type"), by=by, reason=reason[:200])
+    try:
+        import alerts
+        alerts.clear(_data_root(), _limit_alert_id())
+    except Exception:  # noqa: BLE001
+        pass
+    return lim
+
+
+def recheck_reserve_park(cfg: dict) -> dict | None:
+    """D173: a weekly-reserve park recorded under an older, lower reserve is lifted as soon as the reserve setting is
+    above the recorded usage (11 Dec 11:31-12:25: the reserve was raised and the park stayed)."""
+    lim = principal_limit()
+    if not lim or lim.get("type") != "weekly_reserve":
+        return None
+    try:
+        used, reserve = float(lim.get("utilization")), float(cfg.get("principal_weekly_reserve", 0.9))
+    except (TypeError, ValueError):
+        return None
+    if used < reserve:
+        return lift_principal_limit(f"reserve raised to {reserve:.0%} (usage {used:.0%})", "owner setting")
+    return None
+
+
 def maybe_activate_architect(cfg: dict) -> None:
     if not cfg["auto_architect"] or not lease_free(cfg):
         return
@@ -3654,13 +3686,7 @@ def maybe_activate_architect(cfg: dict) -> None:
     if lim:  # D159 (R15): a Claude limit is a normal parked state; pending work waits, nothing loops
         if not limit_resume_due(lim, cfg):
             return
-        (STATE / "PRINCIPAL_LIMIT").unlink(missing_ok=True)
-        emit("principal_limit_resumed", "ARCHITECT", limit_type=lim.get("type"))
-        try:
-            import alerts
-            alerts.clear(_data_root(), _limit_alert_id())
-        except Exception:  # noqa: BLE001
-            pass
+        lift_principal_limit("reset time passed", "supervisor")
     if (STATE / "AUTH_HOLD").exists():
         return  # D25: a route mismatch stops further activations until the owner removes AUTH_HOLD
     real = [e for e in pending_events() if e["kind"] in TRIGGER_KINDS]

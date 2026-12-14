@@ -813,6 +813,36 @@
    "tests": [
     "tests/test_r22go_credentials.py::test_the_api_has_no_credential_route_and_its_legitimate_routes_still_answer"
    ]
+  },
+  {
+   "id": "reserve-raise-does-not-recheck-park",
+   "guards": "raising the weekly reserve re-checks an existing reserve park (D173, 11 Dec stall 1)",
+   "file": "src/command_center/commands.py",
+   "old": "        lifted = orch.recheck_reserve_park(orch.config())",
+   "new": "        lifted = None",
+   "tests": [
+    "tests/test_principal_resume.py::test_raising_the_reserve_above_the_recorded_usage_lifts_the_park_and_clears_its_alert"
+   ]
+  },
+  {
+   "id": "reserve-park-lifted-below-usage",
+   "guards": "a reserve still below the recorded usage keeps the park (D173 legitimate path)",
+   "file": "src/command_center/orch.py",
+   "old": "    if used < reserve:\n        return lift_principal_limit(",
+   "new": "    if True:\n        return lift_principal_limit(",
+   "tests": [
+    "tests/test_principal_resume.py::test_a_reserve_still_below_the_usage_keeps_the_park"
+   ]
+  },
+  {
+   "id": "lifted-park-keeps-its-alert",
+   "guards": "every route that lifts a park clears its alert (D173)",
+   "file": "src/command_center/orch.py",
+   "old": "        alerts.clear(_data_root(), _limit_alert_id())\n    except Exception:  # noqa: BLE001\n        pass\n    return lim",
+   "new": "        pass\n    except Exception:  # noqa: BLE001\n        pass\n    return lim",
+   "tests": [
+    "tests/test_principal_resume.py::test_the_owner_resume_command_lifts_any_park_and_clears_the_alert"
+   ]
   }
  ],
  "_equivalent": [
