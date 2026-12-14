@@ -5,6 +5,7 @@ Every child process a test starts is bounded and exits by itself; nothing is ter
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -26,20 +27,23 @@ def _is_windowsapps_alias(path: str | None) -> bool:
 
 def _child_python() -> str | None:
     # Prefer the real base interpreter over a Store alias that Low-integrity CreateProcess cannot start
-    # (WinError 1920). Only when both candidates are aliases is the test skipped.
+    # (WinError 1920), falling back to the interpreter on PATH. Skip only when all three are aliases or missing.
     base = getattr(sys, "_base_executable", None)
     if base and not _is_windowsapps_alias(base) and os.path.exists(base):
         return base
     if sys.executable and not _is_windowsapps_alias(sys.executable) and os.path.exists(sys.executable):
         return sys.executable
+    on_path = shutil.which("python")
+    if on_path and not _is_windowsapps_alias(on_path) and os.path.exists(on_path):
+        return on_path
     return None
 
 
 PYTHON = _child_python()
 requires_python = pytest.mark.skipif(
     PYTHON is None,
-    reason="only a Windows Store python alias is available as an interpreter; a Low-integrity child cannot "
-           "start it (WinError 1920)")
+    reason="no non-alias python interpreter is available (base, executable and PATH are all Windows Store "
+           "aliases or missing); a Low-integrity child cannot start a Store alias (WinError 1920)")
 
 BUSY_CHILD = ("import sys, time\n"
               "print('ready', flush=True)\n"
