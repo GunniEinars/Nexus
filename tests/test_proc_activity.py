@@ -19,31 +19,41 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows process
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _is_windowsapps_alias(path: str | None) -> bool:
-    if not path:
-        return True
-    return "windowsapps" in path.replace("/", "\\").lower().split("\\")
+def _candidate_pythons() -> list[str]:
+    raw = [getattr(sys, "_base_executable", None), sys.executable, shutil.which("python")]
+    candidates: list[str] = []
+    for path in raw:
+        if path and path not in candidates and os.path.exists(path):
+            candidates.append(path)
+    return candidates
 
 
-def _child_python() -> str | None:
-    # Prefer the real base interpreter over a Store alias that Low-integrity CreateProcess cannot start
-    # (WinError 1920), falling back to the interpreter on PATH. Skip only when all three are aliases or missing.
-    base = getattr(sys, "_base_executable", None)
-    if base and not _is_windowsapps_alias(base) and os.path.exists(base):
-        return base
-    if sys.executable and not _is_windowsapps_alias(sys.executable) and os.path.exists(sys.executable):
-        return sys.executable
-    on_path = shutil.which("python")
-    if on_path and not _is_windowsapps_alias(on_path) and os.path.exists(on_path):
-        return on_path
-    return None
+def _probe_python(path: str) -> tuple[bool, str]:
+    try:
+        result = subprocess.run([path, "-c", "pass"], timeout=10, capture_output=True)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+    if result.returncode == 0:
+        return True, ""
+    return False, f"exit code {result.returncode}"
 
 
-PYTHON = _child_python()
+def _select_python(candidates: list[str]) -> tuple[str | None, list[str], str]:
+    tried: list[str] = []
+    last_error = "no existing interpreter candidates"
+    for path in candidates:
+        tried.append(path)
+        ok, error = _probe_python(path)
+        if ok:
+            return path, tried, ""
+        last_error = error
+    return None, tried, last_error
+
+
+PYTHON, _PYTHON_TRIED, _PYTHON_ERROR = _select_python(_candidate_pythons())
 requires_python = pytest.mark.skipif(
     PYTHON is None,
-    reason="no non-alias python interpreter is available (base, executable and PATH are all Windows Store "
-           "aliases or missing); a Low-integrity child cannot start a Store alias (WinError 1920)")
+    reason=f"no python interpreter could start the child probe; tried {_PYTHON_TRIED}; last error: {_PYTHON_ERROR}")
 
 BUSY_CHILD = ("import sys, time\n"
               "print('ready', flush=True)\n"
@@ -90,6 +100,32 @@ def _wait_listed(pid: int, timeout_s: float = 5.0) -> None:
         if time.monotonic() >= deadline:
             assert False, f"child pid {pid} was not listed by proc_activity.tree within {timeout_s} s"
         time.sleep(0.1)
+
+
+def test_select_python_uses_first_candidate_whose_probe_starts(monkeypatch):
+    def fake_run(cmd, timeout, capture_output):
+        if cmd[0] == "first":
+            raise OSError(1920, "a Store alias a Low process cannot start")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    chosen, tried, error = _select_python(["first", "second"])
+    assert chosen == "second"
+    assert tried == ["first", "second"]
+    assert error == ""
+
+
+def test_select_python_returns_none_when_all_candidates_fail(monkeypatch):
+    errors = iter([OSError(1920, "alias"), subprocess.TimeoutExpired("second", 10)])
+
+    def fake_run(cmd, timeout, capture_output):
+        raise next(errors)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    chosen, tried, last_error = _select_python(["first", "second"])
+    assert chosen is None
+    assert tried == ["first", "second"]
+    assert "TimeoutExpired" in last_error
 
 
 # the normal path --------------------------------------------------------------------------------------------
