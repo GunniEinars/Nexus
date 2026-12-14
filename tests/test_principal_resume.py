@@ -88,3 +88,12 @@ def test_the_park_alert_reads_at_a_glance_in_its_first_line(make_env, tmp_path, 
     head, _, details = a["message"].partition("\n")
     assert "Principal parked until" in head and "weekly limit" in head and len(head) <= 80
     assert "resumes by itself" in details
+
+
+def test_a_deliberate_test_park_says_TEST_in_its_headline(make_env, tmp_path, monkeypatch):
+    """D181: a test park must not look like a real limit (14 Dec demo confused the owner)."""
+    e = env(make_env, tmp_path, monkeypatch)
+    orch.park_principal_on_limit({"type": "weekly_reserve", "resets_at": time.time() + 3600, "utilization": 0.1,
+                                  "test": True})
+    [a] = limit_alerts(e)
+    assert a["message"].split("\n")[0].split(": ", 1)[1].startswith("TEST: Principal parked until")

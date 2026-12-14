@@ -923,6 +923,16 @@
    "tests": [
     "tests/test_honest_status.py::test_resume_lifts_the_limit_park_only_when_nothing_broader_is_paused"
    ]
+  },
+  {
+   "id": "toast-occurrence-ignores-since",
+   "guards": "an alert cleared and raised again is notified again (D181)",
+   "file": "src/command_center/desknotify.py",
+   "old": "pair = (alert_id, f\"{alert.get('since') or ''}#{count}\")",
+   "new": "pair = (alert_id, f\"#{count}\")",
+   "tests": [
+    "tests/test_desknotify.py::test_an_alert_cleared_and_raised_again_is_notified_again"
+   ]
   }
  ],
  "_equivalent": [

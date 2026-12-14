@@ -3631,7 +3631,7 @@ def park_principal_on_limit(lim: dict) -> None:
                 if lim.get("type") == "weekly_reserve" else "the Claude usage limit was reached; the principal is parked")
         # D179: the first line is readable at a glance (app banner headline, desktop toast title); details follow.
         alerts.raise_alert(_data_root(), _limit_alert_id(),
-                           f"{project_id()}: Principal parked until {short}, {kind}\n"
+                           f"{project_id()}: {'TEST: ' if lim.get('test') else ''}Principal parked until {short}, {kind}\n"
                            f"{what} and resumes by itself at {when}. Workers keep going; nothing is lost.")
     except Exception:  # noqa: BLE001 - the park itself must never fail on the alert
         pass

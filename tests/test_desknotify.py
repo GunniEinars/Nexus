@@ -145,7 +145,7 @@ def test_corrupt_state_file_starts_fresh(tmp_path):
     alerts = [{"id": "a1", "message": "m", "count": 1}]
     assert desknotify.notify_new(state, alerts, runner, 1.0) == ["a1"]
     data = json.loads(state.read_text(encoding="utf-8"))
-    assert data["notified"] == [["a1", 1]]
+    assert data["notified"] == [["a1", "#1"]]
     assert data["updated"] == 1.0
 
 
@@ -163,7 +163,7 @@ def test_missing_state_file_starts_fresh_and_parent_created(tmp_path):
     alerts = [{"id": "a1", "message": "m", "count": 1}]
     assert desknotify.notify_new(state, alerts, runner, 5.0) == ["a1"]
     assert state.exists()
-    assert json.loads(state.read_text(encoding="utf-8"))["notified"] == [["a1", 1]]
+    assert json.loads(state.read_text(encoding="utf-8"))["notified"] == [["a1", "#1"]]
 
 
 def test_failed_runner_is_not_remembered(tmp_path):
@@ -208,3 +208,15 @@ def test_the_toast_title_is_the_alerts_first_line(tmp_path):
     assert desknotify.notify_new(tmp_path / "s.json", alerts, runner, 0.0) == ["claude-limit-p"]
     xml = seen[0]
     assert xml.index("Principal parked until Mon 09:00, weekly limit") < xml.index("Details follow here.")
+
+
+def test_an_alert_cleared_and_raised_again_is_notified_again(tmp_path):
+    """D181: the 14 Dec demo: the park alert was cleared, raised again with count 1, and stayed silent."""
+    calls = []
+    runner = lambda argv, env: calls.append(1) or 0  # noqa: E731
+    first = [{"id": "claude-limit-p", "count": 1, "since": "2026-12-14T20:24:12Z", "message": "a\nb"}]
+    again = [{"id": "claude-limit-p", "count": 1, "since": "2026-12-14T21:55:00Z", "message": "a\nb"}]
+    assert desknotify.notify_new(tmp_path / "s.json", first, runner, 0.0) == ["claude-limit-p"]
+    assert desknotify.notify_new(tmp_path / "s.json", first, runner, 1.0) == []          # same occurrence: once
+    assert desknotify.notify_new(tmp_path / "s.json", again, runner, 2.0) == ["claude-limit-p"]
+    assert len(calls) == 2

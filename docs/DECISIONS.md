@@ -4345,3 +4345,15 @@ never silently using a possibly wrong base.
 - **Promotion.** The promotion suite drops any inherited `PYTHONPATH` and sets the service interpreter's test site
   itself. An inherited `PYTHONPATH` once made a promotion fail with "No module named pytest".
 - **Status bar.** The separator between the account and the worker count is fixed ("team · 0 worker(s)").
+
+## D181 — Toasts after a re-raise; test parks are marked (14 Dec demo findings)
+
+- **Re-raise.** A desktop toast is remembered per alert occurrence (its start time plus its count), so an alert that
+  was cleared and raised again always notifies again. In the 14 Dec demo the re-raised park alert was otherwise
+  silent: same id, count back at 1. Older records keyed by count are ignored, at worst one extra notification.
+  Mutation `toast-occurrence-ignores-since`.
+- **Test parks.** A deliberate test park (`test: true` in the park record) says "TEST:" in its alert headline and uses
+  the real usage figure. The demo's invented "95% weekly" looked like a real limit to the owner.
+- **Seen in the demo (correct behaviour).** Toasts are held while the app is open; the owner's window from 20:26 was
+  still running, so the toast came when it was closed (22:27:36). Resume through the owner command lifted the park
+  and cleared the alert.
