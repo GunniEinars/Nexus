@@ -49,6 +49,9 @@ def test_without_an_answer_the_route_runs_the_launcher_once_and_serves_the_calm_
     assert code == 200 and body == {"available": None, "balances": [], "checked_utc": None,
                                     "error": "The balance could not be checked just now."}
     assert len(calls) == 1
-    assert calls[0]["argv"] == [sys.executable, str(LAUNCHER), "provider", "balance", "deepseek"]
+    argv = calls[0]["argv"]
+    assert len(argv) == 5 and argv[0] == sys.executable
+    assert Path(argv[1]).resolve() == LAUNCHER.resolve()                 # same launcher, whichever sys.path form named it
+    assert argv[2:] == ["provider", "balance", "deepseek"]
     assert calls[0]["env"]["DCC_DATA_ROOT"] == str(root)                 # the launcher answers about this data root
     assert calls[0]["timeout"] == 30 and calls[0]["stdin"] is subprocess.DEVNULL
