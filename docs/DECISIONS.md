@@ -4308,3 +4308,40 @@ never silently using a possibly wrong base.
     OneDrive, no hydration of cloud-only files, no reading of unrelated corporate documents.
   - Teikningayfirferð's privacy guard and its protected roots (counts only, never paths).
   - The owner's own rule for the Google free tier: AndroidControl only until billing.
+
+## D178 — Resume acts on the cause of the state (owner, 14 Dec real check)
+
+- **Found by the real check.** The status bar showed "Paused by you" with a Resume button that only sent
+  `resume_principal`, which lifts a limit park, not the pause.
+- **What.** The status names its resume target, broadest cause first (`honest_status.resume_action`):
+
+  | Cause | Label | Action |
+  |---|---|---|
+  | All autonomy paused | "Resume all autonomy" | the owner's `autonomy_resume` control |
+  | This project paused | "Resume this project" | the `resume` command |
+  | The principal's activations paused | "Resume the principal" | `set_activation_allowance paused=false` |
+  | A limit park | "Lift the limit park now" | `resume_principal` |
+
+  No cause, no button. The confirmation repeats the label.
+- **Tests.** One per state in `tests/test_honest_status.py`. One whole-app test per state proves the button performs
+  its own action and never another cause's. The API test covers the principal-paused cause.
+- **Mutations** (one per state): `resume-autonomy-wrong-target`, `resume-project-wrong-target`,
+  `resume-principal-paused-wrong-target`, `resume-limit-park-missing`.
+
+## D179 — Alerts read at a glance (owner, 14 Dec)
+
+- An owner alert's first line says what is stopped and until when, in plain words, for example "dcc-auto: Principal
+  parked until Mon 09:00, weekly limit" or "dcc-auto: Stuck, nothing has moved for 12 min". The details follow on the
+  next line.
+- The app banner shows the first line larger. The desktop toast uses it as its title and the details as its body, so
+  it makes sense without opening the app.
+- Tests: the park alert's first line, the toast title, and the banner headline.
+
+## D180 — No desktop shortcut by default; promotion sets its own environment (owner, 14 Dec)
+
+- **Shortcuts.** The user's Desktop can be a synced corporate OneDrive folder, so NEXUS writes and reads only the
+  Start-menu shortcut by default. The Desktop is used only when a caller passes it explicitly. The existing desktop
+  shortcut is left as it is; the owner removes it if wanted.
+- **Promotion.** The promotion suite drops any inherited `PYTHONPATH` and sets the service interpreter's test site
+  itself. An inherited `PYTHONPATH` once made a promotion fail with "No module named pytest".
+- **Status bar.** The separator between the account and the worker count is fixed ("team · 0 worker(s)").

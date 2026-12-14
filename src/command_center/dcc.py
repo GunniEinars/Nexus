@@ -409,7 +409,8 @@ def runtime_promote(rid: str, skip_tests: str | None) -> None:
             raise SystemExit(f"runtime {rid} not promoted: {why}")
         env = _clean_env()
         site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
-        if site.is_dir() and not env.get("PYTHONPATH"):  # the service interpreter's test site (pytest), as gates
+        env.pop("PYTHONPATH", None)  # never inherit the caller's (14 Dec: an inherited PYTHONPATH hid pytest)
+        if site.is_dir():  # the service interpreter's test site (pytest), as gates
             env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
         env["NEXUS_IN_HOST_LANE"] = "1"
         t0 = time.time()
@@ -697,7 +698,7 @@ def update_steps(action: str):
         sc = appinstall.ensure_shortcuts(root)
         appinstall.prune(root)
         bad = [k for k, v in sc.items() if not v.get("ok")]
-        return "Start-menu and desktop shortcuts updated" if not bad else f"Shortcut not updated: {', '.join(bad)}"
+        return "Start-menu shortcut updated" if not bad else f"Shortcut not updated: {', '.join(bad)}"
 
     def verify_app(ctx):
         """D157 (owner rule APPSMOKE): an update is done only when the INSTALLED app, launched as the shortcut does,

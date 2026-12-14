@@ -429,6 +429,12 @@ class Backend:
             paused = {"by": "owner", "reason": why or "all autonomy is paused"}
         elif (state / "PAUSE").exists():
             paused = {"by": "project", "reason": "this project is paused"}
+        else:
+            try:  # D178: the principal paused by its owner setting (set_activation_allowance paused)
+                if json.loads((state / "config.json").read_text(encoding="utf-8")).get("principal_paused"):
+                    paused = {"by": "principal", "reason": "its activations are paused"}
+            except (OSError, ValueError):
+                pass
         workers = [{"task": tid, "model": t.get("model") or cfg.get("model"), "provider": "kilo"}
                    for tid, t in tasks.items() if isinstance(t, dict) and t.get("state") == "RUNNING"]
         marks = [state / "events", vdir, state / "arch-logs", state / "tasks.json", state / "dcc.sqlite3-wal"]

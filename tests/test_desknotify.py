@@ -194,3 +194,17 @@ def test_duplicate_pair_within_one_call_notifies_once(tmp_path):
     ]
     assert desknotify.notify_new(state, alerts, runner, 1.0) == ["a1"]
     assert len(runner.calls) == 1
+
+
+def test_the_toast_title_is_the_alerts_first_line(tmp_path):
+    """D179: the toast makes sense without opening the app: its title is the alert's headline."""
+    seen = []
+
+    def runner(argv, env):
+        seen.append(base64.b64decode(env["NEXUS_TOAST_B64"]).decode("utf-8"))
+        return 0
+    alerts = [{"id": "claude-limit-p", "count": 1,
+               "message": "p: Principal parked until Mon 09:00, weekly limit\nDetails follow here."}]
+    assert desknotify.notify_new(tmp_path / "s.json", alerts, runner, 0.0) == ["claude-limit-p"]
+    xml = seen[0]
+    assert xml.index("Principal parked until Mon 09:00, weekly limit") < xml.index("Details follow here.")

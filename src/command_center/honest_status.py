@@ -158,6 +158,8 @@ def _parked_headline(limit: dict, paused: dict) -> tuple[str, bool, str | None]:
             return f"Paused by you ({reason})", False, None
         if by == "project":
             return f"Paused by the project ({reason})", False, None
+        if by == "principal":
+            return f"Principal paused by you ({reason})", False, None
         return f"Paused ({reason})", False, None
     resume_epoch = _epoch(limit.get("resume_utc"))
     clock = _clock(resume_epoch)
@@ -185,6 +187,28 @@ def _working_headline(now: float, principal: dict | None, active: bool, workers:
         elapsed = 0.0 if started is None else max(0.0, now - started)
         parts.append(f"gate for {task} running {_mmss(elapsed)}")
     return "Working: " + "; ".join(parts) if parts else "Working:"
+
+
+RESUME_TARGETS = ("autonomy", "project", "principal_paused", "principal_limit")
+
+
+def resume_action(paused: dict | None, limit: dict | None) -> dict | None:
+    """D178: what a Resume press must act on, from the cause of the state, broadest first: all autonomy paused, this
+    project paused, the principal paused by its owner setting, then a limit park. `None` when nothing is stopped.
+    A Resume never acts on a different cause than the one shown (14 Dec real check: "Paused by you" showed a Resume
+    that only lifted a limit park)."""
+    p = paused if isinstance(paused, dict) and paused else None
+    if p:
+        by = p.get("by")
+        if by == "owner":
+            return {"target": "autonomy", "label": "Resume all autonomy"}
+        if by == "project":
+            return {"target": "project", "label": "Resume this project"}
+        if by == "principal":
+            return {"target": "principal_paused", "label": "Resume the principal"}
+    if isinstance(limit, dict) and limit:
+        return {"target": "principal_limit", "label": "Lift the limit park now"}
+    return None
 
 
 def status(now_epoch: float, *, principal: dict | None, workers: list[dict], gate: dict | None,
@@ -243,4 +267,5 @@ def status(now_epoch: float, *, principal: dict | None, workers: list[dict], gat
         "headline": _no_ready(headline),
         "who": {"principal": principal_info, "workers": worker_list},
         "start_mission": {"state": start_state, "text": start_text},
+        "resume": resume_action(paused_info, limit_info),
     }

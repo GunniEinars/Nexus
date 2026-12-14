@@ -883,6 +883,46 @@
    "tests": [
     "tests/test_keeper_notify.py::test_alerts_reach_the_desktop_only_while_the_app_is_closed_and_once"
    ]
+  },
+  {
+   "id": "resume-autonomy-wrong-target",
+   "guards": "Resume acts on the cause of the state, labelled with what it resumes (D178)",
+   "file": "src/command_center/honest_status.py",
+   "old": "return {\"target\": \"autonomy\", \"label\": \"Resume all autonomy\"}",
+   "new": "return {\"target\": \"principal_limit\", \"label\": \"Resume all autonomy\"}",
+   "tests": [
+    "tests/test_honest_status.py::test_resume_targets_all_autonomy_when_paused_by_the_owner"
+   ]
+  },
+  {
+   "id": "resume-project-wrong-target",
+   "guards": "Resume acts on the cause of the state, labelled with what it resumes (D178)",
+   "file": "src/command_center/honest_status.py",
+   "old": "return {\"target\": \"project\", \"label\": \"Resume this project\"}",
+   "new": "return {\"target\": \"principal_limit\", \"label\": \"Resume this project\"}",
+   "tests": [
+    "tests/test_honest_status.py::test_resume_targets_the_project_when_the_project_is_paused"
+   ]
+  },
+  {
+   "id": "resume-principal-paused-wrong-target",
+   "guards": "Resume acts on the cause of the state, labelled with what it resumes (D178)",
+   "file": "src/command_center/honest_status.py",
+   "old": "return {\"target\": \"principal_paused\", \"label\": \"Resume the principal\"}",
+   "new": "return {\"target\": \"principal_limit\", \"label\": \"Resume the principal\"}",
+   "tests": [
+    "tests/test_honest_status.py::test_resume_targets_the_principal_when_its_activations_are_paused"
+   ]
+  },
+  {
+   "id": "resume-limit-park-missing",
+   "guards": "Resume acts on the cause of the state, labelled with what it resumes (D178)",
+   "file": "src/command_center/honest_status.py",
+   "old": "return {\"target\": \"principal_limit\", \"label\": \"Lift the limit park now\"}",
+   "new": "return None",
+   "tests": [
+    "tests/test_honest_status.py::test_resume_lifts_the_limit_park_only_when_nothing_broader_is_paused"
+   ]
   }
  ],
  "_equivalent": [

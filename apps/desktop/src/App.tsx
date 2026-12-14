@@ -41,7 +41,7 @@ import { ReviewPanel } from "./review2/ReviewPanel";
 import { OwnerActionsPanel } from "./audit/OwnerActionsPanel";
 import { MorningView } from "./views/morning/MorningView";
 import { HonestStatusBar } from "./shell/status/HonestStatusBar";
-import type { HonestStatus } from "./api/bridge";
+import type { HonestStatus, ResumeTarget } from "./api/bridge";
 import { LivenessPanel } from "./liveness/LivenessPanel";
 import { AccountsPanel } from "./accounts/AccountsPanel";
 import { DeepSeekBalance } from "./connections/balance/DeepSeekBalance";
@@ -126,7 +126,15 @@ export function App({ bridge }: { bridge: Bridge }) {
     const t = setInterval(load, 15000);
     return () => { alive = false; clearInterval(t); };
   }, [bridge, selected]);
-  const resumePrincipal = useCallback(() => { if (selected) void bridge.command(selected, "resume_principal", { reason: "owner Resume from the app" }); }, [bridge, selected]);
+  // D178: Resume acts on the cause the status names, never a fixed action.
+  const resumePrincipal = useCallback((target: ResumeTarget) => {
+    if (!selected) return;
+    const reason = "owner Resume from the app";
+    if (target === "autonomy") void bridge.control("autonomy_resume").catch(() => undefined);
+    else if (target === "project") void bridge.command(selected, "resume", {});
+    else if (target === "principal_paused") void bridge.command(selected, "set_activation_allowance", { paused: false, reason });
+    else void bridge.command(selected, "resume_principal", { reason });
+  }, [bridge, selected]);
   // The terminal is its own Tauri IPC surface (D90); it is not part of the read-only `Bridge`.
   const terminalBridge = useMemo(() => new TauriTerminalBridge(), []);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);

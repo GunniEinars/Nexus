@@ -544,7 +544,9 @@ def read_shortcut(lnk: Path) -> dict | None:
 def ensure_shortcuts(data_root: Path, dirs: dict[str, Path] | None = None) -> dict:
     """Write ``NEXUS.lnk`` in each folder pointing at the current version. A missing folder is reported, not raised."""
     if dirs is None:
-        dirs = shortcut_dirs()
+        # D180 (owner): the Start-menu shortcut only by default. The Desktop folder can be a synced (corporate)
+        # OneDrive folder, so NEXUS neither writes nor reads there unless a caller passes it explicitly.
+        dirs = {k: v for k, v in shortcut_dirs().items() if k == "start_menu"}
     root = app_root(data_root)
     cur = current(data_root)
     exe = None
@@ -554,7 +556,7 @@ def ensure_shortcuts(data_root: Path, dirs: dict[str, Path] | None = None) -> di
             exe = candidate
 
     results: dict[str, dict] = {}
-    for name in ("start_menu", "desktop"):
+    for name in [k for k in ("start_menu", "desktop") if k in dirs]:
         folder = Path(dirs[name])
         lnk = folder / _SHORTCUT_NAME
         entry: dict = {"path": str(lnk), "target": str(exe) if exe is not None else None, "ok": False}
@@ -576,7 +578,7 @@ def ensure_shortcuts(data_root: Path, dirs: dict[str, Path] | None = None) -> di
 def remove_shortcuts(dirs: dict[str, Path]) -> dict[str, bool]:
     """Remove only the ``NEXUS.lnk`` files this module creates; return whether each existed and was removed."""
     removed: dict[str, bool] = {}
-    for name in ("start_menu", "desktop"):
+    for name in [k for k in ("start_menu", "desktop") if k in dirs]:
         lnk = Path(dirs[name]) / _SHORTCUT_NAME
         if not lnk.is_file():
             removed[name] = False
@@ -597,7 +599,9 @@ def remove_shortcuts(dirs: dict[str, Path]) -> dict[str, bool]:
 def status(data_root: Path, dirs: dict[str, Path] | None = None) -> dict:
     """Current and previous versions, installed versions with labels, and whether each shortcut points at current."""
     if dirs is None:
-        dirs = shortcut_dirs()
+        # D180 (owner): the Start-menu shortcut only by default. The Desktop folder can be a synced (corporate)
+        # OneDrive folder, so NEXUS neither writes nor reads there unless a caller passes it explicitly.
+        dirs = {k: v for k, v in shortcut_dirs().items() if k == "start_menu"}
     root = app_root(data_root)
     cur = current(data_root)
 
@@ -621,7 +625,7 @@ def status(data_root: Path, dirs: dict[str, Path] | None = None) -> dict:
         current_exe = root / cur["version"] / "NEXUS.exe"
 
     shortcuts: dict[str, dict] = {}
-    for name in ("start_menu", "desktop"):
+    for name in [k for k in ("start_menu", "desktop") if k in dirs]:
         lnk = Path(dirs[name]) / _SHORTCUT_NAME
         short: dict = {"path": str(lnk), "exists": lnk.is_file(), "target": None, "points_at_current": False}
         if short["exists"]:

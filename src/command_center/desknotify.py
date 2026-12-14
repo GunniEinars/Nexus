@@ -125,8 +125,10 @@ def notify_new(state_file: Path, alerts: list[dict], runner, now_epoch: float) -
         if pair in notified or pair in seen_this_call:
             continue
         seen_this_call.add(pair)
-        message = alert.get("message")
-        xml = toast_xml(NOTIFY_TITLE, "" if message is None else str(message))
+        message = "" if alert.get("message") is None else str(alert.get("message"))
+        # D179: the alert's first line is the toast title (readable without opening the app); the rest is the body.
+        head, _, rest = message.partition("\n")
+        xml = toast_xml(head.strip() or NOTIFY_TITLE, rest.strip() if head.strip() else message)
         argv, env = powershell_argv(xml)
         attempted += 1
         try:

@@ -78,3 +78,13 @@ def test_the_reset_route_also_clears_the_alert(make_env, tmp_path, monkeypatch):
     park(e, 0.97)
     lifted = orch.lift_principal_limit("reset time passed", "supervisor")
     assert lifted and lifted["type"] == "weekly_reserve" and not limit_alerts(e)
+
+
+def test_the_park_alert_reads_at_a_glance_in_its_first_line(make_env, tmp_path, monkeypatch):
+    """D179: the first line says what is stopped and until when (the banner headline and the toast title)."""
+    e = env(make_env, tmp_path, monkeypatch)
+    park(e, 0.97)
+    [a] = limit_alerts(e)
+    head, _, details = a["message"].partition("\n")
+    assert "Principal parked until" in head and "weekly limit" in head and len(head) <= 80
+    assert "resumes by itself" in details

@@ -21,9 +21,15 @@ export function AlertBanner({ bridge }: { bridge: Bridge }): JSX.Element | null 
   return (
     <div role="alert" className="banner banner-rose" aria-label="Owner alerts">
       {alerts.map((a) => (
-        <div key={a.id}>
-          <strong>{a.message ?? a.id}</strong>
-          <span> (since {a.since ?? "unknown"})</span>
+        <div key={a.id} className="alert-item">
+          {/* D179: the first line (what is stopped, until when) is read at a glance; details are smaller */}
+          <div className="alert-headline" style={{ fontSize: "1.15em", fontWeight: 700 }}>
+            {(a.message ?? a.id).split("\n")[0]}
+          </div>
+          {(a.message ?? "").includes("\n") && (
+            <div className="alert-details small">{(a.message ?? "").split("\n").slice(1).join(" ")}</div>
+          )}
+          <span className="muted small"> (since {a.since ?? "unknown"})</span>
         </div>
       ))}
     </div>

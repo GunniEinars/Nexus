@@ -19,6 +19,16 @@ describe("AlertBanner", () => {
     expect(screen.getByText(/since 2026-12-09T15:00:00Z/)).toBeTruthy();
   });
 
+  it("shows the first line as a headline and the details below it (D179)", async () => {
+    const { container } = render(<AlertBanner bridge={bridgeWith([{ id: "claude-limit-p", since: "2026-12-14T20:24:12Z",
+      message: "p: Principal parked until Mon 22:24, weekly limit\nClaude weekly usage reached the reserve." }])} />);
+    expect(await screen.findByText("p: Principal parked until Mon 22:24, weekly limit")).toBeTruthy();
+    const head = container.querySelector(".alert-headline");
+    const details = container.querySelector(".alert-details");
+    expect(head?.textContent).toBe("p: Principal parked until Mon 22:24, weekly limit");
+    expect(details?.textContent).toContain("reached the reserve");
+  });
+
   it("shows nothing without alerts, or on an older API", async () => {
     const { container } = render(<AlertBanner bridge={bridgeWith([])} />);
     await waitFor(() => expect(container.textContent).toBe(""));

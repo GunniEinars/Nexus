@@ -321,19 +321,33 @@ describe("wiring of night features", () => {
     expect(await screen.findByText(/Writing a good goal/i)).toBeTruthy();
   });
 
-  it("shows a parked principal honestly on Mission Control and Resume sends the owner command (D173/D175)", async () => {
-    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
-      honestStatusInfo: { p1: { state: "parked", headline: "Parked until 09:00 UTC (the Claude weekly_reserve limit)",
-        who: { principal: { model: "opus", kind: "headless", account: "team" }, workers: [] },
-        start_mission: { state: "queue", text: "Will start at 09:00 UTC" },
-        blockers: [{ task: null, waits_for: "principal parked", who_must_act: "owner", detail: "the Claude weekly_reserve limit" }] } } });
-    render(<App bridge={b} />);
-    expect((await screen.findAllByText(/Parked until 09:00 UTC/)).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/ready for the next mission/i)).toBeNull();
-    fireEvent.click((await screen.findAllByRole("button", { name: "Resume" }))[0]);
-    fireEvent.click(await screen.findByRole("button", { name: "Confirm resume" }));
-    await waitFor(() => expect(b.submitted.some((c) => c.kind === "resume_principal")).toBe(true));
-  });
+  // D178: Resume acts on the cause of the state, labelled with what it resumes; one case per state.
+  const RESUME_CASES: [string, "autonomy" | "project" | "principal_paused" | "principal_limit", string,
+    (b: FakeBridge) => boolean][] = [
+    ["Paused by you (update)", "autonomy", "Resume all autonomy", (b) => b.controls.some((c) => c.action === "autonomy_resume")],
+    ["Paused by the project (x)", "project", "Resume this project", (b) => b.submitted.some((c) => c.kind === "resume")],
+    ["Principal paused by you (x)", "principal_paused", "Resume the principal",
+      (b) => b.submitted.some((c) => c.kind === "set_activation_allowance" && c.args.paused === false)],
+    ["Parked until 09:00 UTC (the Claude weekly_reserve limit)", "principal_limit", "Lift the limit park now",
+      (b) => b.submitted.some((c) => c.kind === "resume_principal")],
+  ];
+  for (const [headline, target, label, acted] of RESUME_CASES) {
+    it(`Resume acts on its cause: ${target} (D178)`, async () => {
+      const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+        honestStatusInfo: { p1: { state: "parked", headline,
+          who: { principal: { model: "opus", kind: "headless", account: "team" }, workers: [] },
+          start_mission: { state: "warn", text: "Paused: resume before starting a mission" },
+          blockers: [], resume: { target, label } } } });
+      render(<App bridge={b} />);
+      expect((await screen.findAllByText(headline)).length).toBeGreaterThan(0);
+      expect(screen.queryByText(/ready for the next mission/i)).toBeNull();
+      fireEvent.click((await screen.findAllByRole("button", { name: label }))[0]);
+      fireEvent.click(await screen.findByRole("button", { name: "Confirm resume" }));
+      await waitFor(() => expect(acted(b)).toBe(true));
+      const wrong = RESUME_CASES.filter(([, t]) => t !== target).map(([, , , f]) => f);
+      expect(wrong.some((f) => f(b))).toBe(false);               // never a different cause's action
+    });
+  }
 
   it("shows the selected project's repository state on Projects (N05 mounted)", async () => {
     const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },

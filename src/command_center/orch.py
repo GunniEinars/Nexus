@@ -3621,15 +3621,18 @@ def park_principal_on_limit(lim: dict) -> None:
     write_json_atomic(STATE / "PRINCIPAL_LIMIT", rec)
     when = (datetime.fromtimestamp(lim["resets_at"]).strftime("%a %d %b %H:%M") if lim.get("resets_at")
             else "a later check (reset time not reported)")
+    short = (datetime.fromtimestamp(lim["resets_at"]).strftime("%a %H:%M") if lim.get("resets_at") else "a later check")
+    kind = "weekly limit" if lim.get("type") in ("weekly_reserve", "seven_day") else "usage limit"
     emit("principal_limit_parked", "ARCHITECT", limit_type=lim.get("type"), resets_at=lim.get("resets_at"))
     try:
         import alerts
         what = (f"Claude weekly usage reached the reserve ({lim.get('utilization', 0):.0%}, setting "
                 f"principal_weekly_reserve); the principal is parked so your weekly cap is not exhausted"
                 if lim.get("type") == "weekly_reserve" else "the Claude usage limit was reached; the principal is parked")
+        # D179: the first line is readable at a glance (app banner headline, desktop toast title); details follow.
         alerts.raise_alert(_data_root(), _limit_alert_id(),
-                           f"{project_id()}: {what} and resumes by itself at {when}. Workers keep going; nothing is "
-                           f"lost.")
+                           f"{project_id()}: Principal parked until {short}, {kind}\n"
+                           f"{what} and resumes by itself at {when}. Workers keep going; nothing is lost.")
     except Exception:  # noqa: BLE001 - the park itself must never fail on the alert
         pass
 
@@ -3700,8 +3703,8 @@ def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict 
         if res["stuck"]:
             if aid not in active:
                 lines = "; ".join(f"{b['who_must_act']} must act: {b['detail']}" for b in res["blockers"][:3])
-                alerts.raise_alert(root, aid, f"{project_id()}: nothing has moved for {int(res['quiet_s'] // 60)} "
-                                              f"min while work waits. {lines}"[:600])
+                alerts.raise_alert(root, aid, f"{project_id()}: Stuck, nothing has moved for "
+                                              f"{int(res['quiet_s'] // 60)} min\nWork is waiting. {lines}"[:600])
                 emit("stall_detected", "SUPERVISOR", blockers=len(res["blockers"]), quiet_s=int(res["quiet_s"]))
         elif aid in active:
             alerts.clear(root, aid)

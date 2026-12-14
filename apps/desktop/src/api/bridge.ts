@@ -139,7 +139,10 @@ export interface HonestStatus {
          workers: { task: string; model: string | null; provider: string | null }[] };
   start_mission: { state: "ok" | "warn" | "queue"; text: string };
   blockers: StatusBlocker[];
+  /** D178: what Resume acts on (the cause of the state, broadest first), with its label; null when nothing is stopped. */
+  resume?: { target: ResumeTarget; label: string } | null;
 }
+export type ResumeTarget = "autonomy" | "project" | "principal_paused" | "principal_limit";
 
 /** D148: a provider that refused for lack of credit; `GET /v1/provider-holds` (read-only). */
 export interface ProviderHold {

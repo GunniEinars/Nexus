@@ -282,3 +282,34 @@ def test_malformed_inputs_never_raise_and_read_as_absent():
     bad_stall = _status(stall={"stuck": False, "blockers": "bad", "quiet_s": "bad"})
     assert bad_stall["state"] == "idle"
     assert math.isfinite(NOW)
+
+
+# D178: Resume acts on the cause of the state, broadest first, labelled with what it resumes (one test per state).
+def test_resume_targets_all_autonomy_when_paused_by_the_owner():
+    from honest_status import resume_action
+    assert resume_action({"by": "owner", "reason": "x"}, {"type": "weekly_reserve"}) == \
+        {"target": "autonomy", "label": "Resume all autonomy"}
+
+
+def test_resume_targets_the_project_when_the_project_is_paused():
+    from honest_status import resume_action
+    assert resume_action({"by": "project", "reason": "x"}, {"type": "weekly_reserve"})["target"] == "project"
+
+
+def test_resume_targets_the_principal_when_its_activations_are_paused():
+    from honest_status import resume_action
+    assert resume_action({"by": "principal", "reason": "x"}, None)["target"] == "principal_paused"
+
+
+def test_resume_lifts_the_limit_park_only_when_nothing_broader_is_paused():
+    from honest_status import resume_action
+    assert resume_action(None, {"type": "weekly_reserve"}) == {"target": "principal_limit", "label": "Lift the limit park now"}
+
+
+def test_no_resume_when_nothing_is_stopped():
+    """Legitimate path (D26): a working or idle project offers no Resume."""
+    from honest_status import resume_action, status
+    assert resume_action(None, None) is None and resume_action({}, {}) is None
+    out = status(0.0, principal={"active": True, "kind": "headless", "model": "opus"}, workers=[], gate=None,
+                 limit=None, paused=None, stall=None)
+    assert out["resume"] is None
