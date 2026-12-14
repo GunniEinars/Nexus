@@ -2,8 +2,11 @@
 
 Given the files a task changed, :func:`select` names the pytest and vitest files that can plausibly exercise them, so
 a merge gate can run minutes instead of the whole suite. The mapping is static and read-only. A change to a core
-file, a package/lock file or more than :data:`MAX_CHANGED` files asks for the full suite instead, and a fixed smoke
-set is always returned so the durable-record guards run even when no import points at them.
+file, the test selection or gate itself, the Rust/launcher shell, a package/lock file or more than
+:data:`MAX_CHANGED` files asks for the full suite instead, and so does any change the selector cannot map to tests
+at all (F01, owner decision 2026-12-11): a targeted set that silently omits an unmapped change could miss its
+regression. A fixed smoke set is always returned so the durable-record guards run even when no import points at
+them.
 
 The mapping is static and read-only. Python tests are matched by parsing their import statements (``import X`` /
 ``from X import``); desktop tests by the import specifiers of the ``.test.ts`` / ``.test.tsx`` files under
@@ -30,6 +33,17 @@ CORE_PATHS = frozenset({
     "apps/desktop/src/api/bridge.ts",
     "apps/desktop/src/App.tsx",
 })
+
+#: The test selection and the gate around it: a change here can change which tests run or how they are retried, so
+#: a targeted selection can no longer be trusted. ``mutations.json`` decides which breakages the suite must catch.
+#: Matched by basename at any depth, like :data:`CORE_BASENAMES`, because a runtime snapshot can carry the same file.
+GATE_BASENAMES = frozenset({
+    "test_select.py", "targeted_gate.py", "review_guard.py", "flaky_plugin.py", "mutations.json",
+})
+
+#: The desktop launcher is Rust plus Tauri configuration; neither pytest nor vitest can exercise it, so any change
+#: under this directory runs the full suite.
+TAURI_DIR = "apps/desktop/src-tauri"
 
 #: Package manifests and lock files: a dependency or toolchain change can invalidate any test selection.
 PACKAGE_BASENAMES = frozenset({
@@ -96,14 +110,35 @@ def _changed_paths(repo: Path, changed: list[str]) -> list[str]:
     return out
 
 
-def _full_reasons(changed: list[str]) -> list[str]:
+def _is_doc(rel: str) -> bool:
+    """A documentation change: a ``*.md`` file under ``docs/`` or ``reports/`` (F01)."""
+    path = PurePosixPath(rel)
+    return path.suffix == ".md" and len(path.parts) > 1 and path.parts[0] in ("docs", "reports")
+
+
+def _is_test_file(rel: str) -> bool:
+    """A changed Python file under ``tests/``: the selector can always act on it (it is itself a test or helper)."""
+    return rel.startswith("tests/") and rel.endswith(".py")
+
+
+def _full_reasons(repo: Path, changed: list[str]) -> list[str]:
     reasons: list[str] = []
     for rel in changed:
         name = PurePosixPath(rel).name
         if rel in CORE_PATHS or name in CORE_BASENAMES:
             reasons.append(f"core file {rel}")
+        elif name in GATE_BASENAMES:
+            reasons.append(f"the test selection or gate changed ({rel})")
         elif name in PACKAGE_BASENAMES:
             reasons.append(f"package or lock file {rel}")
+        elif rel == TAURI_DIR or rel.startswith(TAURI_DIR + "/"):
+            # After the package rule: a Cargo.toml/Cargo.lock here is already a full-suite trigger above and keeps
+            # its "package or lock file" reason. Every other launcher file needs this rule.
+            reasons.append(f"the desktop launcher (Rust) changed ({rel})")
+        elif not _mapped(repo, rel):
+            # F01: a targeted set is safe only when every change is accounted for. Anything the selector cannot map
+            # (a script, a plugin, a new module with no tests, ...) could regress an area no selected test covers.
+            reasons.append(f"a change could not be mapped to tests: {rel}")
     if len(changed) > MAX_CHANGED:
         reasons.append(f"{len(changed)} files changed (more than {MAX_CHANGED})")
     return reasons
@@ -235,6 +270,25 @@ def _vitest_importers(repo: Path, changed: str) -> list[str]:
     return out
 
 
+def _mapped(repo: Path, rel: str) -> bool:
+    """Whether the selector can map this changed path to tests (F01, owner decision 2026-12-11).
+
+    Mappable: a documentation ``*.md`` under ``docs/``/``reports/``, a ``tests/`` Python file, a Python module
+    under ``src/command_center`` with a known test or a test that imports it, or a desktop source under
+    ``apps/desktop/src`` with a neighbouring ``.test.ts(x)`` file or a vitest test that imports it. Anything else
+    is unmapped, and :func:`select` runs the full suite rather than a targeted set that omits it.
+    """
+    if _is_doc(rel) or _is_test_file(rel):
+        return True
+    if rel.startswith(PY_SOURCE_DIR + "/") and rel.endswith(".py"):
+        module = PurePosixPath(rel).stem
+        return (repo / "tests" / f"test_{module}.py").is_file() or bool(_python_dependents(repo, module))
+    if rel.startswith(DESKTOP_SRC + "/"):
+        return (bool(_vitest_tests_in_dir(repo, PurePosixPath(rel).parent.as_posix()))
+                or bool(_vitest_importers(repo, rel)))
+    return False
+
+
 def select(repo: Path, changed: list[str]) -> dict:
     """Map the changed files to the test files that can exercise them.
 
@@ -244,7 +298,7 @@ def select(repo: Path, changed: list[str]) -> dict:
     """
     repo = Path(repo)
     rels = _changed_paths(repo, changed)
-    reasons = _full_reasons(rels)
+    reasons = _full_reasons(repo, rels)
     if reasons:
         return {"pytest": list(SMOKE), "vitest": [], "full": True,
                 "reason": "full test suite: " + "; ".join(reasons)}

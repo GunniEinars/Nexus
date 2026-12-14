@@ -92,10 +92,11 @@ def test_named_test_file_is_added_even_without_an_import(repo):
 
 def test_named_test_file_is_optional(repo):
     write(repo, "src/command_center/alpha.py", "VALUE = 1\n")
+    write(repo, "tests/test_alpha_importer.py", "import alpha\n")
     result = select(repo, ["src/command_center/alpha.py"])
     assert_targeted(result)
-    assert result["pytest"] == sorted(SMOKE_LIST)
-    assert result["reason"].startswith("targeted tests: 2 pytest file(s) and 0 vitest file(s)")
+    assert "tests/test_alpha.py" not in result["pytest"]  # never named when it does not exist
+    assert result["pytest"] == sorted({"tests/test_alpha_importer.py", *SMOKE_LIST})
 
 
 def test_unparsable_test_still_contributes_its_import(repo):
@@ -184,17 +185,22 @@ def test_changed_desktop_test_selects_itself(repo):
 def test_spec_files_are_not_desktop_test_files(repo):
     write(repo, "apps/desktop/src/widgets/Card.ts", "export const Card = 1\n")
     write(repo, "apps/desktop/src/widgets/Card.spec.ts", "it('spec', () => {})\n")
+    write(repo, "apps/desktop/src/widgets/Other.test.ts", "it('other', () => {})\n")
     write(repo, "apps/desktop/src/pages/Importer.spec.ts",
           'import { Card } from "../widgets/Card";\n')
     result = select(repo, ["apps/desktop/src/widgets/Card.ts"])
     assert_targeted(result)
-    assert result["vitest"] == []
+    assert result["vitest"] == ["apps/desktop/src/widgets/Other.test.ts"]  # the directory neighbour only
+    assert "apps/desktop/src/widgets/Card.spec.ts" not in result["vitest"]
+    assert "apps/desktop/src/pages/Importer.spec.ts" not in result["vitest"]
 
 
 def test_missing_desktop_file_does_not_crash(repo):
     result = select(repo, ["apps/desktop/src/gone/Removed.tsx"])
-    assert_targeted(result)
+    assert result["full"] is True
+    assert "a change could not be mapped to tests: apps/desktop/src/gone/Removed.tsx" in result["reason"]
     assert result["vitest"] == []
+    assert result["pytest"] == sorted(SMOKE_LIST)
 
 
 def test_desktop_import_forms_and_package_imports(repo):
@@ -257,6 +263,67 @@ def test_package_and_lock_files_ask_for_the_full_suite(repo, rel):
     assert rel in result["reason"]
 
 
+@pytest.mark.parametrize("rel", [
+    "src/command_center/test_select.py",
+    "src/command_center/targeted_gate.py",
+    "src/command_center/review_guard.py",
+    "tests/flaky_plugin.py",
+    "tests/mutations.json",
+    "runtime/snapshot/test_select.py",
+])
+def test_gate_file_asks_for_the_full_suite(repo, rel):
+    result = select(repo, [rel])
+    assert result["full"] is True
+    assert result["reason"].startswith("full test suite:")
+    assert f"the test selection or gate changed ({rel})" in result["reason"]
+    assert result["pytest"] == sorted(SMOKE_LIST)
+    assert result["vitest"] == []
+
+
+@pytest.mark.parametrize("rel", [
+    "apps/desktop/src-tauri/src/main.rs",
+    "apps/desktop/src-tauri/build.rs",
+    "apps/desktop/src-tauri/tauri.conf.json",
+    "apps/desktop/src-tauri/capabilities/default.json",
+    "apps/desktop/src-tauri/icons/icon.ico",
+    "apps/desktop/src-tauri",
+    "apps/desktop/src-tauri/",
+])
+def test_desktop_launcher_change_asks_for_the_full_suite(repo, rel):
+    result = select(repo, [rel])
+    assert result["full"] is True
+    assert result["reason"].startswith("full test suite:")
+    assert "the desktop launcher (Rust)" in result["reason"]
+    assert "apps/desktop/src-tauri" in result["reason"]
+    assert result["pytest"] == sorted(SMOKE_LIST)
+    assert result["vitest"] == []
+
+
+def test_full_suite_triggers_win_over_a_targeted_desktop_selection(repo):
+    write(repo, "apps/desktop/src/widgets/Card.test.tsx", "it('renders', () => {})\n")
+    result = select(repo, ["apps/desktop/src/widgets/Card.test.tsx", "apps/desktop/src-tauri/src/lib.rs"])
+    assert result["full"] is True
+    assert "the desktop launcher (Rust) changed (apps/desktop/src-tauri/src/lib.rs)" in result["reason"]
+    assert result["vitest"] == []
+    assert result["pytest"] == sorted(SMOKE_LIST)
+
+
+def test_gate_and_launcher_lookalikes_are_unmapped_not_gate_or_launcher_reasons(repo):
+    lookalikes = [
+        "tests/mutations.json.bak",
+        "apps/desktop/src-tauri-notes/readme.md",
+        "src/command_center/test_selection.py",
+    ]
+    result = select(repo, ["tests/flaky_plugin_helpers.py", *lookalikes])
+    assert result["full"] is True
+    assert "the test selection or gate changed" not in result["reason"]
+    assert "the desktop launcher (Rust)" not in result["reason"]
+    for rel in lookalikes:
+        assert f"a change could not be mapped to tests: {rel}" in result["reason"]
+    assert result["pytest"] == sorted(SMOKE_LIST)
+    assert result["vitest"] == []
+
+
 def test_more_than_25_changed_files_asks_for_the_full_suite(repo):
     changed = [f"docs/file{i}.md" for i in range(26)]
     result = select(repo, changed)
@@ -311,9 +378,73 @@ def test_duplicate_results_are_collapsed(repo):
     assert result["pytest"].count("tests/test_alpha.py") == 1
 
 
-def test_unrelated_changed_files_select_only_the_smoke_set(repo):
-    result = select(repo, ["docs/readme.md", "apps/desktop/src-tauri/src/lib.rs",
-                           "src/command_center/kilo_plugins/plugin.js"])
+def test_documentation_changes_select_only_the_smoke_set(repo):
+    result = select(repo, ["docs/readme.md", "docs/operations/EVIDENCE.md", "reports/R1.md"])
     assert_targeted(result)
     assert result["pytest"] == sorted(SMOKE_LIST)
     assert result["vitest"] == []
+
+
+# --------------------------------------------------------------------------- an unmapped change runs the full suite (F01)
+
+
+def test_unmapped_script_change_asks_for_the_full_suite(repo):
+    result = select(repo, ["scripts/x.ps1"])
+    assert result["full"] is True
+    assert result["reason"].startswith("full test suite:")
+    assert "a change could not be mapped to tests: scripts/x.ps1" in result["reason"]
+    assert result["pytest"] == sorted(SMOKE_LIST)
+    assert result["vitest"] == []
+
+
+def test_new_module_without_tests_or_importers_asks_for_the_full_suite(repo):
+    write(repo, "src/command_center/new_module.py", "VALUE = 1\n")
+    result = select(repo, ["src/command_center/new_module.py"])
+    assert result["full"] is True
+    assert "a change could not be mapped to tests: src/command_center/new_module.py" in result["reason"]
+    assert result["pytest"] == sorted(SMOKE_LIST)
+
+
+def test_new_module_with_an_importer_stays_targeted(repo):
+    write(repo, "src/command_center/new_module.py", "VALUE = 1\n")
+    write(repo, "tests/test_new_module_user.py", "from command_center import new_module\n")
+    result = select(repo, ["src/command_center/new_module.py"])
+    assert_targeted(result)
+    assert result["pytest"] == sorted({"tests/test_new_module_user.py", *SMOKE_LIST})
+
+
+def test_new_module_with_a_direct_test_stays_targeted(repo):
+    write(repo, "src/command_center/new_module.py", "VALUE = 1\n")
+    write(repo, "tests/test_new_module.py", "import os\n")
+    result = select(repo, ["src/command_center/new_module.py"])
+    assert_targeted(result)
+    assert "tests/test_new_module.py" in result["pytest"]
+
+
+def test_markdown_outside_docs_and_reports_is_unmapped(repo):
+    result = select(repo, ["README.md"])
+    assert result["full"] is True
+    assert "a change could not be mapped to tests: README.md" in result["reason"]
+
+
+def test_non_markdown_file_under_docs_is_unmapped(repo):
+    result = select(repo, ["docs/diagram.png"])
+    assert result["full"] is True
+    assert "a change could not be mapped to tests: docs/diagram.png" in result["reason"]
+
+
+def test_every_unmapped_change_is_named_in_the_reason(repo):
+    changed = ["scripts/a.ps1", "tools/b.js", "src/command_center/kilo_plugins/plugin.js"]
+    result = select(repo, changed)
+    assert result["full"] is True
+    for rel in changed:
+        assert f"a change could not be mapped to tests: {rel}" in result["reason"]
+
+
+def test_unmapped_change_beats_a_targeted_selection(repo):
+    write(repo, "src/command_center/alpha.py", "VALUE = 1\n")
+    write(repo, "tests/test_alpha.py", "import alpha\n")
+    result = select(repo, ["src/command_center/alpha.py", "scripts/x.ps1"])
+    assert result["full"] is True
+    assert "a change could not be mapped to tests: scripts/x.ps1" in result["reason"]
+    assert result["pytest"] == sorted(SMOKE_LIST)  # a full run names only the smoke set

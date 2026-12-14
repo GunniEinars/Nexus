@@ -782,6 +782,37 @@
    "tests": [
     "tests/test_owner_action.py::test_invalid_requests_are_refused_and_audited"
    ]
+  },
+  {
+   "id": "binding-rule-removed",
+   "guards": "a binding safety rule stays stated in the always-loaded instruction files (AGENTS.md, CLAUDE.md)",
+   "file": "CLAUDE.md",
+   "old": "Gate commits on pytest's own exit code (never on a pipe's `tail`)",
+   "new": "Gate commits on whatever the test output looks like",
+   "tests": [
+    "tests/test_binding_rules_present.py"
+   ]
+  },
+  {
+   "id": "test-select-unmapped-runs-targeted",
+   "guards": "a change the selector cannot map to tests runs the full suite instead of a targeted set (F01)",
+   "file": "src/command_center/test_select.py",
+   "old": "        elif not _mapped(repo, rel):\n",
+   "new": "        elif False:\n",
+   "tests": [
+    "tests/test_test_select.py::test_unmapped_script_change_asks_for_the_full_suite",
+    "tests/test_test_select.py::test_new_module_without_tests_or_importers_asks_for_the_full_suite"
+   ]
+  },
+  {
+   "id": "api-loads-credential-store",
+   "guards": "the local API never loads the credential store; only the launcher uses the key (R22GO, F02)",
+   "file": "src/command_center/api.py",
+   "old": "        f = self.root / \"providers\" / \"deepseek-balance.json\"\n",
+   "new": "        import credstore\n        f = self.root / \"providers\" / \"deepseek-balance.json\"\n",
+   "tests": [
+    "tests/test_r22go_credentials.py::test_the_api_has_no_credential_route_and_its_legitimate_routes_still_answer"
+   ]
   }
  ],
  "_equivalent": [
