@@ -873,6 +873,16 @@
    "tests": [
     "tests/test_stall_acceptance.py::test_stall_2_gate_scope_wait_and_hold_alert_once_the_gate_is_gone"
    ]
+  },
+  {
+   "id": "budget-check-mutates-inputs",
+   "guards": "budget.check is pure: checking a goal and its usage never mutates the caller's input dicts (DS1)",
+   "file": "src/command_center/budget.py",
+   "old": "        raw = usage.get(usage_key, 0)",
+   "new": "        raw = usage.setdefault(usage_key, 0)",
+   "tests": [
+    "tests/test_parallel_tool_calls.py::test_budget_check_is_deterministic_and_does_not_mutate_inputs"
+   ]
   }
  ],
  "_equivalent": [
