@@ -282,3 +282,63 @@ Proposals; the order of §1 is unchanged except where noted.
 
 **Not loosened:** worker structure, the supervisor, merge gates, the privacy guard, approvals and mutation tests (the
 rubric applies to Claude models only).
+
+## Addendum 2026-12-14 (Mon): owner decisions, research findings, providers
+
+**Owner decisions (recorded, not re-asked):**
+- The order is approved, with one change: OpenRouter and Gemini keys move beside the Autopilot screen (item 6),
+  where models are chosen.
+- N72's scope is approved.
+- Workers never get REA.
+- OpenBot is skipped (struck from the borrow list in §12).
+- NEXUS never reads, copies or imports the owner's global Kilo config or its auth files (D151).
+
+**Orca (R01, `docs/research/ORCA_REUSE.md`), changing §4 and §12:**
+- **Reuse with the MIT notice:** the diff-comment model and formatter (about 2.7 KB, no dependencies); fits the
+  review panel's line notes.
+- **Borrow as a design:** the four-state agent status vocabulary with its provenance; feeds §3's one status.
+- **Small ideas:** terminal option flags on our xterm.
+- **Reimplement:** panes, layout and the mobile route. Orca's are tied to Electron, node-pty and Expo, so taking them
+  would mean a port.
+
+**Walk test (R03B, `docs/research/ICM_WALK_TEST.md`), changing §9 and the 13 Dec addendum: adopted.**
+- It becomes a required acceptance check for R15 and R16. A fresh principal with no memory, given only the shipped
+  prompt and paths, must report within the entry file plus two reads plus `ORCH status`: the base head, the live
+  runtime, active, parked and blocked tasks with reasons, pending events, and the next action. A script compares
+  that with the task and store ground truth, and the report cites its sources.
+- It is repeated after a simulated resume or the next morning.
+- Routing: take the pattern, not icm-architect's folders: one small entry file pointing to live status (an estimated
+  5–11k tokens saved per fresh activation). Designed with the docs slimming.
+
+**Console (§4), added:** image attach. The headless principal accepts images through its stream-json input (verified
+14 Dec), so the console's message box takes screenshots and pictures. The images go to the principal only, never to
+workers.
+
+**"While I'm working" profile (§7.3), proposed numbers:**
+- at most **2** workers;
+- the principal's daytime stop at **85%** weekly (the owner's ~10% plus a 5-point margin);
+- heavy-lane gates wait while the owner is typing (CPU check);
+- desktop notifications only for "action needed" and "stopped".
+
+**Providers and Settings (§8, beside item 6):**
+- **Slots in Settings:** for **OpenRouter** and **Google AI Studio (Gemini)**:
+  - the key is entered by the owner only through the desktop launcher's stdin path (D123) and stored with DPAPI;
+  - never the HTTP API, logs or localStorage;
+  - never read from the owner's Kilo.
+- **Worker config:** an isolated Kilo provider block per worker (as for DeepSeek, D151/D163). No Kilo Gateway unless
+  the owner says so.
+- **Caps:**
+  - OpenRouter: its prepaid credit, plus NEXUS's spend budget per run.
+  - Google free tier: Google's own rate limits; nothing billable can be spent.
+  - Google with billing added later: a provider-side limit and NEXUS's spend budget, as for OpenRouter.
+- **Google's data use** (the Gemini API terms fetched 14 Dec; the page shows no "last modified" date):
+  - **Free tier (Unpaid Services: AI Studio and unpaid API quota):** Google uses the submitted content and the
+    responses to improve its products and machine-learning technologies, and human reviewers may read them. **But
+    for users in the EEA, Switzerland or the UK, the Paid Services data terms apply to all Services, free ones
+    included** (no use for improving products). Iceland is in the EEA, so this should apply to the owner's free key
+    (CHECKED on the page; NOT CHECKED how Google determines the user's location).
+  - **Paid Services:** content is not used to improve products.
+  - Also on the page: in the EEA, Switzerland and the UK, only Paid Services may be used when *making API clients
+    available to users*. This concerns offering an app to others, not the owner's own use (NOT CHECKED with Google).
+  - **Rule, unchanged:** until billing is added, Google is used for AndroidControl only, never private or client
+    code.
