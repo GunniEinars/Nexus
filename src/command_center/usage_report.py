@@ -11,11 +11,15 @@ Every figure is labelled:
 * tokens are always ``"measured"`` (the providers report token counts; DCC does not invent them);
 * DeepSeek through Kilo (``cost_basis == "provider_reported"``) costs are
   ``"estimated (Kilo price table)"``;
+* DeepSeek through Kilo costs observed off-peak (see ``deepseek_offpeak``) are halved and labelled
+  ``"estimated (Kilo price table, DeepSeek off-peak half price applied)"``;
 * Claude (principal) costs are ``"estimated by Claude Code (subscription; not billed per token)"``;
 * a group with no cost number has ``cost: null`` and ``"not measured"``.
 
 A group that mixes costed sources reports ``"estimated (mixed sources)"``. A cost number whose basis is not one of the
 known bases (never produced by the normalizers today) is labelled ``"estimated (basis not reported)"``.
+
+Every group also reports ``offpeak_steps``: how many DeepSeek Kilo-price-table steps in it had the half price applied.
 
 Missing database, missing/empty store and malformed payloads never raise: they yield zeros plus a ``notes`` list.
 Standard library only.
@@ -31,10 +35,15 @@ from urllib.parse import quote
 TOKEN_KEYS = ("input_tokens", "output_tokens", "reasoning_tokens", "cache_read_tokens", "cache_write_tokens")
 TOKENS_LABEL = "measured"
 COST_LABEL_KILO = "estimated (Kilo price table)"
+COST_LABEL_KILO_OFFPEAK = "estimated (Kilo price table, DeepSeek off-peak half price applied)"
 COST_LABEL_CLAUDE = "estimated by Claude Code (subscription; not billed per token)"
 COST_LABEL_UNMEASURED = "not measured"
 COST_LABEL_MIXED = "estimated (mixed sources)"
 COST_LABEL_UNKNOWN_BASIS = "estimated (basis not reported)"
+DEEPSEEK_PRICING_NOTE = (
+    "DeepSeek off-peak windows come from DeepSeek's published pricing page (peak 01:00-04:00 and 06:00-10:00 UTC, "
+    "Monday-Friday); Chinese public holidays are not known to NEXUS unless listed."
+)
 
 
 def _is_number(value: object) -> bool:
@@ -68,6 +77,36 @@ def _connect_readonly(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(_readonly_uri(path), uri=True)
 
 
+def deepseek_offpeak(observed_utc: str, holidays: frozenset[str] = frozenset()) -> bool:
+    """True when ``observed_utc`` (ISO-8601 UTC) falls in DeepSeek's off-peak window.
+
+    Peak is 01:00-04:00 and 06:00-10:00 UTC, Monday-Friday, excluding Chinese public holidays; every other time is
+    off-peak. ``holidays`` holds "YYYY-MM-DD" UTC dates treated as off-peak all day. Malformed input returns False
+    so the full price is charged (never under-report a cost).
+    """
+    if not isinstance(observed_utc, str):
+        return False
+    text = observed_utc[:-1] + "+00:00" if observed_utc.endswith("Z") else observed_utc
+    try:
+        moment = datetime.fromisoformat(text)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if moment.tzinfo is None:
+        return False
+    moment = moment.astimezone(timezone.utc)
+    if moment.date().isoformat() in holidays:
+        return True
+    if moment.weekday() >= 5:
+        return True
+    return not (1 <= moment.hour < 4 or 6 <= moment.hour < 10)
+
+
+def _is_deepseek(provider: str | None, model: str | None) -> bool:
+    if provider and provider.lower() == "deepseek":
+        return True
+    return bool(model) and model.lower().startswith("deepseek/")
+
+
 def _is_claude(role: str | None, provider: str | None, model: str | None) -> bool:
     if role == "principal" or provider == "claude":
         return True
@@ -85,15 +124,17 @@ def _cost_label(role: str | None, provider: str | None, model: str | None, basis
 class _Accumulator:
     """Sums one group. ``labels`` records the label of every costed event so a mixed group is named honestly."""
 
-    __slots__ = ("steps", "tokens", "cost", "labels")
+    __slots__ = ("steps", "offpeak_steps", "tokens", "cost", "labels")
 
     def __init__(self) -> None:
         self.steps = 0
+        self.offpeak_steps = 0
         self.tokens = {key: 0 for key in TOKEN_KEYS}
         self.cost: int | float | None = None
         self.labels: set[str] = set()
 
-    def add(self, payload: dict, role: str | None, provider: str | None, model: str | None) -> None:
+    def add(self, payload: dict, role: str | None, provider: str | None, model: str | None,
+            observed_at_utc: str | None = None) -> None:
         self.steps += 1
         for key in TOKEN_KEYS:
             value = payload.get(key)
@@ -101,8 +142,21 @@ class _Accumulator:
                 self.tokens[key] += value
         cost = payload.get("cost")
         if _is_number(cost):
+            basis = payload.get("cost_basis")
+            offpeak = (
+                not _is_claude(role, provider, model)
+                and basis == "provider_reported"
+                and _is_deepseek(provider, model)
+                and deepseek_offpeak(observed_at_utc or "")
+            )
+            if offpeak:
+                cost = cost * 0.5
+                self.offpeak_steps += 1
             self.cost = cost if self.cost is None else self.cost + cost
-            self.labels.add(_cost_label(role, provider, model, payload.get("cost_basis")))
+            if offpeak:
+                self.labels.add(COST_LABEL_KILO_OFFPEAK)
+            else:
+                self.labels.add(_cost_label(role, provider, model, basis))
 
     def result(self) -> dict:
         if self.cost is None:
@@ -110,7 +164,7 @@ class _Accumulator:
         else:
             cost = self.cost
             label = next(iter(self.labels)) if len(self.labels) == 1 else COST_LABEL_MIXED
-        out = {"steps": self.steps}
+        out = {"steps": self.steps, "offpeak_steps": self.offpeak_steps}
         out.update(self.tokens)
         out["tokens_label"] = TOKENS_LABEL
         out["cost"] = cost
@@ -191,7 +245,7 @@ def summarize(db_path: Path, *, since_utc: str | None = None, until_utc: str | N
             notes.append(f"store has no events table: {path}")
             return result
 
-        sql = ("SELECT event_id, task_id, actor_role, provider, model, payload_json, seq, session_id "
+        sql = ("SELECT event_id, task_id, actor_role, provider, model, payload_json, seq, session_id, observed_at_utc "
                "FROM events WHERE kind='usage.observed'")
         args: list[object] = []
         if since_utc is not None:
@@ -221,7 +275,7 @@ def summarize(db_path: Path, *, since_utc: str | None = None, until_utc: str | N
     by_model: dict[str, _Accumulator] = {}
     by_task: dict[str, _Accumulator] = {}
 
-    for event_id, task_id, role, provider, model, payload_json, seq, _session in rows:
+    for event_id, task_id, role, provider, model, payload_json, seq, _session, observed_at_utc in rows:
         try:
             payload = json.loads(payload_json)
         except (TypeError, ValueError):
@@ -238,10 +292,11 @@ def summarize(db_path: Path, *, since_utc: str | None = None, until_utc: str | N
 
         if seq in claude_deltas:  # Claude Code reports the session's running total, not this step's cost
             payload = {**payload, "cost": claude_deltas[seq]}
-        totals.add(payload, role, provider, model)
-        by_role.setdefault(_role_key(role), _Accumulator()).add(payload, role, provider, model)
-        by_model.setdefault(_model_key(provider, model), _Accumulator()).add(payload, role, provider, model)
-        by_task.setdefault(_task_key(task_id), _Accumulator()).add(payload, role, provider, model)
+        totals.add(payload, role, provider, model, observed_at_utc)
+        by_role.setdefault(_role_key(role), _Accumulator()).add(payload, role, provider, model, observed_at_utc)
+        by_model.setdefault(_model_key(provider, model), _Accumulator()).add(
+            payload, role, provider, model, observed_at_utc)
+        by_task.setdefault(_task_key(task_id), _Accumulator()).add(payload, role, provider, model, observed_at_utc)
 
     result["totals"] = totals.result()
     result["by_role"] = {key: acc.result() for key, acc in sorted(by_role.items())}
