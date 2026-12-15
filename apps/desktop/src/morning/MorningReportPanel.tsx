@@ -10,11 +10,11 @@ import type { Bridge, MorningReport, UsageGroup, UsageReport } from "../api/brid
 import { Panel } from "../design/primitives";
 
 /** Shown when the API has no `/v1/projects/{id}/morning-report` route (an older NEXUS). */
-export const MORNING_REPORT_UNAVAILABLE = "Morning reports need a newer NEXUS";
+export const MORNING_REPORT_UNAVAILABLE = "Handback reports need a newer NEXUS";
 /** Shown when the report could not be read at all; the picker stays usable and another window retries. */
-export const MORNING_REPORT_READ_FAILED = "The morning report could not be read just now.";
+export const MORNING_REPORT_READ_FAILED = "The handback report could not be read just now.";
 /** Shown while the first answer is on its way. */
-export const MORNING_REPORT_LOADING = "Assembling the morning report…";
+export const MORNING_REPORT_LOADING = "Assembling the handback report…";
 /** Shown when "since a chosen time" is selected but no usable time is set yet. */
 export const MORNING_CHOOSE_TIME = "Choose the time the report should start from.";
 
@@ -304,5 +304,5 @@ export function MorningReportPanel({ bridge, projectId }: { bridge: Bridge; proj
     body = <ReportBody report={report} />;
   }
 
-  return <Panel title="Morning report" actions={picker}>{body}</Panel>;
+  return <Panel title="Handback report" actions={picker}>{body}</Panel>;
 }
