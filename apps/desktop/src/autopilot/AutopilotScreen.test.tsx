@@ -211,4 +211,97 @@ describe("AutopilotScreen", () => {
     expect(await screen.findByText(AUTOPILOT_PREFLIGHT_UNAVAILABLE)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("shows the budget and wake-ups fields with defaults only for the budget choice", () => {
+    render(<AutopilotScreen bridge={bridgeWith(readyPreflight())} projectId={PROJECT} onStart={vi.fn()} />);
+
+    expect(screen.queryByLabelText("DeepSeek budget (USD)")).toBeNull();
+    expect(screen.queryByLabelText("Principal wake-ups")).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("The budget is spent"));
+    const budget = screen.getByLabelText("DeepSeek budget (USD)") as HTMLInputElement;
+    const wakes = screen.getByLabelText("Principal wake-ups") as HTMLInputElement;
+    expect(budget.value).toBe("2.00");
+    expect(budget.min).toBe("0.5");
+    expect(budget.max).toBe("15");
+    expect(budget.step).toBe("0.5");
+    expect(wakes.value).toBe("20");
+    expect(wakes.min).toBe("1");
+    expect(wakes.max).toBe("100");
+
+    fireEvent.click(screen.getByLabelText("A number of hours"));
+    expect(screen.queryByLabelText("DeepSeek budget (USD)")).toBeNull();
+    expect(screen.queryByLabelText("Principal wake-ups")).toBeNull();
+  });
+
+  it("keeps Start disabled with a one-line reason when the budget values are out of range", async () => {
+    const bridge = bridgeWith(readyPreflight());
+    render(<AutopilotScreen bridge={bridge} projectId={PROJECT} onStart={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("What should NEXUS work on?"), { target: { value: "Build the app" } });
+    fireEvent.click(screen.getByLabelText("The budget is spent"));
+    fireEvent.click(screen.getByRole("button", { name: "Check before starting" }));
+    await screen.findByRole("list", { name: "Checks before starting" });
+    expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("DeepSeek budget (USD)"), { target: { value: "20" } });
+    expect(screen.getByText("Enter a DeepSeek budget from $0.50 to $15.00.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Check before starting" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(bridge.data.preflightCalls?.length).toBe(1);
+
+    fireEvent.change(screen.getByLabelText("DeepSeek budget (USD)"), { target: { value: "2.5" } });
+    expect(screen.queryByText("Enter a DeepSeek budget from $0.50 to $15.00.")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Principal wake-ups"), { target: { value: "0" } });
+    expect(screen.getByText("Enter a whole number of principal wake-ups from 1 to 100.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("asks for confirmation with the budget and passes both values to onStart", async () => {
+    const onStart = vi.fn<(plan: AutopilotPlan) => Promise<void>>(() => Promise.resolve());
+    render(<AutopilotScreen bridge={bridgeWith(readyPreflight())} projectId={PROJECT} onStart={onStart} />);
+
+    fireEvent.change(screen.getByLabelText("What should NEXUS work on?"), { target: { value: "  Build the app  " } });
+    fireEvent.click(screen.getByLabelText("The budget is spent"));
+    fireEvent.change(screen.getByLabelText("DeepSeek budget (USD)"), { target: { value: "3.5" } });
+    fireEvent.change(screen.getByLabelText("Principal wake-ups"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check before starting" }));
+    await screen.findByRole("list", { name: "Checks before starting" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Confirm Autopilot start" });
+    expect(within(dialog).getByText(
+      "Start Autopilot until $3.50 of DeepSeek or 12 principal wake-ups are used?",
+    )).toBeTruthy();
+    expect(onStart).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm start" }));
+    await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
+    expect(onStart).toHaveBeenCalledWith({
+      mission: "Build the app",
+      runUntil: "budget",
+      budgetUsd: 3.5,
+      maxActivations: 12,
+    });
+  });
+
+  it("carries neither budget value for other run-until choices", async () => {
+    const onStart = vi.fn<(plan: AutopilotPlan) => Promise<void>>(() => Promise.resolve());
+    render(<AutopilotScreen bridge={bridgeWith(readyPreflight())} projectId={PROJECT} onStart={onStart} />);
+
+    fireEvent.change(screen.getByLabelText("What should NEXUS work on?"), { target: { value: "Build the app" } });
+    fireEvent.click(screen.getByLabelText("A number of hours"));
+    fireEvent.change(screen.getByLabelText("Hours"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check before starting" }));
+    await screen.findByRole("list", { name: "Checks before starting" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Confirm Autopilot start" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm start" }));
+    await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
+    const plan = onStart.mock.calls[0][0];
+    expect(plan).toEqual({ mission: "Build the app", runUntil: "hours", hours: 5 });
+    expect(plan).not.toHaveProperty("budgetUsd");
+    expect(plan).not.toHaveProperty("maxActivations");
+  });
 });
