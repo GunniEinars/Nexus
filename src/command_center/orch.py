@@ -95,7 +95,7 @@ SCOPE_HOLDING = {"RUNNING", "CONTINUE", "RETRY_WAIT", "WORKER_DONE", "WORKER_STO
 TRIGGER_KINDS = {"worker_done", "worker_stopped", "worker_failed", "dispatch_failed", "supervisor_error",
                  "worker_overrun", "owner_instruction", "auth_route_mismatch", "task_cancelled",
                  "goal_continue", "gate_finished",
-                 "principal_limit_resumed", "autopilot_ended"}  # D53 G3; D115; D159; D188  # orphan_detected is informational
+                 "principal_limit_resumed", "autopilot_ended", "worker_stalled"}  # D53 G3; D115; D159; D188  # orphan_detected is informational
 
 
 def now() -> str:
@@ -3817,6 +3817,79 @@ def revert_expired_settings(now_utc: datetime | None = None) -> dict:
         return {}
 
 
+def _last_task_event_epoch(tid: str) -> float | None:
+    """D189: when the task last produced an event (the event store's timestamp column only, never contents)."""
+    db = STATE / "dcc.sqlite3"
+    if not db.exists():
+        return None
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=2)
+        try:
+            row = con.execute("select max(recorded_at_utc) from events where task_id = ?", (tid,)).fetchone()
+        finally:
+            con.close()
+        return datetime.fromisoformat(str(row[0]).replace("Z", "+00:00")).timestamp() if row and row[0] else None
+    except Exception:  # noqa: BLE001 - a busy or old store means "unknown", never a crash
+        return None
+
+
+def worker_stalls(tasks: dict, cfg: dict, now_epoch: float, fallback_epoch: float | None = None) -> list[dict]:
+    """D189 (R11, process-aware stall detection): a RUNNING worker that has written no event for
+    `worker_stall_minutes` and whose process tree uses no CPU is stalled. A silent but busy worker (a long test run)
+    is not (proc_activity). Nothing is cancelled here: cancelling and retrying is recommended to the principal and
+    the owner (D34 keeps the only automatic cancellation)."""
+    limit_s = 60 * int(cfg.get("worker_stall_minutes", 30))
+    out = []
+    for tid, t in tasks.items():
+        if not isinstance(t, dict) or t.get("state") != "RUNNING":
+            continue
+        marks = [m for m in (t.get("started_epoch"), _last_task_event_epoch(tid)) if m]
+        last = max(marks) if marks else (fallback_epoch or now_epoch)
+        quiet = now_epoch - float(last)
+        if quiet < limit_s:
+            continue
+        busy = False
+        pid = t.get("runner_pid")
+        if pid and alive(pid, t.get("runner_start")):
+            try:
+                import proc_activity
+                busy = bool(proc_activity.busy(int(pid), window_s=2.0, min_cpu_s=0.2).get("busy"))
+            except Exception:  # noqa: BLE001 - cannot measure: report it (the owner decides), never hide it
+                busy = False
+        if busy:
+            continue
+        out.append({"task": tid, "who_must_act": "principal", "waits_for": "worker stalled",
+                    "detail": f"{tid} has shown no output and no CPU activity for {int(quiet // 60)} min; "
+                              "cancel and retry is recommended"})
+    return out
+
+
+def report_worker_stalls(stalled: list[dict]) -> None:
+    """D189: one action alert per project while any worker is stalled (cleared when none is), and one
+    `worker_stalled` trigger per stalled task so the principal decides on cancel and retry."""
+    try:
+        import alerts
+        root = _data_root()
+        if root is None:
+            return
+        stall_id = f"worker-stalled-{project_id()}"[:64]
+        active = {a["id"] for a in alerts.active(root)}
+        if stalled:
+            if stall_id not in active:
+                names = ", ".join(b["task"] for b in stalled[:5])
+                alerts.raise_alert(root, stall_id, f"{project_id()}: Worker stalled: {names}\n"
+                                              + "; ".join(b["detail"] for b in stalled[:3])
+                                              + ". Open Runs to cancel and retry.", severity="action",
+                                   project=project_id())
+                for b in stalled:
+                    emit("worker_stalled", b["task"], detail=b["detail"][:300])
+        elif stall_id in active:
+            alerts.clear(root, stall_id)
+    except Exception:  # noqa: BLE001 - reporting must never break the tick
+        pass
+
+
 def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict | None:
     """D174 (no silent stalls, plan item 1): when work waits and nobody acts for `stall_alert_minutes`, raise one
     owner alert naming each blocker and who must act; clear it as soon as something moves. Raised once (not every
@@ -3832,6 +3905,9 @@ def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict 
                       "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
         res = stall_watch.blockers(view, now_epoch, quiet_after_s=60 * int(cfg.get("stall_alert_minutes", 10)),
                                    **facts)
+        stalled = worker_stalls(tasks, cfg, now_epoch, facts.get("last_progress_epoch"))
+        res["blockers"] = stalled + list(res.get("blockers") or [])
+        report_worker_stalls(stalled)
         root, aid = _data_root(), _stuck_alert_id()
         active = {a["id"] for a in alerts.active(root)} if root else set()
         if res["stuck"]:

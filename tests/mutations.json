@@ -1033,6 +1033,27 @@
    "tests": [
     "tests/test_nexusupdate.py::test_the_status_write_survives_a_reader_holding_the_file"
    ]
+  },
+  {
+   "id": "worker-stall-ignores-cpu",
+   "guards": "a silent worker whose processes are busy (a long test run) is not reported stalled (D189)",
+   "file": "src/command_center/orch.py",
+   "old": "        if busy:\n            continue\n        out.append({\"task\": tid, \"who_must_act\": \"principal\", \"waits_for\": \"worker stalled\",",
+   "new": "        out.append({\"task\": tid, \"who_must_act\": \"principal\", \"waits_for\": \"worker stalled\",",
+   "tests": [
+    "tests/test_worker_stall.py::test_a_silent_but_busy_worker_is_not_stalled"
+   ]
+  },
+  {
+   "id": "worker-stall-never-detected",
+   "guards": "a silent, idle running worker is reported stalled with its reason (D189, R11)",
+   "file": "src/command_center/orch.py",
+   "old": "        if quiet < limit_s:\n            continue\n        busy = False",
+   "new": "        if True:\n            continue\n        busy = False",
+   "tests": [
+    "tests/test_worker_stall.py::test_a_silent_idle_worker_is_reported_and_the_principal_is_woken",
+    "tests/test_ready_scenarios.py::test_r11_a_stuck_worker_is_detected_with_its_reason"
+   ]
   }
  ],
  "_equivalent": [

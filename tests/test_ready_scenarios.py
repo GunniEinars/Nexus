@@ -269,12 +269,9 @@ def test_ra_a_mission_from_the_app_is_answered_by_the_headless_principal(make_en
 
 # R11, R16 (VISION) ------------------------------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R11/CP15: a stuck worker is detected, shown and cancelled)")
 def test_r11_a_stuck_worker_is_detected_with_its_reason(make_env):
-    """A RUNNING worker with no output and no CPU activity for 45 min must be reported as stalled with its reason
-    (and a cancel recommendation), not counted as "acting". D174 alone treats any running worker as acting, so this
-    stays an expected failure until the worker stall policy (N63 + process activity, N10) is wired (14 Dec: the old
-    stub only checked that a function named stall_check existed, which D174 happened to add)."""
+    """A RUNNING worker with no output and no CPU activity for 45 min is reported as stalled with its reason and a
+    cancel recommendation, not counted as "acting" (required since D189, 15 Dec: process-aware stall detection)."""
     import time as _t
     make_env()
     tasks = {"W1": {"state": "RUNNING", "depends_on": [], "write_scope": ["a.py"]}}

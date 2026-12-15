@@ -4450,3 +4450,15 @@ never silently using a possibly wrong base.
 - **Tests and mutations.** `tests/test_autopilot_run.py` (timed run starts and ends, "back" not ended by time and
   ended by I'm back, validation, owner-only); App tests (Start sends `autopilot_start`; the active run and the
   confirmed I'm back). Mutations `autopilot-time-limit-ignored`, `autopilot-start-not-owner-only`.
+
+## D189 — Process-aware worker stall detection (R11 required; FINAL_PUSH item 3)
+
+- **What.** Each tick the stall check also looks at every RUNNING worker: when it has written no event for
+  `worker_stall_minutes` (owner setting, default 30) and its process tree uses no CPU (proc_activity, N10), it is
+  **stalled**. The owner gets one action alert ("Worker stalled: ...; open Runs to cancel and retry"), the principal
+  is woken by a `worker_stalled` trigger to decide on cancel and retry, and the blocker shows in the honest status. A
+  silent but busy worker (a long test run) is not stalled. Nothing is cancelled automatically: D34 keeps the only
+  automatic cancellation. Progress comes from the event store's timestamps, never from transcript contents.
+- **R11** (a stuck worker is detected, shown and its cancel recommended) is now a required scenario test.
+- **Tests and mutations.** `tests/test_worker_stall.py`, R11 in `tests/test_ready_scenarios.py`. Mutations
+  `worker-stall-ignores-cpu`, `worker-stall-never-detected`.
