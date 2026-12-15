@@ -13,7 +13,7 @@ def _future(hours=2):
 def test_working_payload_shape_and_values():
     until = _future()
     payload = work_profile.profile_settings("working", until, {})
-    assert set(payload) == {"principal_weekly_reserve"}
+    assert set(payload) == {"principal_weekly_reserve", "max_workers"} and payload["max_workers"]["value"] == 1  # D190
     entry = payload["principal_weekly_reserve"]
     assert set(entry) == {"value", "expires_utc"}
     assert entry["value"] == 0.70
@@ -77,7 +77,7 @@ def test_every_payload_validates():
 def test_describe_text():
     working = work_profile.describe("working")
     assert working == ("While you work: the principal stops at 70% of the weekly allowance. "
-                       "The number of workers is not limited by this profile yet.")
+                       "At most 1 worker runs at a time.")
     away = work_profile.describe("away")
     assert isinstance(away, str) and "\n" not in away and "normal" in away.lower()
 

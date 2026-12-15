@@ -11,10 +11,9 @@ from datetime import datetime, timezone
 import runtime_settings as rs
 
 #: profile name -> bare setting overrides. "away" has none: back to the owner's normal settings.
-#: `max_workers` is not a key in runtime_settings.REGISTRY, so the "working" profile only carries the
-#: registered reserve; a one-worker cap cannot be expressed as an owner runtime setting yet.
+#: D190: `max_workers` became an owner runtime setting, so "working" also keeps the laptop usable with one worker.
 PROFILES: dict[str, dict] = {
-    "working": {"principal_weekly_reserve": 0.70},
+    "working": {"principal_weekly_reserve": 0.70, "max_workers": 1},
     "away": {},
 }
 
@@ -58,5 +57,5 @@ def describe(name: str) -> str:
     if workers is None:
         sentences.append("The number of workers is not limited by this profile yet.")
     else:
-        sentences.append(f"At most {workers} worker{'s' if workers != 1 else ''} run at a time.")
+        sentences.append(f"At most {workers} worker{'s' if workers != 1 else ''} {'run' if workers != 1 else 'runs'} at a time.")
     return " ".join(sentences)

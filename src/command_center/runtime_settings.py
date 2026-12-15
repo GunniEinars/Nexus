@@ -58,6 +58,8 @@ REGISTRY: dict[str, dict] = {
                                  "label": "Park the principal when weekly Claude usage reaches this share (0.9 = 90 %)"},
     "stall_alert_minutes": {"group": "autonomy", "type": "int", "min": 2, "max": 240,
                             "label": "Alert when work waits and nothing has moved for this many minutes"},
+    "max_workers": {"group": "autonomy", "type": "int", "min": 1, "max": 8,
+                    "label": "Workers running at the same time in this project (the computer-wide cap still applies)"},
     "worker_stall_minutes": {"group": "autonomy", "type": "int", "min": 5, "max": 480,
                              "label": "Report a worker as stalled after this many minutes with no output and no CPU"},
     "goal_continuation": {"group": "autonomy", "type": "bool",

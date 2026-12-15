@@ -1054,6 +1054,26 @@
     "tests/test_worker_stall.py::test_a_silent_idle_worker_is_reported_and_the_principal_is_woken",
     "tests/test_ready_scenarios.py::test_r11_a_stuck_worker_is_detected_with_its_reason"
    ]
+  },
+  {
+   "id": "work-profile-not-owner-only",
+   "guards": "only the owner switches the work profile (D190)",
+   "file": "src/command_center/commands.py",
+   "old": "\"autopilot_end\", \"set_work_profile\", \"report_problem\", ",
+   "new": "\"autopilot_end\", \"report_problem\", ",
+   "tests": [
+    "tests/test_work_profile_wiring.py::test_profile_and_problem_commands_are_the_owners_alone"
+   ]
+  },
+  {
+   "id": "work-profile-away-restores-nothing",
+   "guards": "\"away\" puts the owner's settings back at once (D190)",
+   "file": "src/command_center/orch.py",
+   "old": "        keys = [k for k in work_profile.PROFILES[\"working\"] if k in pending]",
+   "new": "        keys = []",
+   "tests": [
+    "tests/test_work_profile_wiring.py::test_away_restores_at_once"
+   ]
   }
  ],
  "_equivalent": [

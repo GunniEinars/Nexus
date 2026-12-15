@@ -54,6 +54,9 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # D188: an Autopilot run (one mission + a run limit the supervisor enforces for "hours"); "I'm back" ends it
     "autopilot_start": {"mission": (str, True), "run_until": (str, True), "hours": (int, False)},
     "autopilot_end": {"reason": (str, False)},
+    # D190: the "While I'm working" profile for N hours ("away" restores now); the owner's problem report (CP9)
+    "set_work_profile": {"profile": (str, True), "hours": (int, False)},
+    "report_problem": {"text": (str, True)},
     # D113 (BILLMODES): a provider's usage policy (mode, billing mechanism, models, limits, pricing, budgets) in
     # <data root>/providers.json. Owner-only and desktop-only (not in any gateway tier): enabling paid inference is the
     # owner's financial decision (D14); principals and workers are refused.
@@ -103,7 +106,7 @@ def _validate_annotations(anns) -> list[str]:
 
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
-OWNER_ONLY = frozenset({"resume_principal", "dismiss_alert", "autopilot_start", "autopilot_end", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
+OWNER_ONLY = frozenset({"resume_principal", "dismiss_alert", "autopilot_start", "autopilot_end", "set_work_profile", "report_problem", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
                         "set_runtime_settings", "set_provider_policy", "checkpoint_resume",
                         "checkpoint_worktree_restore",
                         "set_execution",
@@ -179,6 +182,13 @@ def validate(kind: str, args: dict) -> list[str]:
         att = args.get("attachments") or []
         if len(att) > 4 or not all(isinstance(a, str) and re.fullmatch(r"[0-9a-f]{32}\.(png|jpg)", a) for a in att):
             errs.append("attachments: at most 4 ids from the attachment upload")
+    if kind == "set_work_profile":
+        if args["profile"] not in ("working", "away"):
+            errs.append("profile must be 'working' or 'away'")
+        if args["profile"] == "working" and not 1 <= args.get("hours", 8) <= 12:
+            errs.append("hours must be 1..12")
+    if kind == "report_problem" and not 1 <= len(args["text"].strip()) <= 4000:
+        errs.append("text must be 1..4000 characters")
     if kind == "autopilot_start":
         if not args["mission"].strip() or len(args["mission"]) > MAX_TEXT:
             errs.append(f"mission must be 1..{MAX_TEXT} characters")
@@ -327,6 +337,15 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         rec = orch.start_autopilot(a["mission"], a["run_until"], a.get("hours"), cmd["command_id"],
                                    cmd.get("issued_by") or "owner")
         return "succeeded", {"message_id": rec["message_id"], "until_epoch": rec["until_epoch"]}
+    if kind == "set_work_profile":
+        try:
+            rec = orch.apply_work_profile(a["profile"], a.get("hours"), cmd.get("issued_by") or "owner")
+        except ValueError as exc:
+            return "rejected", {"error": str(exc)}
+        return "succeeded", rec
+    if kind == "report_problem":
+        return "succeeded", {"report_id": orch.record_problem(a["text"].strip(), cmd.get("issued_by") or "owner"),
+                             "note": "kept for the principal and listed in the Handback report"}
     if kind == "autopilot_end":
         rec = orch.end_autopilot((a.get("reason") or "you are back")[:200], cmd.get("issued_by") or "owner")
         return "succeeded", {"ended": rec is not None}

@@ -32,7 +32,7 @@ import subprocess
 import sys
 import time
 from ctypes import wintypes
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -3770,6 +3770,71 @@ def autopilot_view(state_dir: Path) -> dict | None:
             "started_utc": iso(rec.get("started_epoch")), "ended_utc": iso(rec.get("ended_epoch")),
             "end_reason": rec.get("end_reason"),
             "limit": autopilot_until_text(rec.get("kind"), rec.get("hours"), rec.get("until_epoch"))}
+
+
+WORK_PROFILE_FILE = "WORK_PROFILE.json"
+
+
+def apply_work_profile(name: str, hours: int | None, by: str) -> dict:
+    """D190 (plan item 8): "working" applies the daytime profile (one worker, the principal stops at 70% weekly) as
+    temporary settings that revert by themselves after `hours` (D186); "away" puts the profile's settings back now."""
+    import runtime_settings
+    import work_profile
+    f = STATE / EXPIRING_SETTINGS
+    if name == "away":
+        try:
+            pending = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        except (OSError, ValueError):
+            pending = {}
+        keys = [k for k in work_profile.PROFILES["working"] if k in pending]
+        data = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+        for k in keys:
+            v = pending.pop(k).get("revert_to")
+            if v is None:
+                data.pop(k, None)
+            else:
+                data[k] = v
+        write_json_atomic(CONFIG, data)
+        write_json_atomic(f, pending)
+        (STATE / WORK_PROFILE_FILE).unlink(missing_ok=True)
+        emit("work_profile_changed", "OWNER", profile="away", keys=",".join(keys))
+        return {"profile": "away", "restored": keys}
+    until = datetime.now(timezone.utc) + timedelta(hours=int(hours or 8))
+    payload = work_profile.profile_settings(name, until, config())
+    errs = runtime_settings.validate(payload, allow_expiring=True)
+    if errs:
+        raise ValueError("; ".join(errs))
+    plain, expiring = runtime_settings.split_expiring(payload)
+    runtime_settings.apply(CONFIG, plain, config())
+    record_expiring_settings(plain, expiring)
+    rec = {"profile": name, "until_utc": until.strftime("%Y-%m-%dT%H:%M:%SZ"), "by": by,
+           "describe": work_profile.describe(name)}
+    write_json_atomic(STATE / WORK_PROFILE_FILE, rec)
+    emit("work_profile_changed", "OWNER", profile=name, until_utc=rec["until_utc"])
+    return rec
+
+
+def work_profile_view(state_dir: Path) -> dict | None:
+    """D190: the active profile as the app shows it (read-only), or None once it has expired or ended."""
+    try:
+        rec = json.loads((Path(state_dir) / WORK_PROFILE_FILE).read_text(encoding="utf-8"))
+        until = datetime.fromisoformat(str(rec.get("until_utc")).replace("Z", "+00:00"))
+    except (OSError, ValueError, TypeError):
+        return None
+    return rec if until > datetime.now(timezone.utc) else None
+
+
+def record_problem(text: str, by: str) -> str:
+    """D190 (CP9 friction channel): the owner's problem report, kept under <data root>/friction/ for the principal to
+    triage and the Handback report to list. Returns the report id."""
+    root = _data_root() or STATE
+    d = Path(root) / "friction"
+    d.mkdir(parents=True, exist_ok=True)
+    rid = f"P{int(time.time() * 1000)}"
+    with (d / "problems.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"id": rid, "utc": now(), "project": project_id(), "by": by, "text": text}) + "\n")
+    emit("problem_reported", "OWNER", report_id=rid, chars=len(text))
+    return rid
 
 
 EXPIRING_SETTINGS = "settings-expiring.json"
