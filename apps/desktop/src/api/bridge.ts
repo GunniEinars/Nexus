@@ -74,6 +74,13 @@ export interface IntegrationDiffFile { path: string; status: "added" | "modified
 export interface IntegrationDiff { base: string; head: string; files: IntegrationDiffFile[]; truncated: boolean }
 /** Owner actions with arguments (Tauri `owner_action`, audited by the launcher). */
 /** D183: an image for the owner's next principal message (PNG/JPEG, ≤5 MB); the id goes in owner_message `attachments`. */
+/** D185: the checklist shown before an Autopilot run starts (`GET /v1/projects/{id}/autopilot/preflight`). Fixed
+ *  order: principal_wakes, keys_present, toolchain, preconditions, budget, run_until. `ok` is false when any item
+ *  fails; warnings allow the start. Labels and details are plain English for the owner. */
+export interface PreflightItem { key: string; label: string; state: "ok" | "warn" | "fail"; detail: string }
+export interface AutopilotPreflight { ok: boolean; items: PreflightItem[] }
+export type RunUntil = "back" | "hours" | "budget" | "done";
+
 export interface AttachmentUpload { mediaType: "image/png" | "image/jpeg"; dataB64: string }
 
 export type OwnerAction = "merge_integration" | "push_main" | "switch_claude_account" | "create_project";
@@ -266,6 +273,7 @@ export interface Bridge {
   ownerActionLog(): Promise<OwnerActionLog | null>;
   honestStatus(projectId: string): Promise<HonestStatus | null>;
   uploadAttachment(projectId: string, image: AttachmentUpload): Promise<{ id: string }>;
+  autopilotPreflight(projectId: string, runUntil?: RunUntil, hours?: number): Promise<AutopilotPreflight | null>;
   /** D148: providers out of credit (dispatch to them paused). An older API resolves to null. */
   providerHolds(): Promise<ProviderHoldsInfo | null>;
   /** D152/D154: owner alerts. An older API resolves to null. */
@@ -602,6 +610,13 @@ export class TauriBridge implements Bridge {
   }
   honestStatus(projectId: string): Promise<HonestStatus | null> {
     return this.getOrNull<HonestStatus>(`/v1/projects/${assertProjectId(projectId)}/status`);
+  }
+  autopilotPreflight(projectId: string, runUntil?: RunUntil, hours?: number): Promise<AutopilotPreflight | null> {
+    const q = new URLSearchParams();
+    if (runUntil) q.set("run_until", runUntil);
+    if (hours !== undefined) q.set("hours", String(hours));
+    const qs = q.toString();
+    return this.getOrNull<AutopilotPreflight>(`/v1/projects/${assertProjectId(projectId)}/autopilot/preflight${qs ? `?${qs}` : ""}`);
   }
   async uploadAttachment(projectId: string, image: AttachmentUpload): Promise<{ id: string }> {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -972,6 +987,9 @@ export class FakeBridge implements Bridge {
                              ownerActionCalls?: { action: OwnerAction; args: Record<string, unknown>; projectId?: string }[];
                              /** D183: every uploadAttachment call is recorded; ids are 32 zero-padded digits + .png/.jpg */
                              uploads?: { projectId: string; image: AttachmentUpload }[];
+                             /** D185: the preflight answer per project (absent = old API); every call is recorded */
+                             preflightInfo?: Record<string, AutopilotPreflight | null>;
+                             preflightCalls?: { projectId: string; runUntil?: RunUntil; hours?: number }[];
                              /** CP12: the server usage report keyed by project id; null/absent = old API. */
                              usageReportInfo?: Record<string, UsageReport | null>;
                              /** R20A/D117: runtime settings reports keyed by project id; absent = old API. */
@@ -1184,6 +1202,10 @@ export class FakeBridge implements Bridge {
   }
   async ownerActionLog(): Promise<OwnerActionLog | null> { return this.data.ownerActionLogInfo ?? null; }
   async honestStatus(projectId: string): Promise<HonestStatus | null> { return this.data.honestStatusInfo?.[projectId] ?? null; }
+  async autopilotPreflight(projectId: string, runUntil?: RunUntil, hours?: number): Promise<AutopilotPreflight | null> {
+    (this.data.preflightCalls ??= []).push({ projectId, runUntil, hours });
+    return this.data.preflightInfo?.[projectId] ?? null;
+  }
   async uploadAttachment(projectId: string, image: AttachmentUpload): Promise<{ id: string }> {
     const ups = (this.data.uploads ??= []);
     ups.push({ projectId, image });

@@ -4398,3 +4398,25 @@ never silently using a possibly wrong base.
   gone. Dismissed alerts are moved to `alerts/dismissed/`, never deleted.
 - **Tests and mutation.** `tests/test_alert_wiring.py` (park severity and project, info dismissed and action refused,
   owner-only), the App test for Dismiss and the project filter. Mutation `dismiss-alert-not-owner-only`.
+
+## D185 — Autopilot preflight route (plan item 6, first piece)
+
+- **What.** `GET /v1/projects/{id}/autopilot/preflight?run_until=back|hours|budget|done&hours=N` answers the fixed
+  checklist from `autopilot_preflight` (AP1, built by a DeepSeek worker): will the principal wake (pause switches,
+  limit park, activations left today), provider keys, toolchain, preconditions, DeepSeek budget, run limit. Read-only.
+  The API never loads keys (R22GO), so key presence and the toolchain show as "not reported" for now; the budget
+  line uses the launcher's key-free balance file. Bridge contract `autopilotPreflight`. The Autopilot screen (worker
+  task AP2) builds on it.
+- **Tests and mutation.** `tests/test_autopilot_route.py` (a ready project passes, a paused project and a parked
+  principal fail, unknown project 404). Mutation `preflight-ignores-project-pause`.
+
+## D186 — Temporary owner settings revert by themselves (plan §11)
+
+- **Why.** Tonight's temporary changes (a 99% reserve, a Sonnet reviewer, the worker cap) had to be remembered and
+  reverted by hand.
+- **What.** `set_runtime_settings` accepts `{"value", "expires_utc", "revert_to"?}` for a setting (validated as
+  usual; the expiry must be in the future). The supervisor records it in `<state>/settings-expiring.json` and, each
+  tick, puts a due setting back (to `revert_to`, or to the default by removing it), with a `runtime_setting_reverted`
+  event. A plain change works as before and ends any pending revert. The helpers are ES1 (DeepSeek worker); the
+  wiring is the principal's.
+- **Tests and mutation.** `tests/test_expiring_settings_wiring.py`. Mutation `expiring-setting-never-reverts`.

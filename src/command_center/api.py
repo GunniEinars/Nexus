@@ -454,6 +454,54 @@ class Backend:
         out["blockers"] = stall.get("blockers", [])[:6]
         return out
 
+    def autopilot_preflight(self, pid: str, run_until: str | None, hours: str | None) -> dict:
+        """D185 (plan item 6, Autopilot): the preflight checklist shown before an Autopilot run starts
+        (autopilot_preflight.check), from the same sources as the honest status. Read-only. Provider keys are never
+        loaded here (R22GO), so key presence is reported as not checked; the launcher's key-free DeepSeek balance
+        file gives the budget line."""
+        import autopilot_preflight
+        import orch
+        state = self._pdir(pid) / "state"  # KeyError for an unknown project
+        cfg: dict = {}
+        for f, key in ((self._pdir(pid) / "command_center.json", "runtime"), (state / "config.json", None)):
+            try:
+                v = json.loads(f.read_text(encoding="utf-8"))
+                cfg.update((v.get(key) or {}) if key else v)
+            except (OSError, ValueError, AttributeError):
+                pass
+        try:
+            acts = json.loads((state / "architect-activations.json").read_text(encoding="utf-8"))
+            today = datetime.now().strftime("%Y-%m-%d")
+            used = sum(1 for a in acts if str(a.get("time", "")).startswith(today))
+            left = max(0, int(orch.activation_allowance(cfg)["limit"]) - used)
+        except (OSError, ValueError, TypeError, KeyError):
+            left = None
+        paused = ((self.root / "autonomy-paused.json").exists() or (state / "PAUSE").exists()
+                  or bool(cfg.get("principal_paused")))
+        try:
+            resets = json.loads((state / "PRINCIPAL_LIMIT").read_text(encoding="utf-8")).get("resets_at")
+            parked = (datetime.fromtimestamp(float(resets), timezone.utc).strftime("%a %d %b %H:%M UTC")
+                      if resets else "a later check")
+        except (OSError, ValueError, TypeError):
+            parked = None
+        facts: dict = {"principal": {"paused": paused, "limit_parked_until": parked,
+                                     "activations_left_today": left},
+                       "preconditions": {"ok": True, "missing": []}}
+        try:
+            bal = json.loads((self.root / "providers" / "deepseek-balance.json").read_text(encoding="utf-8"))
+            usd = next((float(b.get("total_balance")) for b in bal.get("balances") or []
+                        if b.get("currency") == "USD"), None)
+        except (OSError, ValueError, TypeError):
+            usd = None
+        if usd is not None:
+            facts["budget"] = {"deepseek_usd_left": usd, "deepseek_usd_cap": None}
+        if run_until:
+            try:
+                facts["run_until"] = {"kind": run_until, "hours": float(hours) if hours else None}
+            except ValueError:
+                facts["run_until"] = {"kind": run_until, "hours": None}
+        return autopilot_preflight.check(facts)
+
     def claude_accounts(self) -> dict:
         """G5 (contract ClaudeAccountsInfo): the principal's account folders (D166), sign-in by file existence only,
         and the active account's 5-hour and weekly windows from the newest principal stream (Claude Code's own
@@ -1613,6 +1661,11 @@ class Handler(BaseHTTPRequestHandler):
                     except KeyError:
                         return self._send(404, {"error": "no such project"})
                     return self._send(200, out) if out is not None else self._send(404, {"error": "no data"})
+                if rest == ["autopilot", "preflight"]:  # D185: read-only checklist before an Autopilot run
+                    try:
+                        return self._send(200, self.backend.autopilot_preflight(pid, q.get("run_until"), q.get("hours")))
+                    except KeyError:
+                        return self._send(404, {"error": "no such project"})
                 if rest == ["owner-decisions"]:  # contract OwnerQuestions: the principal's parked questions (read-only)
                     import owner_questions
                     try:

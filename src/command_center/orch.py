@@ -3450,6 +3450,7 @@ def tick(cfg: dict) -> None:
     maybe_continue_goals(cfg)
     maybe_activate_architect(cfg)
     stall_check(tasks, cfg)
+    revert_expired_settings()
     housekeeping(cfg)
     write_json_atomic(STATE / "supervisor.json", {"pid": os.getpid(), "pid_start": proc_start(os.getpid()),
                                                   "last_tick": now(), "running": running, "paused": paused})
@@ -3685,6 +3686,51 @@ def stall_facts(tasks: dict) -> dict:
                  if resets else None}
     return {"running_workers": [tid for tid, t in tasks.items() if t.get("state") == "RUNNING"], "gate": gate,
             "principal": {"active": principal_active}, "limit": limit, "last_progress_epoch": progress}
+
+
+EXPIRING_SETTINGS = "settings-expiring.json"
+
+
+def record_expiring_settings(plain: dict, expiring: dict) -> None:
+    """D186: remember which owner settings are temporary. A plain set of a key ends its pending expiry; an expiring
+    set records when it reverts and to what (None = back to the default)."""
+    f = STATE / EXPIRING_SETTINGS
+    try:
+        cur = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except (OSError, ValueError):
+        cur = {}
+    for k in plain:
+        cur.pop(k, None)
+    cur.update(expiring)
+    write_json_atomic(f, cur)
+
+
+def revert_expired_settings(now_utc: datetime | None = None) -> dict:
+    """D186: each tick, a temporary owner setting whose time is up goes back by itself (to its recorded value, or
+    to the default by removing it from <state>/config.json), with a `runtime_setting_reverted` event. Never fails
+    the tick."""
+    import runtime_settings
+    f = STATE / EXPIRING_SETTINGS
+    try:
+        if not f.exists():
+            return {}
+        pending = json.loads(f.read_text(encoding="utf-8"))
+        due = runtime_settings.due_reverts(pending, now_utc or datetime.now(timezone.utc))
+        if not due:
+            return {}
+        data = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+        for k, v in due.items():
+            if v is None:
+                data.pop(k, None)
+            else:
+                data[k] = v
+            pending.pop(k, None)
+        write_json_atomic(CONFIG, data)
+        write_json_atomic(f, pending)
+        emit("runtime_setting_reverted", "SUPERVISOR", keys=",".join(sorted(due))[:400])
+        return due
+    except Exception:  # noqa: BLE001 - a malformed record must never stop the supervisor
+        return {}
 
 
 def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict | None:
