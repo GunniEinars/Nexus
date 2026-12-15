@@ -21,7 +21,12 @@ const DEFAULTS_NOTE =
 const LOCAL_HINT = "Dispatch waits until the local runtime serves this model; there is no cloud fallback.";
 const ACCEPTED_PRINCIPAL = "Accepted by NEXUS — applies from the next activation";
 const ACCEPTED_DISPATCH = "Accepted by NEXUS — applies to newly dispatched tasks";
+const SAVED_PRINCIPAL = "Saved — applies from the next activation";
+const SAVED_DISPATCH = "Saved — applies to newly started work";
 const OUTCOME_PENDING = "Outcome not reported yet — check the command log";
+const ANTIGRAVITY_MODEL_UNAVAILABLE = "Not available for this harness yet.";
+const LOCAL_MAX_HOST_HINT = "The computer's own limit for local models can be lower and wins.";
+const SWITCHING_UNAVAILABLE = "Switching the harness is not available yet.";
 const POLL_MS = 2000;
 const FOLLOW_MS = 30000;
 const CLOCK_SLACK_MS = 5000;
@@ -221,6 +226,11 @@ function acceptedFor(kind: CommandKind, role?: Role): string {
   return role === "principal" ? ACCEPTED_PRINCIPAL : ACCEPTED_DISPATCH;
 }
 
+function savedFor(kind: CommandKind, args: Record<string, unknown>): string {
+  if (kind === "set_capacity") return SAVED_DISPATCH;
+  return args.role === "principal" ? SAVED_PRINCIPAL : SAVED_DISPATCH;
+}
+
 export function TeamBuilder({ bridge, projectId, submit }: {
   bridge: Bridge;
   projectId: string;
@@ -346,7 +356,7 @@ export function TeamBuilder({ bridge, projectId, submit }: {
         if (match) {
           if (match.state === "succeeded") {
             stop();
-            setOutcome({ kind: "applied", text: "Applied" });
+            setOutcome({ kind: "applied", text: savedFor(kind, args) });
             void refresh();
             return;
           }
@@ -438,18 +448,26 @@ export function TeamBuilder({ bridge, projectId, submit }: {
     return harness !== null && (harness === ANTIGRAVITY || harness === antigravity.harnessId);
   };
 
+  const harnessName = (currentHarness: string | null): string => {
+    if (currentHarness === null) return UNKNOWN;
+    const match = harnessOptions.find((row) => row.harness === currentHarness || row.key === currentHarness);
+    return match ? match.name : currentHarness;
+  };
+
   const modelState = (role: Role) => {
     const trimmed = modelInput[role].trim();
-    const error = isAntigravityRole(role)
+    const antigravityRole = isAntigravityRole(role);
+    const error = antigravityRole
       ? (trimmed !== "" && antigravityModels.includes(trimmed) ? null : ANTIGRAVITY_MODEL_ERROR)
       : validateModelId(role, trimmed);
     const current = execution.roles[role].model_configured;
     const unchanged = current !== null && trimmed === current.trim();
     return {
+      antigravityRole,
       error,
       shownError: trimmed === "" ? null : error,
       unchanged,
-      disabled: error !== null || unchanged,
+      disabled: error !== null || unchanged || antigravityRole,
     };
   };
 
@@ -624,6 +642,7 @@ export function TeamBuilder({ bridge, projectId, submit }: {
                   </button>
                   {state.unchanged && <span className="tb-muted">This is already the configured model.</span>}
                 </div>
+                {state.antigravityRole && <p className="tb-muted tb-small">{ANTIGRAVITY_MODEL_UNAVAILABLE}</p>}
 
                 <div className="tb-effort">
                   <label className="tb-field">
@@ -662,7 +681,7 @@ export function TeamBuilder({ bridge, projectId, submit }: {
           <div>
             <h2 className="card-title">Harness availability</h2>
             <div className="card-sub">Only combinations that are compatible and authorized are offered. Every
-              disabled option states its reason. Switching a role's harness is not yet supported.</div>
+              disabled option states its reason.</div>
           </div>
         </div>
         <div className="tb-card-body tb-harness-body">
@@ -671,12 +690,14 @@ export function TeamBuilder({ bridge, projectId, submit }: {
             return (
               <fieldset className="tb-harness-group" key={role} aria-label={`${ROLE_LABEL[role]} harness`}>
                 <legend className="tb-harness-legend">{ROLE_LABEL[role]} harness</legend>
-                <p className="tb-muted tb-small">
-                  Current: <span className="mono">{shown(currentHarness)}</span>
+                <p className="tb-harness-static">
+                  {`${role === "principal" ? "Principal" : "Workers"}: ${harnessName(currentHarness)}`}
                 </p>
                 <ul className="tb-harness-list">
                   {harnessOptions.map((row) => {
-                    const isCurrent = row.harness !== null && currentHarness === row.harness;
+                    const isCurrent = row.harness !== null
+                      ? currentHarness === row.harness
+                      : currentHarness === row.key;
                     return (
                       <li
                         key={row.key}
@@ -685,20 +706,11 @@ export function TeamBuilder({ bridge, projectId, submit }: {
                         data-current={isCurrent ? "true" : "false"}
                         data-available={row.offered ? "true" : "false"}
                       >
-                        <label className={`tb-harness-label${row.offered ? "" : " is-disabled"}`}>
-                          <input
-                            type="radio"
-                            name={`tb-harness-${role}`}
-                            checked={isCurrent}
-                            disabled={!row.offered}
-                            readOnly
-                            onChange={() => undefined}
-                            aria-label={`${row.name} for ${ROLE_LABEL[role].toLowerCase()}`}
-                          />
+                        <span className={`tb-harness-label${row.offered ? "" : " is-disabled"}`}>
                           <span className="tb-harness-name">{row.name}</span>
                           <span className={`state-chip tone-${row.tone}`}>{row.status}</span>
                           {isCurrent && <span className="state-chip tone-blue">current</span>}
-                        </label>
+                        </span>
                         {row.offered && row.models.length > 0 && (
                           <span className="tb-harness-models">
                             Models: {row.models.map((model) => <code key={model}>{model}</code>)}
@@ -717,7 +729,7 @@ export function TeamBuilder({ bridge, projectId, submit }: {
               </fieldset>
             );
           })}
-          <p className="tb-muted tb-small">Switching harness is not yet supported.</p>
+          <p className="tb-muted tb-small">{SWITCHING_UNAVAILABLE}</p>
         </div>
       </section>
 
@@ -766,6 +778,7 @@ export function TeamBuilder({ bridge, projectId, submit }: {
                 }}
               />
               <span className="tb-hint">Integer 0–4. {snapshot?.configured.local_max_workers != null ? `Currently configured: ${snapshot.configured.local_max_workers}.` : "Current value not reported by the API."}</span>
+              <span className="tb-hint">{LOCAL_MAX_HOST_HINT}</span>
               {localError && <span className="tb-field-error">{localError}</span>}
             </label>
           </div>
@@ -784,12 +797,12 @@ export function TeamBuilder({ bridge, projectId, submit }: {
           {!restoreOpen && (
             <div className="tb-actions">
               <button type="button" className="btn" onClick={() => setRestoreOpen(true)} disabled={!execution}>
-                <RotateCcw size={13} aria-hidden /> Restore defaults
+                <RotateCcw size={13} aria-hidden /> Restore effort defaults
               </button>
             </div>
           )}
           {restoreOpen && (
-            <div className="tb-confirm" role="alertdialog" aria-label="Confirm restore defaults">
+            <div className="tb-confirm" role="alertdialog" aria-label="Restore effort defaults">
               <p>Set the principal effort to Medium and the worker effort to High? Models and capacity are unchanged.</p>
               <div className="tb-actions">
                 <button type="button" className="btn primary" onClick={() => void confirmRestore()}>Confirm restore</button>

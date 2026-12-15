@@ -16,6 +16,9 @@ import { validateModelId } from "../connections/model";
 import { TeamBuilder } from "./TeamBuilder";
 
 const LOCAL_HINT = "Dispatch waits until the local runtime serves this model; there is no cloud fallback.";
+const LOCAL_MAX_HOST_HINT = "The computer's own limit for local models can be lower and wins.";
+const SAVED_ACTIVATION = "Saved — applies from the next activation";
+const SAVED_NEW_WORK = "Saved — applies to newly started work";
 const HOSTILE = "<img src=x onerror=alert(1)>";
 
 type FakeData = ConstructorParameters<typeof FakeBridge>[0];
@@ -279,6 +282,8 @@ describe("TeamBuilder capacity", () => {
     expect(hint()).toBeNull();
     expect(apply.disabled).toBe(false);
 
+    expect(screen.getByText(LOCAL_MAX_HOST_HINT)).toBeTruthy();
+
     // Sending only the edited field still works.
     fireEvent.change(local, { target: { value: "2" } });
     expect(hint()).toBeNull();
@@ -376,7 +381,7 @@ describe("TeamBuilder command outcomes", () => {
     expect(alert.textContent).toContain(serverError);
   });
 
-  it("shows Applied for a succeeded record and re-reads execution", async () => {
+  it("shows the principal saved wording for a succeeded record and re-reads execution", async () => {
     const bridge = makeBridge({
       commands: [record({
         kind: "set_model",
@@ -398,8 +403,45 @@ describe("TeamBuilder command outcomes", () => {
     fireEvent.change(screen.getByLabelText("Principal model"), { target: { value: "sonnet" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply principal model" }));
 
-    expect(await screen.findByText("Applied")).toBeTruthy();
+    expect(await screen.findByText(SAVED_ACTIVATION)).toBeTruthy();
     await waitFor(() => expect(executions).toBeGreaterThanOrEqual(2));
+  });
+
+  it("shows the newly started work saved wording for a succeeded worker model change", async () => {
+    const bridge = makeBridge({
+      commands: [record({
+        kind: "set_model",
+        args: { role: "worker", model: "deepseek/deepseek-chat" },
+        state: "succeeded",
+        result: { role: "worker", model: "deepseek/deepseek-chat" },
+      })],
+    });
+    renderTeam(bridge);
+    await loaded();
+
+    fireEvent.change(screen.getByLabelText("Worker model"), { target: { value: "deepseek/deepseek-chat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply worker model" }));
+
+    expect(await screen.findByText(SAVED_NEW_WORK)).toBeTruthy();
+  });
+
+  it("shows the newly started work saved wording for a succeeded capacity change", async () => {
+    const bridge = makeBridge({
+      commands: [record({
+        kind: "set_capacity",
+        args: { max_workers: 3 },
+        state: "succeeded",
+        result: { max_workers: 3 },
+      })],
+    });
+    renderTeam(bridge);
+    await loaded();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Apply capacity" }));
+    });
+
+    expect(await screen.findByText(SAVED_NEW_WORK)).toBeTruthy();
   });
 
   it("renders untrusted model ids and server errors as text, never HTML", async () => {
@@ -426,13 +468,15 @@ describe("TeamBuilder command outcomes", () => {
   });
 });
 
-describe("TeamBuilder restore defaults", () => {
+describe("TeamBuilder restore effort defaults", () => {
   it("sends nothing until confirmed, then exactly the two set_execution commands", async () => {
     const { submit } = renderTeam(makeBridge());
     await loaded();
 
-    fireEvent.click(screen.getByRole("button", { name: "Restore defaults" }));
-    expect(screen.getByRole("alertdialog", { name: "Confirm restore defaults" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Restore effort defaults" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Restore effort defaults" });
+    expect(dialog).toBeTruthy();
+    expect(dialog.textContent).toContain("Models and capacity are unchanged.");
     expect(submit).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -486,37 +530,55 @@ describe("TeamBuilder discovered local models (D64)", () => {
   });
 });
 
-// R3D: harness availability. Kilo and Claude Code are informational choices; no harness-change command exists,
-// so nothing in this section may call submit().
+// R3D: harness availability. Harness choices are static text; no harness-change command exists, so nothing in
+// this section may call submit().
 describe("TeamBuilder harness availability (R3D)", () => {
-  it("offers Kilo and Claude Code, marks each role's current harness and disables the rest with reasons", async () => {
+  function harnessGroup(card: HTMLElement, role: "Principal" | "Worker"): HTMLElement {
+    return within(card).getByRole("group", { name: `${role} harness` });
+  }
+
+  function harnessRow(group: HTMLElement, key: string): HTMLElement {
+    return group.querySelector(`[data-harness="${key}"]`) as HTMLElement;
+  }
+
+  it("shows static harness text per role, no radios, and the switching note", async () => {
     renderTeam(makeBridge({ host: hostWithHarnesses() }));
     await loaded();
 
     const card = await screen.findByRole("region", { name: "Harness availability" });
     await within(card).findAllByText("Research only (D71)");
 
-    const claudePrincipal = within(card).getByRole("radio", { name: "Claude Code for principal" }) as HTMLInputElement;
-    expect(claudePrincipal.disabled).toBe(false);
-    expect(claudePrincipal.checked).toBe(true);
-    const kiloPrincipal = within(card).getByRole("radio", { name: "Kilo for principal" }) as HTMLInputElement;
-    expect(kiloPrincipal.disabled).toBe(false);
-    expect(kiloPrincipal.checked).toBe(false);
+    expect(within(card).queryAllByRole("radio")).toHaveLength(0);
+    expect(card.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+    expect(within(card).getByText("Principal: Claude Code")).toBeTruthy();
+    expect(within(card).getByText("Workers: Kilo")).toBeTruthy();
+    expect(within(card).getByText("Switching the harness is not available yet.")).toBeTruthy();
+  });
 
-    const kiloWorker = within(card).getByRole("radio", { name: "Kilo for worker" }) as HTMLInputElement;
-    expect(kiloWorker.disabled).toBe(false);
-    expect(kiloWorker.checked).toBe(true);
-    const claudeWorker = within(card).getByRole("radio", { name: "Claude Code for worker" }) as HTMLInputElement;
-    expect(claudeWorker.checked).toBe(false);
+  it("marks each role's current harness and states availability and reasons", async () => {
+    renderTeam(makeBridge({ host: hostWithHarnesses() }));
+    await loaded();
 
-    for (const name of [
-      "Codex for principal",
-      "Antigravity for principal",
-      "Pi for principal",
-      "Gemini for principal",
-      "OpenCode for principal",
-    ]) {
-      expect((within(card).getByRole("radio", { name }) as HTMLInputElement).disabled).toBe(true);
+    const card = await screen.findByRole("region", { name: "Harness availability" });
+    await within(card).findAllByText("Research only (D71)");
+
+    const principal = harnessGroup(card, "Principal");
+    const claudePrincipal = harnessRow(principal, "claude");
+    expect(claudePrincipal.getAttribute("data-available")).toBe("true");
+    expect(claudePrincipal.getAttribute("data-current")).toBe("true");
+    const kiloPrincipal = harnessRow(principal, "kilo");
+    expect(kiloPrincipal.getAttribute("data-available")).toBe("true");
+    expect(kiloPrincipal.getAttribute("data-current")).toBe("false");
+
+    const worker = harnessGroup(card, "Worker");
+    const kiloWorker = harnessRow(worker, "kilo");
+    expect(kiloWorker.getAttribute("data-available")).toBe("true");
+    expect(kiloWorker.getAttribute("data-current")).toBe("true");
+    const claudeWorker = harnessRow(worker, "claude");
+    expect(claudeWorker.getAttribute("data-current")).toBe("false");
+
+    for (const key of ["codex", "antigravity", "pi", "gemini", "opencode"]) {
+      expect(harnessRow(principal, key).getAttribute("data-available")).toBe("false");
     }
 
     // Current is marked for each role; the reasons are the same phrases Connections shows.
@@ -535,17 +597,17 @@ describe("TeamBuilder harness availability (R3D)", () => {
     const card = await screen.findByRole("region", { name: "Harness availability" });
     await within(card).findAllByText("Research only (D71)");
 
-    fireEvent.click(within(card).getByRole("radio", { name: "Kilo for principal" }));
-    fireEvent.click(within(card).getByRole("radio", { name: "Codex for principal" }));
-    fireEvent.click(within(card).getByRole("radio", { name: "Pi for worker" }));
+    expect(within(card).queryAllByRole("radio")).toHaveLength(0);
+    fireEvent.click(card);
+    fireEvent.click(within(card).getAllByText("Kilo")[0]);
+    fireEvent.click(within(card).getAllByText("Codex")[0]);
 
     expect(submit).not.toHaveBeenCalled();
     expect(bridge.submitted).toHaveLength(0);
-    // The read-only group still reflects the configured harness, not the click.
-    expect((within(card).getByRole("radio", { name: "Claude Code for principal" }) as HTMLInputElement).checked)
-      .toBe(true);
-    expect((within(card).getByRole("radio", { name: "Kilo for principal" }) as HTMLInputElement).checked)
-      .toBe(false);
+    // The static text still reflects the configured harness.
+    const principal = harnessGroup(card, "Principal");
+    expect(harnessRow(principal, "claude").getAttribute("data-current")).toBe("true");
+    expect(harnessRow(principal, "kilo").getAttribute("data-current")).toBe("false");
   });
 
   it("shows unknown availability before discovery has run", async () => {
@@ -554,20 +616,23 @@ describe("TeamBuilder harness availability (R3D)", () => {
 
     const card = await screen.findByRole("region", { name: "Harness availability" });
     expect(within(card).getAllByText("unknown").length).toBeGreaterThan(0);
-    expect((within(card).getByRole("radio", { name: "Claude Code for principal" }) as HTMLInputElement).disabled)
-      .toBe(false);
+    expect(harnessRow(harnessGroup(card, "Principal"), "claude").getAttribute("data-available")).toBe("true");
   });
 });
 
-// R8F: only compatible and authorized harness/model combinations are offered. The radios stay informational;
-// no harness-change command exists and no submit from this section may carry a `harness` field.
+// R8F: only compatible and authorized harness/model combinations are offered, as static text. No harness-change
+// command exists and no submit from this section may carry a `harness` field.
 describe("TeamBuilder harness/model gating (R8F)", () => {
   async function harnessCard() {
     return screen.findByRole("region", { name: "Harness availability" });
   }
 
-  function radio(card: HTMLElement, name: string): HTMLInputElement {
-    return within(card).getByRole("radio", { name }) as HTMLInputElement;
+  function principalGroup(card: HTMLElement): HTMLElement {
+    return within(card).getByRole("group", { name: "Principal harness" });
+  }
+
+  function row(group: HTMLElement, key: string): HTMLElement {
+    return group.querySelector(`[data-harness="${key}"]`) as HTMLElement;
   }
 
   it("offers Antigravity only when signed in on the personal Google OAuth route with a listed model", async () => {
@@ -575,7 +640,7 @@ describe("TeamBuilder harness/model gating (R8F)", () => {
     await loaded();
 
     const card = await harnessCard();
-    expect(radio(card, "Antigravity for principal").disabled).toBe(false);
+    expect(row(principalGroup(card), "antigravity").getAttribute("data-available")).toBe("true");
     expect(within(card).getAllByText(AG_MODEL).length).toBeGreaterThan(0);
   });
 
@@ -591,7 +656,7 @@ describe("TeamBuilder harness/model gating (R8F)", () => {
       await loaded();
 
       const card = await harnessCard();
-      expect(radio(card, "Antigravity for principal").disabled).toBe(true);
+      expect(row(principalGroup(card), "antigravity").getAttribute("data-available")).toBe("false");
       expect(within(card).getAllByText(item.reason).length).toBeGreaterThan(0);
     });
   }
@@ -603,7 +668,7 @@ describe("TeamBuilder harness/model gating (R8F)", () => {
     await loaded();
 
     let card = await harnessCard();
-    expect(radio(card, "Codex for principal").disabled).toBe(true);
+    expect(row(principalGroup(card), "codex").getAttribute("data-available")).toBe("false");
     expect(within(card).getAllByText("adapter not yet qualified").length).toBeGreaterThan(0);
     first.unmount();
 
@@ -615,7 +680,7 @@ describe("TeamBuilder harness/model gating (R8F)", () => {
     await loaded();
 
     card = await harnessCard();
-    expect(radio(card, "Codex for principal").disabled).toBe(false);
+    expect(row(principalGroup(card), "codex").getAttribute("data-available")).toBe("true");
     expect(within(card).queryByText("adapter not yet qualified")).toBeNull();
   });
 
@@ -629,12 +694,13 @@ describe("TeamBuilder harness/model gating (R8F)", () => {
     await loaded();
 
     const card = await harnessCard();
-    expect(radio(card, "Kilo for principal").disabled).toBe(true);
+    const principal = principalGroup(card);
+    expect(row(principal, "kilo").getAttribute("data-available")).toBe("false");
     expect(within(card).getAllByText("route refused").length).toBeGreaterThan(0);
-    expect(radio(card, "Claude Code for principal").disabled).toBe(false);
+    expect(row(principal, "claude").getAttribute("data-available")).toBe("true");
   });
 
-  it("refuses a model Antigravity does not list for an Antigravity role", async () => {
+  it("disables the Antigravity-role model Apply with a note", async () => {
     const bridge = makeBridge({
       host: hostWithMeasuredHarnesses(),
       execution: { p1: executionInfo({ harness: "antigravity", model_configured: "gemini-old" }) },
@@ -645,18 +711,18 @@ describe("TeamBuilder harness/model gating (R8F)", () => {
 
     const input = screen.getByLabelText("Principal model");
     const apply = screen.getByRole("button", { name: "Apply principal model" }) as HTMLButtonElement;
+    expect(screen.getByText("Not available for this harness yet.")).toBeTruthy();
+    expect(apply.disabled).toBe(true);
 
     fireEvent.change(input, { target: { value: "gemini-unlisted" } });
     expect(screen.getByText("model not listed for Antigravity on this computer")).toBeTruthy();
     expect(apply.disabled).toBe(true);
 
     fireEvent.change(input, { target: { value: AG_MODEL } });
-    expect(apply.disabled).toBe(false);
+    expect(apply.disabled).toBe(true);
     await act(async () => { fireEvent.click(apply); });
 
-    expect(submit).toHaveBeenCalledWith("set_model", { role: "principal", model: AG_MODEL });
-    const args = submit.mock.calls[0][1] as Record<string, unknown>;
-    expect("harness" in args).toBe(false);
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it("keeps Claude Code and Kilo/DeepSeek as the defaults and never pre-selects Antigravity", async () => {
@@ -664,13 +730,14 @@ describe("TeamBuilder harness/model gating (R8F)", () => {
     await loaded();
 
     const card = await harnessCard();
-    expect(radio(card, "Claude Code for principal").checked).toBe(true);
-    expect(radio(card, "Kilo for worker").checked).toBe(true);
-
-    const antigravity = radio(card, "Antigravity for principal");
-    expect(antigravity.disabled).toBe(false);
-    expect(antigravity.checked).toBe(false);
-    fireEvent.click(antigravity);
+    const principal = principalGroup(card);
+    const worker = within(card).getByRole("group", { name: "Worker harness" });
+    expect(row(principal, "claude").getAttribute("data-current")).toBe("true");
+    expect(row(worker, "kilo").getAttribute("data-current")).toBe("true");
+    expect(row(principal, "antigravity").getAttribute("data-available")).toBe("true");
+    expect(row(principal, "antigravity").getAttribute("data-current")).toBe("false");
+    expect(within(card).queryAllByRole("radio")).toHaveLength(0);
+    fireEvent.click(within(card).getAllByText("Antigravity")[0]);
     expect(submit).not.toHaveBeenCalled();
   });
 });
