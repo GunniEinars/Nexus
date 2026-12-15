@@ -19,6 +19,7 @@ import { ExecutionControl } from "../principal/ExecutionControl";
 import { GoalForm } from "../goals/GoalForm";
 import { GoalInspector } from "../goals/GoalInspector";
 import { missionTextForGoal, newGoalId, planApprovalText, type GoalDraft } from "../goals/model";
+import { AttachImages, type AttachImagesHandle } from "./AttachImages";
 
 export { SafeMarkdown };
 
@@ -192,6 +193,7 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierError, setEarlierError] = useState<string | null>(null);
   const [text, setText] = useState("");
+  const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode>("chat");
   const [executeDirect, setExecuteDirect] = useState(false);
   const [sendState, setSendState] = useState<{ kind: "idle" | "sending" | "sent" | "error"; detail?: string }>({ kind: "idle" });
@@ -217,6 +219,7 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
   const [goalsOpen, setGoalsOpen] = useState(() => store.get("dcc-goals-panel") === "open");
   const scroller = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const attachments = useRef<AttachImagesHandle>(null);
   const atBottomRef = useRef(true);
   const lastCount = useRef(0);
   const restore = useRef<{ h: number; top: number } | null>(null);
@@ -298,7 +301,7 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
 
   // R1F: a project change must not leave another project's goals offered as parents. The load effect's `cancelled`
   // flag also drops a response that arrives for the previous project.
-  useEffect(() => { setFormGoals([]); }, [projectId]);
+  useEffect(() => { setFormGoals([]); setAttachmentIds([]); }, [projectId]);
 
   // R1F: load the existing goals for the create form's parent select while the goal form is visible, then refresh
   // every 10 s (and after each successful goal_create via `goalsRefresh`). Read errors are ignored: the select just
@@ -457,8 +460,11 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
     setSendState({ kind: "sending" });
     atBottomRef.current = true;
     try {
-      await submit("owner_message", { text: body, mode: sendMode });
+      const args: Record<string, unknown> = { text: body, mode: sendMode };
+      if (attachmentIds.length > 0) args.attachments = attachmentIds;
+      await submit("owner_message", args);
       setText("");
+      attachments.current?.clear();
       setSendState({ kind: "sent" });
       if (sentTimer.current) clearTimeout(sentTimer.current);
       sentTimer.current = setTimeout(() => setSendState({ kind: "idle" }), 5000);
@@ -733,7 +739,10 @@ export function PrincipalWorkspace({ bridge, projectId, snapshot, liveTick, subm
               <textarea ref={textarea} aria-label="Message to the principal" value={text} rows={1}
                         placeholder={mode === "plan" ? "Describe what the principal should plan…" : "Write to the principal…"}
                         onChange={(e) => { setText(e.target.value); if (sendState.kind !== "sending" && sendState.kind !== "idle") setSendState({ kind: "idle" }); }}
+                        onPaste={(e) => attachments.current?.onPaste(e)}
                         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} />
+              <AttachImages key={projectId} ref={attachments} bridge={bridge} projectId={projectId}
+                            onChange={setAttachmentIds} />
               <div className="composer-actions pw-composer-row">
                 <ExecutionControl bridge={bridge} projectId={projectId} role="principal" submit={submit} refreshKey={liveTick} />
                 <span className={`pw-hint ${sendState.kind === "error" ? "is-error" : sendState.kind === "sent" ? "is-sent" : ""}`}
