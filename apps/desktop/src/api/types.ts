@@ -397,7 +397,8 @@ export type CommandKind =
   | "visual_capture" | "visual_feedback" | "visual_review"
   | "goal_create" | "goal_pause" | "goal_resume" | "goal_cancel" | "goal_edit" | "goal_review"
   | "set_model" | "set_capacity" | "set_activation_allowance" | "checkpoint_create" | "set_runtime_settings"
-  | "set_provider_policy" | "resume_principal" | "dismiss_alert";
+  | "set_provider_policy" | "resume_principal" | "dismiss_alert"
+  | "autopilot_start" | "autopilot_end";
 
 /** owner_message modes: chat (`message`), plan only, no dispatch (`plan`, D60), plan and execute (`mission`). */
 export type OwnerMessageMode = "message" | "plan" | "mission";

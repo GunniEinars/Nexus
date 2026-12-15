@@ -95,7 +95,7 @@ SCOPE_HOLDING = {"RUNNING", "CONTINUE", "RETRY_WAIT", "WORKER_DONE", "WORKER_STO
 TRIGGER_KINDS = {"worker_done", "worker_stopped", "worker_failed", "dispatch_failed", "supervisor_error",
                  "worker_overrun", "owner_instruction", "auth_route_mismatch", "task_cancelled",
                  "goal_continue", "gate_finished",
-                 "principal_limit_resumed"}  # D53 G3; D115; D159  # orphan_detected is informational
+                 "principal_limit_resumed", "autopilot_ended"}  # D53 G3; D115; D159; D188  # orphan_detected is informational
 
 
 def now() -> str:
@@ -3451,6 +3451,7 @@ def tick(cfg: dict) -> None:
     maybe_activate_architect(cfg)
     stall_check(tasks, cfg)
     revert_expired_settings()
+    autopilot_check()
     housekeeping(cfg)
     write_json_atomic(STATE / "supervisor.json", {"pid": os.getpid(), "pid_start": proc_start(os.getpid()),
                                                   "last_tick": now(), "running": running, "paused": paused})
@@ -3686,6 +3687,89 @@ def stall_facts(tasks: dict) -> dict:
                  if resets else None}
     return {"running_workers": [tid for tid, t in tasks.items() if t.get("state") == "RUNNING"], "gate": gate,
             "principal": {"active": principal_active}, "limit": limit, "last_progress_epoch": progress}
+
+
+AUTOPILOT_FILE = "AUTOPILOT.json"
+AUTOPILOT_KINDS = ("back", "hours", "budget", "done")
+
+
+def autopilot_until_text(kind: str, hours: int | None, until_epoch: float | None) -> str:
+    """D188: the run limit in plain words (the mission text, the alert and the app)."""
+    if kind == "hours" and until_epoch:
+        return f"{hours} hours, until {datetime.fromtimestamp(until_epoch, timezone.utc).strftime('%a %H:%M')} UTC"
+    return {"back": "the owner is back (the owner says so in the app)", "budget": "the budget is spent",
+            "done": "the goal is done"}.get(kind, kind)
+
+
+def start_autopilot(mission: str, kind: str, hours: int | None, command_id: str | None, by: str) -> dict:
+    """D188 (plan item 6): an Autopilot run is one owner mission plus a recorded run limit. A timed run is ended by
+    the supervisor (autopilot_check); "back" ends with the owner's autopilot_end; "budget" and "done" end by the
+    binding budgets and the principal's own judgement, stated in the mission."""
+    started = time.time()
+    until = started + int(hours) * 3600 if kind == "hours" and hours else None
+    limit = autopilot_until_text(kind, hours, until)
+    text = (f"{mission.strip()}\n\nAutopilot run. Run until: {limit}. When that point is reached, stop dispatching new "
+            "work, finish or park what is in flight, and write the Handback report.")
+    mid = deliver_owner_text(text, "mission", command_id)
+    rec = {"active": True, "kind": kind, "hours": hours, "started_epoch": started, "until_epoch": until,
+           "message_id": mid, "by": by}
+    write_json_atomic(STATE / AUTOPILOT_FILE, rec)
+    emit("autopilot_started", "OWNER", run_until=kind, until_epoch=until, message_id=mid)
+    return rec
+
+
+def end_autopilot(reason: str, by: str) -> dict | None:
+    """D188: end the active run: no new work is started (the project is paused; Resume continues it), the principal
+    is woken to finish or park in-flight work and write the Handback report, and the owner gets an information
+    alert. Returns the ended record, or None when no run was active."""
+    f = STATE / AUTOPILOT_FILE
+    try:
+        rec = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not rec.get("active"):
+        return None
+    rec.update(active=False, ended_epoch=time.time(), end_reason=reason[:200], ended_by=by)
+    write_json_atomic(f, rec)
+    (STATE / "PAUSE").write_text(now(), encoding="utf-8")
+    emit("autopilot_ended", "SUPERVISOR" if by == "supervisor" else "OWNER", reason=reason[:200])
+    try:
+        import alerts
+        alerts.raise_alert(_data_root(), f"autopilot-{project_id()}"[:64],
+                           f"{project_id()}: Autopilot finished, {reason}\nNo new work is started; the principal "
+                           "finishes or parks what is running and writes the Handback report. Resume the project to "
+                           "continue.", severity="info", project=project_id())
+    except Exception:  # noqa: BLE001 - ending the run must not fail on the alert
+        pass
+    return rec
+
+
+def autopilot_check(now_epoch: float | None = None) -> dict | None:
+    """D188: each tick, a timed Autopilot run whose limit has passed is ended by the supervisor. Never fails the tick."""
+    try:
+        rec = json.loads((STATE / AUTOPILOT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    try:
+        if rec.get("active") and rec.get("until_epoch") and (now_epoch or time.time()) >= float(rec["until_epoch"]):
+            return end_autopilot("the time limit was reached", "supervisor")
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def autopilot_view(state_dir: Path) -> dict | None:
+    """D188: the run as the app shows it (read-only; used by the API's honest status)."""
+    try:
+        rec = json.loads((Path(state_dir) / AUTOPILOT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    def iso(v):
+        return datetime.fromtimestamp(float(v), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if v else None
+    return {"active": bool(rec.get("active")), "kind": rec.get("kind"), "until_utc": iso(rec.get("until_epoch")),
+            "started_utc": iso(rec.get("started_epoch")), "ended_utc": iso(rec.get("ended_epoch")),
+            "end_reason": rec.get("end_reason"),
+            "limit": autopilot_until_text(rec.get("kind"), rec.get("hours"), rec.get("until_epoch"))}
 
 
 EXPIRING_SETTINGS = "settings-expiring.json"

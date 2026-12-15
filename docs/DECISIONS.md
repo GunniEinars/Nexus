@@ -4420,3 +4420,33 @@ never silently using a possibly wrong base.
   event. A plain change works as before and ends any pending revert. The helpers are ES1 (DeepSeek worker); the
   wiring is the principal's.
 - **Tests and mutation.** `tests/test_expiring_settings_wiring.py`. Mutation `expiring-setting-never-reverts`.
+
+## D187 — Autopilot in the app (plan item 6, interim Run until); who is acting as the principal; "Handback"
+
+- **What.** The app gains an **Autopilot** section (AP2, built by a DeepSeek worker): the mission, a run limit (I'm
+  back / a number of hours / budget spent / goal done), "Check before starting" (D185's checklist), and Start only
+  after a check with no problems and a confirmation. Start sends **one** `owner_message` mission whose text states the
+  run limit in plain words and asks the principal to stop dispatching, finish or park in-flight work and write the
+  Handback report at that point.
+- **Interim, stated honestly.** Until the supervisor enforces Run until itself (next step of item 6), the limit is an
+  instruction the principal follows, not a mechanism. The binding budgets (CP15) and the overnight DeepSeek watchdog
+  still apply.
+- **Also.** The Principal page shows who is acting as the principal (LS1: NEXUS's own headless principal, an
+  interactive session, or none) and how many workers run. The overnight report is called the **Handback report**
+  everywhere the owner reads it (HB1); the section is "Handback".
+- **Tests.** AP2's and LS1's component tests; App tests: Autopilot start sends exactly one mission with the run limit,
+  the run-limit wording for each choice, the renamed section.
+
+## D188 — Run until is enforced by the supervisor (plan item 6; supersedes D187's interim Start)
+
+- **What.** Autopilot's Start is the owner-only command `autopilot_start` (mission, run limit, hours for a timed run).
+  The supervisor writes the mission text with the limit in plain words, delivers it as one owner mission and records
+  the run in `<state>/AUTOPILOT.json`. Each tick, a **timed** run whose time is up is ended by the supervisor: no new
+  work is started (the project is paused; Resume continues it), the principal is woken (`autopilot_ended` trigger)
+  to finish or park in-flight work and write the Handback report, and the owner gets an information alert. **"I'm
+  back"** (owner-only `autopilot_end`, confirmed in the app) ends a run the same way. "Budget spent" ends by the
+  binding budgets (CP15) and "goal done" by the principal's judgement, both stated in the mission; neither is ended
+  mechanically yet. The honest status carries the run (`autopilot`), and the app shows it with "I'm back".
+- **Tests and mutations.** `tests/test_autopilot_run.py` (timed run starts and ends, "back" not ended by time and
+  ended by I'm back, validation, owner-only); App tests (Start sends `autopilot_start`; the active run and the
+  confirmed I'm back). Mutations `autopilot-time-limit-ignored`, `autopilot-start-not-owner-only`.

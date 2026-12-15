@@ -40,6 +40,8 @@ import { LandedCard } from "./projects/landed/LandedCard";
 import { ReviewPanel } from "./review2/ReviewPanel";
 import { OwnerActionsPanel } from "./audit/OwnerActionsPanel";
 import { MorningView } from "./views/morning/MorningView";
+import { AutopilotScreen, type AutopilotPlan } from "./autopilot/AutopilotScreen";
+import { PrincipalSessionCard } from "./principal/PrincipalSessionCard";
 import { HonestStatusBar } from "./shell/status/HonestStatusBar";
 import type { HonestStatus, ResumeTarget } from "./api/bridge";
 import { LivenessPanel } from "./liveness/LivenessPanel";
@@ -82,7 +84,9 @@ export const SECTIONS = [
   { id: "usage", label: "Usage", icon: Gauge, group: "Operate", subtitle: "Tokens and reported cost, per run, task and provider" },
   // Appended likewise (owner request GETTING STARTED); the sidebar groups it with Workspace.
   { id: "guide", label: "Getting started", icon: BookOpen, group: "Workspace", subtitle: "First steps, good goals, overnight runs and the morning check" },
-  { id: "morning", label: "Morning check", icon: Sunrise, group: "Operate", subtitle: "What waits for you and what happened overnight" },
+  { id: "morning", label: "Handback", icon: Sunrise, group: "Operate", subtitle: "What waits for you and what happened overnight" },
+  // D187: appended so the Alt+number shortcuts keep their sections; the sidebar groups it with Operate.
+  { id: "autopilot", label: "Autopilot", icon: Play, group: "Operate", subtitle: "Start unattended work with a limit, after a check" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -143,6 +147,17 @@ export function App({ bridge }: { bridge: Bridge }) {
   // The terminal is its own Tauri IPC surface (D90); it is not part of the read-only `Bridge`.
   const terminalBridge = useMemo(() => new TauriTerminalBridge(), []);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);
+  // D188: Autopilot's Start is the owner command autopilot_start (one mission + a run limit the supervisor records
+  // and, for a timed run, enforces); "I'm back" ends the run.
+  const startAutopilot = useCallback(async (plan: AutopilotPlan) => {
+    await submit("autopilot_start", { mission: plan.mission, run_until: plan.runUntil,
+      ...(plan.runUntil === "hours" && plan.hours ? { hours: plan.hours } : {}) });
+  }, [submit]);
+  const [endConfirm, setEndConfirm] = useState(false);
+  const endAutopilot = useCallback(() => {
+    setEndConfirm(false);
+    void submit("autopilot_end", { reason: "you are back" });
+  }, [submit]);
   const setCollapsed = useCallback((v: boolean) => { setCollapsedState(v); saveCollapsed(v); }, []);
   const toggleTheme = useCallback(() => setTheme(theme === "dark" ? "light" : "dark"), [theme, setTheme]);
 
@@ -326,6 +341,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                                                         onOpen={(v) => setSection(v)} onOpenOps={() => setOpsOpen(true)} />}
               {section === "principal" && <>
                 <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} />
+                  <PrincipalSessionCard status={honest} />
                   <MissionReadiness bridge={bridge} projectId={selected} snapshot={snap} /></div>
                 <PrincipalWorkspace bridge={bridge} projectId={selected} snapshot={snap}
                                     liveTick={project.status.lastSeq} submit={submit} events={project.events} />
@@ -363,6 +379,16 @@ export function App({ bridge }: { bridge: Bridge }) {
               {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
               {section === "usage" && <div className="page-body"><UsageView events={project.events} bridge={bridge} projectId={selected} /></div>}
               {section === "guide" && <div className="page-body"><GettingStarted /></div>}
+              {section === "autopilot" && selected && <div className="page-body">
+                {honest?.autopilot?.active && <div className="banner banner-info" role="status" aria-label="Autopilot run">
+                  <strong>Autopilot is running until {honest.autopilot.limit}.</strong>
+                  {endConfirm
+                    ? <><span> End the run now? New work stops; the principal writes the Handback report.</span>
+                        <button className="btn" onClick={endAutopilot}>Confirm: I'm back</button>
+                        <button className="btn ghost" onClick={() => setEndConfirm(false)}>Keep running</button></>
+                    : <button className="btn" onClick={() => setEndConfirm(true)}>I'm back</button>}
+                </div>}
+                <AutopilotScreen bridge={bridge} projectId={selected} onStart={startAutopilot} /></div>}
               {section === "morning" && <div className="page-body"><MorningView bridge={bridge} projectId={selected} snapshot={snap}
                 onAnswer={() => setSection("principal")} onOpen={(s) => setSection(s as typeof section)} /></div>}
               {section === "terminal" && <TerminalView bridge={terminalBridge} projectId={selected} snapshot={snap}

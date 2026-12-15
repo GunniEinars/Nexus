@@ -321,6 +321,45 @@ describe("wiring of night features", () => {
     expect(await screen.findByText(/Writing a good goal/i)).toBeTruthy();
   });
 
+  // D187: Autopilot is reachable; Start (after an ok check and confirmation) sends one mission with the run limit.
+  it("starts Autopilot with the owner command autopilot_start and the run limit (D188)", async () => {
+    const ok = { ok: true, items: [{ key: "run_until", label: "Run limit", state: "ok" as const, detail: "Set." }] };
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+      preflightInfo: { p1: ok } });
+    render(<App bridge={b} />);
+    const rail = await screen.findByRole("navigation", { name: "Sections" });
+    fireEvent.click(within(rail).getByRole("button", { name: "Autopilot" }));
+    fireEvent.change(await screen.findByLabelText("What should NEXUS work on?"), { target: { value: "Finish the console" } });
+    fireEvent.click(screen.getByLabelText("A number of hours"));
+    fireEvent.change(screen.getByLabelText("Hours"), { target: { value: "6" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check before starting" }));
+    await screen.findByRole("list", { name: "Checks before starting" });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Confirm Autopilot start" }))
+      .getByRole("button", { name: "Confirm start" }));
+    await waitFor(() => expect(b.submitted.filter((c) => c.kind === "autopilot_start")).toHaveLength(1));
+    const sent = b.submitted.find((c) => c.kind === "autopilot_start")!;
+    expect(sent.args).toEqual({ mission: "Finish the console", run_until: "hours", hours: 6 });
+    expect(b.submitted.some((c) => c.kind === "owner_message")).toBe(false);
+  });
+
+  it("shows an active Autopilot run and ends it with a confirmed I'm back (D188)", async () => {
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+      honestStatusInfo: { p1: { state: "working", headline: "Working",
+        who: { principal: { model: "opus", kind: "headless", account: "team" }, workers: [] },
+        start_mission: { state: "queue", text: "Queued" }, blockers: [],
+        autopilot: { active: true, kind: "hours", limit: "6 hours, until Tue 07:00 UTC", until_utc: "2026-12-15T07:00:00Z",
+          started_utc: "2026-12-15T01:00:00Z", ended_utc: null, end_reason: null } } } });
+    render(<App bridge={b} />);
+    const rail = await screen.findByRole("navigation", { name: "Sections" });
+    fireEvent.click(within(rail).getByRole("button", { name: "Autopilot" }));
+    expect(await screen.findByText("Autopilot is running until 6 hours, until Tue 07:00 UTC.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "I'm back" }));
+    expect(b.submitted.some((c) => c.kind === "autopilot_end")).toBe(false);          // asks first
+    fireEvent.click(screen.getByRole("button", { name: "Confirm: I'm back" }));
+    await waitFor(() => expect(b.submitted.filter((c) => c.kind === "autopilot_end")).toHaveLength(1));
+  });
+
   // D184: the banner shows this project's and global alerts; Dismiss on an information alert sends the owner command.
   it("dismisses an information alert through the owner command and hides other projects' alerts (D184)", async () => {
     const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
@@ -380,7 +419,7 @@ describe("wiring of night features", () => {
     expect((await screen.findAllByLabelText("Today")).length).toBeGreaterThan(0);  // N24 in the header
     fireEvent.click(within(rail).getByRole("button", { name: "Principal" }));
     expect((await screen.findAllByLabelText("Mission readiness")).length).toBeGreaterThan(0);  // N23
-    fireEvent.click(within(rail).getByRole("button", { name: "Morning check" }));
+    fireEvent.click(within(rail).getByRole("button", { name: "Handback" }));
     expect(await screen.findByText("Your morning check")).toBeTruthy();  // N61 with N25, N40, N17
     fireEvent.click(within(rail).getByRole("button", { name: "Team" }));
     expect((await screen.findAllByText("Who is active")).length).toBeGreaterThan(0);  // N15 mounted
