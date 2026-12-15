@@ -93,7 +93,7 @@ describe("GettingStarted", () => {
 
   it("explains the morning check", () => {
     const body = text();
-    expect(body).toMatch(/morning report tells you what happened while you were away/);
+    expect(body).toMatch(/handback report tells you what happened while you were away/);
     expect(body).toMatch(/What ran overnight, with the tests that passed/);
     expect(body).toMatch(/What was sent back for you to look at/);
     expect(body).toMatch(/What waits for you: the questions the team set aside/);
@@ -123,7 +123,7 @@ describe("GettingStarted", () => {
   it("explains the morning review", () => {
     const body = text();
     expect(body).toMatch(/Mission Control/);
-    expect(body).toMatch(/morning report/);
+    expect(body).toMatch(/handback report/);
     expect(body).toMatch(/What was done, with the tests that passed/);
     expect(body).toMatch(/rejected or parked, and why/);
     expect(body).toMatch(/cost/);
