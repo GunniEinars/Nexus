@@ -76,7 +76,19 @@ def test_every_payload_validates():
 
 def test_describe_text():
     working = work_profile.describe("working")
-    assert isinstance(working, str) and "\n" not in working
-    assert "1 worker" in working and "70%" in working
+    assert working == ("While you work: the principal stops at 70% of the weekly allowance. "
+                       "The number of workers is not limited by this profile yet.")
     away = work_profile.describe("away")
     assert isinstance(away, str) and "\n" not in away and "normal" in away.lower()
+
+
+def test_describe_matches_what_the_profile_actually_sets(monkeypatch):
+    working = work_profile.describe("working")
+    if "max_workers" not in work_profile.PROFILES["working"]:
+        assert "1 worker" not in working
+        assert "not limited" in working
+    reserve = work_profile.PROFILES["working"]["principal_weekly_reserve"]
+    assert f"{reserve * 100:g}%" in working
+    monkeypatch.setitem(work_profile.PROFILES["working"], "principal_weekly_reserve", 0.85)
+    assert "85%" in work_profile.describe("working")
+    assert "70%" not in work_profile.describe("working")

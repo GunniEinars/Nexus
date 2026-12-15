@@ -7,7 +7,14 @@
     envelope `{"value", "expires_utc", "revert_to"?}` per override key. `revert_to` is the key's value in
     `current` when present and omitted otherwise (default). Unknown profile raises `ValueError`; naive or
     past `until_utc` raises `ValueError`. Aware non-UTC datetimes are normalised to UTC ISO-8601 (`Z`).
-  - `describe(name)`: one plain-English line for the owner; unknown profile raises `ValueError`.
+  - `describe(name)`: one plain-English line for the owner derived from what the profile actually sets. For the
+    current `"working"` profile it reads exactly: "While you work: the principal stops at 70% of the weekly
+    allowance. The number of workers is not limited by this profile yet." The percentage is computed from
+    `PROFILES["working"]["principal_weekly_reserve"]` (not hard-coded); the worker sentence says "not limited"
+    unless a `max_workers` key is present in the profile. Unknown profile raises `ValueError`.
+- WS1 fix 1: the earlier `describe("working")` wrongly claimed "1 worker" although the profile does not limit
+  workers; fixed as above and covered by a test that fails if a worker count is mentioned while `max_workers`
+  is absent and that checks the percentage against the profile value (including a monkeypatched value).
 - `tests/test_work_profile.py` (new): payload shape/values, `revert_to` present/absent, `"away"` empty payload,
   bad names refused, naive/past/equal `until_utc` refused, non-UTC aware datetime accepted, validation of every
   non-empty payload with `runtime_settings.validate(..., allow_expiring=True)` (plus the split plain form),
@@ -25,7 +32,16 @@
   than an executable command payload.
 - `describe` message for `"away"`: "While you are away: your normal settings apply."
 
-## Commands and tests run
+## Commands and tests run (fix 1, head after commit)
+- Principal's Low run on the earlier head `ca4e17b` (reported by the principal, not run here):
+  `python -m pytest -q tests/test_work_profile.py tests/test_runtime_settings.py` → **14 passed**.
+- `python -m pytest -q tests/test_work_profile.py`
+  → **11 passed** (exit 0).
+- `python -m pytest -q tests/test_work_profile.py tests/test_runtime_settings.py`
+  → **12 passed, 3 failed** (exit 1). The 3 failures remain the environmental `sys.executable` WindowsApps alias
+  `FileNotFoundError` in `tests/test_runtime_settings.py` subprocess tests (see below).
+
+## Earlier run on ca4e17b (kept for history)
 - `python -m pytest -q tests/test_work_profile.py tests/test_runtime_settings.py`
   → **11 passed, 3 failed** (exit 1).
   The 3 failures are all in pre-existing `tests/test_runtime_settings.py`

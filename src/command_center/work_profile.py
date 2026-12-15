@@ -44,9 +44,19 @@ def profile_settings(name: str, until_utc: datetime, current: dict) -> dict:
 
 
 def describe(name: str) -> str:
-    """One plain-English line for the owner describing profile `name`."""
+    """One plain-English line for the owner describing what profile `name` actually sets."""
     if name not in PROFILES:
         raise ValueError(f"unknown work profile: {name!r}")
-    if name == "working":
-        return "While you work: 1 worker, the principal stops at 70% of the weekly allowance."
-    return "While you are away: your normal settings apply."
+    settings = PROFILES[name]
+    if name == "away":
+        return "While you are away: your normal settings apply."
+    sentences = []
+    reserve = settings.get("principal_weekly_reserve")
+    if reserve is not None:
+        sentences.append(f"While you work: the principal stops at {reserve * 100:g}% of the weekly allowance.")
+    workers = settings.get("max_workers")
+    if workers is None:
+        sentences.append("The number of workers is not limited by this profile yet.")
+    else:
+        sentences.append(f"At most {workers} worker{'s' if workers != 1 else ''} run at a time.")
+    return " ".join(sentences)
