@@ -120,8 +120,13 @@ SERVICES = {
                  "url": "https://platform.deepseek.com/api_keys"},
     "groq": {"label": "Groq (GroqCloud)", "used_by": "the NEXUS inference guard (free-only policy, D113)", "env": None,
              "url": "https://console.groq.com/keys"},
-    "openrouter": {"label": "OpenRouter", "used_by": "gateway routes (not enabled; owner authorization needed, D14)",
-                   "env": "OPENROUTER_API_KEY", "url": "https://openrouter.ai/settings/keys"},
+    "openrouter": {"label": "OpenRouter", "used_by": "Kilo workers on openrouter/* models (off until you enable the "
+                   "route; a billed route is your decision, D14)", "env": "OPENROUTER_API_KEY",
+                   "url": "https://openrouter.ai/settings/keys"},
+    # D194: Google AI Studio for Gemini worker models; off until the owner enables the route (billing decision, D14)
+    "google": {"label": "Google AI Studio (Gemini)", "used_by": "Kilo workers on google/* models (off until you "
+               "enable the route; a billed route is your decision, D14)", "env": "GOOGLE_GENERATIVE_AI_API_KEY",
+               "url": "https://aistudio.google.com/apikey"},
 }
 
 

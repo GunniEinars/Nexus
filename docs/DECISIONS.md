@@ -4516,3 +4516,15 @@ never silently using a possibly wrong base.
   dispatched deepseek worker records that check on its task (`provider_model`), so a later fingerprint change shows
   the build changed.
 - **Tests.** `tests/test_model_probe.py` (no key in output, including a failing call; the receipt).
+
+## D194 — OpenRouter and Google AI Studio key slots; the routes stay the owner's to enable
+
+- **What.** Settings → Security → Service keys now offers **OpenRouter** and **Google AI Studio (Gemini)** next to
+  DeepSeek. A stored key (the launcher's DPAPI store; never shown, never in the API) is injected per run only into
+  the worker of its own route (`OPENROUTER_API_KEY`; `GOOGLE_GENERATIVE_AI_API_KEY`/`GEMINI_API_KEY`). Workers keep
+  NEXUS's isolated Kilo config, never the owner's global Kilo (D151).
+- **Unchanged.** Both routes stay refused until the owner adds `openrouter` or `google` to `allowed_worker_providers`
+  (owner authority): using a billed route is the owner's decision (D14). Model choice per role then follows in Team
+  Builder.
+- **Tests.** `tests/test_provider_slots.py` (slots offered, key reaches only its route, routes refused until
+  enabled), the existing `test_appctl` and R22GO tests.

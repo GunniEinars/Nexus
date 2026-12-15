@@ -1614,7 +1614,11 @@ WORKER_ENV_EXACT = frozenset({
     "OS", "COMPUTERNAME", "SYSTEMDRIVE", "DRIVERDATA", "PSMODULEPATH", "LANG", "TERM", "TZ", "PROMPT", "SHELL"})
 WORKER_ENV_PREFIXES = ("GIT_", "CARGO_", "RUSTUP_", "NODE_", "NPM_CONFIG_", "PYTHON", "VIRTUAL_ENV", "JAVA_", "DOTNET_",
                        "MSYS", "LC_", "KILO_", "DCC_", "ADCC_", "BUN_", "UV_", "PIP_", "CHROME_", "WEBVIEW2_")
-ROUTE_CREDENTIALS = {"deepseek": ("DEEPSEEK_API_KEY",)}  # provider -> env names the harness needs for that route
+ROUTE_CREDENTIALS = {"deepseek": ("DEEPSEEK_API_KEY",),  # provider -> env names the harness needs for that route
+                     # D194: key slots for OpenRouter and Google; the routes stay refused until the owner adds the
+                     # provider to allowed_worker_providers (owner authority, D14 billing decision)
+                     "openrouter": ("OPENROUTER_API_KEY",),
+                     "google": ("GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY")}
 
 
 def worker_env(base: dict, model: str | None, cfg: dict | None = None) -> tuple[dict, list[str]]:
