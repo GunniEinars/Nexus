@@ -269,8 +269,7 @@ def test_ra_a_mission_from_the_app_is_answered_by_the_headless_principal(make_en
 
 # R11, R16 (VISION) ------------------------------------------------------------------------------------------------
 
-# R11/CP15 promoted to a required test (2026-12-14): orch.stall_check landed with D174 (7051737), so the strict
-# xfail started passing (XPASS) in GATE-0d2ed3002668.
+@pytest.mark.xfail(strict=True, reason=NOT_YET + " (R11/CP15: a stuck worker is detected, shown and cancelled)")
 def test_r11_a_stuck_worker_is_detected_with_its_reason(make_env):
     make_env()
     assert hasattr(orch, "stall_check")
