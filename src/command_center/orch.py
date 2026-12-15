@@ -3701,7 +3701,8 @@ def autopilot_until_text(kind: str, hours: int | None, until_epoch: float | None
             "done": "the goal is done"}.get(kind, kind)
 
 
-def start_autopilot(mission: str, kind: str, hours: int | None, command_id: str | None, by: str) -> dict:
+def start_autopilot(mission: str, kind: str, hours: int | None, command_id: str | None, by: str,
+                    budget_cents: int | None = None, max_activations: int | None = None) -> dict:
     """D188 (plan item 6): an Autopilot run is one owner mission plus a recorded run limit. A timed run is ended by
     the supervisor (autopilot_check); "back" ends with the owner's autopilot_end; "budget" and "done" end by the
     binding budgets and the principal's own judgement, stated in the mission."""
@@ -3712,7 +3713,9 @@ def start_autopilot(mission: str, kind: str, hours: int | None, command_id: str 
             "work, finish or park what is in flight, and write the Handback report.")
     mid = deliver_owner_text(text, "mission", command_id)
     rec = {"active": True, "kind": kind, "hours": hours, "started_epoch": started, "until_epoch": until,
-           "message_id": mid, "by": by}
+           "message_id": mid, "by": by,
+           "limits": {"deepseek_usd": budget_cents / 100 if budget_cents else None,
+                      "principal_activations": max_activations}}
     write_json_atomic(STATE / AUTOPILOT_FILE, rec)
     emit("autopilot_started", "OWNER", run_until=kind, until_epoch=until, message_id=mid)
     return rec
@@ -3744,15 +3747,46 @@ def end_autopilot(reason: str, by: str) -> dict | None:
     return rec
 
 
+_BUDGET_CHECKED = {"at": 0.0}
+
+
+def autopilot_spent(rec: dict) -> dict:
+    """D191: what the run has used since it started: DeepSeek cost in this project's event store (usage_report, with
+    its own labels) and the principal's activations."""
+    import usage_report
+    since = datetime.fromtimestamp(float(rec["started_epoch"]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    usd = 0.0
+    db = STATE / "dcc.sqlite3"
+    if db.exists():
+        r = usage_report.summarize(db, since_utc=since)
+        usd = sum(float(v.get("cost") or 0) for k, v in (r.get("by_model") or {}).items() if "deepseek" in k)
+    try:
+        acts = json.loads((STATE / "architect-activations.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        acts = []
+    start_local = datetime.fromtimestamp(float(rec["started_epoch"])).strftime("%Y-%m-%dT%H:%M:%S")
+    return {"deepseek_usd": round(usd, 4),
+            "principal_activations": sum(1 for a in acts if str(a.get("time", "")) >= start_local)}
+
+
 def autopilot_check(now_epoch: float | None = None) -> dict | None:
-    """D188: each tick, a timed Autopilot run whose limit has passed is ended by the supervisor. Never fails the tick."""
+    """D188/D191: each tick, a timed Autopilot run whose limit has passed is ended by the supervisor; a "budget" run
+    is ended when its DeepSeek budget or principal wake-ups are used (autopilot_budget, fail closed), checked at most
+    once a minute. Never fails the tick."""
     try:
         rec = json.loads((STATE / AUTOPILOT_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     try:
-        if rec.get("active") and rec.get("until_epoch") and (now_epoch or time.time()) >= float(rec["until_epoch"]):
+        t = now_epoch or time.time()
+        if rec.get("active") and rec.get("until_epoch") and t >= float(rec["until_epoch"]):
             return end_autopilot("the time limit was reached", "supervisor")
+        if rec.get("active") and rec.get("kind") == "budget" and (now_epoch or t - _BUDGET_CHECKED["at"] >= 60):
+            _BUDGET_CHECKED["at"] = t
+            import autopilot_budget
+            res = autopilot_budget.should_end(rec, autopilot_spent(rec), rec.get("limits") or {})
+            if res.get("end"):
+                return end_autopilot(res.get("reason") or "the budget is spent", "supervisor")
     except Exception:  # noqa: BLE001
         return None
     return None

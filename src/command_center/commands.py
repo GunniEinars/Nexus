@@ -52,7 +52,8 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # D184: the owner dismisses an info alert (alerts.dismiss refuses warning/action/stopped: they clear with their cause)
     "dismiss_alert": {"id": (str, True)},
     # D188: an Autopilot run (one mission + a run limit the supervisor enforces for "hours"); "I'm back" ends it
-    "autopilot_start": {"mission": (str, True), "run_until": (str, True), "hours": (int, False)},
+    "autopilot_start": {"mission": (str, True), "run_until": (str, True), "hours": (int, False),
+                        "budget_cents": (int, False), "max_activations": (int, False)},
     "autopilot_end": {"reason": (str, False)},
     # D190: the "While I'm working" profile for N hours ("away" restores now); the owner's problem report (CP9)
     "set_work_profile": {"profile": (str, True), "hours": (int, False)},
@@ -196,6 +197,13 @@ def validate(kind: str, args: dict) -> list[str]:
             errs.append("run_until must be 'back', 'hours', 'budget' or 'done'")
         if args["run_until"] == "hours" and not 1 <= args.get("hours", 0) <= 24:
             errs.append("hours must be 1..24 for a timed run")
+        if args["run_until"] == "budget":  # D191: at least one limit, both bounded
+            if "budget_cents" not in args and "max_activations" not in args:
+                errs.append("a budget run needs budget_cents and/or max_activations")
+            if "budget_cents" in args and not 50 <= args["budget_cents"] <= 1500:
+                errs.append("budget_cents must be 50..1500 (USD 0.50..15.00)")
+            if "max_activations" in args and not 1 <= args["max_activations"] <= 100:
+                errs.append("max_activations must be 1..100")
     if kind == "set_execution":
         if args["role"] not in ("principal", "worker"):
             errs.append("role must be 'principal' or 'worker'")
@@ -335,7 +343,7 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         return "succeeded", {"message_id": mid, "delivery": "queued for the principal"}
     if kind == "autopilot_start":
         rec = orch.start_autopilot(a["mission"], a["run_until"], a.get("hours"), cmd["command_id"],
-                                   cmd.get("issued_by") or "owner")
+                                   cmd.get("issued_by") or "owner", a.get("budget_cents"), a.get("max_activations"))
         return "succeeded", {"message_id": rec["message_id"], "until_epoch": rec["until_epoch"]}
     if kind == "set_work_profile":
         try:

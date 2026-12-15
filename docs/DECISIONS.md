@@ -4475,3 +4475,16 @@ never silently using a possibly wrong base.
   CP9 friction channel). Owner questions carry `owner_only` / `route_why` from OQ1/WR1.
 - **Tests and mutations.** `tests/test_work_profile_wiring.py`. Mutations `work-profile-not-owner-only`,
   `work-profile-away-restores-nothing`.
+
+## D191 — "Budget spent" ends an Autopilot run by mechanism; console controls on the Principal page
+
+- **What.** `autopilot_start` with `run_until: "budget"` takes a DeepSeek budget in whole cents (`budget_cents`,
+  USD 0.50–15.00) and/or a number of principal wake-ups (`max_activations`, 1–100). About once a minute the supervisor
+  measures what the run has used since it started (this project's DeepSeek cost from the event store, the principal's
+  activations) and ends the run through BG1's decision (`autopilot_budget.should_end`, fail closed: an unreadable
+  budget ends the run) exactly as a timed run ends (D188). Only "goal done" still rests on the principal's judgement.
+- **Console (item 3).** The Principal page carries CC1's controls: pause the principal, resume it, stop the current
+  activation (each confirmed; existing owner commands). With D183 images, the live feed and the session card, the
+  owner no longer needs Trae or the terminal for the principal.
+- **Tests and mutation.** `tests/test_autopilot_run.py` (budget end, bounded limits); App test for the controls.
+  Mutation `autopilot-budget-never-ends`.

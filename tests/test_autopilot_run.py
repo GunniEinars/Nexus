@@ -60,3 +60,25 @@ def test_autopilot_is_the_owners_alone(make_env, monkeypatch):
     for kind, args in (("autopilot_start", {"mission": "x", "run_until": "back"}), ("autopilot_end", {})):
         r, _ = cmd(e, kind, args)
         assert r.returncode != 0 and "owner decision" in (r.stdout + r.stderr)
+
+
+def test_a_budget_run_ends_when_its_principal_wake_ups_are_used(make_env, tmp_path, monkeypatch):
+    """D191: "the budget is spent" ends by mechanism (autopilot_budget, fail closed)."""
+    e = env(make_env, tmp_path, monkeypatch)
+    cmd(e, "autopilot_start", {"mission": "Budgeted work", "run_until": "budget", "max_activations": 2}, cid="c-bud")
+    assert settle(e, ["c-bud"])["c-bud"]["state"] == "succeeded"
+    assert orch.autopilot_check(time.time()) is None and run(e)["active"]                     # nothing used yet
+    from datetime import datetime
+    stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    (e.state / "architect-activations.json").write_text(json.dumps([{"time": stamp, "events": []}] * 2),
+                                                        encoding="utf-8")
+    ended = orch.autopilot_check(time.time() + 1)
+    assert ended and "2 principal activations are used" in ended["end_reason"] and (e.state / "PAUSE").exists()
+
+
+def test_a_budget_run_needs_a_bounded_limit(make_env, tmp_path, monkeypatch):
+    e = env(make_env, tmp_path, monkeypatch)
+    for args, why in (({}, "needs budget_cents"), ({"budget_cents": 5000}, "budget_cents must be"),
+                      ({"max_activations": 0}, "max_activations must be")):
+        r, _ = cmd(e, "autopilot_start", {"mission": "x", "run_until": "budget", **args})
+        assert r.returncode != 0 and why in (r.stdout + r.stderr)

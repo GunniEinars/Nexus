@@ -1008,7 +1008,7 @@
    "id": "autopilot-time-limit-ignored",
    "guards": "a timed Autopilot run is ended by the supervisor when its time is up (D188)",
    "file": "src/command_center/orch.py",
-   "old": "        if rec.get(\"active\") and rec.get(\"until_epoch\") and (now_epoch or time.time()) >= float(rec[\"until_epoch\"]):",
+   "old": "        if rec.get(\"active\") and rec.get(\"until_epoch\") and t >= float(rec[\"until_epoch\"]):",
    "new": "        if False:",
    "tests": [
     "tests/test_autopilot_run.py::test_a_timed_run_starts_with_one_mission_and_ends_when_the_time_is_up"
@@ -1073,6 +1073,16 @@
    "new": "        keys = []",
    "tests": [
     "tests/test_work_profile_wiring.py::test_away_restores_at_once"
+   ]
+  },
+  {
+   "id": "autopilot-budget-never-ends",
+   "guards": "a budget Autopilot run is ended when its budget or wake-ups are used (D191)",
+   "file": "src/command_center/orch.py",
+   "old": "            if res.get(\"end\"):\n                return end_autopilot(res.get(\"reason\") or \"the budget is spent\", \"supervisor\")",
+   "new": "            if False:\n                return end_autopilot(res.get(\"reason\") or \"the budget is spent\", \"supervisor\")",
+   "tests": [
+    "tests/test_autopilot_run.py::test_a_budget_run_ends_when_its_principal_wake_ups_are_used"
    ]
   }
  ],

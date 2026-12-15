@@ -43,6 +43,7 @@ import { MorningView } from "./views/morning/MorningView";
 import { AutopilotScreen, type AutopilotPlan } from "./autopilot/AutopilotScreen";
 import { LastRunCard } from "./autopilot/LastRunCard";
 import { PrincipalSessionCard } from "./principal/PrincipalSessionCard";
+import { ConsoleControls } from "./principal/ConsoleControls";
 import { HonestStatusBar } from "./shell/status/HonestStatusBar";
 import type { HonestStatus, ResumeTarget } from "./api/bridge";
 import { LivenessPanel } from "./liveness/LivenessPanel";
@@ -151,8 +152,12 @@ export function App({ bridge }: { bridge: Bridge }) {
   // D188: Autopilot's Start is the owner command autopilot_start (one mission + a run limit the supervisor records
   // and, for a timed run, enforces); "I'm back" ends the run.
   const startAutopilot = useCallback(async (plan: AutopilotPlan) => {
+    // D191: a budget run carries its DeepSeek budget (whole cents) and/or principal wake-ups (AP4's fields).
+    const b = plan as AutopilotPlan & { budgetUsd?: number; maxActivations?: number };
     await submit("autopilot_start", { mission: plan.mission, run_until: plan.runUntil,
-      ...(plan.runUntil === "hours" && plan.hours ? { hours: plan.hours } : {}) });
+      ...(plan.runUntil === "hours" && plan.hours ? { hours: plan.hours } : {}),
+      ...(plan.runUntil === "budget" && b.budgetUsd ? { budget_cents: Math.round(b.budgetUsd * 100) } : {}),
+      ...(plan.runUntil === "budget" && b.maxActivations ? { max_activations: b.maxActivations } : {}) });
   }, [submit]);
   const [endConfirm, setEndConfirm] = useState(false);
   const endAutopilot = useCallback(() => {
@@ -343,6 +348,7 @@ export function App({ bridge }: { bridge: Bridge }) {
               {section === "principal" && <>
                 <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} />
                   <PrincipalSessionCard status={honest} />
+                  <ConsoleControls status={honest} submit={submit} />
                   <MissionReadiness bridge={bridge} projectId={selected} snapshot={snap} /></div>
                 <PrincipalWorkspace bridge={bridge} projectId={selected} snapshot={snap}
                                     liveTick={project.status.lastSeq} submit={submit} events={project.events} />
