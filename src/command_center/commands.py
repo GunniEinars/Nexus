@@ -49,6 +49,8 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # D117 (SETUI): owner-adjustable runtime settings from runtime_settings.REGISTRY; applied on the next tick
     "set_runtime_settings": {"settings": (dict, True), "reason": (str, False)},
     "resume_principal": {"reason": (str, False)},
+    # D184: the owner dismisses an info alert (alerts.dismiss refuses warning/action/stopped: they clear with their cause)
+    "dismiss_alert": {"id": (str, True)},
     # D113 (BILLMODES): a provider's usage policy (mode, billing mechanism, models, limits, pricing, budgets) in
     # <data root>/providers.json. Owner-only and desktop-only (not in any gateway tier): enabling paid inference is the
     # owner's financial decision (D14); principals and workers are refused.
@@ -98,7 +100,7 @@ def _validate_annotations(anns) -> list[str]:
 
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
-OWNER_ONLY = frozenset({"resume_principal", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
+OWNER_ONLY = frozenset({"resume_principal", "dismiss_alert", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
                         "set_runtime_settings", "set_provider_policy", "checkpoint_resume",
                         "checkpoint_worktree_restore",
                         "set_execution",
@@ -381,6 +383,14 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         return "succeeded", {"resumed": bool(lifted), "was": (lifted or {}).get("type"),
                              "note": "the principal wakes on the next tick if work is waiting" if lifted
                              else "the principal was not parked"}
+    if kind == "dismiss_alert":
+        import alerts
+        try:
+            ok = alerts.dismiss(orch._data_root(), a["id"])
+        except ValueError:
+            ok = False
+        return ("succeeded", {"dismissed": True}) if ok else (
+            "rejected", {"error": "only an information alert can be dismissed; the others clear when their cause is gone"})
     if kind == "checkpoint_create":
         return orch.execute_checkpoint_command(cmd, tasks)
     if kind in ("checkpoint_resume", "checkpoint_worktree_restore"):

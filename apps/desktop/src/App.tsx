@@ -135,6 +135,11 @@ export function App({ bridge }: { bridge: Bridge }) {
     else if (target === "principal_paused") void bridge.command(selected, "set_activation_allowance", { paused: false, reason });
     else void bridge.command(selected, "resume_principal", { reason });
   }, [bridge, selected]);
+  // D184: only information alerts offer Dismiss; the server refuses any other severity.
+  const dismissAlert = useCallback((id: string) => {
+    const pid = selected ?? projects?.[0]?.id;
+    if (pid) void bridge.command(pid, "dismiss_alert", { id }).catch(() => undefined);
+  }, [bridge, selected, projects]);
   // The terminal is its own Tauri IPC surface (D90); it is not part of the read-only `Bridge`.
   const terminalBridge = useMemo(() => new TauriTerminalBridge(), []);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);
@@ -286,7 +291,7 @@ export function App({ bridge }: { bridge: Bridge }) {
         <AutonomyBanner bridge={bridge} info={autonomy} onChanged={() => void refreshAutonomy()} />
         <GateBanner bridge={bridge} />
         <CreditBanner bridge={bridge} />
-        <AlertBanner bridge={bridge} />
+        <AlertBanner bridge={bridge} projectId={selected ?? undefined} onDismiss={dismissAlert} />
         {apiReachable === true && <DiscoveryNotice bridge={bridge} />}
         {snap?.auth_hold && (
           <div role="alert" className="banner banner-rose"><strong>Auth hold — principal activations halted:</strong> <span>{snap.auth_hold}</span>

@@ -156,7 +156,9 @@ export interface ProviderHoldsInfo { holds: ProviderHold[] }
 
 /** D152/D154: owner alerts (`GET /v1/alerts`, read-only); they clear themselves when the condition is gone. */
 export interface OwnerAlert { id: string; message: string | null; since: string | null; last?: string | null;
-  count?: number | null }
+  count?: number | null;
+  /** D184 (AH1): how serious (missing = action) and which project it belongs to (missing/null = global). */
+  severity?: "info" | "warning" | "action" | "stopped"; project?: string | null }
 export interface AlertsInfo { alerts: OwnerAlert[] }
 
 /** CP12: one line of the server's usage report (`GET /v1/projects/{id}/usage-report`). `tokens_label` and

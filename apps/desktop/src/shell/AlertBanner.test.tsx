@@ -45,7 +45,7 @@ describe("AlertBanner", () => {
   });
 
   it("colours each severity with its class and overall colour uses the most severe", async () => {
-    const cases: { severity: string; className: string; text: string }[] = [
+    const cases: { severity: NonNullable<OwnerAlert["severity"]>; className: string; text: string }[] = [
       { severity: "stopped", className: "banner-red", text: "Stopped alert" },
       { severity: "action", className: "banner-rose", text: "Action alert" },
       { severity: "warning", className: "banner-amber", text: "Warning alert" },

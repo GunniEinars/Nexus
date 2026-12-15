@@ -4384,3 +4384,17 @@ never silently using a possibly wrong base.
   through the API.
 - **Tests and mutation.** `tests/test_image_attach.py` (upload accepted and refused, id validation, image blocks and
   the compose sidecar, text-only unchanged). Mutation `principal-image-outside-attachments`.
+
+## D184 — Alerts carry severity and project; the owner dismisses information alerts (plan item 5)
+
+- **Why.** Every alert looked equally urgent, alerts from all projects showed everywhere, and nothing could be put
+  away. AH1 (severity, project, expiry, info-only dismissal in `alerts.py`) and A2 (banner by severity, per project,
+  Dismiss on info) were built by DeepSeek workers and merged after review.
+- **What.** Every place NEXUS raises an alert now says how serious it is: a dispatch stop from an unreadable
+  protected list is *stopped*; a stuck project and a read protection that could not be applied need *action*; a
+  principal limit park (it resumes by itself) and an unexpected app exit are *warnings*. Per-project alerts name
+  their project. The app shows the selected project's alerts and the global ones. Dismiss on an information alert
+  sends the owner-only command `dismiss_alert`, which refuses every other severity: those clear when their cause is
+  gone. Dismissed alerts are moved to `alerts/dismissed/`, never deleted.
+- **Tests and mutation.** `tests/test_alert_wiring.py` (park severity and project, info dismissed and action refused,
+  owner-only), the App test for Dismiss and the project filter. Mutation `dismiss-alert-not-owner-only`.

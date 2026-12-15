@@ -3375,7 +3375,8 @@ def tick(cfg: dict) -> None:
                     except (OSError, ValueError) as exc:
                         alerts.raise_alert(_data_root(), "protected-list",
                                            "The protected-locations list is missing, unreadable or malformed: new "
-                                           "worker dispatch is paused until it can be read (D152).")
+                                           "worker dispatch is paused until it can be read (D152).",
+                                           severity="stopped", project=project_id())
                         t["state"] = "DISPATCH_FAILED"
                         history(t, f"protected-locations list unreadable ({type(exc).__name__}); not dispatched")
                         emit("dispatch_failed", tid, error="the owner's protected-locations list cannot be read; "
@@ -3634,7 +3635,8 @@ def park_principal_on_limit(lim: dict) -> None:
         # D179: the first line is readable at a glance (app banner headline, desktop toast title); details follow.
         alerts.raise_alert(_data_root(), _limit_alert_id(),
                            f"{project_id()}: {'TEST: ' if lim.get('test') else ''}Principal parked until {short}, {kind}\n"
-                           f"{what} and resumes by itself at {when}. Workers keep going; nothing is lost.")
+                           f"{what} and resumes by itself at {when}. Workers keep going; nothing is lost.",
+                           severity="warning", project=project_id())
     except Exception:  # noqa: BLE001 - the park itself must never fail on the alert
         pass
 
@@ -3706,7 +3708,8 @@ def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict 
             if aid not in active:
                 lines = "; ".join(f"{b['who_must_act']} must act: {b['detail']}" for b in res["blockers"][:3])
                 alerts.raise_alert(root, aid, f"{project_id()}: Stuck, nothing has moved for "
-                                              f"{int(res['quiet_s'] // 60)} min\nWork is waiting. {lines}"[:600])
+                                              f"{int(res['quiet_s'] // 60)} min\nWork is waiting. {lines}"[:600],
+                                   severity="action", project=project_id())
                 emit("stall_detected", "SUPERVISOR", blockers=len(res["blockers"]), quiet_s=int(res["quiet_s"]))
         elif aid in active:
             alerts.clear(root, aid)

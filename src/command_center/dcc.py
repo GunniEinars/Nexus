@@ -1357,7 +1357,7 @@ def keeper_run(once: bool = False) -> int:
                         when = datetime.fromtimestamp(last.get("unix_time") or time.time()).strftime("%a %H:%M")
                         alerts.raise_alert(data_root(), "app-exit", f"The NEXUS app (started {when}) ended "
                                            "unexpectedly, without closing normally. Reopen it from the shortcut; if "
-                                           "this repeats, tell the principal.")
+                                           "this repeats, tell the principal.", severity="warning")
                         k.log(service="app", action="unexpected_exit", count=len(w["unexpected"]))
                     elif w["running"]:
                         alerts.clear(data_root(), "app-exit")

@@ -973,6 +973,16 @@
    "tests": [
     "tests/test_alerts_hygiene.py::test_dismiss_action_is_refused_and_changes_nothing"
    ]
+  },
+  {
+   "id": "dismiss-alert-not-owner-only",
+   "guards": "only the owner dismisses an alert; agents are refused (D184)",
+   "file": "src/command_center/commands.py",
+   "old": "OWNER_ONLY = frozenset({\"resume_principal\", \"dismiss_alert\", ",
+   "new": "OWNER_ONLY = frozenset({\"resume_principal\", ",
+   "tests": [
+    "tests/test_alert_wiring.py::test_dismissing_an_alert_is_the_owners_alone"
+   ]
   }
  ],
  "_equivalent": [

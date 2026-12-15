@@ -321,6 +321,20 @@ describe("wiring of night features", () => {
     expect(await screen.findByText(/Writing a good goal/i)).toBeTruthy();
   });
 
+  // D184: the banner shows this project's and global alerts; Dismiss on an information alert sends the owner command.
+  it("dismisses an information alert through the owner command and hides other projects' alerts (D184)", async () => {
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+      alertsInfo: { alerts: [
+        { id: "note-1", since: "2026-12-15T00:00:00Z", message: "A note for you\nDetails.", severity: "info", project: "p1" },
+        { id: "other-1", since: "2026-12-15T00:00:00Z", message: "Another project's alert", severity: "action", project: "zz" },
+      ] } });
+    render(<App bridge={b} />);
+    expect(await screen.findByText("A note for you")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Another project's alert")).toBeNull());   // once p1 is selected
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(b.submitted.some((c) => c.kind === "dismiss_alert" && c.args.id === "note-1")).toBe(true));
+  });
+
   // D178: Resume acts on the cause of the state, labelled with what it resumes; one case per state.
   const RESUME_CASES: [string, "autonomy" | "project" | "principal_paused" | "principal_limit", string,
     (b: FakeBridge) => boolean][] = [
