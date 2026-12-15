@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeBridge } from "../api/bridge";
 import type { OwnerQuestion, OwnerQuestions } from "../api/bridge";
 import {
-  OWNER_QUESTIONS_EMPTY, OWNER_QUESTIONS_READ_FAILED, OWNER_QUESTIONS_UNAVAILABLE,
-  QUESTION_CLAMP_CHARS, OwnerQuestionsPanel, formatQuestionDate,
+  OWNER_ONLY_GROUP, OWNER_QUESTIONS_EMPTY, OWNER_QUESTIONS_READ_FAILED, OWNER_QUESTIONS_UNAVAILABLE,
+  PRINCIPAL_GROUP, PRINCIPAL_GROUP_NOTE, QUESTION_CLAMP_CHARS, OwnerQuestionsPanel, formatQuestionDate,
 } from "./OwnerQuestionsPanel";
 
 const PROJECT = "proj-alpha";
@@ -121,6 +121,67 @@ describe("OwnerQuestionsPanel", () => {
 
     expect(await screen.findByText(OWNER_QUESTIONS_EMPTY)).toBeTruthy();
     expect(screen.queryByText(/^Answered/)).toBeNull();
+  });
+
+  it("groups unanswered questions by who can decide them, owner-only first", async () => {
+    const principalFirst = question({ id: "q-p1", title: "Principal first", owner_only: false });
+    const ownerFirst = question({ id: "q-o1", title: "Owner first", owner_only: true });
+    const principalSecond = question({ id: "q-p2", title: "Principal second", owner_only: false });
+    const ownerSecond = question({ id: "q-o2", title: "Owner second", owner_only: true });
+    render(
+      <OwnerQuestionsPanel
+        bridge={bridgeWith({ questions: [principalFirst, ownerFirst, principalSecond, ownerSecond] })}
+        projectId={PROJECT} onAnswer={() => {}} />,
+    );
+
+    const group = await screen.findByRole("group", { name: "Questions waiting for you" });
+    const groupHeadings = within(group).getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent);
+    expect(groupHeadings).toEqual([OWNER_ONLY_GROUP, PRINCIPAL_GROUP]);
+    const titles = within(group).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+    expect(titles).toEqual(["Owner first", "Owner second", "Principal first", "Principal second"]);
+    expect(within(group).getByText(PRINCIPAL_GROUP_NOTE)).toBeTruthy();
+  });
+
+  it("treats a missing owner_only field as owner-only (an older API)", async () => {
+    const legacy = question({ id: "q-legacy", title: "Legacy question" });
+    const principal = question({ id: "q-principal", title: "Principal question", owner_only: false });
+    render(
+      <OwnerQuestionsPanel bridge={bridgeWith({ questions: [principal, legacy] })}
+                            projectId={PROJECT} onAnswer={() => {}} />,
+    );
+
+    const ownerGroup = await screen.findByRole("region", { name: OWNER_ONLY_GROUP });
+    expect(within(ownerGroup).getByText("Legacy question")).toBeTruthy();
+    expect(within(ownerGroup).queryByText("Principal question")).toBeNull();
+    const principalGroup = screen.getByRole("region", { name: PRINCIPAL_GROUP });
+    expect(within(principalGroup).getByText("Principal question")).toBeTruthy();
+    expect(within(principalGroup).queryByText("Legacy question")).toBeNull();
+  });
+
+  it("shows route_why as a muted line for an owner-only question", async () => {
+    const routed = question({
+      id: "q-routed", title: "Routed question", owner_only: true,
+      route_why: "This changes who can use your account.",
+    });
+    render(
+      <OwnerQuestionsPanel bridge={bridgeWith({ questions: [routed] })}
+                            projectId={PROJECT} onAnswer={() => {}} />,
+    );
+
+    const reason = await screen.findByText("This changes who can use your account.");
+    expect(reason.className).toContain("muted");
+    expect(screen.getByRole("heading", { name: OWNER_ONLY_GROUP })).toBeTruthy();
+  });
+
+  it("shows only the principal group and note when every question is principal-decidable", async () => {
+    const principal = question({ id: "q-p", title: "Principal question", owner_only: false });
+    render(
+      <OwnerQuestionsPanel bridge={bridgeWith({ questions: [principal] })}
+                            projectId={PROJECT} onAnswer={() => {}} />,
+    );
+
+    expect(await screen.findByText(PRINCIPAL_GROUP_NOTE)).toBeTruthy();
+    expect(screen.queryByText(OWNER_ONLY_GROUP)).toBeNull();
   });
 
   it("shows a calm notice when an older NEXUS has no owner-decisions route", async () => {

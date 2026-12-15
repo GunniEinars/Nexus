@@ -1,8 +1,10 @@
 // N40 (FINISH_PLAN): the questions the principal parked for the owner, in plain words. This view renders exactly the
 // `GET /v1/projects/{id}/owner-decisions` contract (`OwnerQuestions`): the unanswered questions first, each with its
 // title, date and text (three lines until the owner asks for more), and an "Answer" button that hands the question to
-// the principal workspace. Answered questions stay in a collapsed group. A null answer means an older NEXUS without
-// the route, shown as a calm notice rather than an error.
+// the principal workspace. D190 (OQ1/WR1): unanswered questions are grouped into those only the owner can decide
+// (`owner_only` true, or missing on an older API) and those the principal can settle itself (`owner_only` false).
+// Answered questions stay in a collapsed group. A null answer means an older NEXUS without the route, shown as a
+// calm notice rather than an error.
 //
 // Answering only passes the question to `onAnswer`; the principal workspace composes and sends the reply. This panel
 // changes nothing by itself, so the Answer button needs no confirmation of its own.
@@ -18,6 +20,12 @@ export const OWNER_QUESTIONS_UNAVAILABLE = "Questions waiting for you need a new
 export const OWNER_QUESTIONS_EMPTY = "No questions waiting";
 /** Shown when the read fails; the owner can try again by reopening the view. */
 export const OWNER_QUESTIONS_READ_FAILED = "Questions could not be read just now.";
+/** D190 (OQ1/WR1): the group of unanswered questions only the owner can decide. */
+export const OWNER_ONLY_GROUP = "Only you can decide";
+/** D190 (OQ1/WR1): the group of unanswered questions the principal can settle itself. */
+export const PRINCIPAL_GROUP = "The principal can decide these";
+/** D190 (OQ1/WR1): muted note under the principal group, in plain words. */
+export const PRINCIPAL_GROUP_NOTE = "NEXUS has asked the principal to settle these itself.";
 
 /** Roughly three lines of prose; longer question text gets a "Show more" control. */
 export const QUESTION_CLAMP_CHARS = 165;
@@ -55,6 +63,9 @@ function QuestionItem({ question, onAnswer }: {
         <p className="owner-question-date"><time dateTime={question.date}>{date}</time></p>
       )}
       <p id={textId} className={`owner-question-text${clamped ? " clamped" : ""}`}>{question.text}</p>
+      {question.route_why && (
+        <p className="owner-question-route muted">{question.route_why}</p>
+      )}
       {long && (
         <button type="button" className="btn ghost owner-question-toggle"
                 aria-expanded={expanded} aria-controls={textId}
@@ -128,15 +139,40 @@ export function OwnerQuestionsPanel({ bridge, projectId, onAnswer }: {
 
   const unanswered = questions.filter((question) => !question.answered);
   const answered = questions.filter((question) => question.answered);
+  // D190 (OQ1/WR1): a missing `owner_only` comes from an older API, where the owner was the only route.
+  const ownerOnly = unanswered.filter((question) => question.owner_only !== false);
+  const principal = unanswered.filter((question) => question.owner_only === false);
 
   return (
     <Panel title="Questions waiting for you">
       <div className="owner-questions-list" role="group" aria-label="Questions waiting for you">
         {unanswered.length === 0
           ? <p className="muted" role="status">{OWNER_QUESTIONS_EMPTY}</p>
-          : unanswered.map((question) => (
-            <QuestionItem key={question.id} question={question} onAnswer={onAnswer} />
-          ))}
+          : (
+            <>
+              {ownerOnly.length > 0 && (
+                <section className="owner-questions-group" aria-label={OWNER_ONLY_GROUP}>
+                  <h4 className="owner-questions-group-title">{OWNER_ONLY_GROUP}</h4>
+                  <div className="owner-questions-list">
+                    {ownerOnly.map((question) => (
+                      <QuestionItem key={question.id} question={question} onAnswer={onAnswer} />
+                    ))}
+                  </div>
+                </section>
+              )}
+              {principal.length > 0 && (
+                <section className="owner-questions-group" aria-label={PRINCIPAL_GROUP}>
+                  <h4 className="owner-questions-group-title">{PRINCIPAL_GROUP}</h4>
+                  <p className="muted">{PRINCIPAL_GROUP_NOTE}</p>
+                  <div className="owner-questions-list">
+                    {principal.map((question) => (
+                      <QuestionItem key={question.id} question={question} onAnswer={onAnswer} />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
       </div>
 
       {answered.length > 0 && (
