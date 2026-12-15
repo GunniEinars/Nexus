@@ -32,3 +32,8 @@ Plan APP_VISION_GAP §7.1 says Start should show a preflight first. Added a pure
 
 - The module is not yet wired into the Start flow or any API; the assignment only asked for the pure checklist module and tests.
 - No full-suite regression run was performed in this session.
+
+## Fix 1
+
+- Corrected the `run_until` "back" detail to "Run until you are back." (owner-addressed wording; the other three modes unchanged) and added `test_run_until_back_detail_is_exact_owner_wording` asserting the exact detail.
+- `python -m pytest -q tests/test_autopilot_preflight.py`: first attempt exited 4 under the D144 host-heavy-lane guard (no tests ran, guard not bypassed); after waiting, **63 passed in 0.52s**, exit code 0.

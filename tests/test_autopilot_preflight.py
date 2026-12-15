@@ -241,6 +241,14 @@ def test_malformed_run_until_fails(run_until):
     assert item["state"] == "fail"
 
 
+def test_run_until_back_detail_is_exact_owner_wording():
+    facts = good_facts()
+    facts["run_until"] = {"kind": "back", "hours": None}
+    item = by_key(autopilot_preflight.check(facts))["run_until"]
+    assert item["state"] == "ok"
+    assert item["detail"] == "Run until you are back."
+
+
 def test_warnings_are_allowed_and_ok_is_false_only_on_fail():
     facts = good_facts()
     facts["principal"] = {"paused": False, "limit_parked_until": None, "activations_left_today": 1}

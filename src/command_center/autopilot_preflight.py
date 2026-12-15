@@ -161,7 +161,7 @@ def _run_until(facts: dict) -> dict:
             return _item("run_until", "fail", "The run-until hours are missing or not a positive number.")
         return _item("run_until", "ok", f"Run until {hours:g} hour(s) have passed.")
     if kind == "back":
-        return _item("run_until", "ok", "Run until the current task is finished.")
+        return _item("run_until", "ok", "Run until you are back.")
     if kind == "budget":
         return _item("run_until", "ok", "Run until the spending budget is used.")
     return _item("run_until", "ok", "Run until the queued work is done.")
