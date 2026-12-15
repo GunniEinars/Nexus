@@ -953,6 +953,26 @@
    "tests": [
     "tests/test_image_attach.py::test_the_principal_gets_the_owners_image_with_the_text_and_nothing_else"
    ]
+  },
+  {
+   "id": "budget-check-mutates-inputs",
+   "guards": "budget.check is pure: checking a goal and its usage never mutates the caller's input dicts (DS1)",
+   "file": "src/command_center/budget.py",
+   "old": "        raw = usage.get(usage_key, 0)",
+   "new": "        raw = usage.setdefault(usage_key, 0)",
+   "tests": [
+    "tests/test_parallel_tool_calls.py::test_budget_check_is_deterministic_and_does_not_mutate_inputs"
+   ]
+  },
+  {
+   "id": "alert-dismiss-any-severity",
+   "guards": "the owner may dismiss only an info alert; action, warning and stopped alerts stay until their condition clears (AH1)",
+   "file": "src/command_center/alerts.py",
+   "old": "    if _severity(alert) != \"info\":\n        return False\n",
+   "new": "    if False:\n        return False\n",
+   "tests": [
+    "tests/test_alerts_hygiene.py::test_dismiss_action_is_refused_and_changes_nothing"
+   ]
   }
  ],
  "_equivalent": [
