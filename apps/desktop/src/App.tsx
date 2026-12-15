@@ -40,6 +40,8 @@ import { LandedCard } from "./projects/landed/LandedCard";
 import { ReviewPanel } from "./review2/ReviewPanel";
 import { OwnerActionsPanel } from "./audit/OwnerActionsPanel";
 import { MorningView } from "./views/morning/MorningView";
+import { AutopilotScreen, type AutopilotPlan } from "./autopilot/AutopilotScreen";
+import { PrincipalSessionCard } from "./principal/PrincipalSessionCard";
 import { HonestStatusBar } from "./shell/status/HonestStatusBar";
 import type { HonestStatus, ResumeTarget } from "./api/bridge";
 import { LivenessPanel } from "./liveness/LivenessPanel";
@@ -82,7 +84,9 @@ export const SECTIONS = [
   { id: "usage", label: "Usage", icon: Gauge, group: "Operate", subtitle: "Tokens and reported cost, per run, task and provider" },
   // Appended likewise (owner request GETTING STARTED); the sidebar groups it with Workspace.
   { id: "guide", label: "Getting started", icon: BookOpen, group: "Workspace", subtitle: "First steps, good goals, overnight runs and the morning check" },
-  { id: "morning", label: "Morning check", icon: Sunrise, group: "Operate", subtitle: "What waits for you and what happened overnight" },
+  { id: "morning", label: "Handback", icon: Sunrise, group: "Operate", subtitle: "What waits for you and what happened overnight" },
+  // D187: appended so the Alt+number shortcuts keep their sections; the sidebar groups it with Operate.
+  { id: "autopilot", label: "Autopilot", icon: Play, group: "Operate", subtitle: "Start unattended work with a limit, after a check" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -95,6 +99,17 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["Ctrl", "."], action: "Open operations and diagnostics" },
   { keys: ["Ctrl", "Enter"], action: "Send the message to the principal" },
 ];
+
+/** D187: the mission text an Autopilot start sends; the run limit is stated in plain words for the principal. */
+export function autopilotMissionText(plan: AutopilotPlan, now: Date = new Date()): string {
+  const until = plan.runUntil === "hours" && plan.hours
+    ? `${plan.hours} hours, until ${new Date(now.getTime() + plan.hours * 3600_000).toISOString().slice(11, 16)} UTC`
+    : plan.runUntil === "back" ? "I am back (I will say so in the app)"
+    : plan.runUntil === "budget" ? "the budget is spent"
+    : "the goal is done";
+  return `${plan.mission.trim()}\n\nAutopilot run. Run until: ${until}. When that point is reached, stop dispatching new work, `
+    + "finish or park what is in flight, and write the Handback report.";
+}
 
 export function App({ bridge }: { bridge: Bridge }) {
   const [autonomy, refreshAutonomy] = useAutonomy(bridge);  // D139
@@ -143,6 +158,11 @@ export function App({ bridge }: { bridge: Bridge }) {
   // The terminal is its own Tauri IPC surface (D90); it is not part of the read-only `Bridge`.
   const terminalBridge = useMemo(() => new TauriTerminalBridge(), []);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);
+  // D187: Autopilot's Start is a mission to the principal with the run limit written out (the backend Run until
+  // comes later; until then the principal stops by this instruction).
+  const startAutopilot = useCallback(async (plan: AutopilotPlan) => {
+    await submit("owner_message", { mode: "mission", text: autopilotMissionText(plan) });
+  }, [submit]);
   const setCollapsed = useCallback((v: boolean) => { setCollapsedState(v); saveCollapsed(v); }, []);
   const toggleTheme = useCallback(() => setTheme(theme === "dark" ? "light" : "dark"), [theme, setTheme]);
 
@@ -326,6 +346,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                                                         onOpen={(v) => setSection(v)} onOpenOps={() => setOpsOpen(true)} />}
               {section === "principal" && <>
                 <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} />
+                  <PrincipalSessionCard status={honest} />
                   <MissionReadiness bridge={bridge} projectId={selected} snapshot={snap} /></div>
                 <PrincipalWorkspace bridge={bridge} projectId={selected} snapshot={snap}
                                     liveTick={project.status.lastSeq} submit={submit} events={project.events} />
@@ -363,6 +384,8 @@ export function App({ bridge }: { bridge: Bridge }) {
               {section === "quality" && <div className="page-body"><QualityView events={project.events} snapshot={snap} /></div>}
               {section === "usage" && <div className="page-body"><UsageView events={project.events} bridge={bridge} projectId={selected} /></div>}
               {section === "guide" && <div className="page-body"><GettingStarted /></div>}
+              {section === "autopilot" && selected && <div className="page-body">
+                <AutopilotScreen bridge={bridge} projectId={selected} onStart={startAutopilot} /></div>}
               {section === "morning" && <div className="page-body"><MorningView bridge={bridge} projectId={selected} snapshot={snap}
                 onAnswer={() => setSection("principal")} onOpen={(s) => setSection(s as typeof section)} /></div>}
               {section === "terminal" && <TerminalView bridge={terminalBridge} projectId={selected} snapshot={snap}

@@ -4420,3 +4420,19 @@ never silently using a possibly wrong base.
   event. A plain change works as before and ends any pending revert. The helpers are ES1 (DeepSeek worker); the
   wiring is the principal's.
 - **Tests and mutation.** `tests/test_expiring_settings_wiring.py`. Mutation `expiring-setting-never-reverts`.
+
+## D187 — Autopilot in the app (plan item 6, interim Run until); who is acting as the principal; "Handback"
+
+- **What.** The app gains an **Autopilot** section (AP2, built by a DeepSeek worker): the mission, a run limit (I'm
+  back / a number of hours / budget spent / goal done), "Check before starting" (D185's checklist), and Start only
+  after a check with no problems and a confirmation. Start sends **one** `owner_message` mission whose text states the
+  run limit in plain words and asks the principal to stop dispatching, finish or park in-flight work and write the
+  Handback report at that point.
+- **Interim, stated honestly.** Until the supervisor enforces Run until itself (next step of item 6), the limit is an
+  instruction the principal follows, not a mechanism. The binding budgets (CP15) and the overnight DeepSeek watchdog
+  still apply.
+- **Also.** The Principal page shows who is acting as the principal (LS1: NEXUS's own headless principal, an
+  interactive session, or none) and how many workers run. The overnight report is called the **Handback report**
+  everywhere the owner reads it (HB1); the section is "Handback".
+- **Tests.** AP2's and LS1's component tests; App tests: Autopilot start sends exactly one mission with the run limit,
+  the run-limit wording for each choice, the renamed section.

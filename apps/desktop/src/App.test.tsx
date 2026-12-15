@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App, fmt } from "./App";
+import { App, autopilotMissionText, fmt } from "./App";
 import { FakeBridge } from "./api/bridge";
 import type { ConversationItem, DccEvent, Snapshot } from "./api/types";
 import { stateVisual, UI_STATES } from "./design/states";
@@ -321,6 +321,36 @@ describe("wiring of night features", () => {
     expect(await screen.findByText(/Writing a good goal/i)).toBeTruthy();
   });
 
+  // D187: Autopilot is reachable; Start (after an ok check and confirmation) sends one mission with the run limit.
+  it("starts Autopilot as one mission to the principal with the run limit written out (D187)", async () => {
+    const ok = { ok: true, items: [{ key: "run_until", label: "Run limit", state: "ok" as const, detail: "Set." }] };
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+      preflightInfo: { p1: ok } });
+    render(<App bridge={b} />);
+    const rail = await screen.findByRole("navigation", { name: "Sections" });
+    fireEvent.click(within(rail).getByRole("button", { name: "Autopilot" }));
+    fireEvent.change(await screen.findByLabelText("What should NEXUS work on?"), { target: { value: "Finish the console" } });
+    fireEvent.click(screen.getByLabelText("A number of hours"));
+    fireEvent.change(screen.getByLabelText("Hours"), { target: { value: "6" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check before starting" }));
+    await screen.findByRole("list", { name: "Checks before starting" });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Confirm Autopilot start" }))
+      .getByRole("button", { name: "Confirm start" }));
+    await waitFor(() => expect(b.submitted.filter((c) => c.kind === "owner_message")).toHaveLength(1));
+    const sent = b.submitted.find((c) => c.kind === "owner_message")!;
+    expect(sent.args.mode).toBe("mission");
+    expect(String(sent.args.text)).toMatch(/^Finish the console\n\nAutopilot run\. Run until: 6 hours, until \d\d:\d\d UTC\./);
+  });
+
+  it("names the run limit in plain words for each choice (D187)", () => {
+    const now = new Date("2026-12-15T01:00:00Z");
+    expect(autopilotMissionText({ mission: "x", runUntil: "hours", hours: 3 }, now)).toContain("3 hours, until 04:00 UTC");
+    expect(autopilotMissionText({ mission: "x", runUntil: "back" }, now)).toContain("Run until: I am back");
+    expect(autopilotMissionText({ mission: "x", runUntil: "budget" }, now)).toContain("the budget is spent");
+    expect(autopilotMissionText({ mission: "x", runUntil: "done" }, now)).toContain("the goal is done");
+  });
+
   // D184: the banner shows this project's and global alerts; Dismiss on an information alert sends the owner command.
   it("dismisses an information alert through the owner command and hides other projects' alerts (D184)", async () => {
     const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
@@ -380,7 +410,7 @@ describe("wiring of night features", () => {
     expect((await screen.findAllByLabelText("Today")).length).toBeGreaterThan(0);  // N24 in the header
     fireEvent.click(within(rail).getByRole("button", { name: "Principal" }));
     expect((await screen.findAllByLabelText("Mission readiness")).length).toBeGreaterThan(0);  // N23
-    fireEvent.click(within(rail).getByRole("button", { name: "Morning check" }));
+    fireEvent.click(within(rail).getByRole("button", { name: "Handback" }));
     expect(await screen.findByText("Your morning check")).toBeTruthy();  // N61 with N25, N40, N17
     fireEvent.click(within(rail).getByRole("button", { name: "Team" }));
     expect((await screen.findAllByText("Who is active")).length).toBeGreaterThan(0);  // N15 mounted
