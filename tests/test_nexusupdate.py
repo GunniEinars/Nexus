@@ -234,3 +234,19 @@ def test_a_refused_promotion_changed_nothing(tmp_path):
     switch' (found 2026-12-10)."""
     st = nu.run(tmp_path, "update", steps([], fail="promote"))
     assert st["state"] == "failed" and "Nothing was changed" in st["message"] and "Roll back" not in st["message"]
+
+
+def test_the_status_write_survives_a_reader_holding_the_file(tmp_path, monkeypatch):
+    """15 Dec gate: the app polls status.json during an update; on Windows a reader's handle makes the rename fail
+    for a moment (WinError 5). The write retries instead of failing the update step."""
+    real, calls = os.replace, []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) <= 3:
+            raise PermissionError(5, "Access is denied")
+        return real(src, dst)
+    monkeypatch.setattr(nu.os, "replace", flaky)
+    monkeypatch.setattr(nu.time, "sleep", lambda s: None)
+    nu._write(tmp_path, {"state": "running", "steps": []})
+    assert len(calls) == 4 and json.loads(nu.status_path(tmp_path).read_text(encoding="utf-8"))["state"] == "running"

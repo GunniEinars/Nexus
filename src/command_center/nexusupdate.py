@@ -79,7 +79,16 @@ def _write(root: Path, st: dict) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f".status-{os.getpid()}.tmp")
     tmp.write_text(json.dumps(st, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+    # The app and the API poll status.json during an update; on Windows a reader's open handle makes the rename
+    # fail with WinError 5 for a moment (seen in the 15 Dec gate under load). Retry briefly, as write_json_atomic does.
+    for i in range(100):
+        try:
+            os.replace(tmp, p)
+            return
+        except PermissionError:
+            if i == 99:
+                raise
+            time.sleep(0.05)
 
 
 def read_status(root: Path) -> dict:

@@ -1023,6 +1023,16 @@
    "tests": [
     "tests/test_autopilot_run.py::test_autopilot_is_the_owners_alone"
    ]
+  },
+  {
+   "id": "update-status-write-no-retry",
+   "guards": "an update step never fails because the app is reading the status file at that moment (15 Dec gate)",
+   "file": "src/command_center/nexusupdate.py",
+   "old": "    for i in range(100):\n        try:\n            os.replace(tmp, p)\n            return\n        except PermissionError:\n            if i == 99:\n                raise\n            time.sleep(0.05)",
+   "new": "    os.replace(tmp, p)",
+   "tests": [
+    "tests/test_nexusupdate.py::test_the_status_write_survives_a_reader_holding_the_file"
+   ]
   }
  ],
  "_equivalent": [
