@@ -196,7 +196,7 @@ def validate(kind: str, args: dict) -> list[str]:
                 errs.append(f"{k} must be 1..500 activations")
     if kind == "set_runtime_settings":
         import runtime_settings
-        errs.extend(runtime_settings.validate(args["settings"]))
+        errs.extend(runtime_settings.validate(args["settings"], allow_expiring=True))  # D186: temporary settings
     if kind == "set_provider_policy":
         import provider_policy
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", args["provider"]):
@@ -369,10 +369,12 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
                              "note": "budgets are estimates; provider billing is authoritative"}
     if kind == "set_runtime_settings":  # D117: re-validated at execution; config.json is re-read every tick
         import runtime_settings
-        errs = runtime_settings.validate(a["settings"])
+        errs = runtime_settings.validate(a["settings"], allow_expiring=True)
         if errs:
             return "rejected", {"error": "; ".join(errs)}
-        before, after = runtime_settings.apply(orch.CONFIG, a["settings"], orch.config())
+        plain, expiring = runtime_settings.split_expiring(a["settings"])
+        before, after = runtime_settings.apply(orch.CONFIG, plain, orch.config())
+        orch.record_expiring_settings(plain, expiring)  # D186: reverted by the supervisor when due
         orch.emit("runtime_settings_changed", "OWNER", keys=",".join(sorted(after))[:400],
                   by=cmd.get("issued_by"), reason=(a.get("reason") or "")[:300])
         lifted = orch.recheck_reserve_park(orch.config())  # D173: a raised reserve re-checks an existing park

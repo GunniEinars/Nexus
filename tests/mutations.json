@@ -983,6 +983,26 @@
    "tests": [
     "tests/test_alert_wiring.py::test_dismissing_an_alert_is_the_owners_alone"
    ]
+  },
+  {
+   "id": "preflight-ignores-project-pause",
+   "guards": "an Autopilot run never shows as ready to start while its project is paused (D185)",
+   "file": "src/command_center/api.py",
+   "old": "        paused = ((self.root / \"autonomy-paused.json\").exists() or (state / \"PAUSE\").exists()",
+   "new": "        paused = ((self.root / \"autonomy-paused.json\").exists()",
+   "tests": [
+    "tests/test_autopilot_route.py::test_a_paused_project_fails_the_start"
+   ]
+  },
+  {
+   "id": "expiring-setting-never-reverts",
+   "guards": "a temporary owner setting goes back by itself when its time is up (D186)",
+   "file": "src/command_center/orch.py",
+   "old": "        due = runtime_settings.due_reverts(pending, now_utc or datetime.now(timezone.utc))",
+   "new": "        due = {}",
+   "tests": [
+    "tests/test_expiring_settings_wiring.py::test_a_temporary_setting_applies_and_reverts_by_itself"
+   ]
   }
  ],
  "_equivalent": [
