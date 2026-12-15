@@ -100,17 +100,6 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["Ctrl", "Enter"], action: "Send the message to the principal" },
 ];
 
-/** D187: the mission text an Autopilot start sends; the run limit is stated in plain words for the principal. */
-export function autopilotMissionText(plan: AutopilotPlan, now: Date = new Date()): string {
-  const until = plan.runUntil === "hours" && plan.hours
-    ? `${plan.hours} hours, until ${new Date(now.getTime() + plan.hours * 3600_000).toISOString().slice(11, 16)} UTC`
-    : plan.runUntil === "back" ? "I am back (I will say so in the app)"
-    : plan.runUntil === "budget" ? "the budget is spent"
-    : "the goal is done";
-  return `${plan.mission.trim()}\n\nAutopilot run. Run until: ${until}. When that point is reached, stop dispatching new work, `
-    + "finish or park what is in flight, and write the Handback report.";
-}
-
 export function App({ bridge }: { bridge: Bridge }) {
   const [autonomy, refreshAutonomy] = useAutonomy(bridge);  // D139
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
@@ -158,10 +147,16 @@ export function App({ bridge }: { bridge: Bridge }) {
   // The terminal is its own Tauri IPC surface (D90); it is not part of the read-only `Bridge`.
   const terminalBridge = useMemo(() => new TauriTerminalBridge(), []);
   const { tracked, submit } = useCommands(bridge, selected, !!project.snap?.supervisor.running);
-  // D187: Autopilot's Start is a mission to the principal with the run limit written out (the backend Run until
-  // comes later; until then the principal stops by this instruction).
+  // D188: Autopilot's Start is the owner command autopilot_start (one mission + a run limit the supervisor records
+  // and, for a timed run, enforces); "I'm back" ends the run.
   const startAutopilot = useCallback(async (plan: AutopilotPlan) => {
-    await submit("owner_message", { mode: "mission", text: autopilotMissionText(plan) });
+    await submit("autopilot_start", { mission: plan.mission, run_until: plan.runUntil,
+      ...(plan.runUntil === "hours" && plan.hours ? { hours: plan.hours } : {}) });
+  }, [submit]);
+  const [endConfirm, setEndConfirm] = useState(false);
+  const endAutopilot = useCallback(() => {
+    setEndConfirm(false);
+    void submit("autopilot_end", { reason: "you are back" });
   }, [submit]);
   const setCollapsed = useCallback((v: boolean) => { setCollapsedState(v); saveCollapsed(v); }, []);
   const toggleTheme = useCallback(() => setTheme(theme === "dark" ? "light" : "dark"), [theme, setTheme]);
@@ -385,6 +380,14 @@ export function App({ bridge }: { bridge: Bridge }) {
               {section === "usage" && <div className="page-body"><UsageView events={project.events} bridge={bridge} projectId={selected} /></div>}
               {section === "guide" && <div className="page-body"><GettingStarted /></div>}
               {section === "autopilot" && selected && <div className="page-body">
+                {honest?.autopilot?.active && <div className="banner banner-info" role="status" aria-label="Autopilot run">
+                  <strong>Autopilot is running until {honest.autopilot.limit}.</strong>
+                  {endConfirm
+                    ? <><span> End the run now? New work stops; the principal writes the Handback report.</span>
+                        <button className="btn" onClick={endAutopilot}>Confirm: I'm back</button>
+                        <button className="btn ghost" onClick={() => setEndConfirm(false)}>Keep running</button></>
+                    : <button className="btn" onClick={() => setEndConfirm(true)}>I'm back</button>}
+                </div>}
                 <AutopilotScreen bridge={bridge} projectId={selected} onStart={startAutopilot} /></div>}
               {section === "morning" && <div className="page-body"><MorningView bridge={bridge} projectId={selected} snapshot={snap}
                 onAnswer={() => setSection("principal")} onOpen={(s) => setSection(s as typeof section)} /></div>}

@@ -51,6 +51,9 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "resume_principal": {"reason": (str, False)},
     # D184: the owner dismisses an info alert (alerts.dismiss refuses warning/action/stopped: they clear with their cause)
     "dismiss_alert": {"id": (str, True)},
+    # D188: an Autopilot run (one mission + a run limit the supervisor enforces for "hours"); "I'm back" ends it
+    "autopilot_start": {"mission": (str, True), "run_until": (str, True), "hours": (int, False)},
+    "autopilot_end": {"reason": (str, False)},
     # D113 (BILLMODES): a provider's usage policy (mode, billing mechanism, models, limits, pricing, budgets) in
     # <data root>/providers.json. Owner-only and desktop-only (not in any gateway tier): enabling paid inference is the
     # owner's financial decision (D14); principals and workers are refused.
@@ -100,7 +103,7 @@ def _validate_annotations(anns) -> list[str]:
 
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
-OWNER_ONLY = frozenset({"resume_principal", "dismiss_alert", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
+OWNER_ONLY = frozenset({"resume_principal", "dismiss_alert", "autopilot_start", "autopilot_end", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
                         "set_runtime_settings", "set_provider_policy", "checkpoint_resume",
                         "checkpoint_worktree_restore",
                         "set_execution",
@@ -176,6 +179,13 @@ def validate(kind: str, args: dict) -> list[str]:
         att = args.get("attachments") or []
         if len(att) > 4 or not all(isinstance(a, str) and re.fullmatch(r"[0-9a-f]{32}\.(png|jpg)", a) for a in att):
             errs.append("attachments: at most 4 ids from the attachment upload")
+    if kind == "autopilot_start":
+        if not args["mission"].strip() or len(args["mission"]) > MAX_TEXT:
+            errs.append(f"mission must be 1..{MAX_TEXT} characters")
+        if args["run_until"] not in ("back", "hours", "budget", "done"):  # orch.AUTOPILOT_KINDS
+            errs.append("run_until must be 'back', 'hours', 'budget' or 'done'")
+        if args["run_until"] == "hours" and not 1 <= args.get("hours", 0) <= 24:
+            errs.append("hours must be 1..24 for a timed run")
     if kind == "set_execution":
         if args["role"] not in ("principal", "worker"):
             errs.append("role must be 'principal' or 'worker'")
@@ -313,6 +323,13 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         mid = orch.deliver_owner_text(a["text"], a.get("mode", "message"), cmd["command_id"],
                                       attachments=a.get("attachments") or [])
         return "succeeded", {"message_id": mid, "delivery": "queued for the principal"}
+    if kind == "autopilot_start":
+        rec = orch.start_autopilot(a["mission"], a["run_until"], a.get("hours"), cmd["command_id"],
+                                   cmd.get("issued_by") or "owner")
+        return "succeeded", {"message_id": rec["message_id"], "until_epoch": rec["until_epoch"]}
+    if kind == "autopilot_end":
+        rec = orch.end_autopilot((a.get("reason") or "you are back")[:200], cmd.get("issued_by") or "owner")
+        return "succeeded", {"ended": rec is not None}
     if kind == "new_principal_session":
         cfg_file = orch.CONFIG
         data = orch.json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else {}

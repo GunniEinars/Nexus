@@ -151,6 +151,12 @@ export interface HonestStatus {
   blockers: StatusBlocker[];
   /** D178: what Resume acts on (the cause of the state, broadest first), with its label; null when nothing is stopped. */
   resume?: { target: ResumeTarget; label: string } | null;
+  /** D188: the active (or last) Autopilot run; null/absent when none or on an older API. */
+  autopilot?: AutopilotRun | null;
+}
+export interface AutopilotRun {
+  active: boolean; kind: RunUntil | null; limit: string; until_utc: string | null; started_utc: string | null;
+  ended_utc: string | null; end_reason: string | null;
 }
 export type ResumeTarget = "autonomy" | "project" | "principal_paused" | "principal_limit";
 

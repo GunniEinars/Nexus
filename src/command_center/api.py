@@ -452,6 +452,7 @@ class Backend:
         out = honest_status.status(now_epoch, principal=principal, workers=workers, gate=gate, limit=limit,
                                    paused=paused, stall=stall)
         out["blockers"] = stall.get("blockers", [])[:6]
+        out["autopilot"] = orch.autopilot_view(state)  # D188: the active (or last) Autopilot run
         return out
 
     def autopilot_preflight(self, pid: str, run_until: str | None, hours: str | None) -> dict:

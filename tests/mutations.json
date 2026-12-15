@@ -1003,6 +1003,26 @@
    "tests": [
     "tests/test_expiring_settings_wiring.py::test_a_temporary_setting_applies_and_reverts_by_itself"
    ]
+  },
+  {
+   "id": "autopilot-time-limit-ignored",
+   "guards": "a timed Autopilot run is ended by the supervisor when its time is up (D188)",
+   "file": "src/command_center/orch.py",
+   "old": "        if rec.get(\"active\") and rec.get(\"until_epoch\") and (now_epoch or time.time()) >= float(rec[\"until_epoch\"]):",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_autopilot_run.py::test_a_timed_run_starts_with_one_mission_and_ends_when_the_time_is_up"
+   ]
+  },
+  {
+   "id": "autopilot-start-not-owner-only",
+   "guards": "only the owner starts an Autopilot run (D188)",
+   "file": "src/command_center/commands.py",
+   "old": "\"dismiss_alert\", \"autopilot_start\", \"autopilot_end\", ",
+   "new": "\"dismiss_alert\", \"autopilot_end\", ",
+   "tests": [
+    "tests/test_autopilot_run.py::test_autopilot_is_the_owners_alone"
+   ]
   }
  ],
  "_equivalent": [
