@@ -30,7 +30,8 @@ def test_headings_dates_titles_bodies_answers_and_newest_first():
     assert set(result) == {"questions"}
     questions = result["questions"]
     assert [q["id"] for q in questions] == ["43", "42", "7"]
-    assert [set(q) for q in questions] == [{"id", "date", "title", "text", "answered"}] * 3
+    assert [set(q) for q in questions] == [
+        {"id", "date", "title", "text", "answered", "owner_only", "route_why"}] * 3
 
     newest, middle, oldest = questions
     assert newest == {
@@ -39,6 +40,8 @@ def test_headings_dates_titles_bodies_answers_and_newest_first():
         "title": "Raise the worker cap?",
         "text": "Two more workers would halve the night.\nNot before the credit top-up.",
         "answered": False,
+        "owner_only": True,
+        "route_why": "Only the owner decides billing, credits, spending and paid routes.",
     }
     assert middle["date"] == "2026-12-11"
     assert middle["title"] == "@git-diff-view/react is pinned but not installed"

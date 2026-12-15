@@ -3,7 +3,11 @@
 :func:`parse` returns exactly the ``OwnerQuestions`` shape the app declares in
 ``apps/desktop/src/api/bridge.ts``::
 
-    {"questions": [{"id": "42", "date": "2026-12-11", "title": "...", "text": "...", "answered": False}]}
+    {"questions": [{"id": "42", "date": "2026-12-11", "title": "...", "text": "...", "answered": False,
+                    "owner_only": True, "route_why": "..."}]}
+
+``owner_only`` and ``route_why`` come from :func:`escalation.classify` on the question's title plus its text; a
+question the classifier cannot be asked about fails towards the owner (``owner_only`` true).
 
 The file is Markdown written by the principal. A question starts at
 
@@ -49,6 +53,7 @@ from __future__ import annotations
 import re
 
 MAX_TEXT = 4000
+ROUTE_WHY_FALLBACK = "Not classified; shown to the owner."
 
 _HEADING_RE = re.compile(r"^##(?!#)[ \t]*#(?P<num>\d+)\b(?P<rest>.*)$")
 _NUMBER_HEADING_RE = re.compile(r"^##(?!#)[ \t]*(?P<num>\d+)\.[ \t]+(?P<title>.+?)[ \t]*$")
@@ -86,6 +91,16 @@ def _date_in(text: str) -> str | None:
     """The first ISO date in ``text``, or ``None``."""
     found = _DATE_RE.search(text)
     return found.group(0) if found is not None else None
+
+
+def _route(title: str, text: str) -> tuple[bool, str]:
+    """``(owner_only, route_why)`` from the escalation classifier, failing towards the owner."""
+    try:
+        import escalation
+        verdict = escalation.classify(f"{title}\n{text}")
+        return bool(verdict["owner_only"]), str(verdict["why"])
+    except Exception:  # noqa: BLE001 - an unavailable or failing classifier must never hide a question from the owner
+        return True, ROUTE_WHY_FALLBACK
 
 
 def _question(num: str, date: str | None, title: str, prefix: str = "") -> dict:
@@ -215,12 +230,16 @@ def parse(text: str) -> dict:
         extra = [paragraph for num, index, _last, paragraph in updates
                  if num == start["id"] and index > start["index"]]
         combined = "\n\n".join(part for part in [body, *extra] if part)
+        question_text = combined[:MAX_TEXT]
+        owner_only, route_why = _route(start["title"], question_text)
         questions.append({
             "id": start["id"],
             "date": start["date"],
             "title": start["title"],
-            "text": combined[:MAX_TEXT],
+            "text": question_text,
             "answered": any(num == start["id"] and index > start["index"] for index, num in mentions),
+            "owner_only": owner_only,
+            "route_why": route_why,
         })
 
     questions.sort(key=lambda question: _id_key(question["id"]), reverse=True)
