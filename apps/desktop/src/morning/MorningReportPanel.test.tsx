@@ -121,13 +121,22 @@ describe("MorningReportPanel sections", () => {
     expect(screen.getByText(NOTHING_REJECTED)).toBeTruthy();
     expect(screen.getByText(NO_USAGE)).toBeTruthy();
   });
+
+  it("never says \"Morning report\" in any visible text", async () => {
+    const { container } = render(<MorningReportPanel bridge={bridgeWith(report())} projectId={PROJECT} />);
+
+    expect(await screen.findByText("Unattended for 9.5 hours.")).toBeTruthy();
+    expect(screen.getByText("Handback report")).toBeTruthy();
+    expect(container.textContent).not.toMatch(/morning report/i);
+  });
 });
 
 describe("MorningReportPanel unavailable and failure states", () => {
-  it("shows a calm notice when an older NEXUS has no morning report route", async () => {
+  it("shows a calm notice when an older NEXUS has no handback report route", async () => {
     render(<MorningReportPanel bridge={bridgeWith(null)} projectId={PROJECT} />);
 
     expect(await screen.findByText(MORNING_REPORT_UNAVAILABLE)).toBeTruthy();
+    expect(screen.getByText("Handback reports need a newer NEXUS")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

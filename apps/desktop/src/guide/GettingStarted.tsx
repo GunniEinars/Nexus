@@ -89,7 +89,7 @@ export function GettingStarted(): JSX.Element {
       </Panel>
 
       <Panel title="The morning check">
-        <p>Mission Control's morning report tells you what happened while you were away:</p>
+        <p>Mission Control's handback report tells you what happened while you were away:</p>
         <ul>
           <li>What ran overnight, with the tests that passed.</li>
           <li>What was sent back for you to look at, and what was rejected or parked, with the reason.</li>
@@ -99,7 +99,7 @@ export function GettingStarted(): JSX.Element {
       </Panel>
 
       <Panel title="In the morning">
-        <p>Open Mission Control and read the morning report:</p>
+        <p>Open Mission Control and read the handback report:</p>
         <ul>
           <li>What was done, with the tests that passed.</li>
           <li>What was rejected or parked, and why.</li>
