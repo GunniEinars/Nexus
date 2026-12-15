@@ -13,7 +13,9 @@ reached limit in the fixed order ``deepseek_usd`` then ``principal_activations``
 not ended and its reason says so.
 
 A present but malformed number (boolean, NaN/infinity, negative, wrong type) fails closed: the budget cannot be
-read, so the run ends instead of spending without limit. Only the spent counters a configured limit needs are read.
+read, so the run ends instead of spending without limit. A spent counter that is missing for a configured limit also
+fails closed (an unmeasured counter must not let a run spend without limit); only the counters for configured limits
+are read, and a missing counter for an unconfigured limit is ignored.
 """
 from __future__ import annotations
 
@@ -95,8 +97,9 @@ def should_end(run: dict, spent: dict, limits: dict) -> dict:
     for key in _ORDER:
         if parsed[key] is None:
             continue
-        raw = spent[key] if key in spent else 0
-        number = _parse_spent(key, raw)
+        if key not in spent:
+            return _result(**_END)
+        number = _parse_spent(key, spent[key])
         if number is None:
             return _result(**_END)
         measured[key] = number

@@ -135,10 +135,25 @@ def test_malformed_spent_for_an_unconfigured_limit_is_ignored():
     assert result == {"end": False, "reason": ""}
 
 
-def test_a_missing_spent_counter_counts_as_zero():
-    assert autopilot_budget.should_end(run(), {}, limits(deepseek_usd=1.0)) == {"end": False, "reason": ""}
-    assert autopilot_budget.should_end(run(), {"deepseek_usd": 0.0},
-                                       limits(principal_activations=1)) == {"end": False, "reason": ""}
+def test_a_missing_spent_counter_for_a_configured_limit_fails_closed():
+    refused = {"end": True, "reason": "the run's budget could not be read"}
+    assert autopilot_budget.should_end(run(), {}, limits(deepseek_usd=1.0)) == refused
+    assert autopilot_budget.should_end(run(), {}, limits(principal_activations=1)) == refused
+    assert autopilot_budget.should_end(run(), {"deepseek_usd": 0.0}, limits(deepseek_usd=1.0,
+                                                                            principal_activations=1)) == refused
+    assert autopilot_budget.should_end(run(), {"principal_activations": 0},
+                                       limits(deepseek_usd=1.0, principal_activations=1)) == refused
+
+
+def test_a_missing_spent_counter_for_an_unconfigured_limit_is_ignored():
+    under = autopilot_budget.should_end(run(), {"principal_activations": 0}, limits(principal_activations=1))
+    assert under == {"end": False, "reason": ""}
+    reached = autopilot_budget.should_end(run(), {"principal_activations": 1}, limits(principal_activations=1))
+    assert reached == {"end": True, "reason": "the 1 principal activation is used"}
+    under_spend = autopilot_budget.should_end(run(), {"deepseek_usd": 0.0}, limits(deepseek_usd=1.0))
+    assert under_spend == {"end": False, "reason": ""}
+    reached_spend = autopilot_budget.should_end(run(), {"deepseek_usd": 1.0}, limits(deepseek_usd=1.0))
+    assert reached_spend == {"end": True, "reason": "the DeepSeek budget of $1.00 is spent"}
 
 
 def test_every_result_has_the_documented_shape():

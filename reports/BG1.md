@@ -14,18 +14,24 @@
     `"the 1 principal activation is used"`). When both limits are reached the reason names `deepseek_usd` first.
   - Malformed numbers in a present limit, or in a spent counter a configured limit needs (bool, NaN/infinity, negative,
     wrong type, non-dict `limits`/`spent`, explicit `None` spent value) fail closed with
-    `{"end": True, "reason": "the run's budget could not be read"}`.
-- Added `tests/test_autopilot_budget.py`: 14 tests covering the active budget run under and at both limits, each limit
+    `{"end": True, "reason": "the run's budget could not be read"}`. A spent counter that is absent from `spent` for a
+    configured limit also fails closed: an unmeasured counter must never let a run spend without limit.
+- Added `tests/test_autopilot_budget.py`: 15 tests covering the active budget run under and at both limits, each limit
   alone, reason order, zero limits, no-limit reason, non-budget/inactive/malformed runs, fail-closed limits and spent
-  values, malformed spent ignored for an unconfigured limit, missing spent counters counted as zero, and result shape.
+  values, malformed or missing spent counters ignored for an unconfigured limit, a missing spent counter for a
+  configured limit failing closed, and result shape.
 - Added `reports/BG1.md`.
 
 ## Decisions made alone
 
 - **Reason order:** `deepseek_usd` before `principal_activations`, matching the order the task lists in both `spent`
   and `limits` and its reason examples. This is documented in the module as the fixed order.
-- **Missing spent counter:** a key absent from the `spent` dict counts as `0` (same convention as `budget.py`), while a
-  present non-number or explicit `None` is malformed and fails closed.
+- **Missing spent counter (changed in fix 1):** originally a key absent from the `spent` dict counted as `0` following
+  `budget.py`; review 1 of `4e6253a` noted this was fail-open for a stop guard (an unmeasured counter would let a run
+  spend without limit). Now an absent counter for a configured limit fails closed with
+  `{"end": True, "reason": "the run's budget could not be read"}`, while an absent counter for an unconfigured limit is
+  still ignored and the other configured limit decides (D26 legitimate path). A present non-number or explicit `None`
+  remains malformed and fails closed.
 - **`principal_activations` type:** strictly `int` (not bool, not float such as `2.0`), since activations are a count;
   `deepseek_usd` accepts int or float.
 - **Non-dict `spent`/`limits`:** fail closed as malformed (including `None`), rather than being treated as empty.
@@ -41,7 +47,9 @@ All commands ran in the worktree on the final head unless noted.
   (pid 72112); ad-hoc tests wait for it (D144)". The guard was not bypassed; the command was retried after waiting.
 - First successful run on the pre-fix head: 1 failed, 13 passed in 0.30s, exit code 1 (the test expected non-dict
   `spent=None` to fail closed while the module still treated it as empty; fixed the module).
-- Final head: `python -m pytest -q tests/test_autopilot_budget.py` — **14 passed in 0.16s**, exit code 0 (the tool
+- First review head: `python -m pytest -q tests/test_autopilot_budget.py` — **14 passed in 0.16s**, exit code 0 (the tool
+  printed no failed, skipped or error counts).
+- Fix 1 head: `python -m pytest -q tests/test_autopilot_budget.py` — **15 passed in 0.20s**, exit code 0 (the tool
   printed no failed, skipped or error counts).
 
 ## Limitations and open questions
