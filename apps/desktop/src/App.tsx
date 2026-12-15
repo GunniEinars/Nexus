@@ -41,6 +41,7 @@ import { ReviewPanel } from "./review2/ReviewPanel";
 import { OwnerActionsPanel } from "./audit/OwnerActionsPanel";
 import { MorningView } from "./views/morning/MorningView";
 import { AutopilotScreen, type AutopilotPlan } from "./autopilot/AutopilotScreen";
+import { LastRunCard } from "./autopilot/LastRunCard";
 import { PrincipalSessionCard } from "./principal/PrincipalSessionCard";
 import { HonestStatusBar } from "./shell/status/HonestStatusBar";
 import type { HonestStatus, ResumeTarget } from "./api/bridge";
@@ -388,6 +389,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                         <button className="btn ghost" onClick={() => setEndConfirm(false)}>Keep running</button></>
                     : <button className="btn" onClick={() => setEndConfirm(true)}>I'm back</button>}
                 </div>}
+                <LastRunCard run={honest?.autopilot} />
                 <AutopilotScreen bridge={bridge} projectId={selected} onStart={startAutopilot} /></div>}
               {section === "morning" && <div className="page-body"><MorningView bridge={bridge} projectId={selected} snapshot={snap}
                 onAnswer={() => setSection("principal")} onOpen={(s) => setSection(s as typeof section)} /></div>}
