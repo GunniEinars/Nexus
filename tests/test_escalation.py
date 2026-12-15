@@ -125,9 +125,28 @@ def test_case_does_not_matter():
     assert_owner("can we DELETE the old data?", "delete")
 
 
-def test_routine_backup_push_stays_with_the_principal():
-    assert_principal("Should the supervisor run the routine backup push after the gate?")
-    assert_principal("Run the backup push now.")
+@pytest.mark.parametrize("question", [
+    "Do the routine backup push now?",
+    "Has the routine backup push run tonight?",
+    "Should the supervisor run the routine backup push after the gate?",
+    "Run the backup push now.",
+])
+def test_routine_backup_push_stays_with_the_principal(question):
+    assert_principal(question)
+
+
+@pytest.mark.parametrize("question", [
+    "Run the backup push to a new remote?",
+    "Should we force the backup push?",
+    "Do the routine backup push with --force?",
+    "Do the routine backup push with -f?",
+    "Should the routine backup push go to origin main?",
+    "Is the backup push deleting a remote branch?",
+    "Can the routine backup push include a tag?",
+    "Should the backup push go to https://example.invalid/repo.git?",
+])
+def test_exemption_breakers_keep_the_backup_push_owner_only(question):
+    assert_owner(question, "push")
 
 
 def test_any_other_push_still_needs_the_owner():
