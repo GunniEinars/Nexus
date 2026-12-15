@@ -1,0 +1,31 @@
+/* Autopilot screen (AP2): mission, run-until choice, preflight checklist. Tokens only. */
+.autopilot-screen { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-4);
+                    border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-panel);
+                    max-width: 720px; }
+.autopilot-screen h2 { font-size: var(--text-md); }
+.autopilot-field { font-weight: 600; color: var(--fg-strong); }
+.autopilot-mission { width: 100%; padding: var(--s-2) var(--s-3); border: 1px solid var(--line-strong);
+                     border-radius: var(--r-md); background: var(--bg-raised); resize: vertical; }
+.autopilot-run-until { display: flex; flex-wrap: wrap; gap: var(--s-3); border: 1px solid var(--line);
+                       border-radius: var(--r-md); padding: var(--s-2) var(--s-3); margin: 0; }
+.autopilot-run-until legend { font-size: var(--text-xs); color: var(--fg-muted); padding: 0 var(--s-1); }
+.autopilot-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.autopilot-hours { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.autopilot-hours input { width: 90px; padding: 4px var(--s-2); border: 1px solid var(--line-strong);
+                         border-radius: var(--r-sm); background: var(--bg-raised); }
+.autopilot-actions { display: flex; gap: var(--s-2); align-items: center; }
+.autopilot-unavailable { font-style: italic; }
+.autopilot-preflight { display: flex; flex-direction: column; gap: var(--s-2); }
+.autopilot-problem-summary { font-weight: 600; margin: 0; }
+.autopilot-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column;
+                   gap: var(--s-1); }
+.autopilot-item { display: flex; align-items: baseline; gap: var(--s-2); padding: var(--s-1) var(--s-2);
+                  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-raised); }
+.autopilot-item-marker { font-weight: 700; flex: none; width: 1.2em; text-align: center; }
+.autopilot-item-ok .autopilot-item-marker { color: var(--emerald); }
+.autopilot-item-warn .autopilot-item-marker { color: var(--amber); }
+.autopilot-item-fail .autopilot-item-marker { color: var(--rose); }
+.autopilot-item-fail { border-color: color-mix(in srgb, var(--rose) 45%, var(--line)); }
+.autopilot-item-label { font-weight: 600; }
+.autopilot-item-detail { font-size: var(--text-xs); }
+.autopilot-started { font-weight: 600; margin: 0; }
