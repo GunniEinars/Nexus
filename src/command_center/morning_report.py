@@ -11,7 +11,10 @@
   reason;
 * ``usage`` -- :func:`usage_report.summarize` over ``<state_dir>/dcc.sqlite3`` for the same window;
 * ``hours_unattended`` -- hours between ``since_utc`` and the newest event in the store, or ``None`` when the store
-  is missing, empty or unreadable.
+  is missing, empty or unreadable;
+* ``autopilot`` -- optional (plan section 7.2, D188): ``None`` when no run record is given, otherwise the run from
+  ``orch.autopilot_view`` summarised in one plain-English line. It is omitted when the caller does not pass the
+  optional input at all, so the existing report shape and behaviour are unchanged for callers that never use it.
 
 Read-only and content-free. This module reads ``tasks.json`` (the supervisor's own export) and one number from the
 event store (the newest ``observed_at_utc``); the store is opened through a read-only URI (``mode=ro``) so nothing
@@ -59,6 +62,7 @@ _TEST_OK_RE = re.compile(r"\b(?:pass(?:ed)?|green)\b", re.IGNORECASE)
 _SEPARATOR_RE = re.compile(r"[-_/.\s]+")
 
 _MAX_NOTE = 300
+_UNSET = object()
 
 
 def _parse_instant(value: object) -> datetime | None:
@@ -205,7 +209,44 @@ def _hours_unattended(db_path: Path, since: datetime | None) -> float | None:
     return round(max(0.0, (latest - since).total_seconds() / 3600.0), 3)
 
 
-def build(state_dir: Path, since_utc: str) -> dict:
+def _optional_text(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
+def _autopilot_section(run: object) -> dict | None:
+    """The report's Autopilot section: ``None`` for no run, else the view fields plus one plain-English summary."""
+    if run is None:
+        return None
+    if not isinstance(run, dict):
+        return None
+    active = bool(run.get("active"))
+    limit = _optional_text(run.get("limit")) or ""
+    started_utc = _optional_text(run.get("started_utc"))
+    ended_utc = _optional_text(run.get("ended_utc"))
+    end_reason = _optional_text(run.get("end_reason"))
+    if active:
+        summary = (f"Autopilot is still running until {limit}." if limit
+                   else "Autopilot is still running (run limit not recorded).")
+    elif end_reason:
+        summary = (f"Autopilot ran until {end_reason} ({limit})." if limit
+                   else f"Autopilot ran until {end_reason} (run limit not recorded).")
+    else:
+        summary = (f"Autopilot ended (reason not recorded; limit: {limit})." if limit
+                   else "Autopilot ended (reason and run limit not recorded).")
+    return {
+        "active": active,
+        "limit": limit,
+        "started_utc": started_utc,
+        "ended_utc": ended_utc,
+        "end_reason": end_reason,
+        "summary": summary,
+    }
+
+
+def build(state_dir: Path, since_utc: str, autopilot: object = _UNSET) -> dict:
     """Assemble the morning report for one project state folder and one window start (see the module docstring)."""
     state_dir = Path(state_dir)
     label = since_utc if isinstance(since_utc, str) else ""
@@ -240,7 +281,7 @@ def build(state_dir: Path, since_utc: str) -> dict:
                 (rejected if category == "rejected" else parked).append({"task": task_id, "reason": reason})
 
     usage = _usage_report(state_dir / "dcc.sqlite3", since_utc)
-    return {
+    report = {
         "since_utc": label,
         "done": done,
         "rejected": rejected,
@@ -248,3 +289,6 @@ def build(state_dir: Path, since_utc: str) -> dict:
         "usage": usage,
         "hours_unattended": _hours_unattended(state_dir / "dcc.sqlite3", since),
     }
+    if autopilot is not _UNSET:
+        report["autopilot"] = _autopilot_section(autopilot)
+    return report
