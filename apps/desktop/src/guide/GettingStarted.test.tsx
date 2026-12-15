@@ -17,6 +17,7 @@ const SECTION_HEADINGS = [
   "In the morning",
   "Keeping NEXUS up to date",
   "If something looks wrong",
+  "Known limits (Dec 2026)",
 ];
 
 function text(): string {
@@ -144,5 +145,18 @@ describe("GettingStarted", () => {
     expect(body).toMatch(/attention items on Mission Control/);
     expect(body).toMatch(/Pause all autonomy/);
     expect(body).toMatch(/Service health/);
+  });
+
+  it("lists the known limits", () => {
+    const body = text();
+    expect(body).toMatch(/NEXUS is in its trial period; the owner decides when it is ready/);
+    expect(body).toMatch(/Laptop sleep during a run is handled by tests only so far; keep the computer plugged in for overnight runs/);
+    expect(body).toMatch(/Autopilot run ending at "the goal is done" relies on the principal's judgement/);
+    expect(body).toMatch(/"a number of hours", "I'm back" and "the budget is spent" end by themselves/);
+    expect(body).toMatch(/OpenRouter and Google keys can be stored, but those routes stay off until you enable them; DeepSeek is the worker provider/);
+    expect(body).toMatch(/The phone route \(the same app over Tailscale\) is not available yet/);
+    expect(body).toMatch(/Android builds are signed automatically with your debug key; installing on the phone and the head unit stays yours/);
+    expect(body).toMatch(/Costs are estimates unless marked measured; DeepSeek's off-peak half price is applied from its published windows/);
+    expect(body).toMatch(/Pushing to GitHub always asks you first; NEXUS never pushes on its own/);
   });
 });

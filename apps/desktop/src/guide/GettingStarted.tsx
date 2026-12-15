@@ -124,6 +124,19 @@ export function GettingStarted(): JSX.Element {
           <li>Open Settings → Service health to see what is running.</li>
         </ul>
       </Panel>
+
+      <Panel title="Known limits (Dec 2026)">
+        <ul>
+          <li>NEXUS is in its trial period; the owner decides when it is ready.</li>
+          <li>Laptop sleep during a run is handled by tests only so far; keep the computer plugged in for overnight runs.</li>
+          <li>An Autopilot run ending at "the goal is done" relies on the principal's judgement; "a number of hours", "I'm back" and "the budget is spent" end by themselves.</li>
+          <li>OpenRouter and Google keys can be stored, but those routes stay off until you enable them; DeepSeek is the worker provider.</li>
+          <li>The phone route (the same app over Tailscale) is not available yet.</li>
+          <li>Android builds are signed automatically with your debug key; installing on the phone and the head unit stays yours.</li>
+          <li>Costs are estimates unless marked measured; DeepSeek's off-peak half price is applied from its published windows.</li>
+          <li>Pushing to GitHub always asks you first; NEXUS never pushes on its own.</li>
+        </ul>
+      </Panel>
     </div>
   );
 }
