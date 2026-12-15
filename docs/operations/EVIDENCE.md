@@ -2211,3 +2211,9 @@ clean, cargo 15.
   output `AndroidControl-nexus-builds/cp13-proof/app-debug-signed.apk`, SHA-256
   `20b128d832bc61ae514f3e32485ab0998b87ec6f7e5e6ea4d87a0c5a37ebad20`; logged in `~/.dcc/signing/signing.jsonl`.
   The command path through the installed runtime follows after update window 2.
+
+## 2026-12-15 (Tue evening) — DeepSeek model check (D193)
+
+- `dcc provider model deepseek` at 22:59:27 UTC: requested `deepseek-flash`, answered model `deepseek-flash`,
+  system fingerprint `73542ed2c8053d571c85d712aa4ac397`, no error. The API does not name V4.1-Flash-1214; the
+  fingerprint is recorded as the build identity from now on.

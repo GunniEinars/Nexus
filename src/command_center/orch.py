@@ -2015,6 +2015,9 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     prev = {k: task.get(k) for k in ("state", "attempts", "run_record", "started", "started_epoch")}
     task.update(state="RUNNING", attempts=attempt, runner_pid=0, runner_start=None, run_record=str(run_rec),
                 started=now(), started_epoch=time.time(), dispatch_pending=True)
+    probe = provider_model_receipt(task.get("model") or config().get("model"))
+    if probe:
+        task["provider_model"] = probe  # D193: which build answered the alias (DeepSeek's fingerprint), in the receipt
     if persist is not None:
         persist()
     try:
@@ -3839,6 +3842,22 @@ def execute_android_sign(apk_rel: str, label: str, by: str) -> tuple[str, dict]:
         return "rejected", {"error": rec["refused"], "cert_sha256": rec["cert_sha256"]}
     return "succeeded", {"output": rec["output"], "output_sha256": rec["output_sha256"],
                          "cert_sha256": rec["cert_sha256"], "install": "USB, KDE Connect or the file manager"}
+
+
+def provider_model_receipt(model: str | None) -> dict | None:
+    """D193: the launcher's last DeepSeek model check (key-free file) for a deepseek/* worker model: the alias DeepSeek
+    reports, its system fingerprint and when it was checked. None for other providers or when never checked."""
+    if not str(model or "").startswith("deepseek/"):
+        return None
+    root = _data_root()
+    try:
+        rec = json.loads((Path(root) / "providers" / "deepseek-model.json").read_text(encoding="utf-8")) if root else {}
+    except (OSError, ValueError):
+        return None
+    if not rec.get("system_fingerprint"):
+        return None
+    return {"alias": rec.get("answered_model"), "system_fingerprint": rec.get("system_fingerprint"),
+            "checked_utc": rec.get("checked_utc")}
 
 
 WORK_PROFILE_FILE = "WORK_PROFILE.json"

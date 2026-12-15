@@ -4503,3 +4503,16 @@ never silently using a possibly wrong base.
 - **Automatic.** The principal requests signing after a build passes (no hand step); installing on the phone and head
   unit stays the owner's (USB, KDE Connect, file manager).
 - **Tests and mutations.** `tests/test_apksign.py`. Mutations `apk-delivered-without-owner-cert`, `worker-may-sign`.
+
+## D193 — Which DeepSeek build answers: the launcher's model check, recorded in each worker receipt
+
+- **Finding (15 Dec).** Neither Kilo's events nor DeepSeek's own API name the concrete version: both report the
+  alias `deepseek-flash`. What identifies the serving build is DeepSeek's `system_fingerprint`
+  (`73542ed2c8053d571c85d712aa4ac397` at 22:59 UTC on 15 Dec, when DeepSeek states the alias is served by
+  V4.1-Flash-1214).
+- **What.** `dcc provider model deepseek` (launcher only; the API process never loads keys, R22GO) sends one chat
+  request (one output token) with the owner's stored key and keeps only the reported alias, the fingerprint and the
+  time in `<data root>/providers/deepseek-model.json`; the key never enters the result, the file or an error. Each
+  dispatched deepseek worker records that check on its task (`provider_model`), so a later fingerprint change shows
+  the build changed.
+- **Tests.** `tests/test_model_probe.py` (no key in output, including a failing call; the receipt).
