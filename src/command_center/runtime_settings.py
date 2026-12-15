@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 try:
@@ -101,16 +102,78 @@ def _check(key: str, value, spec: dict) -> str | None:
     return f"{key}: unsupported type"
 
 
-def validate(settings) -> list[str]:
+def _is_expiring(value) -> bool:
+    return (isinstance(value, dict) and set(value) <= {"value", "expires_utc", "revert_to"}
+            and "value" in value and "expires_utc" in value)
+
+
+def _parse_utc(text) -> datetime | None:
+    if not isinstance(text, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        return None
+    return moment.astimezone(timezone.utc)
+
+
+def split_expiring(values: dict) -> tuple[dict, dict]:
+    """Split settings into (plain, expiring). Plain values pass through unchanged; an expiring envelope
+    `{"value": v, "expires_utc": iso, "revert_to": v?}` yields its bare `value` in plain and
+    `{"expires_utc", "revert_to"}` (revert_to None when absent) in expiring."""
+    plain, expiring = {}, {}
+    for k, v in values.items():
+        if _is_expiring(v):
+            plain[k] = v["value"]
+            expiring[k] = {"expires_utc": v["expires_utc"], "revert_to": v.get("revert_to")}
+        else:
+            plain[k] = v
+    return plain, expiring
+
+
+def due_reverts(expiring: dict, now: datetime) -> dict:
+    """Keys whose `expires_utc` <= now, mapped to their `revert_to` (None means the default)."""
+    now = now if now.tzinfo is not None and now.utcoffset() is not None else now.replace(tzinfo=timezone.utc)
+    out = {}
+    for k, entry in (expiring or {}).items():
+        moment = _parse_utc(entry.get("expires_utc")) if isinstance(entry, dict) else None
+        if moment is not None and moment <= now.astimezone(timezone.utc):
+            out[k] = entry.get("revert_to")
+    return out
+
+
+def validate(settings, now: datetime | None = None) -> list[str]:
     if not isinstance(settings, dict) or not settings:
         return ["settings must be a non-empty object of setting -> value"]
     if len(settings) > len(REGISTRY):
         return ["too many settings in one command"]
+    if now is None:
+        now = datetime.now(timezone.utc)
     errs = []
     for k, v in settings.items():
         spec = REGISTRY.get(k)
         if spec is None:
             errs.append(f"{k!r} is not an owner-adjustable runtime setting")
+            continue
+        if _is_expiring(v):
+            why = _check(k, v["value"], spec)
+            if why:
+                errs.append(why)
+                continue
+            if "revert_to" in v:
+                why = _check(k, v["revert_to"], spec)
+                if why:
+                    errs.append(why)
+                    continue
+            moment = _parse_utc(v["expires_utc"])
+            if moment is None:
+                errs.append(f"{k}: expires_utc must be an aware UTC ISO-8601 datetime")
+                continue
+            if moment <= (now if now.tzinfo is not None and now.utcoffset() is not None
+                          else now.replace(tzinfo=timezone.utc)).astimezone(timezone.utc):
+                errs.append(f"{k}: expires_utc must be in the future")
             continue
         why = _check(k, v, spec)
         if why:
