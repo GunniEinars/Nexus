@@ -4450,3 +4450,28 @@ never silently using a possibly wrong base.
 - **Tests and mutations.** `tests/test_autopilot_run.py` (timed run starts and ends, "back" not ended by time and
   ended by I'm back, validation, owner-only); App tests (Start sends `autopilot_start`; the active run and the
   confirmed I'm back). Mutations `autopilot-time-limit-ignored`, `autopilot-start-not-owner-only`.
+
+## D189 — Process-aware worker stall detection (R11 required; FINAL_PUSH item 3)
+
+- **What.** Each tick the stall check also looks at every RUNNING worker: when it has written no event for
+  `worker_stall_minutes` (owner setting, default 30) and its process tree uses no CPU (proc_activity, N10), it is
+  **stalled**. The owner gets one action alert ("Worker stalled: ...; open Runs to cancel and retry"), the principal
+  is woken by a `worker_stalled` trigger to decide on cancel and retry, and the blocker shows in the honest status. A
+  silent but busy worker (a long test run) is not stalled. Nothing is cancelled automatically: D34 keeps the only
+  automatic cancellation. Progress comes from the event store's timestamps, never from transcript contents.
+- **R11** (a stuck worker is detected, shown and its cancel recommended) is now a required scenario test.
+- **Tests and mutations.** `tests/test_worker_stall.py`, R11 in `tests/test_ready_scenarios.py`. Mutations
+  `worker-stall-ignores-cpu`, `worker-stall-never-detected`.
+
+## D190 — "While I'm working" switch, a project worker cap as an owner setting, the problem-report channel
+
+- **Decided by the principal (owner's FINAL_PUSH order: "everything else is yours to decide").** `max_workers`
+  becomes an owner runtime setting (1–8; the computer-wide cap still applies), so the daytime profile can keep the
+  laptop usable.
+- **What.** Owner-only `set_work_profile`: "working" for 1–12 hours sets one worker and parks the principal at 70% of
+  the weekly allowance, as temporary settings that revert by themselves (D186); "away" puts them back at once. The
+  honest status carries the active profile (`work_profile`). Owner-only `report_problem` keeps the owner's problem
+  reports in `<data root>/friction/problems.jsonl` for the principal to triage and the Handback report to list (the
+  CP9 friction channel). Owner questions carry `owner_only` / `route_why` from OQ1/WR1.
+- **Tests and mutations.** `tests/test_work_profile_wiring.py`. Mutations `work-profile-not-owner-only`,
+  `work-profile-away-restores-nothing`.

@@ -45,3 +45,10 @@ The app alert "revert-temporary-settings" says the same. Then read `docs/status/
 ## Held
 
 - R03: on hold again. The owner asked why; answer on Monday.
+
+## Addendum 2026-12-15 (Tue, 02:45 UTC)
+
+The night of 14–15 Dec is written up in `docs/status/HANDBACK_2026-12-15.md` (what landed with evidence, what went
+wrong, cost, what to try first, what is left with dates). Canonical `main` holds D183–D188 and the integrations of
+DS1, A2, AH1, DC1, IA1, AP1, ES1, TB1, AP2, HB1, LS1, WS1 and AP3; the full gate passed. The installed app is still
+e06f3c8; the update waits for the owner (Tue, with the owner watching), then the three remaining Resume states.

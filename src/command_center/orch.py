@@ -32,7 +32,7 @@ import subprocess
 import sys
 import time
 from ctypes import wintypes
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -95,7 +95,7 @@ SCOPE_HOLDING = {"RUNNING", "CONTINUE", "RETRY_WAIT", "WORKER_DONE", "WORKER_STO
 TRIGGER_KINDS = {"worker_done", "worker_stopped", "worker_failed", "dispatch_failed", "supervisor_error",
                  "worker_overrun", "owner_instruction", "auth_route_mismatch", "task_cancelled",
                  "goal_continue", "gate_finished",
-                 "principal_limit_resumed", "autopilot_ended"}  # D53 G3; D115; D159; D188  # orphan_detected is informational
+                 "principal_limit_resumed", "autopilot_ended", "worker_stalled"}  # D53 G3; D115; D159; D188  # orphan_detected is informational
 
 
 def now() -> str:
@@ -3772,6 +3772,71 @@ def autopilot_view(state_dir: Path) -> dict | None:
             "limit": autopilot_until_text(rec.get("kind"), rec.get("hours"), rec.get("until_epoch"))}
 
 
+WORK_PROFILE_FILE = "WORK_PROFILE.json"
+
+
+def apply_work_profile(name: str, hours: int | None, by: str) -> dict:
+    """D190 (plan item 8): "working" applies the daytime profile (one worker, the principal stops at 70% weekly) as
+    temporary settings that revert by themselves after `hours` (D186); "away" puts the profile's settings back now."""
+    import runtime_settings
+    import work_profile
+    f = STATE / EXPIRING_SETTINGS
+    if name == "away":
+        try:
+            pending = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        except (OSError, ValueError):
+            pending = {}
+        keys = [k for k in work_profile.PROFILES["working"] if k in pending]
+        data = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+        for k in keys:
+            v = pending.pop(k).get("revert_to")
+            if v is None:
+                data.pop(k, None)
+            else:
+                data[k] = v
+        write_json_atomic(CONFIG, data)
+        write_json_atomic(f, pending)
+        (STATE / WORK_PROFILE_FILE).unlink(missing_ok=True)
+        emit("work_profile_changed", "OWNER", profile="away", keys=",".join(keys))
+        return {"profile": "away", "restored": keys}
+    until = datetime.now(timezone.utc) + timedelta(hours=int(hours or 8))
+    payload = work_profile.profile_settings(name, until, config())
+    errs = runtime_settings.validate(payload, allow_expiring=True)
+    if errs:
+        raise ValueError("; ".join(errs))
+    plain, expiring = runtime_settings.split_expiring(payload)
+    runtime_settings.apply(CONFIG, plain, config())
+    record_expiring_settings(plain, expiring)
+    rec = {"profile": name, "until_utc": until.strftime("%Y-%m-%dT%H:%M:%SZ"), "by": by,
+           "describe": work_profile.describe(name)}
+    write_json_atomic(STATE / WORK_PROFILE_FILE, rec)
+    emit("work_profile_changed", "OWNER", profile=name, until_utc=rec["until_utc"])
+    return rec
+
+
+def work_profile_view(state_dir: Path) -> dict | None:
+    """D190: the active profile as the app shows it (read-only), or None once it has expired or ended."""
+    try:
+        rec = json.loads((Path(state_dir) / WORK_PROFILE_FILE).read_text(encoding="utf-8"))
+        until = datetime.fromisoformat(str(rec.get("until_utc")).replace("Z", "+00:00"))
+    except (OSError, ValueError, TypeError):
+        return None
+    return rec if until > datetime.now(timezone.utc) else None
+
+
+def record_problem(text: str, by: str) -> str:
+    """D190 (CP9 friction channel): the owner's problem report, kept under <data root>/friction/ for the principal to
+    triage and the Handback report to list. Returns the report id."""
+    root = _data_root() or STATE
+    d = Path(root) / "friction"
+    d.mkdir(parents=True, exist_ok=True)
+    rid = f"P{int(time.time() * 1000)}"
+    with (d / "problems.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"id": rid, "utc": now(), "project": project_id(), "by": by, "text": text}) + "\n")
+    emit("problem_reported", "OWNER", report_id=rid, chars=len(text))
+    return rid
+
+
 EXPIRING_SETTINGS = "settings-expiring.json"
 
 
@@ -3817,6 +3882,79 @@ def revert_expired_settings(now_utc: datetime | None = None) -> dict:
         return {}
 
 
+def _last_task_event_epoch(tid: str) -> float | None:
+    """D189: when the task last produced an event (the event store's timestamp column only, never contents)."""
+    db = STATE / "dcc.sqlite3"
+    if not db.exists():
+        return None
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=2)
+        try:
+            row = con.execute("select max(recorded_at_utc) from events where task_id = ?", (tid,)).fetchone()
+        finally:
+            con.close()
+        return datetime.fromisoformat(str(row[0]).replace("Z", "+00:00")).timestamp() if row and row[0] else None
+    except Exception:  # noqa: BLE001 - a busy or old store means "unknown", never a crash
+        return None
+
+
+def worker_stalls(tasks: dict, cfg: dict, now_epoch: float, fallback_epoch: float | None = None) -> list[dict]:
+    """D189 (R11, process-aware stall detection): a RUNNING worker that has written no event for
+    `worker_stall_minutes` and whose process tree uses no CPU is stalled. A silent but busy worker (a long test run)
+    is not (proc_activity). Nothing is cancelled here: cancelling and retrying is recommended to the principal and
+    the owner (D34 keeps the only automatic cancellation)."""
+    limit_s = 60 * int(cfg.get("worker_stall_minutes", 30))
+    out = []
+    for tid, t in tasks.items():
+        if not isinstance(t, dict) or t.get("state") != "RUNNING":
+            continue
+        marks = [m for m in (t.get("started_epoch"), _last_task_event_epoch(tid)) if m]
+        last = max(marks) if marks else (fallback_epoch or now_epoch)
+        quiet = now_epoch - float(last)
+        if quiet < limit_s:
+            continue
+        busy = False
+        pid = t.get("runner_pid")
+        if pid and alive(pid, t.get("runner_start")):
+            try:
+                import proc_activity
+                busy = bool(proc_activity.busy(int(pid), window_s=2.0, min_cpu_s=0.2).get("busy"))
+            except Exception:  # noqa: BLE001 - cannot measure: report it (the owner decides), never hide it
+                busy = False
+        if busy:
+            continue
+        out.append({"task": tid, "who_must_act": "principal", "waits_for": "worker stalled",
+                    "detail": f"{tid} has shown no output and no CPU activity for {int(quiet // 60)} min; "
+                              "cancel and retry is recommended"})
+    return out
+
+
+def report_worker_stalls(stalled: list[dict]) -> None:
+    """D189: one action alert per project while any worker is stalled (cleared when none is), and one
+    `worker_stalled` trigger per stalled task so the principal decides on cancel and retry."""
+    try:
+        import alerts
+        root = _data_root()
+        if root is None:
+            return
+        stall_id = f"worker-stalled-{project_id()}"[:64]
+        active = {a["id"] for a in alerts.active(root)}
+        if stalled:
+            if stall_id not in active:
+                names = ", ".join(b["task"] for b in stalled[:5])
+                alerts.raise_alert(root, stall_id, f"{project_id()}: Worker stalled: {names}\n"
+                                              + "; ".join(b["detail"] for b in stalled[:3])
+                                              + ". Open Runs to cancel and retry.", severity="action",
+                                   project=project_id())
+                for b in stalled:
+                    emit("worker_stalled", b["task"], detail=b["detail"][:300])
+        elif stall_id in active:
+            alerts.clear(root, stall_id)
+    except Exception:  # noqa: BLE001 - reporting must never break the tick
+        pass
+
+
 def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict | None:
     """D174 (no silent stalls, plan item 1): when work waits and nobody acts for `stall_alert_minutes`, raise one
     owner alert naming each blocker and who must act; clear it as soon as something moves. Raised once (not every
@@ -3832,6 +3970,9 @@ def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict 
                       "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
         res = stall_watch.blockers(view, now_epoch, quiet_after_s=60 * int(cfg.get("stall_alert_minutes", 10)),
                                    **facts)
+        stalled = worker_stalls(tasks, cfg, now_epoch, facts.get("last_progress_epoch"))
+        res["blockers"] = stalled + list(res.get("blockers") or [])
+        report_worker_stalls(stalled)
         root, aid = _data_root(), _stuck_alert_id()
         active = {a["id"] for a in alerts.active(root)} if root else set()
         if res["stuck"]:

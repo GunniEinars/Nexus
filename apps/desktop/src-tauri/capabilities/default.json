@@ -9,6 +9,7 @@
     "core:default",
     "allow-api-get",
     "allow-api-post-command",
+    "allow-api-post-attachment",
     "allow-api-remote-confirm",
     "allow-api-preview-control",
     "allow-dcc-control",

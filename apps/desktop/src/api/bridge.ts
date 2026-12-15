@@ -133,7 +133,9 @@ export interface MorningReport {
 }
 /** `GET /v1/projects/{id}/owner-decisions` (read-only): the questions the principal parked for the owner
  *  (`<state>/owner-decisions.md`), newest first. `answered` when a later answer names the question. */
-export interface OwnerQuestion { id: string; date: string | null; title: string; text: string; answered: boolean }
+export interface OwnerQuestion { id: string; date: string | null; title: string; text: string; answered: boolean;
+  /** D190 (OQ1/WR1): true when only the owner can decide it; `route_why` says why in plain words. Absent = older API. */
+  owner_only?: boolean; route_why?: string }
 export interface OwnerQuestions { questions: OwnerQuestion[] }
 /** `GET /v1/owner-actions` (read-only): the owner's own actions from the app (merge, push, account switch, project
  *  setup), newest first, at most 200; the audit trail `<data root>/owner-actions.jsonl`. */
@@ -153,6 +155,8 @@ export interface HonestStatus {
   resume?: { target: ResumeTarget; label: string } | null;
   /** D188: the active (or last) Autopilot run; null/absent when none or on an older API. */
   autopilot?: AutopilotRun | null;
+  /** D190: the "While I'm working" profile while it is on; null/absent otherwise or on an older API. */
+  work_profile?: { profile: "working"; until_utc: string; describe: string } | null;
 }
 export interface AutopilotRun {
   active: boolean; kind: RunUntil | null; limit: string; until_utc: string | null; started_utc: string | null;

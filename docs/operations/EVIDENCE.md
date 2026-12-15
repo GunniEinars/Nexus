@@ -2185,3 +2185,20 @@ clean, cargo 15.
   is not the overall saving.
 - **Strength of evidence.** Two runs per case is too few to call the slimmed principal better. The supported claim is
   **no worse**: it caught every planted defect and accepted the clean control.
+
+## 2026-12-15 (Tue evening) — Update window 1, rollback proof, the three Resume states in the installed app
+
+- **Update** to runtime `0c4aecd851b3` (canonical 0c4aecd, full gate passed 15 Dec 03:44): every step done; start
+  check "opened, loaded and reached the local API (4 projects) in 5 s, then closed cleanly"; Start-menu shortcut only
+  (no desktop shortcut, D180, confirmed by the owner).
+- **Rollback proof:** rollback to `e06f3c88de52` (start check passed, 2 s), then rollback again to `0c4aecd851b3`
+  (start check passed, 2 s). NEXUS ends on 0c4aecd.
+- **Resume states, each pressed by the owner in the installed app (dcc-auto):**
+  - all autonomy paused (paused by the update window) → "Resume all autonomy": audit `resume` by owner 22:25:25 UTC;
+  - this project paused (`orch dcc-auto pause`) → "Resume this project": command `resume`, issued by desktop,
+    22:27:43, succeeded;
+  - principal paused (`set_activation_allowance {paused: true}`) → "Resume the principal": command
+    `set_activation_allowance {paused: false}`, issued by desktop, 22:30:09, succeeded.
+  - With the limit park proven on 14 Dec, all four Resume causes are proven in the installed app.
+- **DeepSeek key** stored by the owner in NEXUS (Settings → Security → Service keys) at 21:00:51; launcher balance
+  check answered USD 14.25 at 21:01:44 (the owner confirmed the figure after a top-up).

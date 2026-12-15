@@ -453,6 +453,7 @@ class Backend:
                                    paused=paused, stall=stall)
         out["blockers"] = stall.get("blockers", [])[:6]
         out["autopilot"] = orch.autopilot_view(state)  # D188: the active (or last) Autopilot run
+        out["work_profile"] = orch.work_profile_view(state)  # D190: "While I'm working" when on
         return out
 
     def autopilot_preflight(self, pid: str, run_until: str | None, hours: str | None) -> dict:
