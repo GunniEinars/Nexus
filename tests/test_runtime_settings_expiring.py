@@ -27,6 +27,17 @@ def test_plain_settings_validate_exactly_as_before():
     assert rs.validate([]) == ["settings must be a non-empty object of setting -> value"]
 
 
+def test_default_validate_still_refuses_expiring_envelopes_as_wrong_typed_values():
+    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": FUTURE}}, now=NOW) == [
+        "max_auto_retries must be a whole number from 0 to 10"]
+    assert rs.validate({"auto_architect": {"value": True, "expires_utc": FUTURE}}) == [
+        "auto_architect must be true or false"]
+    assert rs.validate({"retry_backoff_seconds": {"value": [60], "expires_utc": FUTURE}}) == [
+        "retry_backoff_seconds must be 1..10 whole numbers from 10 to 86400"]
+    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": FUTURE}}, allow_expiring=False) == [
+        "max_auto_retries must be a whole number from 0 to 10"]
+
+
 def test_expiring_form_is_valid():
     settings = {
         "max_auto_retries": {"value": 5, "expires_utc": FUTURE},
@@ -34,35 +45,36 @@ def test_expiring_form_is_valid():
         "network_probe_hosts": {"value": {"openrouter": "example.com:443"}, "expires_utc": FUTURE,
                                 "revert_to": {"openrouter": "other.example:443"}},
     }
-    assert rs.validate(settings, now=NOW) == []
-    assert rs.validate({"max_auto_retries": {"value": 1, "expires_utc": FUTURE_Z}}, now=NOW) == []
+    assert rs.validate(settings, now=NOW, allow_expiring=True) == []
+    assert rs.validate({"max_auto_retries": {"value": 1, "expires_utc": FUTURE_Z}}, now=NOW,
+                       allow_expiring=True) == []
 
 
 def test_expiring_form_bad_inner_value_or_revert_to_is_refused():
-    assert rs.validate({"max_auto_retries": {"value": 11, "expires_utc": FUTURE}}, now=NOW) == [
-        "max_auto_retries must be a whole number from 0 to 10"]
-    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": FUTURE, "revert_to": 99}}, now=NOW) == [
-        "max_auto_retries must be a whole number from 0 to 10"]
-    assert rs.validate({"auto_architect": {"value": True, "expires_utc": FUTURE, "revert_to": "no"}}, now=NOW) == [
-        "auto_architect must be true or false"]
+    assert rs.validate({"max_auto_retries": {"value": 11, "expires_utc": FUTURE}}, now=NOW,
+                       allow_expiring=True) == ["max_auto_retries must be a whole number from 0 to 10"]
+    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": FUTURE, "revert_to": 99}}, now=NOW,
+                       allow_expiring=True) == ["max_auto_retries must be a whole number from 0 to 10"]
+    assert rs.validate({"auto_architect": {"value": True, "expires_utc": FUTURE, "revert_to": "no"}}, now=NOW,
+                       allow_expiring=True) == ["auto_architect must be true or false"]
 
 
 def test_expiring_form_past_or_malformed_expires_utc_is_refused():
-    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": PAST}}, now=NOW) == [
-        "max_auto_retries: expires_utc must be in the future"]
-    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": NOW.isoformat()}}, now=NOW) == [
-        "max_auto_retries: expires_utc must be in the future"]
-    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": "not-a-date"}}, now=NOW) == [
-        "max_auto_retries: expires_utc must be an aware UTC ISO-8601 datetime"]
-    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": 12345}}, now=NOW) == [
-        "max_auto_retries: expires_utc must be an aware UTC ISO-8601 datetime"]
+    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": PAST}}, now=NOW,
+                       allow_expiring=True) == ["max_auto_retries: expires_utc must be in the future"]
+    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": NOW.isoformat()}}, now=NOW,
+                       allow_expiring=True) == ["max_auto_retries: expires_utc must be in the future"]
+    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": "not-a-date"}}, now=NOW,
+                       allow_expiring=True) == ["max_auto_retries: expires_utc must be an aware UTC ISO-8601 datetime"]
+    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": 12345}}, now=NOW,
+                       allow_expiring=True) == ["max_auto_retries: expires_utc must be an aware UTC ISO-8601 datetime"]
 
 
 def test_naive_expires_utc_is_refused():
     naive = (NOW + timedelta(hours=1)).replace(tzinfo=None).isoformat()
-    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": naive}}, now=NOW) == [
-        "max_auto_retries: expires_utc must be an aware UTC ISO-8601 datetime"]
-    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": naive}}) == [
+    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": naive}}, now=NOW,
+                       allow_expiring=True) == ["max_auto_retries: expires_utc must be an aware UTC ISO-8601 datetime"]
+    assert rs.validate({"max_auto_retries": {"value": 5, "expires_utc": naive}}, allow_expiring=True) == [
         "max_auto_retries: expires_utc must be an aware UTC ISO-8601 datetime"]
 
 
@@ -102,6 +114,6 @@ def test_split_then_validate_and_expiry_roundtrip():
     values = {"stall_seconds": {"value": 600, "expires_utc": FUTURE, "revert_to": 300}}
     plain, expiring = rs.split_expiring(values)
     assert rs.validate(plain, now=NOW) == []
-    assert rs.validate(values, now=NOW) == []
+    assert rs.validate(values, now=NOW, allow_expiring=True) == []
     assert rs.due_reverts(expiring, NOW) == {}
     assert rs.due_reverts(expiring, NOW + timedelta(hours=2)) == {"stall_seconds": 300}

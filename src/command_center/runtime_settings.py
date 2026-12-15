@@ -144,7 +144,7 @@ def due_reverts(expiring: dict, now: datetime) -> dict:
     return out
 
 
-def validate(settings, now: datetime | None = None) -> list[str]:
+def validate(settings, now: datetime | None = None, *, allow_expiring: bool = False) -> list[str]:
     if not isinstance(settings, dict) or not settings:
         return ["settings must be a non-empty object of setting -> value"]
     if len(settings) > len(REGISTRY):
@@ -157,7 +157,7 @@ def validate(settings, now: datetime | None = None) -> list[str]:
         if spec is None:
             errs.append(f"{k!r} is not an owner-adjustable runtime setting")
             continue
-        if _is_expiring(v):
+        if allow_expiring and _is_expiring(v):
             why = _check(k, v["value"], spec)
             if why:
                 errs.append(why)

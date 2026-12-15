@@ -52,3 +52,21 @@ first raw-alias run reported 4 failed, 8 passed: 3 existing subprocess-spawning 
 
 - `apply()` still writes whatever it is given; supervisor wiring (writing only plain values and reverting due keys
   via `due_reverts`) is intentionally left to the principal.
+
+## Fix 1
+
+- `validate(settings, now=None, *, allow_expiring=False)`: the default (`False`, what `commands.py` uses) no longer
+  recognises the expiring envelope, so it falls through to `_check` and is refused with the exact same wrong-type
+  message as before this task (e.g. `max_auto_retries must be a whole number from 0 to 10`). Only
+  `allow_expiring=True` enables envelope validation; `split_expiring`, `due_reverts` and `apply()` are unchanged.
+- Tests updated: added `test_default_validate_still_refuses_expiring_envelopes_as_wrong_typed_values` covering int,
+  bool and int_list keys plus an explicit `allow_expiring=False`; the existing expiring-form tests now pass
+  `allow_expiring=True` and still cover valid envelopes, bad inner value/`revert_to`, past/equal/malformed and naive
+  `expires_utc`. Plain-value D26 cases are unchanged.
+- Commands run (final head of fix 1):
+  - `python -m pytest -q tests/test_runtime_settings_expiring.py tests/test_runtime_settings.py` (raw WindowsApps
+    alias in the sandbox): 3 failed, 10 passed, exit code 1 — only the 3 existing tests that spawn
+    `sys.executable` failed with `FileNotFoundError` due to the sandbox `USERPROFILE` alias defect; all 9 tests in
+    `test_runtime_settings_expiring.py` passed.
+  - `$env:Path = "C:\Users\goe\.nexus-agents\dcc-auto\ES1\bin;$env:Path"; python -m pytest -q tests/test_runtime_settings_expiring.py tests/test_runtime_settings.py`
+    → 13 passed, 0 failed, exit code 0.
