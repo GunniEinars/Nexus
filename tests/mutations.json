@@ -1084,6 +1084,26 @@
    "tests": [
     "tests/test_autopilot_run.py::test_a_budget_run_ends_when_its_principal_wake_ups_are_used"
    ]
+  },
+  {
+   "id": "apk-delivered-without-owner-cert",
+   "guards": "a signed build is delivered only with the owner's certificate (D192, CP13)",
+   "file": "src/command_center/apksign.py",
+   "old": "\"cert_sha256\": digest, \"ok\": digest.startswith(expected_prefix)}",
+   "new": "\"cert_sha256\": digest, \"ok\": True}",
+   "tests": [
+    "tests/test_apksign.py::test_a_build_without_the_owners_certificate_is_not_delivered"
+   ]
+  },
+  {
+   "id": "worker-may-sign",
+   "guards": "a worker can never submit the signing command (D192, CP13)",
+   "file": "src/command_center/orch.py",
+   "old": "        if agent == \"worker\" and ns.kind in commands.WORKER_REFUSED:",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_apksign.py::test_a_worker_may_not_submit_the_signing_command"
+   ]
   }
  ],
  "_equivalent": [

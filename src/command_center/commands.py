@@ -58,6 +58,8 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # D190: the "While I'm working" profile for N hours ("away" restores now); the owner's problem report (CP9)
     "set_work_profile": {"profile": (str, True), "hours": (int, False)},
     "report_problem": {"text": (str, True)},
+    # D192 (CP13): NEXUS's trusted code signs a built APK with the owner's debug key; owner or principal, never a worker
+    "android_sign": {"apk": (str, True), "label": (str, True)},
     # D113 (BILLMODES): a provider's usage policy (mode, billing mechanism, models, limits, pricing, budgets) in
     # <data root>/providers.json. Owner-only and desktop-only (not in any gateway tier): enabling paid inference is the
     # owner's financial decision (D14); principals and workers are refused.
@@ -105,6 +107,8 @@ def _validate_annotations(anns) -> list[str]:
             errs.append(f"annotation {i}: text must be a string of at most 1000 characters")
     return errs
 
+#: D192: commands a managed worker may never submit (the keystore and signing stay with NEXUS's trusted code).
+WORKER_REFUSED = frozenset({"android_sign"})
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
 OWNER_ONLY = frozenset({"resume_principal", "dismiss_alert", "autopilot_start", "autopilot_end", "set_work_profile", "report_problem", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
@@ -351,6 +355,10 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         except ValueError as exc:
             return "rejected", {"error": str(exc)}
         return "succeeded", rec
+    if kind == "android_sign":
+        if cmd.get("issued_by") == "worker":  # D192: defence in depth behind the submit-time refusal
+            return "rejected", {"error": "a worker may not sign builds"}
+        return orch.execute_android_sign(a["apk"], a["label"], cmd.get("issued_by") or "owner")
     if kind == "report_problem":
         return "succeeded", {"report_id": orch.record_problem(a["text"].strip(), cmd.get("issued_by") or "owner"),
                              "note": "kept for the principal and listed in the Handback report"}

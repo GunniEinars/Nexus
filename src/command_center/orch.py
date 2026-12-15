@@ -3806,6 +3806,41 @@ def autopilot_view(state_dir: Path) -> dict | None:
             "limit": autopilot_until_text(rec.get("kind"), rec.get("hours"), rec.get("until_epoch"))}
 
 
+def execute_android_sign(apk_rel: str, label: str, by: str) -> tuple[str, dict]:
+    """D192 (CP13): sign `apk_rel` (inside this project's repository) with the owner's debug key into
+    `<repo>-builds/<label>/`, refuse delivery without the owner's certificate (owner alert), log hashes only."""
+    import apksign
+    tc = config().get("low_toolchain") or {}
+    try:
+        sdk = Path(os.path.expandvars(os.path.expanduser(str(tc.get("android_sdk") or ""))))
+        java_home = Path(os.path.expandvars(os.path.expanduser(str(tc.get("java_home") or ""))))
+        java = java_home / "bin" / ("java.exe" if sys.platform == "win32" else "java")
+        if not tc.get("android_sdk") or not java.is_file():
+            raise apksign.SignError("This project has no Android SDK and Java configured (low_toolchain).")
+        apk = apksign.resolve_apk(Path(S.repo), apk_rel)
+        out = apksign.output_path(Path(S.repo), label, apk)
+        rec = apksign.sign(apk, out, java=java, jar=apksign.find_apksigner(sdk),
+                           keystore=Path.home() / ".android" / "debug.keystore")
+    except apksign.SignError as exc:
+        return "rejected", {"error": str(exc)}
+    rec.update(project=project_id(), label=label, by=by)
+    apksign.log(_data_root() or STATE, rec)
+    emit("apk_signed" if rec["ok"] else "apk_signing_refused", "SUPERVISOR", label=label,
+         cert=rec["cert_sha256"][:16], output_sha256=rec.get("output_sha256"))
+    if not rec["ok"]:
+        try:
+            import alerts
+            alerts.raise_alert(_data_root(), f"signing-{project_id()}"[:64],
+                               f"{project_id()}: Signing refused, not the owner's certificate\nThe signed build "
+                               f"{label} does not carry your certificate, so it was not delivered.",
+                               severity="action", project=project_id())
+        except Exception:  # noqa: BLE001
+            pass
+        return "rejected", {"error": rec["refused"], "cert_sha256": rec["cert_sha256"]}
+    return "succeeded", {"output": rec["output"], "output_sha256": rec["output_sha256"],
+                         "cert_sha256": rec["cert_sha256"], "install": "USB, KDE Connect or the file manager"}
+
+
 WORK_PROFILE_FILE = "WORK_PROFILE.json"
 
 
@@ -5010,6 +5045,8 @@ def main(argv: list[str] | None = None) -> None:
         if agent and ns.kind in commands.OWNER_ONLY:
             raise SystemExit(f"refusing: {ns.kind} is an owner decision and cannot be submitted from a managed "
                              f"{agent} (D72)")
+        if agent == "worker" and ns.kind in commands.WORKER_REFUSED:
+            raise SystemExit(f"refusing: {ns.kind} is never available to a worker (D192)")
         r = st.submit_command(ns.id or str(uuid.uuid4()), ns.kind, args, agent or "cli")
         print(json.dumps({k: r[k] for k in ("command_id", "kind", "state", "duplicate")}))
     elif ns.cmd == "mission":

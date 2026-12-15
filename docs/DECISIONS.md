@@ -4488,3 +4488,18 @@ never silently using a possibly wrong base.
   owner no longer needs Trae or the terminal for the principal.
 - **Tests and mutation.** `tests/test_autopilot_run.py` (budget end, bounded limits); App test for the controls.
   Mutation `autopilot-budget-never-ends`.
+
+## D192 — CP13: automatic Android signing by NEXUS's trusted code (Mission 2 stage 0)
+
+- **What.** The command `android_sign {apk, label}` (owner or NEXUS's principal; a worker is refused at submit and at
+  execution) runs in the supervisor at the owner's integrity level. `apksign` signs the APK (a path inside the
+  project's repository) with the owner's debug key through the SDK's `apksigner.jar` and the project's JDK (no
+  console window; the debug-key passwords, Android's published defaults, go through the environment, never a command
+  line), verifies the signed APK's certificate against the owner's pinned SHA-256
+  `d4bcf96fa9964e55bb4eafeb9e817417ded51e36be0c47c52b0b339f88151d4f`, and delivers
+  `<repo>-builds/<label>/<name>-signed.apk` only on a match. A mismatch is refused with an owner alert. Each signing
+  is logged in `<data root>/signing/signing.jsonl` with input and output hashes and the certificate digest only.
+  Workers keep their own `ANDROID_USER_HOME` (D153), so the keystore never enters a worker's folder or environment.
+- **Automatic.** The principal requests signing after a build passes (no hand step); installing on the phone and head
+  unit stays the owner's (USB, KDE Connect, file manager).
+- **Tests and mutations.** `tests/test_apksign.py`. Mutations `apk-delivered-without-owner-cert`, `worker-may-sign`.
