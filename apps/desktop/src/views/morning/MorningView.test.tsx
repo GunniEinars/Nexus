@@ -80,10 +80,10 @@ describe("MorningView", () => {
 
     const headings = Array.from(document.querySelectorAll(".morning-view h2"))
       .map((heading) => heading.textContent);
-    expect(headings).toEqual(["Waiting on you", "Questions waiting for you", "Morning report"]);
+    expect(headings).toEqual(["Waiting on you", "Questions waiting for you", "Handback report"]);
 
     const review = screen.getByRole("button", { name: "Review and merge" });
-    const night = screen.getByRole("heading", { name: "Morning report" });
+    const night = screen.getByRole("heading", { name: "Handback report" });
     expect(night.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -108,7 +108,7 @@ describe("MorningView", () => {
     show(bridge);
 
     expect(await screen.findByText("Some checks need a newer NEXUS")).toBeTruthy();
-    expect(await screen.findByText("Morning reports need a newer NEXUS")).toBeTruthy();
+    expect(await screen.findByText("Handback reports need a newer NEXUS")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(await screen.findByText("Questions waiting for you need a newer NEXUS")).toBeTruthy();
   });

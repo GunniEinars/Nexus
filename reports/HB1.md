@@ -37,6 +37,28 @@ Run in `apps/desktop` on the final head (tests count includes the new test):
 - `npm test -- src/morning --fsModuleCache=false` — **Test Files 1 passed (1); Tests 7 passed (7)**; exit code 0.
 - `npx tsc --noEmit` — passed with no output; exit code 0.
 
+## Fix 1 (widened scope)
+
+The original rename missed test expectations in another view and two sentences in the guide. Changes:
+
+- `apps/desktop/src/views/morning/MorningView.test.tsx`: expected heading updated to "Handback report" (both the
+  heading list and the role query) and the older-route notice updated to "Handback reports need a newer NEXUS".
+  Nothing else in the file changed.
+- `apps/desktop/src/guide/GettingStarted.tsx`: only the two sentences that named the report now say "handback
+  report" ("Mission Control's handback report tells you…" and "read the handback report:").
+- `apps/desktop/src/guide/GettingStarted.test.tsx`: the two matching regexes now expect "handback report".
+
+Commands run in `apps/desktop` for fix 1:
+
+- `npm test -- src/morning src/views/morning src/guide --fsModuleCache=false` — **Test Files 3 passed (3); Tests 25
+  passed (25)**; exit code 0.
+- `npx tsc --noEmit` — passed with no output; exit code 0.
+
+Grep of `apps/desktop/src` for "morning report" (case-insensitive) after the changes found only: comments in
+`MorningReportPanel.tsx`, `MorningReportPanel.test.tsx`, `MorningView.tsx`, and `MorningView.test.tsx`, plus the
+assertion in `MorningReportPanel.test.tsx` that checks the panel never says it. No other owner-visible text or test
+expectation uses the old name.
+
 ## Limitations / open questions
 
 - The plain `npm test -- src/morning` could not start under the restricted account due to the shared Vitest cache
