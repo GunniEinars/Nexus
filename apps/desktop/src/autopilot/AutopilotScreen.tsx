@@ -13,6 +13,8 @@ export interface AutopilotPlan {
   mission: string;
   runUntil: RunUntil;
   hours?: number;
+  budgetUsd?: number;
+  maxActivations?: number;
 }
 
 const RUN_UNTIL_OPTIONS: { value: RunUntil; label: string }[] = [
@@ -43,16 +45,23 @@ const ITEM_STATE_LABEL: Record<PreflightItem["state"], string> = {
 export const DEFAULT_HOURS = 8;
 export const MIN_HOURS = 1;
 export const MAX_HOURS = 24;
+export const DEFAULT_BUDGET_USD = 2;
+export const MIN_BUDGET_USD = 0.5;
+export const MAX_BUDGET_USD = 15;
+export const BUDGET_STEP_USD = 0.5;
+export const DEFAULT_MAX_ACTIVATIONS = 20;
+export const MIN_ACTIVATIONS = 1;
+export const MAX_ACTIVATIONS = 100;
 
 /** The chosen "Run until" in words for the confirmation question. */
-function choicePhrase(runUntil: RunUntil, hours: number): string {
+function choicePhrase(runUntil: RunUntil, hours: number, budgetUsd: number, maxActivations: number): string {
   switch (runUntil) {
     case "back":
       return "I'm back";
     case "hours":
       return `${hours} hours`;
     case "budget":
-      return "the budget is spent";
+      return `$${budgetUsd.toFixed(2)} of DeepSeek or ${maxActivations} principal wake-ups are used`;
     case "done":
       return "the goal is done";
   }
@@ -65,6 +74,20 @@ function parseHours(text: string): number | null {
   return value >= MIN_HOURS && value <= MAX_HOURS ? value : null;
 }
 
+function parseBudget(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isFinite(value) && value >= MIN_BUDGET_USD && value <= MAX_BUDGET_USD ? value : null;
+}
+
+function parseActivations(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return value >= MIN_ACTIVATIONS && value <= MAX_ACTIVATIONS ? value : null;
+}
+
 export function AutopilotScreen({ bridge, projectId, onStart }: {
   bridge: Bridge;
   projectId: string;
@@ -73,6 +96,8 @@ export function AutopilotScreen({ bridge, projectId, onStart }: {
   const [mission, setMission] = useState("");
   const [runUntil, setRunUntil] = useState<RunUntil>("back");
   const [hoursText, setHoursText] = useState(String(DEFAULT_HOURS));
+  const [budgetText, setBudgetText] = useState(DEFAULT_BUDGET_USD.toFixed(2));
+  const [activationsText, setActivationsText] = useState(String(DEFAULT_MAX_ACTIVATIONS));
   const [checking, setChecking] = useState(false);
   const [preflight, setPreflight] = useState<AutopilotPreflight | null>(null);
   const [unavailable, setUnavailable] = useState(false);
@@ -86,6 +111,9 @@ export function AutopilotScreen({ bridge, projectId, onStart }: {
 
   const hours = parseHours(hoursText);
   const hoursValid = runUntil !== "hours" || hours !== null;
+  const budgetUsd = parseBudget(budgetText);
+  const maxActivations = parseActivations(activationsText);
+  const budgetValid = runUntil !== "budget" || (budgetUsd !== null && maxActivations !== null);
 
   function clearCheck() {
     requestSeq.current += 1;
@@ -113,8 +141,18 @@ export function AutopilotScreen({ bridge, projectId, onStart }: {
     clearCheck();
   }
 
+  function changeBudget(value: string) {
+    setBudgetText(value);
+    clearCheck();
+  }
+
+  function changeActivations(value: string) {
+    setActivationsText(value);
+    clearCheck();
+  }
+
   async function check() {
-    if (!hoursValid) return;
+    if (!hoursValid || !budgetValid) return;
     const seq = ++requestSeq.current;
     setChecking(true);
     setPreflight(null);
@@ -146,11 +184,13 @@ export function AutopilotScreen({ bridge, projectId, onStart }: {
     }
   }
 
-  const canStart = preflight !== null && preflight.ok && mission.trim().length > 0 && !checking && !starting;
+  const canStart = preflight !== null && preflight.ok && mission.trim().length > 0 && hoursValid && budgetValid
+    && !checking && !starting;
 
   async function confirmStart() {
     if (!canStart || startGuard.current) return;
     if (runUntil === "hours" && hours === null) return;
+    if (runUntil === "budget" && (budgetUsd === null || maxActivations === null)) return;
     startGuard.current = true;
     setStarting(true);
     setStartError(null);
@@ -158,6 +198,8 @@ export function AutopilotScreen({ bridge, projectId, onStart }: {
       mission: mission.trim(),
       runUntil,
       ...(runUntil === "hours" && hours !== null ? { hours } : {}),
+      ...(runUntil === "budget" && budgetUsd !== null && maxActivations !== null
+        ? { budgetUsd, maxActivations } : {}),
     };
     try {
       await onStart(plan);
@@ -174,6 +216,8 @@ export function AutopilotScreen({ bridge, projectId, onStart }: {
 
   const failures = preflight ? preflight.items.filter((item) => item.state === "fail").length : 0;
   const chosenHours = hours ?? DEFAULT_HOURS;
+  const chosenBudget = budgetUsd ?? DEFAULT_BUDGET_USD;
+  const chosenActivations = maxActivations ?? DEFAULT_MAX_ACTIVATIONS;
 
   return (
     <section className="autopilot-screen" aria-label="Autopilot">
@@ -220,8 +264,44 @@ export function AutopilotScreen({ bridge, projectId, onStart }: {
         </div>
       )}
 
+      {runUntil === "budget" && (
+        <div className="autopilot-budget">
+          <div className="autopilot-budget-field">
+            <label htmlFor="autopilot-budget">DeepSeek budget (USD)</label>
+            <input
+              id="autopilot-budget"
+              type="number"
+              min={MIN_BUDGET_USD}
+              max={MAX_BUDGET_USD}
+              step={BUDGET_STEP_USD}
+              value={budgetText}
+              onChange={(e) => changeBudget(e.target.value)}
+            />
+          </div>
+          <div className="autopilot-budget-field">
+            <label htmlFor="autopilot-activations">Principal wake-ups</label>
+            <input
+              id="autopilot-activations"
+              type="number"
+              min={MIN_ACTIVATIONS}
+              max={MAX_ACTIVATIONS}
+              step={1}
+              value={activationsText}
+              onChange={(e) => changeActivations(e.target.value)}
+            />
+          </div>
+          {(budgetUsd === null || maxActivations === null) && (
+            <p className="error" role="alert">
+              {budgetUsd === null
+                ? "Enter a DeepSeek budget from $0.50 to $15.00."
+                : "Enter a whole number of principal wake-ups from 1 to 100."}
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="autopilot-actions">
-        <button className="btn" onClick={() => void check()} disabled={checking || !hoursValid}>
+        <button className="btn" onClick={() => void check()} disabled={checking || !hoursValid || !budgetValid}>
           {checking ? "Checking…" : "Check before starting"}
         </button>
       </div>
@@ -273,7 +353,7 @@ export function AutopilotScreen({ bridge, projectId, onStart }: {
 
       {confirming && canStart && (
         <div className="confirm" role="alertdialog" aria-label="Confirm Autopilot start">
-          <p>Start Autopilot until {choicePhrase(runUntil, chosenHours)}?</p>
+          <p>Start Autopilot until {choicePhrase(runUntil, chosenHours, chosenBudget, chosenActivations)}?</p>
           <button
             className="btn primary"
             onClick={() => void confirmStart()}
