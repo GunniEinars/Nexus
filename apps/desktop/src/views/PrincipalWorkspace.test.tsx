@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeBridge } from "../api/bridge";
 import type { CommandKind, ConversationItem, ConversationPage, DccEvent, Goal, GoalsInfo, Snapshot } from "../api/types";
@@ -47,7 +47,11 @@ function setup(opts: {
   const submit = vi.fn(async (kind: CommandKind, args?: Record<string, unknown>) => { calls.push({ kind, args }); });
   const utils = render(<PrincipalWorkspace bridge={bridge} projectId="p1" snapshot={{ ...baseSnap, ...opts.snap }} liveTick={0}
                                            submit={submit} events={opts.events ?? []} />);
-  return { ...utils, calls, submit };
+  return { ...utils, calls, submit, bridge };
+}
+
+function pngFile(name = "shot.png") {
+  return new File(["IMAGEDATA"], name, { type: "image/png" });
 }
 
 function fillGoalForm(title = "Ship it", outcome = "It ships") {
@@ -327,6 +331,56 @@ describe("principal workspace (Signal 2)", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send the goal mission again" })); });
     expect(submit.mock.calls.map((c) => c[0])).toEqual(["owner_message"]);
     expect(submit.mock.calls[0][1]).toEqual(missionArgs);
+  });
+
+  it("sends no attachments key when no image is attached", async () => {
+    const { calls } = setup();
+    const ta = screen.getByLabelText("Message to the principal");
+    fireEvent.change(ta, { target: { value: "plain message" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+    expect(calls).toEqual([{ kind: "owner_message", args: { text: "plain message", mode: "message" } }]);
+    expect("attachments" in (calls[0].args ?? {})).toBe(false);
+  });
+
+  it("attaches images to an owner message and clears them after a successful send", async () => {
+    const { calls, bridge } = setup();
+    const input = screen.getByLabelText("Choose image files") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [pngFile()] } });
+    expect(await screen.findByRole("img", { name: "Attached image preview" })).toBeTruthy();
+    await waitFor(() => expect(bridge.data.uploads ?? []).toHaveLength(1));
+    const id = `${String(0).padStart(32, "0")}.png`;
+
+    // Plan mode carries images too.
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    const ta = screen.getByLabelText("Message to the principal");
+    fireEvent.change(ta, { target: { value: "look at this" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+    expect(calls).toEqual([{ kind: "owner_message", args: { text: "look at this", mode: "plan", attachments: [id] } }]);
+    expect(screen.queryByRole("img", { name: "Attached image preview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  it("keeps attached images and the text after a failed send", async () => {
+    const bridge = new FakeBridge({ projects: [], snapshots: {}, events: {} });
+    const submit = vi.fn(async () => { throw new Error("API unreachable"); });
+    render(<PrincipalWorkspace bridge={bridge} projectId="p1" snapshot={baseSnap} liveTick={0} submit={submit} />);
+    const input = screen.getByLabelText("Choose image files") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [pngFile("keep.png")] } });
+    await waitFor(() => expect(bridge.data.uploads ?? []).toHaveLength(1));
+    const ta = screen.getByLabelText("Message to the principal") as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "try again" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Send/ })); });
+    expect(screen.getByText(/Not sent: .*API unreachable/)).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Attached image preview" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+    expect(ta.value).toBe("try again");
+  });
+
+  it("offers no image attachment control in goal mode", () => {
+    setup();
+    expect(screen.getByRole("button", { name: "Attach image" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Goal" }));
+    expect(screen.queryByRole("button", { name: "Attach image" })).toBeNull();
   });
 
   it("keeps the text and says so when sending fails", async () => {
