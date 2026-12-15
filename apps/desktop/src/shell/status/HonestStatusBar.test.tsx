@@ -103,42 +103,53 @@ describe("HonestStatusBar", () => {
   it("asks for confirmation before Resume and then calls onResume", async () => {
     const onResume = vi.fn();
     render(<HonestStatusBar
-      bridge={bridgeWith(status({ state: "parked", headline: "Parked until 09:00 UTC (usage limit)" }))}
+      bridge={bridgeWith(status({ state: "parked", headline: "Parked until 09:00 UTC (usage limit)",
+        resume: { target: "principal_limit", label: "Lift the limit park now" } }))}
       projectId={PROJECT}
       onResume={onResume}
     />);
 
     expect(await screen.findByText("Parked until 09:00 UTC (usage limit)")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lift the limit park now" }));
     expect(onResume).not.toHaveBeenCalled();
 
     const dialog = screen.getByRole("alertdialog", { name: "Confirm resume" });
-    expect(dialog.textContent).toContain("Resume this project now?");
+    expect(dialog.textContent).toContain("Lift the limit park now?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onResume).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lift the limit park now" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lift the limit park now" }));
     fireEvent.click(within(screen.getByRole("alertdialog", { name: "Confirm resume" }))
       .getByRole("button", { name: "Confirm resume" }));
     expect(onResume).toHaveBeenCalledTimes(1);
+    expect(onResume).toHaveBeenCalledWith("principal_limit");   // D178: the cause, never a fixed action
   });
 
-  it("offers Resume only when parked or stuck", async () => {
+  it("offers Resume only when the status names a cause to resume (D178)", async () => {
     const working = render(<HonestStatusBar
       bridge={bridgeWith(status({ state: "working", headline: "Working: 1 worker(s)" }))}
       projectId={PROJECT}
     />);
     await screen.findByText("Working: 1 worker(s)");
-    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
     working.unmount();
 
-    render(<HonestStatusBar
+    const stuck = render(<HonestStatusBar
       bridge={bridgeWith(status({ state: "stuck", headline: "Stuck: nothing has moved for 5 min" }))}
       projectId={PROJECT}
     />);
     await screen.findByText("Stuck: nothing has moved for 5 min");
-    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();          // stuck with nothing paused: someone must act, no Resume
+    stuck.unmount();
+
+    render(<HonestStatusBar
+      bridge={bridgeWith(status({ state: "parked", headline: "Paused by you (update)",
+        resume: { target: "autonomy", label: "Resume all autonomy" } }))}
+      projectId={PROJECT}
+    />);
+    await screen.findByText("Paused by you (update)");
+    expect(screen.getByRole("button", { name: "Resume all autonomy" })).toBeTruthy();
   });
 
   it("shows a calm one-line notice when an older NEXUS has no status route", async () => {

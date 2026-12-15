@@ -122,7 +122,8 @@ def keeper_pass(data_root: Path) -> dict:
         out[g] = c
         if c["failed"]:
             alerts.raise_alert(data_root, f"labels-{g}", f"A Low-integrity read protection ({g}) could not be applied "
-                                                          f"to {c['failed']} folder(s); NEXUS keeps retrying (D154).")
+                                                          f"to {c['failed']} folder(s); NEXUS keeps retrying (D154).",
+                               severity="action")
         else:
             alerts.clear(data_root, f"labels-{g}")
     return out

@@ -22,7 +22,7 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     "set_task_state": {"task": (str, True), "state": (str, True), "note": (str, False)},
     "cancel_task": {"task": (str, True), "reason": (str, False)},
     "cancel_principal": {"reason": (str, False)},
-    "owner_message": {"text": (str, True), "mode": (str, False)},
+    "owner_message": {"text": (str, True), "mode": (str, False), "attachments": (list, False)},
     "approve": {"scope": (str, True), "detail": (str, False), "files": (list, False), "record": (str, False)},
     # D129 (DECIDE8 §5): the PRINCIPAL's own acceptance of a write-scope violation, recorded as such (never the owner
     # channel under general permission). Needs the exact files and a numbered DECISIONS record.
@@ -49,6 +49,8 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # D117 (SETUI): owner-adjustable runtime settings from runtime_settings.REGISTRY; applied on the next tick
     "set_runtime_settings": {"settings": (dict, True), "reason": (str, False)},
     "resume_principal": {"reason": (str, False)},
+    # D184: the owner dismisses an info alert (alerts.dismiss refuses warning/action/stopped: they clear with their cause)
+    "dismiss_alert": {"id": (str, True)},
     # D113 (BILLMODES): a provider's usage policy (mode, billing mechanism, models, limits, pricing, budgets) in
     # <data root>/providers.json. Owner-only and desktop-only (not in any gateway tier): enabling paid inference is the
     # owner's financial decision (D14); principals and workers are refused.
@@ -98,7 +100,7 @@ def _validate_annotations(anns) -> list[str]:
 
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
-OWNER_ONLY = frozenset({"resume_principal", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
+OWNER_ONLY = frozenset({"resume_principal", "dismiss_alert", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
                         "set_runtime_settings", "set_provider_policy", "checkpoint_resume",
                         "checkpoint_worktree_restore",
                         "set_execution",
@@ -171,6 +173,9 @@ def validate(kind: str, args: dict) -> list[str]:
             errs.append(f"text must be 1..{MAX_TEXT} characters")
         if args.get("mode", "message") not in ("message", "mission", "plan"):
             errs.append("mode must be 'message', 'mission' or 'plan'")
+        att = args.get("attachments") or []
+        if len(att) > 4 or not all(isinstance(a, str) and re.fullmatch(r"[0-9a-f]{32}\.(png|jpg)", a) for a in att):
+            errs.append("attachments: at most 4 ids from the attachment upload")
     if kind == "set_execution":
         if args["role"] not in ("principal", "worker"):
             errs.append("role must be 'principal' or 'worker'")
@@ -305,7 +310,8 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         res = orch.request_principal_cancel(a.get("reason", "owner request"))
         return ("succeeded" if res.get("accepted") else "rejected"), res
     if kind == "owner_message":
-        mid = orch.deliver_owner_text(a["text"], a.get("mode", "message"), cmd["command_id"])
+        mid = orch.deliver_owner_text(a["text"], a.get("mode", "message"), cmd["command_id"],
+                                      attachments=a.get("attachments") or [])
         return "succeeded", {"message_id": mid, "delivery": "queued for the principal"}
     if kind == "new_principal_session":
         cfg_file = orch.CONFIG
@@ -377,6 +383,14 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         return "succeeded", {"resumed": bool(lifted), "was": (lifted or {}).get("type"),
                              "note": "the principal wakes on the next tick if work is waiting" if lifted
                              else "the principal was not parked"}
+    if kind == "dismiss_alert":
+        import alerts
+        try:
+            ok = alerts.dismiss(orch._data_root(), a["id"])
+        except ValueError:
+            ok = False
+        return ("succeeded", {"dismissed": True}) if ok else (
+            "rejected", {"error": "only an information alert can be dismissed; the others clear when their cause is gone"})
     if kind == "checkpoint_create":
         return orch.execute_checkpoint_command(cmd, tasks)
     if kind in ("checkpoint_resume", "checkpoint_worktree_restore"):

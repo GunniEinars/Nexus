@@ -4281,3 +4281,120 @@ never silently using a possibly wrong base.
   check.
 - **Tests.** Route tests for a parked project with waiting work (not "ready", queue with a time) and for idle; S5's
   unit tests.
+
+## D176 — Owner alerts on the desktop while the app is closed; the honest status in the app (plan items 1–2)
+
+- **Desktop.** The keeper checks owner alerts once a minute. While the app is closed (the D162 exit watch), each new
+  alert occurrence becomes one Windows notification (`desknotify`, S3): the text goes only through an environment
+  variable, never argv or the script; at most 3 per pass; each (alert, count) once. Windows PowerShell is called by
+  its absolute path: the first real toast failed with WinError 2 from a process without System32 on its PATH. A real
+  test toast was shown on the owner's desktop on 14 Dec (exit 0). With the app open, its banners show the alerts.
+- **App.** The honest status bar (S6) sits on Mission Control and Principal: one state with a colour, who is working
+  (model, kind, account), up to three blockers with who must act, and a confirmed **Resume** that sends the owner
+  command `resume_principal` (D173). Mission Control uses the honest headline (never "ready" while work waits), and
+  Start a mission queues ("Will start at …") or asks first.
+- **Tests.** `tests/test_keeper_notify.py`; desknotify's tests; the whole-app wiring test. Mutation:
+  `desktop-alerts-never-sent`.
+
+## D177 — NEXUS may develop work projects; provider data use is accepted (owner, 14 Dec)
+
+- **Decision (owner).** NEXUS will also develop the owner's work projects. Their code may go to the providers the owner
+  uses (DeepSeek, Claude and others). The owner accepts that providers may use submitted data; it is not a blocker
+  for development. This replaces the earlier prompt rule "no client project in NEXUS".
+- **Unchanged.**
+  - AGENTS.md rule 4: no client names, project numbers, real file names, credentials or ids in this repository, its
+    logs or reports.
+  - NEXUS touches only a repository the owner registers: no recursive search of the profile or the corporate
+    OneDrive, no hydration of cloud-only files, no reading of unrelated corporate documents.
+  - Teikningayfirferð's privacy guard and its protected roots (counts only, never paths).
+  - The owner's own rule for the Google free tier: AndroidControl only until billing.
+
+## D178 — Resume acts on the cause of the state (owner, 14 Dec real check)
+
+- **Found by the real check.** The status bar showed "Paused by you" with a Resume button that only sent
+  `resume_principal`, which lifts a limit park, not the pause.
+- **What.** The status names its resume target, broadest cause first (`honest_status.resume_action`):
+
+  | Cause | Label | Action |
+  |---|---|---|
+  | All autonomy paused | "Resume all autonomy" | the owner's `autonomy_resume` control |
+  | This project paused | "Resume this project" | the `resume` command |
+  | The principal's activations paused | "Resume the principal" | `set_activation_allowance paused=false` |
+  | A limit park | "Lift the limit park now" | `resume_principal` |
+
+  No cause, no button. The confirmation repeats the label.
+- **Tests.** One per state in `tests/test_honest_status.py`. One whole-app test per state proves the button performs
+  its own action and never another cause's. The API test covers the principal-paused cause.
+- **Mutations** (one per state): `resume-autonomy-wrong-target`, `resume-project-wrong-target`,
+  `resume-principal-paused-wrong-target`, `resume-limit-park-missing`.
+
+## D179 — Alerts read at a glance (owner, 14 Dec)
+
+- An owner alert's first line says what is stopped and until when, in plain words, for example "dcc-auto: Principal
+  parked until Mon 09:00, weekly limit" or "dcc-auto: Stuck, nothing has moved for 12 min". The details follow on the
+  next line.
+- The app banner shows the first line larger. The desktop toast uses it as its title and the details as its body, so
+  it makes sense without opening the app.
+- Tests: the park alert's first line, the toast title, and the banner headline.
+
+## D180 — No desktop shortcut by default; promotion sets its own environment (owner, 14 Dec)
+
+- **Shortcuts.** The user's Desktop can be a synced corporate OneDrive folder, so NEXUS writes and reads only the
+  Start-menu shortcut by default. The Desktop is used only when a caller passes it explicitly. The existing desktop
+  shortcut is left as it is; the owner removes it if wanted.
+- **Promotion.** The promotion suite drops any inherited `PYTHONPATH` and sets the service interpreter's test site
+  itself. An inherited `PYTHONPATH` once made a promotion fail with "No module named pytest".
+- **Status bar.** The separator between the account and the worker count is fixed ("team · 0 worker(s)").
+
+## D181 — Toasts after a re-raise; test parks are marked (14 Dec demo findings)
+
+- **Re-raise.** A desktop toast is remembered per alert occurrence (its start time plus its count), so an alert that
+  was cleared and raised again always notifies again. In the 14 Dec demo the re-raised park alert was otherwise
+  silent: same id, count back at 1. Older records keyed by count are ignored, at worst one extra notification.
+  Mutation `toast-occurrence-ignores-since`.
+- **Test parks.** A deliberate test park (`test: true` in the park record) says "TEST:" in its alert headline and uses
+  the real usage figure. The demo's invented "95% weekly" looked like a real limit to the owner.
+- **Seen in the demo (correct behaviour).** Toasts are held while the app is open; the owner's window from 20:26 was
+  still running, so the toast came when it was closed (22:27:36). Resume through the owner command lifted the park
+  and cleared the alert.
+
+## D182 — Task preconditions are checked before dispatch (plan item 4; the R01/R03 lesson)
+
+- **Why.** On 11 Dec R01 and R03 were dispatched while their staged sources were still being cloned; the workers saw
+  empty folders, and the tasks bounced through holds and owner questions.
+- **What.** A task may declare `requires`: repository paths (`--requires PATH`) and staged research sources with a
+  minimum file count (`--requires-research PATH[:MIN_FILES]`), checked by `preconditions` (P1, read-only; absolute
+  paths, `..` and escapes refused). Before dispatch, the supervisor keeps a task with missing inputs READY with a
+  recorded "waiting for its inputs: …" reason and a `precondition_missing` event (once per change). It dispatches as
+  soon as the inputs exist. Tasks without `requires` are unchanged.
+- **Tests and mutation.** `tests/test_dispatch_preconditions.py` (waits, then dispatches; the legitimate path).
+  Mutation `dispatch-ignores-preconditions`.
+
+## D183 — The owner can show the principal an image (plan item 3, first piece of the console)
+
+- **Why.** The owner often wants to show a screenshot ("this is what NEXUS shows") rather than describe it. The headless
+  principal accepts images (verified 14 Dec).
+- **What.** The desktop uploads a PNG or JPEG (at most 5 MB, at most 4 per message) through the new Tauri command
+  `api_post_attachment` to `POST /v1/projects/{id}/attachments`. The API checks the type, size and file signature and
+  stores it as `<state>/attachments/<sha256[:32]>.<png|jpg>`, answering its id. `owner_message` takes `attachments`
+  (those ids only). The principal's next activation gets the images as image blocks next to the prompt text.
+  Paths outside `<state>/attachments`, other names and missing files are skipped. Workers never get attachments. A
+  message without attachments is unchanged.
+- **Not yet.** The message-box attach/paste UI (worker task C1) comes next; until it lands the route is only reachable
+  through the API.
+- **Tests and mutation.** `tests/test_image_attach.py` (upload accepted and refused, id validation, image blocks and
+  the compose sidecar, text-only unchanged). Mutation `principal-image-outside-attachments`.
+
+## D184 — Alerts carry severity and project; the owner dismisses information alerts (plan item 5)
+
+- **Why.** Every alert looked equally urgent, alerts from all projects showed everywhere, and nothing could be put
+  away. AH1 (severity, project, expiry, info-only dismissal in `alerts.py`) and A2 (banner by severity, per project,
+  Dismiss on info) were built by DeepSeek workers and merged after review.
+- **What.** Every place NEXUS raises an alert now says how serious it is: a dispatch stop from an unreadable
+  protected list is *stopped*; a stuck project and a read protection that could not be applied need *action*; a
+  principal limit park (it resumes by itself) and an unexpected app exit are *warnings*. Per-project alerts name
+  their project. The app shows the selected project's alerts and the global ones. Dismiss on an information alert
+  sends the owner-only command `dismiss_alert`, which refuses every other severity: those clear when their cause is
+  gone. Dismissed alerts are moved to `alerts/dismissed/`, never deleted.
+- **Tests and mutation.** `tests/test_alert_wiring.py` (park severity and project, info dismissed and action refused,
+  owner-only), the App test for Dismiss and the project filter. Mutation `dismiss-alert-not-owner-only`.

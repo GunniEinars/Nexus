@@ -83,8 +83,14 @@ export function AlertBanner({ bridge, projectId, onDismiss }: {
              data-severity={group.severity}>
           {group.items.map((a) => (
             <div key={a.id} className={`alert-item alert-${group.severity}`} data-severity={group.severity}>
-              <strong>{a.message ?? "An alert needs your attention"}</strong>
-              <span> (since {a.since ?? "unknown"})</span>
+              {/* D179: the first line (what is stopped, until when) is read at a glance; details are smaller */}
+              <div className="alert-headline" style={{ fontSize: "1.15em", fontWeight: 700 }}>
+                {(a.message ?? "An alert needs your attention").split("\n")[0]}
+              </div>
+              {(a.message ?? "").includes("\n") && (
+                <div className="alert-details small">{(a.message ?? "").split("\n").slice(1).join(" ")}</div>
+              )}
+              <span className="muted small"> (since {a.since ?? "unknown"})</span>
               {group.severity === "info" && (
                 <button type="button" className="btn ghost" onClick={() => onDismiss?.(a.id)}>Dismiss</button>
               )}

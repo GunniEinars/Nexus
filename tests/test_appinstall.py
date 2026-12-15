@@ -417,3 +417,13 @@ def test_an_app_that_ended_without_its_clean_exit_mark_is_reported(tmp_path):
     assert [r["pid"] for r in out["unexpected"]] == [102] and out["clean"] == 1 and out["running"] == 1
     assert sorted(p.name for p in (hb / "ended").iterdir()) == ["101.json", "102.json"]
     assert appinstall.exit_watch(tmp_path, alive=lambda pid: pid == 103)["unexpected"] == []     # reported once
+
+
+def test_by_default_only_the_start_menu_shortcut_is_written_and_read(tmp_path, monkeypatch):
+    """D180 (owner): the Desktop can be a synced corporate OneDrive folder; NEXUS stays out of it by default."""
+    seen = {"start_menu": tmp_path / "StartMenu", "desktop": tmp_path / "Desktop"}
+    monkeypatch.setattr(appinstall, "shortcut_dirs", lambda: dict(seen))
+    data = tmp_path / "data"
+    data.mkdir()
+    res = appinstall.ensure_shortcuts(data)
+    assert set(res) == {"start_menu"} and not (tmp_path / "Desktop").exists()

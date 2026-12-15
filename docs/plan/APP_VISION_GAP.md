@@ -342,3 +342,22 @@ workers.
     available to users*. This concerns offering an app to others, not the owner's own use (NOT CHECKED with Google).
   - **Rule, unchanged:** until billing is added, Google is used for AndroidControl only, never private or client
     code.
+
+## Addendum 2026-12-14 (evening): corrections and sources
+
+- **Replay of the slimmed instructions.** About 10% lower cost per review overall. The 89.6k → 1.5–3.1k figure is
+  startup load only. With two runs per case the slimmed principal is shown to be **no worse**, not better (EVIDENCE,
+  14 Dec).
+- **Google terms, exact source.** Page: https://ai.google.dev/gemini-api/terms ("Gemini API Additional Terms of
+  Service"), fetched Mon 14 Dec 2026 ~17:35 UTC; the page shows no "last modified" date. Saved copy:
+  `%USERPROFILE%\.dcc\research-sources\google\gemini-api-terms.html`. Verbatim:
+  - Under "Unpaid Services": "When you use Unpaid Services, including, for example, Google AI Studio and the unpaid
+    quota on Gemini API, Google uses the content you submit to the Services and any generated responses to provide,
+    improve, and develop Google products and services and machine learning technologies …"
+  - Under "Unpaid Services": "If you're in the European Economic Area, Switzerland, or the United Kingdom, the terms
+    under "How Google uses Your Data" in "Paid Services" apply to all Services, including Google AI Studio and
+    unpaid quota in the Gemini API, even though they are offered free of charge."
+  - Iceland is an EEA member, so the second sentence should apply. How Google decides the user's location is NOT
+    CHECKED. The owner's rule for Google stays regardless (AndroidControl only until billing). Provider data use in
+    general is accepted by the owner (D177).
+- **Work projects:** allowed (D177).

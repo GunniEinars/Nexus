@@ -50,14 +50,21 @@ def toast_xml(title: str, body: str) -> str:
     )
 
 
+def powershell_exe() -> str:
+    """Windows PowerShell 5.1 by absolute path: a bare `powershell.exe` is not on every process's PATH (found 14 Dec:
+    the first real toast failed with WinError 2 from a process without System32 on its PATH)."""
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+    return os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
 def powershell_argv(xml: str) -> tuple[list[str], dict]:
     """Return the fixed PowerShell 5.1 argv and the environment addition carrying the toast XML."""
-    argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _SCRIPT]
+    argv = [powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", _SCRIPT]
     encoded = base64.b64encode(xml.encode("utf-8")).decode("ascii")
     return argv, {"NEXUS_TOAST_B64": encoded}
 
 
-def _load_notified(state_file: Path) -> set[tuple[str, int]]:
+def _load_notified(state_file: Path) -> set[tuple[str, str]]:
     try:
         raw = json.loads(Path(state_file).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -67,10 +74,9 @@ def _load_notified(state_file: Path) -> set[tuple[str, int]]:
     entries = raw.get("notified")
     if not isinstance(entries, list):
         return set()
-    out: set[tuple[str, int]] = set()
-    for entry in entries:
-        if (isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], str)
-                and isinstance(entry[1], int) and not isinstance(entry[1], bool)):
+    out: set[tuple[str, str]] = set()
+    for entry in entries:  # older records keyed (id, count) are ignored: at worst one extra notification
+        if isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], str) and isinstance(entry[1], str):
             out.add((entry[0], entry[1]))
     return out
 
@@ -94,7 +100,7 @@ def notify_new(state_file: Path, alerts: list[dict], runner, now_epoch: float) -
     notified = _load_notified(state_path)
     shown: list[str] = []
     attempted = 0
-    seen_this_call: set[tuple[str, int]] = set()
+    seen_this_call: set[tuple[str, str]] = set()
 
     for alert in alerts:
         if attempted >= MAX_PER_CALL:
@@ -114,12 +120,16 @@ def notify_new(state_file: Path, alerts: list[dict], runner, now_epoch: float) -
             count = int(alert.get("count"))
         except (TypeError, ValueError):
             continue
-        pair = (alert_id, count)
+        # D181: an occurrence is the alert's start time plus its count, so an alert that was cleared and raised
+        # again (a new "since", the count back at 1) is notified again (14 Dec demo: the re-raised park stayed silent).
+        pair = (alert_id, f"{alert.get('since') or ''}#{count}")
         if pair in notified or pair in seen_this_call:
             continue
         seen_this_call.add(pair)
-        message = alert.get("message")
-        xml = toast_xml(NOTIFY_TITLE, "" if message is None else str(message))
+        message = "" if alert.get("message") is None else str(alert.get("message"))
+        # D179: the alert's first line is the toast title (readable without opening the app); the rest is the body.
+        head, _, rest = message.partition("\n")
+        xml = toast_xml(head.strip() or NOTIFY_TITLE, rest.strip() if head.strip() else message)
         argv, env = powershell_argv(xml)
         attempted += 1
         try:

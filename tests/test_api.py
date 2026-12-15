@@ -1304,3 +1304,13 @@ def test_status_route_is_idle_and_ok_when_nothing_waits(served):
     code, st_, _ = get(srv, "/v1/projects/proj/status")
     assert code == 200 and st_["state"] == "idle" and st_["start_mission"]["state"] == "ok"
     assert get(srv, "/v1/projects/nope/status")[0] == 404
+
+
+def test_status_route_names_the_principal_paused_cause_for_resume(served):
+    srv, _, state = served
+    cfg = state / "config.json"
+    data = json.loads(cfg.read_text(encoding="utf-8")) if cfg.exists() else {}
+    cfg.write_text(json.dumps({**data, "principal_paused": True}), encoding="utf-8")
+    code, st_, _ = get(srv, "/v1/projects/proj/status")
+    assert code == 200 and st_["state"] == "parked"
+    assert st_["resume"] == {"target": "principal_paused", "label": "Resume the principal"}

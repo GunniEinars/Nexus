@@ -875,6 +875,86 @@
    ]
   },
   {
+   "id": "desktop-alerts-never-sent",
+   "guards": "owner alerts reach the desktop while the app is closed (D176)",
+   "file": "src/command_center/dcc.py",
+   "old": "    return desknotify.notify_new(kd / \"desknotify.json\", alerts.active(root), runner, time.time())",
+   "new": "    return []",
+   "tests": [
+    "tests/test_keeper_notify.py::test_alerts_reach_the_desktop_only_while_the_app_is_closed_and_once"
+   ]
+  },
+  {
+   "id": "resume-autonomy-wrong-target",
+   "guards": "Resume acts on the cause of the state, labelled with what it resumes (D178)",
+   "file": "src/command_center/honest_status.py",
+   "old": "return {\"target\": \"autonomy\", \"label\": \"Resume all autonomy\"}",
+   "new": "return {\"target\": \"principal_limit\", \"label\": \"Resume all autonomy\"}",
+   "tests": [
+    "tests/test_honest_status.py::test_resume_targets_all_autonomy_when_paused_by_the_owner"
+   ]
+  },
+  {
+   "id": "resume-project-wrong-target",
+   "guards": "Resume acts on the cause of the state, labelled with what it resumes (D178)",
+   "file": "src/command_center/honest_status.py",
+   "old": "return {\"target\": \"project\", \"label\": \"Resume this project\"}",
+   "new": "return {\"target\": \"principal_limit\", \"label\": \"Resume this project\"}",
+   "tests": [
+    "tests/test_honest_status.py::test_resume_targets_the_project_when_the_project_is_paused"
+   ]
+  },
+  {
+   "id": "resume-principal-paused-wrong-target",
+   "guards": "Resume acts on the cause of the state, labelled with what it resumes (D178)",
+   "file": "src/command_center/honest_status.py",
+   "old": "return {\"target\": \"principal_paused\", \"label\": \"Resume the principal\"}",
+   "new": "return {\"target\": \"principal_limit\", \"label\": \"Resume the principal\"}",
+   "tests": [
+    "tests/test_honest_status.py::test_resume_targets_the_principal_when_its_activations_are_paused"
+   ]
+  },
+  {
+   "id": "resume-limit-park-missing",
+   "guards": "Resume acts on the cause of the state, labelled with what it resumes (D178)",
+   "file": "src/command_center/honest_status.py",
+   "old": "return {\"target\": \"principal_limit\", \"label\": \"Lift the limit park now\"}",
+   "new": "return None",
+   "tests": [
+    "tests/test_honest_status.py::test_resume_lifts_the_limit_park_only_when_nothing_broader_is_paused"
+   ]
+  },
+  {
+   "id": "toast-occurrence-ignores-since",
+   "guards": "an alert cleared and raised again is notified again (D181)",
+   "file": "src/command_center/desknotify.py",
+   "old": "pair = (alert_id, f\"{alert.get('since') or ''}#{count}\")",
+   "new": "pair = (alert_id, f\"#{count}\")",
+   "tests": [
+    "tests/test_desknotify.py::test_an_alert_cleared_and_raised_again_is_notified_again"
+   ]
+  },
+  {
+   "id": "dispatch-ignores-preconditions",
+   "guards": "a task is never dispatched while its declared inputs are missing (D182)",
+   "file": "src/command_center/orch.py",
+   "old": "                if t.get(\"requires\") and not preconditions_met(tid, t):",
+   "new": "                if False:",
+   "tests": [
+    "tests/test_dispatch_preconditions.py::test_a_task_waits_for_missing_inputs_and_dispatches_once_they_exist"
+   ]
+  },
+  {
+   "id": "principal-image-outside-attachments",
+   "guards": "only images the API stored under <state>/attachments reach the principal (D183)",
+   "file": "src/command_center/orch.py",
+   "old": "        if path.parent != STATE / \"attachments\" or not ATTACH_RE.match(path.name) or not path.is_file():",
+   "new": "        if not ATTACH_RE.match(path.name) or not path.is_file():",
+   "tests": [
+    "tests/test_image_attach.py::test_the_principal_gets_the_owners_image_with_the_text_and_nothing_else"
+   ]
+  },
+  {
    "id": "budget-check-mutates-inputs",
    "guards": "budget.check is pure: checking a goal and its usage never mutates the caller's input dicts (DS1)",
    "file": "src/command_center/budget.py",
@@ -892,6 +972,16 @@
    "new": "    if False:\n        return False\n",
    "tests": [
     "tests/test_alerts_hygiene.py::test_dismiss_action_is_refused_and_changes_nothing"
+   ]
+  },
+  {
+   "id": "dismiss-alert-not-owner-only",
+   "guards": "only the owner dismisses an alert; agents are refused (D184)",
+   "file": "src/command_center/commands.py",
+   "old": "OWNER_ONLY = frozenset({\"resume_principal\", \"dismiss_alert\", ",
+   "new": "OWNER_ONLY = frozenset({\"resume_principal\", ",
+   "tests": [
+    "tests/test_alert_wiring.py::test_dismissing_an_alert_is_the_owners_alone"
    ]
   }
  ],

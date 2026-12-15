@@ -159,6 +159,9 @@ def _resolve_worktree(project_dir: Path, raw: object) -> Path | None:
     return resolved if _under(resolved, worktrees) else None
 
 
+
+ATTACH_MAX_BODY = 7_500_000  # D183: base64 of a 5 MB image plus JSON
+
 class Backend:
     """Read model over the DCC data root. All methods are read-only."""
 
@@ -429,6 +432,12 @@ class Backend:
             paused = {"by": "owner", "reason": why or "all autonomy is paused"}
         elif (state / "PAUSE").exists():
             paused = {"by": "project", "reason": "this project is paused"}
+        else:
+            try:  # D178: the principal paused by its owner setting (set_activation_allowance paused)
+                if json.loads((state / "config.json").read_text(encoding="utf-8")).get("principal_paused"):
+                    paused = {"by": "principal", "reason": "its activations are paused"}
+            except (OSError, ValueError):
+                pass
         workers = [{"task": tid, "model": t.get("model") or cfg.get("model"), "provider": "kilo"}
                    for tid, t in tasks.items() if isinstance(t, dict) and t.get("state") == "RUNNING"]
         marks = [state / "events", vdir, state / "arch-logs", state / "tasks.json", state / "dcc.sqlite3-wal"]
@@ -1279,6 +1288,37 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Vary", "Origin")
         self.end_headers()
 
+    def _attachment_upload(self, pid: str, raw: bytes, n: int):
+        """D183: an owner image for the principal (desktop only; token-guarded like every route). JSON
+        {"media_type": "image/png"|"image/jpeg", "data_b64": "..."}; at most 5 MB decoded; the bytes must start with
+        the PNG or JPEG signature. Stored as <state>/attachments/<sha256[:32]>.<png|jpg>; returns {"id"}."""
+        import base64
+        import hashlib
+        try:
+            state = self.backend._pdir(pid) / "state"
+        except KeyError:
+            return self._send(404, {"error": "unknown project"})
+        if not 0 < n <= ATTACH_MAX_BODY:
+            return self._send(413, {"error": "image too large (at most 5 MB)"})
+        try:
+            body = json.loads(raw.decode("utf-8"))
+            media = body.get("media_type")
+            data = base64.b64decode(str(body.get("data_b64") or ""), validate=True)
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            return self._send(400, {"error": "invalid image upload"})
+        ext = {"image/png": "png", "image/jpeg": "jpg"}.get(media)
+        sig_ok = (ext == "png" and data.startswith(b"\x89PNG\r\n\x1a\n")) or (ext == "jpg" and data.startswith(b"\xff\xd8\xff"))
+        if not ext or not sig_ok or len(data) > 5 * 1024 * 1024 or not data:
+            return self._send(400, {"error": "only PNG or JPEG images up to 5 MB"})
+        name = f"{hashlib.sha256(data).hexdigest()[:32]}.{ext}"
+        d = state / "attachments"
+        d.mkdir(parents=True, exist_ok=True)
+        if not (d / name).exists():
+            tmp = d / (name + ".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, d / name)
+        return self._send(200, {"id": name})
+
     def do_POST(self):
         # Always consume a bounded body before any response, so an early rejection (401/403/415) reaches the client
         # as that status instead of a reset connection (found by an intermittent test failure, D36).
@@ -1286,12 +1326,16 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        raw = self.rfile.read(n) if 0 < n <= 65536 else b""
-        if n > 65536:
+        parts = [p for p in urlparse(self.path).path.split("/") if p]
+        attach = len(parts) == 4 and parts[:2] == ["v1", "projects"] and parts[3] == "attachments"  # D183
+        cap = ATTACH_MAX_BODY if attach else 65536
+        raw = self.rfile.read(n) if 0 < n <= cap else b""
+        if n > cap:
             self.close_connection = True
         if not self._guard():
             return
-        parts = [p for p in urlparse(self.path).path.split("/") if p]
+        if attach:
+            return self._attachment_upload(parts[2], raw, n)
         if parts == ["v1", "remote", "confirm"]:
             return self._remote_confirm(raw, n)
         if (len(parts) == 7 and parts[:2] == ["v1", "projects"] and parts[3] == "tasks"

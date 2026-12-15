@@ -4,7 +4,7 @@
 // and stops on unmount. A null answer means an older NEXUS without the route and is shown as a calm one-line notice.
 import { useEffect, useState } from "react";
 import type { JSX } from "react";
-import type { Bridge, HonestState, HonestStatus } from "../../api/bridge";
+import type { Bridge, HonestState, HonestStatus, ResumeTarget } from "../../api/bridge";
 
 export const HONEST_STATUS_POLL_MS = 15_000;
 /** Shown when the API has no `/v1/projects/{id}/status` route (an older NEXUS). */
@@ -48,7 +48,8 @@ export function startMissionNotice(status: HonestStatus | null): { label: string
 export function HonestStatusBar({ bridge, projectId, onResume }: {
   bridge: Bridge;
   projectId: string;
-  onResume?: () => void;
+  /** D178: called with the cause to resume (status.resume.target), never a fixed action. */
+  onResume?: (target: ResumeTarget) => void;
 }): JSX.Element {
   const [status, setStatus] = useState<HonestStatus | null>(null);
   const [answered, setAnswered] = useState(false);
@@ -105,7 +106,8 @@ export function HonestStatusBar({ bridge, projectId, onResume }: {
   const principal = status.who.principal;
   const workerCount = status.who.workers.length;
   const blockers = status.blockers.slice(0, 3);
-  const canResume = status.state === "parked" || status.state === "stuck";
+  const resume = status.resume ?? null;
+  const canResume = resume !== null;
 
   return (
     <section
@@ -131,7 +133,7 @@ export function HonestStatusBar({ bridge, projectId, onResume }: {
                 {principal.account ? ` · ${principal.account}` : ""}
               </span>
             )}
-            {principal && workerCount > 0 ? " · " : ""}
+            {principal ? " · " : ""}
             <span className="honest-status-workers">{workerCount} worker(s)</span>
           </div>
         )}
@@ -146,15 +148,15 @@ export function HonestStatusBar({ bridge, projectId, onResume }: {
         )}
       </div>
       {canResume && !confirming && (
-        <button className="btn primary" onClick={() => setConfirming(true)}>Resume</button>
+        <button className="btn primary" onClick={() => setConfirming(true)}>{resume.label}</button>
       )}
       {canResume && confirming && (
         <div className="confirm" role="alertdialog" aria-label="Confirm resume">
-          <p>Resume this project now?</p>
+          <p>{resume.label}?</p>
           <button
             className="btn primary"
             autoFocus
-            onClick={() => { setConfirming(false); onResume?.(); }}
+            onClick={() => { setConfirming(false); onResume?.(resume.target); }}
           >
             Confirm resume
           </button>

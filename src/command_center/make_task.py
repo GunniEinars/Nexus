@@ -32,6 +32,10 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--state", default="READY", help="initial state (READY, HOLD, ...)")
     ap.add_argument("--scope", action="append", default=[],
                     help="repo-relative glob the task may write (repeatable); enforced when enforce_write_scopes")
+    ap.add_argument("--requires", action="append", default=[],
+                    help="D182: a repo-relative path that must exist before dispatch (repeatable)")
+    ap.add_argument("--requires-research", action="append", default=[], metavar="PATH[:MIN_FILES]",
+                    help="D182: a path under the staged research sources that must exist (with at least MIN_FILES files)")
 
 
 def render(text: str, values: dict[str, str]) -> str:
@@ -84,4 +88,10 @@ def build(ns: argparse.Namespace) -> dict:
     if ns.scope:
         import scope
         task["write_scope"] = [scope.normalize_pattern(s) for s in ns.scope]  # rejects '..' and absolute paths
+    reqs: list = list(getattr(ns, "requires", None) or [])
+    for item in getattr(ns, "requires_research", None) or []:
+        path, _, n = str(item).partition(":")
+        reqs.append({"path": path, "root": "research", "kind": "dir", "min_files": int(n) if n.isdigit() else 1})
+    if reqs:
+        task["requires"] = reqs
     return task

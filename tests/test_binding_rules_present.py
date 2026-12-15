@@ -16,6 +16,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# A promoted runtime snapshot carries code and tests only, not the always-loaded instructions (found 14 Dec: the
+# promotion suite failed 28 checks for missing AGENTS.md/CLAUDE.md). The rules bind the source repository, so the
+# check runs there; in a snapshot (MANIFEST.json, no .git) it is skipped. A missing file in the repo still fails.
+pytestmark = pytest.mark.skipif((ROOT / "MANIFEST.json").is_file() and not (ROOT / ".git").exists(),
+                                reason="runtime snapshot: the always-loaded instructions live in the source repository")
+
 #: (file, exact phrase, rule the phrase identifies). One phrase per binding safety rule. Phrases are ASCII and lie
 #: within one line of their file so a legitimate re-wrap cannot silently match a different rule.
 BINDING_RULES = [

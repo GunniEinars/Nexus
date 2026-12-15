@@ -73,6 +73,9 @@ export interface MergeStatus {
 export interface IntegrationDiffFile { path: string; status: "added" | "modified" | "deleted" | "renamed"; patch: string }
 export interface IntegrationDiff { base: string; head: string; files: IntegrationDiffFile[]; truncated: boolean }
 /** Owner actions with arguments (Tauri `owner_action`, audited by the launcher). */
+/** D183: an image for the owner's next principal message (PNG/JPEG, ≤5 MB); the id goes in owner_message `attachments`. */
+export interface AttachmentUpload { mediaType: "image/png" | "image/jpeg"; dataB64: string }
+
 export type OwnerAction = "merge_integration" | "push_main" | "switch_claude_account" | "create_project";
 export interface OwnerActionResult { ok: boolean; message: string; details?: Record<string, unknown> }
 /** G4: `GET /v1/projects/{id}/git-state` (read-only; the gitstate module's shape). */
@@ -139,7 +142,10 @@ export interface HonestStatus {
          workers: { task: string; model: string | null; provider: string | null }[] };
   start_mission: { state: "ok" | "warn" | "queue"; text: string };
   blockers: StatusBlocker[];
+  /** D178: what Resume acts on (the cause of the state, broadest first), with its label; null when nothing is stopped. */
+  resume?: { target: ResumeTarget; label: string } | null;
 }
+export type ResumeTarget = "autonomy" | "project" | "principal_paused" | "principal_limit";
 
 /** D148: a provider that refused for lack of credit; `GET /v1/provider-holds` (read-only). */
 export interface ProviderHold {
@@ -150,7 +156,9 @@ export interface ProviderHoldsInfo { holds: ProviderHold[] }
 
 /** D152/D154: owner alerts (`GET /v1/alerts`, read-only); they clear themselves when the condition is gone. */
 export interface OwnerAlert { id: string; message: string | null; since: string | null; last?: string | null;
-  count?: number | null }
+  count?: number | null;
+  /** D184 (AH1): how serious (missing = action) and which project it belongs to (missing/null = global). */
+  severity?: "info" | "warning" | "action" | "stopped"; project?: string | null }
 export interface AlertsInfo { alerts: OwnerAlert[] }
 
 /** CP12: one line of the server's usage report (`GET /v1/projects/{id}/usage-report`). `tokens_label` and
@@ -257,6 +265,7 @@ export interface Bridge {
   ownerQuestions(projectId: string): Promise<OwnerQuestions | null>;
   ownerActionLog(): Promise<OwnerActionLog | null>;
   honestStatus(projectId: string): Promise<HonestStatus | null>;
+  uploadAttachment(projectId: string, image: AttachmentUpload): Promise<{ id: string }>;
   /** D148: providers out of credit (dispatch to them paused). An older API resolves to null. */
   providerHolds(): Promise<ProviderHoldsInfo | null>;
   /** D152/D154: owner alerts. An older API resolves to null. */
@@ -593,6 +602,13 @@ export class TauriBridge implements Bridge {
   }
   honestStatus(projectId: string): Promise<HonestStatus | null> {
     return this.getOrNull<HonestStatus>(`/v1/projects/${assertProjectId(projectId)}/status`);
+  }
+  async uploadAttachment(projectId: string, image: AttachmentUpload): Promise<{ id: string }> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const text = await invoke<string>("api_post_attachment", {
+      projectId: assertProjectId(projectId), mediaType: image.mediaType, dataB64: image.dataB64,
+    });
+    return JSON.parse(text) as { id: string };
   }
 
   providerHolds(): Promise<ProviderHoldsInfo | null> {
@@ -954,6 +970,8 @@ export class FakeBridge implements Bridge {
                              /** the answer the fake gives to ownerAction (default ok); every call is recorded */
                              ownerActionResult?: OwnerActionResult;
                              ownerActionCalls?: { action: OwnerAction; args: Record<string, unknown>; projectId?: string }[];
+                             /** D183: every uploadAttachment call is recorded; ids are 32 zero-padded digits + .png/.jpg */
+                             uploads?: { projectId: string; image: AttachmentUpload }[];
                              /** CP12: the server usage report keyed by project id; null/absent = old API. */
                              usageReportInfo?: Record<string, UsageReport | null>;
                              /** R20A/D117: runtime settings reports keyed by project id; absent = old API. */
@@ -1166,6 +1184,11 @@ export class FakeBridge implements Bridge {
   }
   async ownerActionLog(): Promise<OwnerActionLog | null> { return this.data.ownerActionLogInfo ?? null; }
   async honestStatus(projectId: string): Promise<HonestStatus | null> { return this.data.honestStatusInfo?.[projectId] ?? null; }
+  async uploadAttachment(projectId: string, image: AttachmentUpload): Promise<{ id: string }> {
+    const ups = (this.data.uploads ??= []);
+    ups.push({ projectId, image });
+    return { id: `${String(ups.length - 1).padStart(32, "0")}.${image.mediaType === "image/png" ? "png" : "jpg"}` };
+  }
   async providerHolds(): Promise<ProviderHoldsInfo | null> {
     return this.data.providerHoldsInfo ?? null;
   }

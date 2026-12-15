@@ -1,6 +1,7 @@
 """Tests for desknotify: toast XML escaping, fixed injection-safe argv, and one-time alert notifications."""
 from __future__ import annotations
 
+import os
 import base64
 import json
 
@@ -54,7 +55,7 @@ def test_toast_xml_truncates_before_escaping():
 def test_powershell_argv_is_fixed_and_carries_xml_only_in_env():
     xml = desknotify.toast_xml("Title", "Body")
     argv, env = desknotify.powershell_argv(xml)
-    assert argv[0] == "powershell.exe"
+    assert argv[0].lower().endswith(r"\windowspowershell\v1.0\powershell.exe") and os.path.isabs(argv[0])
     assert argv[1:4] == ["-NoProfile", "-NonInteractive", "-Command"]
     assert len(argv) == 5
     assert set(env) == {"NEXUS_TOAST_B64"}
@@ -144,7 +145,7 @@ def test_corrupt_state_file_starts_fresh(tmp_path):
     alerts = [{"id": "a1", "message": "m", "count": 1}]
     assert desknotify.notify_new(state, alerts, runner, 1.0) == ["a1"]
     data = json.loads(state.read_text(encoding="utf-8"))
-    assert data["notified"] == [["a1", 1]]
+    assert data["notified"] == [["a1", "#1"]]
     assert data["updated"] == 1.0
 
 
@@ -162,7 +163,7 @@ def test_missing_state_file_starts_fresh_and_parent_created(tmp_path):
     alerts = [{"id": "a1", "message": "m", "count": 1}]
     assert desknotify.notify_new(state, alerts, runner, 5.0) == ["a1"]
     assert state.exists()
-    assert json.loads(state.read_text(encoding="utf-8"))["notified"] == [["a1", 1]]
+    assert json.loads(state.read_text(encoding="utf-8"))["notified"] == [["a1", "#1"]]
 
 
 def test_failed_runner_is_not_remembered(tmp_path):
@@ -193,3 +194,29 @@ def test_duplicate_pair_within_one_call_notifies_once(tmp_path):
     ]
     assert desknotify.notify_new(state, alerts, runner, 1.0) == ["a1"]
     assert len(runner.calls) == 1
+
+
+def test_the_toast_title_is_the_alerts_first_line(tmp_path):
+    """D179: the toast makes sense without opening the app: its title is the alert's headline."""
+    seen = []
+
+    def runner(argv, env):
+        seen.append(base64.b64decode(env["NEXUS_TOAST_B64"]).decode("utf-8"))
+        return 0
+    alerts = [{"id": "claude-limit-p", "count": 1,
+               "message": "p: Principal parked until Mon 09:00, weekly limit\nDetails follow here."}]
+    assert desknotify.notify_new(tmp_path / "s.json", alerts, runner, 0.0) == ["claude-limit-p"]
+    xml = seen[0]
+    assert xml.index("Principal parked until Mon 09:00, weekly limit") < xml.index("Details follow here.")
+
+
+def test_an_alert_cleared_and_raised_again_is_notified_again(tmp_path):
+    """D181: the 14 Dec demo: the park alert was cleared, raised again with count 1, and stayed silent."""
+    calls = []
+    runner = lambda argv, env: calls.append(1) or 0  # noqa: E731
+    first = [{"id": "claude-limit-p", "count": 1, "since": "2026-12-14T20:24:12Z", "message": "a\nb"}]
+    again = [{"id": "claude-limit-p", "count": 1, "since": "2026-12-14T21:55:00Z", "message": "a\nb"}]
+    assert desknotify.notify_new(tmp_path / "s.json", first, runner, 0.0) == ["claude-limit-p"]
+    assert desknotify.notify_new(tmp_path / "s.json", first, runner, 1.0) == []          # same occurrence: once
+    assert desknotify.notify_new(tmp_path / "s.json", again, runner, 2.0) == ["claude-limit-p"]
+    assert len(calls) == 2

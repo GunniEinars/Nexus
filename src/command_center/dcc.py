@@ -409,7 +409,8 @@ def runtime_promote(rid: str, skip_tests: str | None) -> None:
             raise SystemExit(f"runtime {rid} not promoted: {why}")
         env = _clean_env()
         site = Path(sys.executable).parent.parent / f"{Path(sys.executable).parent.name}-test"
-        if site.is_dir() and not env.get("PYTHONPATH"):  # the service interpreter's test site (pytest), as gates
+        env.pop("PYTHONPATH", None)  # never inherit the caller's (14 Dec: an inherited PYTHONPATH hid pytest)
+        if site.is_dir():  # the service interpreter's test site (pytest), as gates
             env.update(PYTHONPATH=str(site), PYTHONNOUSERSITE="1")
         env["NEXUS_IN_HOST_LANE"] = "1"
         t0 = time.time()
@@ -697,7 +698,7 @@ def update_steps(action: str):
         sc = appinstall.ensure_shortcuts(root)
         appinstall.prune(root)
         bad = [k for k, v in sc.items() if not v.get("ok")]
-        return "Start-menu and desktop shortcuts updated" if not bad else f"Shortcut not updated: {', '.join(bad)}"
+        return "Start-menu shortcut updated" if not bad else f"Shortcut not updated: {', '.join(bad)}"
 
     def verify_app(ctx):
         """D157 (owner rule APPSMOKE): an update is done only when the INSTALLED app, launched as the shortcut does,
@@ -1289,6 +1290,22 @@ class _KeeperEnv:
         api_start()
 
 
+def keeper_notify(kd: Path, root: Path, runner, app_open: bool) -> list[str]:
+    """D176 (no silent stalls): while the app is closed, owner alerts that need action reach the desktop as a Windows
+    notification, once per alert occurrence (desknotify). With the app open its banners show them instead."""
+    sys.path.insert(0, str(HERE))
+    import alerts
+    import desknotify
+    if app_open:
+        return []
+    return desknotify.notify_new(kd / "desknotify.json", alerts.active(root), runner, time.time())
+
+
+def _toast_runner(argv: list[str], env: dict) -> int:
+    return subprocess.run(argv, env={**os.environ, **env}, capture_output=True, timeout=30,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
+
+
 def keeper_run(once: bool = False) -> int:
     """The keeper loop: one instance per data root; ends on <data root>/keeper/STOP or when disabled."""
     sys.path.insert(0, str(HERE))
@@ -1306,11 +1323,22 @@ def keeper_run(once: bool = False) -> int:
     import tailnet
     import gateway
     last_route_check = 0.0
+    last_notify = 0.0
     try:
         while True:
             if (kd / "STOP").exists() or not (kd / "enabled").exists():
                 k.log(service="keeper", action="stopped")
                 return 0
+            if time.time() - last_notify >= 60:  # D176: owner alerts reach the desktop while the app is closed
+                last_notify = time.time()
+                try:
+                    import appinstall
+                    app_open = bool(appinstall.exit_watch(data_root(), lambda pid: _alive(pid, None))["running"])
+                    sent = keeper_notify(kd, data_root(), _toast_runner, app_open)
+                    if sent:
+                        k.log(service="notify", action="sent", ids=sent)
+                except Exception as exc:  # noqa: BLE001 - a notification never stops the keeper; it is logged
+                    k.log(service="notify", action="failed", error=type(exc).__name__)
             if time.time() - last_route_check >= 300:  # D133: at start and every 5 minutes
                 last_route_check = time.time()
                 try:  # D154: no-read-up on protected roots and Android device tools; re-applied, else an alert
@@ -1329,7 +1357,7 @@ def keeper_run(once: bool = False) -> int:
                         when = datetime.fromtimestamp(last.get("unix_time") or time.time()).strftime("%a %H:%M")
                         alerts.raise_alert(data_root(), "app-exit", f"The NEXUS app (started {when}) ended "
                                            "unexpectedly, without closing normally. Reopen it from the shortcut; if "
-                                           "this repeats, tell the principal.")
+                                           "this repeats, tell the principal.", severity="warning")
                         k.log(service="app", action="unexpected_exit", count=len(w["unexpected"]))
                     elif w["running"]:
                         alerts.clear(data_root(), "app-exit")
