@@ -44,6 +44,8 @@ import { AutopilotScreen, type AutopilotPlan } from "./autopilot/AutopilotScreen
 import { LastRunCard } from "./autopilot/LastRunCard";
 import { PrincipalSessionCard } from "./principal/PrincipalSessionCard";
 import { ConsoleControls } from "./principal/ConsoleControls";
+import { WorkProfileSwitch } from "./shell/status/WorkProfileSwitch";
+import { ReportProblem } from "./shell/ReportProblem";
 import { HonestStatusBar } from "./shell/status/HonestStatusBar";
 import type { HonestStatus, ResumeTarget } from "./api/bridge";
 import { LivenessPanel } from "./liveness/LivenessPanel";
@@ -307,6 +309,7 @@ export function App({ bridge }: { bridge: Bridge }) {
               <span>Search or run a command…</span><kbd className="kbd">Ctrl K</kbd>
             </button>
             <StatusPill status={status} onClick={() => setOpsOpen(true)} />
+            {selected && <ReportProblem submit={submit} />}
           </div>
         </header>
         <AutonomyBanner bridge={bridge} info={autonomy} onChanged={() => void refreshAutonomy()} />
@@ -341,7 +344,8 @@ export function App({ bridge }: { bridge: Bridge }) {
           {/* With the API down, last-known project views are hidden: the offline card is the truth (found in R6). */}
           {selected && snap && apiReachable !== false && (
             <>
-              {section === "mission" && <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} /></div>}
+              {section === "mission" && <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} />
+                <WorkProfileSwitch status={honest} submit={submit} /></div>}
               {section === "mission" && <MissionControl snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
                                                         bridge={bridge} projectId={selected} status={status} honest={honest}
                                                         onOpen={(v) => setSection(v)} onOpenOps={() => setOpsOpen(true)} />}
