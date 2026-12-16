@@ -2202,3 +2202,18 @@ clean, cargo 15.
   - With the limit park proven on 14 Dec, all four Resume causes are proven in the installed app.
 - **DeepSeek key** stored by the owner in NEXUS (Settings → Security → Service keys) at 21:00:51; launcher balance
   check answered USD 14.25 at 21:01:44 (the owner confirmed the figure after a top-up).
+
+## 2026-12-15 (Tue evening) — CP13 first real signing (pre-deploy proof)
+
+- `apksign.sign` on `AndroidControl-nexus/app/build/outputs/apk/debug/app-debug.apk` (built 8 Dec) with the owner's
+  debug keystore, `apksigner.jar` from build-tools 36.0.0 and the project's JDK 17: signed, verified, certificate
+  SHA-256 `d4bcf96fa9964e55bb4eafeb9e817417ded51e36be0c47c52b0b339f88151d4f` (matches the mandate's d4bcf96f…);
+  output `AndroidControl-nexus-builds/cp13-proof/app-debug-signed.apk`, SHA-256
+  `20b128d832bc61ae514f3e32485ab0998b87ec6f7e5e6ea4d87a0c5a37ebad20`; logged in `~/.dcc/signing/signing.jsonl`.
+  The command path through the installed runtime follows after update window 2.
+
+## 2026-12-15 (Tue evening) — DeepSeek model check (D193)
+
+- `dcc provider model deepseek` at 22:59:27 UTC: requested `deepseek-flash`, answered model `deepseek-flash`,
+  system fingerprint `73542ed2c8053d571c85d712aa4ac397`, no error. The API does not name V4.1-Flash-1214; the
+  fingerprint is recorded as the build identity from now on.

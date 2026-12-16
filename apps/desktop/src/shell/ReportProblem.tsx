@@ -86,7 +86,7 @@ export function ReportProblem({ submit }: { submit: Submit }): JSX.Element {
           className="report-problem-backdrop"
           style={{
             position: "fixed", inset: 0, zIndex: 20, display: "grid", placeItems: "center",
-            background: "color-mix(in srgb, var(--bg, #000) 55%, transparent)",
+            background: "var(--scrim)",
           }}
         >
           <div

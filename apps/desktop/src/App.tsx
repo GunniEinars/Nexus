@@ -43,6 +43,9 @@ import { MorningView } from "./views/morning/MorningView";
 import { AutopilotScreen, type AutopilotPlan } from "./autopilot/AutopilotScreen";
 import { LastRunCard } from "./autopilot/LastRunCard";
 import { PrincipalSessionCard } from "./principal/PrincipalSessionCard";
+import { ConsoleControls } from "./principal/ConsoleControls";
+import { WorkProfileSwitch } from "./shell/status/WorkProfileSwitch";
+import { ReportProblem } from "./shell/ReportProblem";
 import { HonestStatusBar } from "./shell/status/HonestStatusBar";
 import type { HonestStatus, ResumeTarget } from "./api/bridge";
 import { LivenessPanel } from "./liveness/LivenessPanel";
@@ -151,8 +154,12 @@ export function App({ bridge }: { bridge: Bridge }) {
   // D188: Autopilot's Start is the owner command autopilot_start (one mission + a run limit the supervisor records
   // and, for a timed run, enforces); "I'm back" ends the run.
   const startAutopilot = useCallback(async (plan: AutopilotPlan) => {
+    // D191: a budget run carries its DeepSeek budget (whole cents) and/or principal wake-ups (AP4's fields).
+    const b = plan as AutopilotPlan & { budgetUsd?: number; maxActivations?: number };
     await submit("autopilot_start", { mission: plan.mission, run_until: plan.runUntil,
-      ...(plan.runUntil === "hours" && plan.hours ? { hours: plan.hours } : {}) });
+      ...(plan.runUntil === "hours" && plan.hours ? { hours: plan.hours } : {}),
+      ...(plan.runUntil === "budget" && b.budgetUsd ? { budget_cents: Math.round(b.budgetUsd * 100) } : {}),
+      ...(plan.runUntil === "budget" && b.maxActivations ? { max_activations: b.maxActivations } : {}) });
   }, [submit]);
   const [endConfirm, setEndConfirm] = useState(false);
   const endAutopilot = useCallback(() => {
@@ -302,6 +309,7 @@ export function App({ bridge }: { bridge: Bridge }) {
               <span>Search or run a command…</span><kbd className="kbd">Ctrl K</kbd>
             </button>
             <StatusPill status={status} onClick={() => setOpsOpen(true)} />
+            {selected && <ReportProblem submit={submit} />}
           </div>
         </header>
         <AutonomyBanner bridge={bridge} info={autonomy} onChanged={() => void refreshAutonomy()} />
@@ -336,13 +344,15 @@ export function App({ bridge }: { bridge: Bridge }) {
           {/* With the API down, last-known project views are hidden: the offline card is the truth (found in R6). */}
           {selected && snap && apiReachable !== false && (
             <>
-              {section === "mission" && <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} /></div>}
+              {section === "mission" && <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} />
+                <WorkProfileSwitch status={honest} submit={submit} /></div>}
               {section === "mission" && <MissionControl snapshot={snap} events={project.events} liveSeqs={project.liveSeqs}
                                                         bridge={bridge} projectId={selected} status={status} honest={honest}
                                                         onOpen={(v) => setSection(v)} onOpenOps={() => setOpsOpen(true)} />}
               {section === "principal" && <>
                 <div className="page-body"><HonestStatusBar bridge={bridge} projectId={selected} onResume={resumePrincipal} />
                   <PrincipalSessionCard status={honest} />
+                  <ConsoleControls status={honest} submit={submit} />
                   <MissionReadiness bridge={bridge} projectId={selected} snapshot={snap} /></div>
                 <PrincipalWorkspace bridge={bridge} projectId={selected} snapshot={snap}
                                     liveTick={project.status.lastSeq} submit={submit} events={project.events} />

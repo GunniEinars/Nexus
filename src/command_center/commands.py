@@ -52,11 +52,14 @@ KINDS: dict[str, dict[str, tuple[type, bool]]] = {
     # D184: the owner dismisses an info alert (alerts.dismiss refuses warning/action/stopped: they clear with their cause)
     "dismiss_alert": {"id": (str, True)},
     # D188: an Autopilot run (one mission + a run limit the supervisor enforces for "hours"); "I'm back" ends it
-    "autopilot_start": {"mission": (str, True), "run_until": (str, True), "hours": (int, False)},
+    "autopilot_start": {"mission": (str, True), "run_until": (str, True), "hours": (int, False),
+                        "budget_cents": (int, False), "max_activations": (int, False)},
     "autopilot_end": {"reason": (str, False)},
     # D190: the "While I'm working" profile for N hours ("away" restores now); the owner's problem report (CP9)
     "set_work_profile": {"profile": (str, True), "hours": (int, False)},
     "report_problem": {"text": (str, True)},
+    # D192 (CP13): NEXUS's trusted code signs a built APK with the owner's debug key; owner or principal, never a worker
+    "android_sign": {"apk": (str, True), "label": (str, True)},
     # D113 (BILLMODES): a provider's usage policy (mode, billing mechanism, models, limits, pricing, budgets) in
     # <data root>/providers.json. Owner-only and desktop-only (not in any gateway tier): enabling paid inference is the
     # owner's financial decision (D14); principals and workers are refused.
@@ -104,6 +107,8 @@ def _validate_annotations(anns) -> list[str]:
             errs.append(f"annotation {i}: text must be a string of at most 1000 characters")
     return errs
 
+#: D192: commands a managed worker may never submit (the keystore and signing stay with NEXUS's trusted code).
+WORKER_REFUSED = frozenset({"android_sign"})
 GOAL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 #: D72: decisions only the owner makes (desktop, the owner's own CLI, or a paired device within its tier).
 OWNER_ONLY = frozenset({"resume_principal", "dismiss_alert", "autopilot_start", "autopilot_end", "set_work_profile", "report_problem", "approve", "set_model", "set_capacity", "set_activation_allowance", "checkpoint_create",
@@ -196,6 +201,13 @@ def validate(kind: str, args: dict) -> list[str]:
             errs.append("run_until must be 'back', 'hours', 'budget' or 'done'")
         if args["run_until"] == "hours" and not 1 <= args.get("hours", 0) <= 24:
             errs.append("hours must be 1..24 for a timed run")
+        if args["run_until"] == "budget":  # D191: at least one limit, both bounded
+            if "budget_cents" not in args and "max_activations" not in args:
+                errs.append("a budget run needs budget_cents and/or max_activations")
+            if "budget_cents" in args and not 50 <= args["budget_cents"] <= 1500:
+                errs.append("budget_cents must be 50..1500 (USD 0.50..15.00)")
+            if "max_activations" in args and not 1 <= args["max_activations"] <= 100:
+                errs.append("max_activations must be 1..100")
     if kind == "set_execution":
         if args["role"] not in ("principal", "worker"):
             errs.append("role must be 'principal' or 'worker'")
@@ -335,7 +347,7 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         return "succeeded", {"message_id": mid, "delivery": "queued for the principal"}
     if kind == "autopilot_start":
         rec = orch.start_autopilot(a["mission"], a["run_until"], a.get("hours"), cmd["command_id"],
-                                   cmd.get("issued_by") or "owner")
+                                   cmd.get("issued_by") or "owner", a.get("budget_cents"), a.get("max_activations"))
         return "succeeded", {"message_id": rec["message_id"], "until_epoch": rec["until_epoch"]}
     if kind == "set_work_profile":
         try:
@@ -343,6 +355,10 @@ def execute(orch, cmd: dict, tasks: dict) -> tuple[str, dict]:
         except ValueError as exc:
             return "rejected", {"error": str(exc)}
         return "succeeded", rec
+    if kind == "android_sign":
+        if cmd.get("issued_by") == "worker":  # D192: defence in depth behind the submit-time refusal
+            return "rejected", {"error": "a worker may not sign builds"}
+        return orch.execute_android_sign(a["apk"], a["label"], cmd.get("issued_by") or "owner")
     if kind == "report_problem":
         return "succeeded", {"report_id": orch.record_problem(a["text"].strip(), cmd.get("issued_by") or "owner"),
                              "note": "kept for the principal and listed in the Handback report"}

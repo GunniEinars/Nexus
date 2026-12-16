@@ -440,11 +440,12 @@ class Backend:
                 pass
         workers = [{"task": tid, "model": t.get("model") or cfg.get("model"), "provider": "kilo"}
                    for tid, t in tasks.items() if isinstance(t, dict) and t.get("state") == "RUNNING"]
-        marks = [state / "events", vdir, state / "arch-logs", state / "tasks.json", state / "dcc.sqlite3-wal"]
+        marks = [state / "events", vdir, state / "arch-logs", state / "dcc.sqlite3-wal"]  # D197: not tasks.json
         progress = max((p.stat().st_mtime for p in marks if p.exists()), default=now_epoch)
         view = {tid: {"state": t.get("state"), "depends_on": t.get("depends_on") or [],
                       "write_scope": t.get("write_scope") or [],
-                      "hold_reason": (t.get("hold_reason") or (t.get("history") or [""])[-1]) if t.get("state") == "HOLD" else None,
+                      "hold_reason": stall_watch.clean_hold_reason(t.get("hold_reason") or (t.get("history") or [""])[-1])
+                      if t.get("state") == "HOLD" else None,
                       "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
         stall = stall_watch.blockers(view, now_epoch, running_workers=[w["task"] for w in workers], gate=gate,
                                      principal={"active": active}, limit=limit, last_progress_epoch=progress,
@@ -455,6 +456,24 @@ class Backend:
         out["autopilot"] = orch.autopilot_view(state)  # D188: the active (or last) Autopilot run
         out["work_profile"] = orch.work_profile_view(state)  # D190: "While I'm working" when on
         return out
+
+    def problem_reports(self, pid: str, since_utc: str) -> list[dict]:
+        """D198: the owner's problem reports for this project since `since_utc` (CP9 friction channel, D190), newest
+        first, at most 50. Read-only."""
+        out = []
+        f = self.root / "friction" / "problems.jsonl"
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+        except OSError:
+            lines = []
+        for line in lines:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("project") == pid and str(r.get("utc", "")) >= since_utc[:19]:
+                out.append({"id": r.get("id"), "utc": r.get("utc"), "text": str(r.get("text", ""))[:4000]})
+        return list(reversed(out))[:50]
 
     def autopilot_preflight(self, pid: str, run_until: str | None, hours: str | None) -> dict:
         """D185 (plan item 6, Autopilot): the preflight checklist shown before an Autopilot run starts
@@ -491,7 +510,7 @@ class Backend:
                        "preconditions": {"ok": True, "missing": []}}
         try:
             bal = json.loads((self.root / "providers" / "deepseek-balance.json").read_text(encoding="utf-8"))
-            usd = next((float(b.get("total_balance")) for b in bal.get("balances") or []
+            usd = next((float(b.get("total") or b.get("total_balance")) for b in bal.get("balances") or []
                         if b.get("currency") == "USD"), None)
         except (OSError, ValueError, TypeError):
             usd = None
@@ -1687,7 +1706,10 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(404, {"error": "no such project"})
                     since = q.get("since") or datetime.fromtimestamp(time.time() - 12 * 3600, timezone.utc) \
                         .strftime("%Y-%m-%dT%H:%M:%SZ")
-                    return self._send(200, morning_report.build(state, since))
+                    import orch
+                    report = morning_report.build(state, since, autopilot=orch.autopilot_view(state))  # D198: the run
+                    report["problems"] = self.backend.problem_reports(pid, since)  # D198: the owner's own reports
+                    return self._send(200, report)
                 if rest == ["snapshot"]:
                     return self._send(200, self.backend.snapshot(pid))
                 if rest == ["execution"]:

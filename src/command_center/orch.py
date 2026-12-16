@@ -1614,7 +1614,11 @@ WORKER_ENV_EXACT = frozenset({
     "OS", "COMPUTERNAME", "SYSTEMDRIVE", "DRIVERDATA", "PSMODULEPATH", "LANG", "TERM", "TZ", "PROMPT", "SHELL"})
 WORKER_ENV_PREFIXES = ("GIT_", "CARGO_", "RUSTUP_", "NODE_", "NPM_CONFIG_", "PYTHON", "VIRTUAL_ENV", "JAVA_", "DOTNET_",
                        "MSYS", "LC_", "KILO_", "DCC_", "ADCC_", "BUN_", "UV_", "PIP_", "CHROME_", "WEBVIEW2_")
-ROUTE_CREDENTIALS = {"deepseek": ("DEEPSEEK_API_KEY",)}  # provider -> env names the harness needs for that route
+ROUTE_CREDENTIALS = {"deepseek": ("DEEPSEEK_API_KEY",),  # provider -> env names the harness needs for that route
+                     # D194: key slots for OpenRouter and Google; the routes stay refused until the owner adds the
+                     # provider to allowed_worker_providers (owner authority, D14 billing decision)
+                     "openrouter": ("OPENROUTER_API_KEY",),
+                     "google": ("GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY")}
 
 
 def worker_env(base: dict, model: str | None, cfg: dict | None = None) -> tuple[dict, list[str]]:
@@ -2015,6 +2019,9 @@ def launch(task: dict, cfg: dict, persist=None) -> None:
     prev = {k: task.get(k) for k in ("state", "attempts", "run_record", "started", "started_epoch")}
     task.update(state="RUNNING", attempts=attempt, runner_pid=0, runner_start=None, run_record=str(run_rec),
                 started=now(), started_epoch=time.time(), dispatch_pending=True)
+    probe = provider_model_receipt(task.get("model") or config().get("model"))
+    if probe:
+        task["provider_model"] = probe  # D193: which build answered the alias (DeepSeek's fingerprint), in the receipt
     if persist is not None:
         persist()
     try:
@@ -3676,7 +3683,9 @@ def stall_facts(tasks: dict) -> dict:
             break
     ls = lease_read()
     principal_active = bool(ls and alive(ls.get("pid", 0), ls.get("pid_start")))
-    marks = [STATE / "events", _vdir(), STATE / "arch-logs", TASKS, STATE / "dcc.sqlite3-wal", STATE / "dcc.sqlite3"]
+    # D197: the task registry is rewritten on every tick even when nothing changed, so its timestamp is not progress
+    # (the 16 Dec backwards proof: with it, the stuck alert could never fire in a running supervisor).
+    marks = [STATE / "events", _vdir(), STATE / "arch-logs", STATE / "dcc.sqlite3-wal", STATE / "dcc.sqlite3"]
     progress = max((p.stat().st_mtime for p in marks if p.exists()), default=time.time())
     lim = principal_limit()
     limit = None
@@ -3701,7 +3710,8 @@ def autopilot_until_text(kind: str, hours: int | None, until_epoch: float | None
             "done": "the goal is done"}.get(kind, kind)
 
 
-def start_autopilot(mission: str, kind: str, hours: int | None, command_id: str | None, by: str) -> dict:
+def start_autopilot(mission: str, kind: str, hours: int | None, command_id: str | None, by: str,
+                    budget_cents: int | None = None, max_activations: int | None = None) -> dict:
     """D188 (plan item 6): an Autopilot run is one owner mission plus a recorded run limit. A timed run is ended by
     the supervisor (autopilot_check); "back" ends with the owner's autopilot_end; "budget" and "done" end by the
     binding budgets and the principal's own judgement, stated in the mission."""
@@ -3712,7 +3722,9 @@ def start_autopilot(mission: str, kind: str, hours: int | None, command_id: str 
             "work, finish or park what is in flight, and write the Handback report.")
     mid = deliver_owner_text(text, "mission", command_id)
     rec = {"active": True, "kind": kind, "hours": hours, "started_epoch": started, "until_epoch": until,
-           "message_id": mid, "by": by}
+           "message_id": mid, "by": by,
+           "limits": {"deepseek_usd": budget_cents / 100 if budget_cents else None,
+                      "principal_activations": max_activations}}
     write_json_atomic(STATE / AUTOPILOT_FILE, rec)
     emit("autopilot_started", "OWNER", run_until=kind, until_epoch=until, message_id=mid)
     return rec
@@ -3744,15 +3756,46 @@ def end_autopilot(reason: str, by: str) -> dict | None:
     return rec
 
 
+_BUDGET_CHECKED = {"at": 0.0}
+
+
+def autopilot_spent(rec: dict) -> dict:
+    """D191: what the run has used since it started: DeepSeek cost in this project's event store (usage_report, with
+    its own labels) and the principal's activations."""
+    import usage_report
+    since = datetime.fromtimestamp(float(rec["started_epoch"]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    usd = 0.0
+    db = STATE / "dcc.sqlite3"
+    if db.exists():
+        r = usage_report.summarize(db, since_utc=since)
+        usd = sum(float(v.get("cost") or 0) for k, v in (r.get("by_model") or {}).items() if "deepseek" in k)
+    try:
+        acts = json.loads((STATE / "architect-activations.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        acts = []
+    start_local = datetime.fromtimestamp(float(rec["started_epoch"])).strftime("%Y-%m-%dT%H:%M:%S")
+    return {"deepseek_usd": round(usd, 4),
+            "principal_activations": sum(1 for a in acts if str(a.get("time", "")) >= start_local)}
+
+
 def autopilot_check(now_epoch: float | None = None) -> dict | None:
-    """D188: each tick, a timed Autopilot run whose limit has passed is ended by the supervisor. Never fails the tick."""
+    """D188/D191: each tick, a timed Autopilot run whose limit has passed is ended by the supervisor; a "budget" run
+    is ended when its DeepSeek budget or principal wake-ups are used (autopilot_budget, fail closed), checked at most
+    once a minute. Never fails the tick."""
     try:
         rec = json.loads((STATE / AUTOPILOT_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     try:
-        if rec.get("active") and rec.get("until_epoch") and (now_epoch or time.time()) >= float(rec["until_epoch"]):
+        t = now_epoch or time.time()
+        if rec.get("active") and rec.get("until_epoch") and t >= float(rec["until_epoch"]):
             return end_autopilot("the time limit was reached", "supervisor")
+        if rec.get("active") and rec.get("kind") == "budget" and (now_epoch or t - _BUDGET_CHECKED["at"] >= 60):
+            _BUDGET_CHECKED["at"] = t
+            import autopilot_budget
+            res = autopilot_budget.should_end(rec, autopilot_spent(rec), rec.get("limits") or {})
+            if res.get("end"):
+                return end_autopilot(res.get("reason") or "the budget is spent", "supervisor")
     except Exception:  # noqa: BLE001
         return None
     return None
@@ -3770,6 +3813,57 @@ def autopilot_view(state_dir: Path) -> dict | None:
             "started_utc": iso(rec.get("started_epoch")), "ended_utc": iso(rec.get("ended_epoch")),
             "end_reason": rec.get("end_reason"),
             "limit": autopilot_until_text(rec.get("kind"), rec.get("hours"), rec.get("until_epoch"))}
+
+
+def execute_android_sign(apk_rel: str, label: str, by: str) -> tuple[str, dict]:
+    """D192 (CP13): sign `apk_rel` (inside this project's repository) with the owner's debug key into
+    `<repo>-builds/<label>/`, refuse delivery without the owner's certificate (owner alert), log hashes only."""
+    import apksign
+    tc = config().get("low_toolchain") or {}
+    try:
+        sdk = Path(os.path.expandvars(os.path.expanduser(str(tc.get("android_sdk") or ""))))
+        java_home = Path(os.path.expandvars(os.path.expanduser(str(tc.get("java_home") or ""))))
+        java = java_home / "bin" / ("java.exe" if sys.platform == "win32" else "java")
+        if not tc.get("android_sdk") or not java.is_file():
+            raise apksign.SignError("This project has no Android SDK and Java configured (low_toolchain).")
+        apk = apksign.resolve_apk(Path(S.repo), apk_rel)
+        out = apksign.output_path(Path(S.repo), label, apk)
+        rec = apksign.sign(apk, out, java=java, jar=apksign.find_apksigner(sdk),
+                           keystore=Path.home() / ".android" / "debug.keystore")
+    except apksign.SignError as exc:
+        return "rejected", {"error": str(exc)}
+    rec.update(project=project_id(), label=label, by=by)
+    apksign.log(_data_root() or STATE, rec)
+    emit("apk_signed" if rec["ok"] else "apk_signing_refused", "SUPERVISOR", label=label,
+         cert=rec["cert_sha256"][:16], output_sha256=rec.get("output_sha256"))
+    if not rec["ok"]:
+        try:
+            import alerts
+            alerts.raise_alert(_data_root(), f"signing-{project_id()}"[:64],
+                               f"{project_id()}: Signing refused, not the owner's certificate\nThe signed build "
+                               f"{label} does not carry your certificate, so it was not delivered.",
+                               severity="action", project=project_id())
+        except Exception:  # noqa: BLE001
+            pass
+        return "rejected", {"error": rec["refused"], "cert_sha256": rec["cert_sha256"]}
+    return "succeeded", {"output": rec["output"], "output_sha256": rec["output_sha256"],
+                         "cert_sha256": rec["cert_sha256"], "install": "USB, KDE Connect or the file manager"}
+
+
+def provider_model_receipt(model: str | None) -> dict | None:
+    """D193: the launcher's last DeepSeek model check (key-free file) for a deepseek/* worker model: the alias DeepSeek
+    reports, its system fingerprint and when it was checked. None for other providers or when never checked."""
+    if not str(model or "").startswith("deepseek/"):
+        return None
+    root = _data_root()
+    try:
+        rec = json.loads((Path(root) / "providers" / "deepseek-model.json").read_text(encoding="utf-8")) if root else {}
+    except (OSError, ValueError):
+        return None
+    if not rec.get("system_fingerprint"):
+        return None
+    return {"alias": rec.get("answered_model"), "system_fingerprint": rec.get("system_fingerprint"),
+            "checked_utc": rec.get("checked_utc")}
 
 
 WORK_PROFILE_FILE = "WORK_PROFILE.json"
@@ -3965,8 +4059,9 @@ def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict 
         facts = stall_facts(tasks)
         now_epoch = time.time() if now_epoch is None else now_epoch
         view = {tid: {"state": t.get("state"), "depends_on": t.get("depends_on") or [],
-                      "write_scope": t.get("write_scope") or [], "hold_reason": t.get("hold_reason") or
-                      (t.get("history") or [""])[-1] if t.get("state") == "HOLD" else None,
+                      "write_scope": t.get("write_scope") or [],
+                      "hold_reason": stall_watch.clean_hold_reason(t.get("hold_reason") or (t.get("history") or [""])[-1])
+                      if t.get("state") == "HOLD" else None,
                       "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
         res = stall_watch.blockers(view, now_epoch, quiet_after_s=60 * int(cfg.get("stall_alert_minutes", 10)),
                                    **facts)
@@ -4976,6 +5071,8 @@ def main(argv: list[str] | None = None) -> None:
         if agent and ns.kind in commands.OWNER_ONLY:
             raise SystemExit(f"refusing: {ns.kind} is an owner decision and cannot be submitted from a managed "
                              f"{agent} (D72)")
+        if agent == "worker" and ns.kind in commands.WORKER_REFUSED:
+            raise SystemExit(f"refusing: {ns.kind} is never available to a worker (D192)")
         r = st.submit_command(ns.id or str(uuid.uuid4()), ns.kind, args, agent or "cli")
         print(json.dumps({k: r[k] for k in ("command_id", "kind", "state", "duplicate")}))
     elif ns.cmd == "mission":

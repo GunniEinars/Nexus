@@ -4475,3 +4475,99 @@ never silently using a possibly wrong base.
   CP9 friction channel). Owner questions carry `owner_only` / `route_why` from OQ1/WR1.
 - **Tests and mutations.** `tests/test_work_profile_wiring.py`. Mutations `work-profile-not-owner-only`,
   `work-profile-away-restores-nothing`.
+
+## D191 — "Budget spent" ends an Autopilot run by mechanism; console controls on the Principal page
+
+- **What.** `autopilot_start` with `run_until: "budget"` takes a DeepSeek budget in whole cents (`budget_cents`,
+  USD 0.50–15.00) and/or a number of principal wake-ups (`max_activations`, 1–100). About once a minute the supervisor
+  measures what the run has used since it started (this project's DeepSeek cost from the event store, the principal's
+  activations) and ends the run through BG1's decision (`autopilot_budget.should_end`, fail closed: an unreadable
+  budget ends the run) exactly as a timed run ends (D188). Only "goal done" still rests on the principal's judgement.
+- **Console (item 3).** The Principal page carries CC1's controls: pause the principal, resume it, stop the current
+  activation (each confirmed; existing owner commands). With D183 images, the live feed and the session card, the
+  owner no longer needs Trae or the terminal for the principal.
+- **Tests and mutation.** `tests/test_autopilot_run.py` (budget end, bounded limits); App test for the controls.
+  Mutation `autopilot-budget-never-ends`.
+
+## D192 — CP13: automatic Android signing by NEXUS's trusted code (Mission 2 stage 0)
+
+- **What.** The command `android_sign {apk, label}` (owner or NEXUS's principal; a worker is refused at submit and at
+  execution) runs in the supervisor at the owner's integrity level. `apksign` signs the APK (a path inside the
+  project's repository) with the owner's debug key through the SDK's `apksigner.jar` and the project's JDK (no
+  console window; the debug-key passwords, Android's published defaults, go through the environment, never a command
+  line), verifies the signed APK's certificate against the owner's pinned SHA-256
+  `d4bcf96fa9964e55bb4eafeb9e817417ded51e36be0c47c52b0b339f88151d4f`, and delivers
+  `<repo>-builds/<label>/<name>-signed.apk` only on a match. A mismatch is refused with an owner alert. Each signing
+  is logged in `<data root>/signing/signing.jsonl` with input and output hashes and the certificate digest only.
+  Workers keep their own `ANDROID_USER_HOME` (D153), so the keystore never enters a worker's folder or environment.
+- **Automatic.** The principal requests signing after a build passes (no hand step); installing on the phone and head
+  unit stays the owner's (USB, KDE Connect, file manager).
+- **Tests and mutations.** `tests/test_apksign.py`. Mutations `apk-delivered-without-owner-cert`, `worker-may-sign`.
+
+## D193 — Which DeepSeek build answers: the launcher's model check, recorded in each worker receipt
+
+- **Finding (15 Dec).** Neither Kilo's events nor DeepSeek's own API name the concrete version: both report the
+  alias `deepseek-flash`. What identifies the serving build is DeepSeek's `system_fingerprint`
+  (`73542ed2c8053d571c85d712aa4ac397` at 22:59 UTC on 15 Dec, when DeepSeek states the alias is served by
+  V4.1-Flash-1214).
+- **What.** `dcc provider model deepseek` (launcher only; the API process never loads keys, R22GO) sends one chat
+  request (one output token) with the owner's stored key and keeps only the reported alias, the fingerprint and the
+  time in `<data root>/providers/deepseek-model.json`; the key never enters the result, the file or an error. Each
+  dispatched deepseek worker records that check on its task (`provider_model`), so a later fingerprint change shows
+  the build changed.
+- **Tests.** `tests/test_model_probe.py` (no key in output, including a failing call; the receipt).
+
+## D194 — OpenRouter and Google AI Studio key slots; the routes stay the owner's to enable
+
+- **What.** Settings → Security → Service keys now offers **OpenRouter** and **Google AI Studio (Gemini)** next to
+  DeepSeek. A stored key (the launcher's DPAPI store; never shown, never in the API) is injected per run only into
+  the worker of its own route (`OPENROUTER_API_KEY`; `GOOGLE_GENERATIVE_AI_API_KEY`/`GEMINI_API_KEY`). Workers keep
+  NEXUS's isolated Kilo config, never the owner's global Kilo (D151).
+- **Unchanged.** Both routes stay refused until the owner adds `openrouter` or `google` to `allowed_worker_providers`
+  (owner authority): using a billed route is the owner's decision (D14). Model choice per role then follows in Team
+  Builder.
+- **Tests.** `tests/test_provider_slots.py` (slots offered, key reaches only its route, routes refused until
+  enabled), the existing `test_appctl` and R22GO tests.
+
+## D195 — The keeper comes back after an interrupted update/rollback restart
+
+- **Found (16 Dec, 01:15).** The keeper (restarts crashed services, sends the desktop notifications) had been
+  disabled since 14 Dec 23:24:58: the restart step turns it off and back on in a `finally`, and the principal's hard
+  kill of the mistaken rollback that night skipped the `finally`; every later restart then read it as "off by owner".
+  No service crashed in that time (the keeper's last check showed every supervisor ok), but no desktop notification
+  could have been sent. Re-enabled at 01:16:50 on 16 Dec (`dcc keeper enable`), restoring the owner's state.
+- **Fix.** Before turning the keeper off, the restart step writes `keeper/restore-after-restart`; it is removed only
+  after the keeper is enabled again. A later restart that finds the marker restores the keeper. An owner-disabled
+  keeper without the marker stays off.
+- **Tests and mutation.** `tests/test_keeper_restore.py`. Mutation `keeper-restore-forgets-interrupted-restart`.
+
+## D196 — Hold reasons read in plain words
+
+- **Found (16 Dec, backwards proof of the hold blocker).** The honest status and the stall alert showed a task's raw
+  history line as the reason ("2026-12-16T01:19:43+00:00 architect -> HOLD ..."), against the plain-words rule.
+- **Fix.** `stall_watch.clean_hold_reason` drops the "<time> <who> -> HOLD" prefix (and a bare "<time> added" becomes
+  "on hold"); the API's honest status and the supervisor's stall check both use it.
+- **Test.** `tests/test_stall_acceptance.py::test_hold_reasons_read_in_plain_words`.
+
+## D197 — The stuck alert counts real progress only (it could never fire in a running supervisor)
+
+- **Found (16 Dec, 01:32, backwards proof in the installed app).** A held task in an otherwise idle dcc-auto stayed
+  12 minutes without the "Stuck" alert (threshold 10). The stall check counted `tasks.json`'s timestamp as progress,
+  and the supervisor rewrites that file on every tick even when nothing changed, so a running project never looked
+  quiet. The tests had simulated a later clock instead of real file times, so they did not catch it. D174's
+  acceptance therefore held only in tests; in the running system the alert did not work.
+- **Fix.** Progress is new events, gate records, principal output and the event store; not the task registry (the
+  supervisor's check and the API's honest status both). A new test uses real file times with the task file freshly
+  rewritten.
+- **Until the fix is installed** (update window 2): the stuck alert does not fire in the installed app; the worker
+  stall alert (D189) is new in the same update. Overnight on 16 Dec the principal's own monitor covered this.
+- **Test and mutation.** `tests/test_stall_acceptance.py::test_a_quiet_project_is_stuck_although_the_supervisor_
+  rewrites_its_task_file`. Mutation `stall-counts-task-file-as-progress`.
+
+## D198 — The Handback report names the Autopilot run and the owner's problem reports
+
+- **What.** `GET /v1/projects/{id}/morning-report` (the app's Handback page) now passes the project's Autopilot run to
+  the report generator (RP1: one plain-English summary, e.g. "Autopilot ran until the time limit was reached (7
+  hours, until Wed 07:12 UTC).") and adds `problems`: the owner's own "Report a problem" entries for the project in
+  the report window, newest first (D190's friction channel). Read-only. The panel shows both (worker task HB2).
+- **Test.** `tests/test_api.py::test_the_handback_report_names_the_autopilot_run_and_the_owners_problem_reports`.

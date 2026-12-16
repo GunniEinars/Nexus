@@ -481,6 +481,52 @@ def provider_balance(root: Path) -> dict:
     return out
 
 
+def provider_model_probe(root: Path, model: str = "deepseek-flash", post=None) -> dict:
+    """D193: which concrete model answers the workers' DeepSeek alias. One chat request (one output token) with the
+    owner's stored key, made here in the launcher (never the API process, R22GO); only the model name DeepSeek
+    reports and its fingerprint are kept, in `<data root>/providers/deepseek-model.json`. The key never enters the
+    result, the file or an error message."""
+    sys.path.insert(0, str(HERE))
+    import credstore
+    out = {"requested": model, "answered_model": None, "system_fingerprint": None,
+           "checked_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "error": None}
+    try:
+        key = credstore.get_secret(root, "deepseek")
+    except (OSError, ValueError):
+        key = None
+    if not key:
+        out["error"] = "No DeepSeek key is set up"
+    else:
+        body = json.dumps({"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "Reply OK."}]})
+        if post is None:
+            import urllib.error
+            import urllib.request
+
+            def post(url, data, headers):
+                try:
+                    req = urllib.request.Request(url, data=data.encode("utf-8"), headers=headers, method="POST")
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        return r.status, r.read(65536).decode("utf-8", "replace")
+                except urllib.error.HTTPError as exc:
+                    return exc.code, ""
+        try:
+            status, text = post("https://api.deepseek.com/chat/completions", body,
+                                {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            ans = json.loads(text) if status == 200 else {}
+            out["answered_model"] = ans.get("model") if isinstance(ans.get("model"), str) else None
+            out["system_fingerprint"] = ans.get("system_fingerprint") if isinstance(ans.get("system_fingerprint"), str) else None
+            if status != 200:
+                out["error"] = f"DeepSeek answered HTTP {status}"
+        except Exception:  # noqa: BLE001 - never echo an exception that could carry the key
+            out["error"] = "The DeepSeek model check could not reach DeepSeek"
+    f = root / "providers" / "deepseek-model.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(out), encoding="utf-8")
+    os.replace(tmp, f)
+    return out
+
+
 def nexus_source() -> Path:
     """The canonical NEXUS checkout updates come from: `<data root>/config.json` `nexus_source`, else the source the
     promoted runtime was snapshotted from, else this file's own checkout."""
@@ -513,8 +559,13 @@ def _restart_services(ctx: dict) -> str:
     back to its previous state. Workers keep running (supervisor stop never terminates them)."""
     sys.path.insert(0, str(HERE))
     import nexusupdate
-    keeper_was = (keeper_dir() / "enabled").exists()
+    # D195: the intent to bring the keeper back survives a hard kill of this step (15 Dec: an interrupted rollback
+    # left the keeper disabled for a day, because `finally` never ran and later restarts saw it as "off by owner").
+    marker = keeper_dir() / "restore-after-restart"
+    keeper_was = (keeper_dir() / "enabled").exists() or marker.exists()
     if keeper_was:
+        keeper_dir().mkdir(parents=True, exist_ok=True)
+        marker.write_text(now(), encoding="utf-8")
         _launcher("keeper", "disable")
     restarted, failed = [], []
     try:
@@ -531,7 +582,8 @@ def _restart_services(ctx: dict) -> str:
             failed.append("local API")
     finally:
         if keeper_was:
-            _launcher("keeper", "enable")
+            if _launcher("keeper", "enable").returncode == 0:
+                marker.unlink(missing_ok=True)
     if failed:
         raise nexusupdate.StepFailed(f"Could not restart: {', '.join(failed)}")
     return f"{len(restarted)} project service(s) and the local API restarted"
@@ -1663,6 +1715,8 @@ def main(argv: list[str] | None = None) -> int:
     pvr.add_argument("provider"); pvr.add_argument("--reason", default="owner topped up")
     pvb = pvx.add_parser("balance", help="G7: ask DeepSeek for the balance with the stored key; writes a key-free file")
     pvb.add_argument("provider", choices=["deepseek"])
+    pvm = pvx.add_parser("model", help="D193: which concrete model answers the DeepSeek alias; writes a key-free file")
+    pvm.add_argument("provider", choices=["deepseek"])
     aut = sub.add_parser("autonomy", help="D139: pause or resume all autonomy (every project and principal)")
     aut.add_argument("op", choices=["pause", "resume", "status"]); aut.add_argument("--reason", default="")
     gtx = sub.add_parser("gate", help="D144: the full test gate, serially, under the host heavy lane").add_subparsers(dest="op", required=True)
@@ -1969,6 +2023,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if ns.op == "balance":  # G7: the key is used here, in the launcher, never in the API process (R22GO)
             print(json.dumps(provider_balance(data_root())))
+            return 0
+        if ns.op == "model":  # D193: same rule as balance
+            print(json.dumps(provider_model_probe(data_root())))
             return 0
         refuse_inside_worker("resume a provider")  # D148: the owner's action after a top-up
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", ns.provider):

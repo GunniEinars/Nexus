@@ -343,6 +343,27 @@ describe("wiring of night features", () => {
     expect(b.submitted.some((c) => c.kind === "owner_message")).toBe(false);
   });
 
+  it("offers the work-profile switch on Mission Control and Report a problem in the header (D190)", async () => {
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+      honestStatusInfo: { p1: { state: "idle", headline: "Idle",
+        who: { principal: null, workers: [] }, start_mission: { state: "ok", text: "Ready" }, blockers: [] } } });
+    render(<App bridge={b} />);
+    expect((await screen.findAllByRole("button", { name: /I'm working/ })).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: /Report a problem/ }).length).toBeGreaterThan(0);
+  });
+
+  it("offers the principal's console controls on the Principal page (D191, CC1)", async () => {
+    const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
+      honestStatusInfo: { p1: { state: "working", headline: "Working",
+        who: { principal: { model: "opus", kind: "headless", account: "team" }, workers: [] },
+        start_mission: { state: "queue", text: "Queued" }, blockers: [] } } });
+    render(<App bridge={b} />);
+    const rail = await screen.findByRole("navigation", { name: "Sections" });
+    fireEvent.click(within(rail).getByRole("button", { name: "Principal" }));
+    expect((await screen.findAllByRole("button", { name: /Pause the principal/ })).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: /Stop the current activation/ }).length).toBeGreaterThan(0);
+  });
+
   it("shows an active Autopilot run and ends it with a confirmed I'm back (D188)", async () => {
     const b = new FakeBridge({ projects: [project], snapshots: { p1: snap }, events: { p1: [ev(1, "task.created")] },
       honestStatusInfo: { p1: { state: "working", headline: "Working",

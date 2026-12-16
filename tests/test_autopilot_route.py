@@ -41,3 +41,16 @@ def test_an_unknown_project_is_404(served):  # noqa: F811
     srv, _, _ = served
     code, _, _ = get(srv, "/v1/projects/nope/autopilot/preflight")
     assert code == 404
+
+
+def test_the_budget_line_reads_the_launchers_balance_file(served):  # noqa: F811
+    """The launcher writes `total` (deepseek_balance); the 16 Dec preflight showed "not reported" because the route
+    read `total_balance`. Found by running the preflight against the installed runtime."""
+    import json
+    srv, _, state = served
+    f = state.parents[2] / "providers" / "deepseek-balance.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"available": True, "balances": [{"currency": "USD", "total": "14.10"}]}), encoding="utf-8")
+    code, body, _ = get(srv, "/v1/projects/proj/autopilot/preflight?run_until=back")
+    item = items(body)["budget"]
+    assert code == 200 and "not reported" not in item["detail"] and "14.10" in item["detail"]
