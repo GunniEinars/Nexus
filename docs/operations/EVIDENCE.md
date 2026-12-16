@@ -2245,3 +2245,17 @@ clean, cargo 15.
 - Mutation catalogue against canonical cbfe543: 110 killed, 0 survived, 0 invalid (gate output
   `~/.dcc/gates/20261216T001251+0000-mutate-cbfe54372d91`).
 - Full gates passed: cbfe543 (23:55), ee0edca (02:10), d88b73f (02:43); each pushed to backup (BACKUP2).
+
+## 2026-12-16 (Wed morning) — Update window 2 and the fixes proven in the installed app
+
+- **Update** to runtime `7d8f10adc131` (owner "GO" 08:12; full gate passed 07:39): every step done; start check
+  "opened, loaded and reached the local API (4 projects) in 6 s". **Rollback proof:** to `0c4aecd851b3` (5 s) and
+  back to `7d8f10adc131` (1 s). Keeper stopped 08:34:27 and started 08:35:18 by the restart step (enabled, running).
+- **D199 proven:** the keeper sent the "Autopilot finished" desktop notification for androidcontrol at 08:35:19.
+- **D197 + D196 proven:** a held task in idle dcc-auto (08:38:06) raised `stuck-dcc-auto` at 08:48:12: "Stuck,
+  nothing has moved for 10 min ... owner must act: On hold: proof: waiting for the owner ..." (plain words); the
+  keeper sent `stuck-androidcontrol` and `stuck-nexus-r6-units` to the desktop at 08:47:55 (real waiting work: a
+  paused project with owner questions, and an old qualification project). Refinement noted: a paused project should
+  not count as stuck.
+- **Not done by design:** the stage 1 APK is not signed; the owner's rule (16 Dec) signs only gated candidates (D202,
+  D204 pending).
