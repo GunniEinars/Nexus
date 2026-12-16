@@ -130,6 +130,10 @@ export interface MorningReport {
   parked: { task: string; reason: string }[];
   usage: UsageReport | null;
   hours_unattended: number | null;
+  /** D198: the Autopilot run in the window (summary line) and the owner's own problem reports; absent = older API. */
+  autopilot?: { active: boolean; limit: string; started_utc: string | null; ended_utc: string | null;
+    end_reason: string | null; summary: string } | null;
+  problems?: { id: string; utc: string; text: string }[];
 }
 /** `GET /v1/projects/{id}/owner-decisions` (read-only): the questions the principal parked for the owner
  *  (`<state>/owner-decisions.md`), newest first. `answered` when a later answer names the question. */

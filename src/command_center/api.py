@@ -457,6 +457,24 @@ class Backend:
         out["work_profile"] = orch.work_profile_view(state)  # D190: "While I'm working" when on
         return out
 
+    def problem_reports(self, pid: str, since_utc: str) -> list[dict]:
+        """D198: the owner's problem reports for this project since `since_utc` (CP9 friction channel, D190), newest
+        first, at most 50. Read-only."""
+        out = []
+        f = self.root / "friction" / "problems.jsonl"
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+        except OSError:
+            lines = []
+        for line in lines:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("project") == pid and str(r.get("utc", "")) >= since_utc[:19]:
+                out.append({"id": r.get("id"), "utc": r.get("utc"), "text": str(r.get("text", ""))[:4000]})
+        return list(reversed(out))[:50]
+
     def autopilot_preflight(self, pid: str, run_until: str | None, hours: str | None) -> dict:
         """D185 (plan item 6, Autopilot): the preflight checklist shown before an Autopilot run starts
         (autopilot_preflight.check), from the same sources as the honest status. Read-only. Provider keys are never
@@ -1688,7 +1706,10 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(404, {"error": "no such project"})
                     since = q.get("since") or datetime.fromtimestamp(time.time() - 12 * 3600, timezone.utc) \
                         .strftime("%Y-%m-%dT%H:%M:%SZ")
-                    return self._send(200, morning_report.build(state, since))
+                    import orch
+                    report = morning_report.build(state, since, autopilot=orch.autopilot_view(state))  # D198: the run
+                    report["problems"] = self.backend.problem_reports(pid, since)  # D198: the owner's own reports
+                    return self._send(200, report)
                 if rest == ["snapshot"]:
                     return self._send(200, self.backend.snapshot(pid))
                 if rest == ["execution"]:

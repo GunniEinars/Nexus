@@ -1314,3 +1314,21 @@ def test_status_route_names_the_principal_paused_cause_for_resume(served):
     code, st_, _ = get(srv, "/v1/projects/proj/status")
     assert code == 200 and st_["state"] == "parked"
     assert st_["resume"] == {"target": "principal_paused", "label": "Resume the principal"}
+
+
+def test_the_handback_report_names_the_autopilot_run_and_the_owners_problem_reports(served):
+    """D198: the report (the app's Handback page) carries the run's summary and the owner's own problem reports."""
+    srv, _, state = served
+    import time as _t
+    (state / "AUTOPILOT.json").write_text(json.dumps({"active": False, "kind": "hours", "hours": 7,
+        "started_epoch": _t.time() - 3600, "until_epoch": _t.time() - 60, "ended_epoch": _t.time() - 60,
+        "end_reason": "the time limit was reached"}), encoding="utf-8")
+    root = state.parents[2]
+    (root / "friction").mkdir(exist_ok=True)
+    (root / "friction" / "problems.jsonl").write_text(
+        json.dumps({"id": "P1", "utc": "2099-01-01T00:00:00Z", "project": "proj", "text": "The banner flickered."}) + "\n"
+        + json.dumps({"id": "P2", "utc": "2099-01-01T00:00:00Z", "project": "other", "text": "not this project"}) + "\n",
+        encoding="utf-8")
+    code, body, _ = get(srv, "/v1/projects/proj/morning-report")
+    assert code == 200 and "the time limit was reached" in body["autopilot"]["summary"]
+    assert [p["id"] for p in body["problems"]] == ["P1"]

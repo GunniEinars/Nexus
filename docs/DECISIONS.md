@@ -4563,3 +4563,11 @@ never silently using a possibly wrong base.
   stall alert (D189) is new in the same update. Overnight on 16 Dec the principal's own monitor covered this.
 - **Test and mutation.** `tests/test_stall_acceptance.py::test_a_quiet_project_is_stuck_although_the_supervisor_
   rewrites_its_task_file`. Mutation `stall-counts-task-file-as-progress`.
+
+## D198 — The Handback report names the Autopilot run and the owner's problem reports
+
+- **What.** `GET /v1/projects/{id}/morning-report` (the app's Handback page) now passes the project's Autopilot run to
+  the report generator (RP1: one plain-English summary, e.g. "Autopilot ran until the time limit was reached (7
+  hours, until Wed 07:12 UTC).") and adds `problems`: the owner's own "Report a problem" entries for the project in
+  the report window, newest first (D190's friction channel). Read-only. The panel shows both (worker task HB2).
+- **Test.** `tests/test_api.py::test_the_handback_report_names_the_autopilot_run_and_the_owners_problem_reports`.
