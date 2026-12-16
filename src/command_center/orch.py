@@ -3683,7 +3683,9 @@ def stall_facts(tasks: dict) -> dict:
             break
     ls = lease_read()
     principal_active = bool(ls and alive(ls.get("pid", 0), ls.get("pid_start")))
-    marks = [STATE / "events", _vdir(), STATE / "arch-logs", TASKS, STATE / "dcc.sqlite3-wal", STATE / "dcc.sqlite3"]
+    # D197: the task registry is rewritten on every tick even when nothing changed, so its timestamp is not progress
+    # (the 16 Dec backwards proof: with it, the stuck alert could never fire in a running supervisor).
+    marks = [STATE / "events", _vdir(), STATE / "arch-logs", STATE / "dcc.sqlite3-wal", STATE / "dcc.sqlite3"]
     progress = max((p.stat().st_mtime for p in marks if p.exists()), default=time.time())
     lim = principal_limit()
     limit = None

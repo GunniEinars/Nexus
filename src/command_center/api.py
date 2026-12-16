@@ -440,7 +440,7 @@ class Backend:
                 pass
         workers = [{"task": tid, "model": t.get("model") or cfg.get("model"), "provider": "kilo"}
                    for tid, t in tasks.items() if isinstance(t, dict) and t.get("state") == "RUNNING"]
-        marks = [state / "events", vdir, state / "arch-logs", state / "tasks.json", state / "dcc.sqlite3-wal"]
+        marks = [state / "events", vdir, state / "arch-logs", state / "dcc.sqlite3-wal"]  # D197: not tasks.json
         progress = max((p.stat().st_mtime for p in marks if p.exists()), default=now_epoch)
         view = {tid: {"state": t.get("state"), "depends_on": t.get("depends_on") or [],
                       "write_scope": t.get("write_scope") or [],

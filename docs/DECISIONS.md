@@ -4548,3 +4548,18 @@ never silently using a possibly wrong base.
 - **Fix.** `stall_watch.clean_hold_reason` drops the "<time> <who> -> HOLD" prefix (and a bare "<time> added" becomes
   "on hold"); the API's honest status and the supervisor's stall check both use it.
 - **Test.** `tests/test_stall_acceptance.py::test_hold_reasons_read_in_plain_words`.
+
+## D197 — The stuck alert counts real progress only (it could never fire in a running supervisor)
+
+- **Found (16 Dec, 01:32, backwards proof in the installed app).** A held task in an otherwise idle dcc-auto stayed
+  12 minutes without the "Stuck" alert (threshold 10). The stall check counted `tasks.json`'s timestamp as progress,
+  and the supervisor rewrites that file on every tick even when nothing changed, so a running project never looked
+  quiet. The tests had simulated a later clock instead of real file times, so they did not catch it. D174's
+  acceptance therefore held only in tests; in the running system the alert did not work.
+- **Fix.** Progress is new events, gate records, principal output and the event store; not the task registry (the
+  supervisor's check and the API's honest status both). A new test uses real file times with the task file freshly
+  rewritten.
+- **Until the fix is installed** (update window 2): the stuck alert does not fire in the installed app; the worker
+  stall alert (D189) is new in the same update. Overnight on 16 Dec the principal's own monitor covered this.
+- **Test and mutation.** `tests/test_stall_acceptance.py::test_a_quiet_project_is_stuck_although_the_supervisor_
+  rewrites_its_task_file`. Mutation `stall-counts-task-file-as-progress`.

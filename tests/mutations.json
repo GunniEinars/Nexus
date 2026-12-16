@@ -1114,6 +1114,16 @@
    "tests": [
     "tests/test_keeper_restore.py::test_an_interrupted_restart_still_brings_the_keeper_back_next_time"
    ]
+  },
+  {
+   "id": "stall-counts-task-file-as-progress",
+   "guards": "a quiet project is reported stuck although the supervisor rewrites its task file every tick (D197)",
+   "file": "src/command_center/orch.py",
+   "old": "    marks = [STATE / \"events\", _vdir(), STATE / \"arch-logs\", STATE / \"dcc.sqlite3-wal\", STATE / \"dcc.sqlite3\"]",
+   "new": "    marks = [STATE / \"events\", _vdir(), STATE / \"arch-logs\", TASKS, STATE / \"dcc.sqlite3-wal\", STATE / \"dcc.sqlite3\"]",
+   "tests": [
+    "tests/test_stall_acceptance.py::test_a_quiet_project_is_stuck_although_the_supervisor_rewrites_its_task_file"
+   ]
   }
  ],
  "_equivalent": [
