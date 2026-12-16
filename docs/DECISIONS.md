@@ -4528,3 +4528,15 @@ never silently using a possibly wrong base.
   Builder.
 - **Tests.** `tests/test_provider_slots.py` (slots offered, key reaches only its route, routes refused until
   enabled), the existing `test_appctl` and R22GO tests.
+
+## D195 — The keeper comes back after an interrupted update/rollback restart
+
+- **Found (16 Dec, 01:15).** The keeper (restarts crashed services, sends the desktop notifications) had been
+  disabled since 14 Dec 23:24:58: the restart step turns it off and back on in a `finally`, and the principal's hard
+  kill of the mistaken rollback that night skipped the `finally`; every later restart then read it as "off by owner".
+  No service crashed in that time (the keeper's last check showed every supervisor ok), but no desktop notification
+  could have been sent. Re-enabled at 01:16:50 on 16 Dec (`dcc keeper enable`), restoring the owner's state.
+- **Fix.** Before turning the keeper off, the restart step writes `keeper/restore-after-restart`; it is removed only
+  after the keeper is enabled again. A later restart that finds the marker restores the keeper. An owner-disabled
+  keeper without the marker stays off.
+- **Tests and mutation.** `tests/test_keeper_restore.py`. Mutation `keeper-restore-forgets-interrupted-restart`.

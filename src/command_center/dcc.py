@@ -559,8 +559,13 @@ def _restart_services(ctx: dict) -> str:
     back to its previous state. Workers keep running (supervisor stop never terminates them)."""
     sys.path.insert(0, str(HERE))
     import nexusupdate
-    keeper_was = (keeper_dir() / "enabled").exists()
+    # D195: the intent to bring the keeper back survives a hard kill of this step (15 Dec: an interrupted rollback
+    # left the keeper disabled for a day, because `finally` never ran and later restarts saw it as "off by owner").
+    marker = keeper_dir() / "restore-after-restart"
+    keeper_was = (keeper_dir() / "enabled").exists() or marker.exists()
     if keeper_was:
+        keeper_dir().mkdir(parents=True, exist_ok=True)
+        marker.write_text(now(), encoding="utf-8")
         _launcher("keeper", "disable")
     restarted, failed = [], []
     try:
@@ -577,7 +582,8 @@ def _restart_services(ctx: dict) -> str:
             failed.append("local API")
     finally:
         if keeper_was:
-            _launcher("keeper", "enable")
+            if _launcher("keeper", "enable").returncode == 0:
+                marker.unlink(missing_ok=True)
     if failed:
         raise nexusupdate.StepFailed(f"Could not restart: {', '.join(failed)}")
     return f"{len(restarted)} project service(s) and the local API restarted"

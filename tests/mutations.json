@@ -1104,6 +1104,16 @@
    "tests": [
     "tests/test_apksign.py::test_a_worker_may_not_submit_the_signing_command"
    ]
+  },
+  {
+   "id": "keeper-restore-forgets-interrupted-restart",
+   "guards": "the keeper comes back after an update/rollback restart even when that step was interrupted (D195)",
+   "file": "src/command_center/dcc.py",
+   "old": "    keeper_was = (keeper_dir() / \"enabled\").exists() or marker.exists()",
+   "new": "    keeper_was = (keeper_dir() / \"enabled\").exists()",
+   "tests": [
+    "tests/test_keeper_restore.py::test_an_interrupted_restart_still_brings_the_keeper_back_next_time"
+   ]
   }
  ],
  "_equivalent": [
