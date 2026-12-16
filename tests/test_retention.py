@@ -23,10 +23,11 @@ OLD = {"GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z", "GIT_AUTHOR_DATE": "2026-01
 def _commit(wt: Path, name: str, old: bool = True) -> None:
     (wt / name).write_text(name + "\n", encoding="utf-8")
     env = dict(os.environ, **(OLD if old else {}))
+    hidden = retention.CREATE_NO_WINDOW if os.name == "nt" else 0  # D93: never a visible console
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "add", name], cwd=wt, check=True,
-                   capture_output=True, env=env)
+                   capture_output=True, env=env, creationflags=hidden)
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", name], cwd=wt,
-                   check=True, capture_output=True, env=env)
+                   check=True, capture_output=True, env=env, creationflags=hidden)
 
 
 def _task(env, tid: str, state: str, merged: bool = True, old: bool = True) -> dict:
@@ -132,7 +133,8 @@ def test_a_junctioned_folder_is_unlinked_and_its_target_survives(env, tmp_path):
     (target / "pkg" / "index.js").write_text("keep me\n", encoding="utf-8")
     link = Path(t["worktree"]) / "node_modules"
     comspec = os.environ.get("ComSpec", "C:/Windows/System32/cmd.exe")
-    subprocess.run([comspec, "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+    subprocess.run([comspec, "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True,
+                   creationflags=retention.CREATE_NO_WINDOW)
     assert link.is_junction()
     (Path(env.repo) / ".git" / "info" / "exclude").write_text("node_modules\n", encoding="utf-8")  # as in a project
     out, _ = _run(env, [t])

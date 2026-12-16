@@ -35,9 +35,13 @@ CLEAR_MARGIN_GB = 2.0
 ALERT_ID = "disk-low"
 
 
+CREATE_NO_WINDOW = 0x08000000  # SILENT (D93): from a windowless parent, a console child would open a terminal tab
+
+
 def _git(repo, *args, timeout: float = 120) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=timeout)
+                          errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                          creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
 
 
 def _norm(p) -> str:
