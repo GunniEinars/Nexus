@@ -444,7 +444,8 @@ class Backend:
         progress = max((p.stat().st_mtime for p in marks if p.exists()), default=now_epoch)
         view = {tid: {"state": t.get("state"), "depends_on": t.get("depends_on") or [],
                       "write_scope": t.get("write_scope") or [],
-                      "hold_reason": (t.get("hold_reason") or (t.get("history") or [""])[-1]) if t.get("state") == "HOLD" else None,
+                      "hold_reason": stall_watch.clean_hold_reason(t.get("hold_reason") or (t.get("history") or [""])[-1])
+                      if t.get("state") == "HOLD" else None,
                       "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
         stall = stall_watch.blockers(view, now_epoch, running_workers=[w["task"] for w in workers], gate=gate,
                                      principal={"active": active}, limit=limit, last_progress_epoch=progress,

@@ -47,6 +47,17 @@ _ACTOR_ORDER = {"owner": 0, "canonical": 1, "principal": 2, "gate": 3, "supervis
 _HOLD_OWNER_RE = re.compile(r"\bowner\b|\bapprov|#\s*\d+", re.IGNORECASE)
 
 
+_HISTORY_PREFIX = re.compile(r"^\d{4}-\d\d-\d\dT\S*\s+\S+\s+->\s+HOLD\b[:\s]*")
+
+
+def clean_hold_reason(text: object) -> str:
+    """D196: a hold reason in plain words: the task history's "<time> <who> -> HOLD" prefix is dropped (the 16 Dec
+    proof showed the raw line in the app's headline)."""
+    cleaned = _HISTORY_PREFIX.sub("", str(text or "")).strip()
+    cleaned = re.sub(r"^\d{4}-\d\d-\d\dT\S+\s+", "", cleaned).strip()  # a bare "<time> added" history line
+    return "on hold" if cleaned in ("", "added") else cleaned
+
+
 def _state(task: dict) -> str:
     value = task.get("state") if isinstance(task, dict) else None
     return value.upper() if isinstance(value, str) else ""

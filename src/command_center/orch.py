@@ -4057,8 +4057,9 @@ def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict 
         facts = stall_facts(tasks)
         now_epoch = time.time() if now_epoch is None else now_epoch
         view = {tid: {"state": t.get("state"), "depends_on": t.get("depends_on") or [],
-                      "write_scope": t.get("write_scope") or [], "hold_reason": t.get("hold_reason") or
-                      (t.get("history") or [""])[-1] if t.get("state") == "HOLD" else None,
+                      "write_scope": t.get("write_scope") or [],
+                      "hold_reason": stall_watch.clean_hold_reason(t.get("hold_reason") or (t.get("history") or [""])[-1])
+                      if t.get("state") == "HOLD" else None,
                       "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
         res = stall_watch.blockers(view, now_epoch, quiet_after_s=60 * int(cfg.get("stall_alert_minutes", 10)),
                                    **facts)

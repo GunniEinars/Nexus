@@ -77,3 +77,12 @@ def test_the_threshold_is_the_owners_setting(make_env, tmp_path, monkeypatch):
     waiting = {"T1": {"state": "READY", "depends_on": [], "write_scope": ["a.py"]}}
     assert orch.stall_check(waiting, cfg, now_epoch=time.time() + QUIET)["stuck"] is False
     assert orch.stall_check(waiting, cfg, now_epoch=time.time() + 31 * 60)["stuck"] is True
+
+
+def test_hold_reasons_read_in_plain_words():
+    """D196: the 16 Dec proof showed a raw history line ("<time> architect -> HOLD ...") as the app's headline."""
+    import stall_watch
+    assert stall_watch.clean_hold_reason("2026-12-16T01:19:43+00:00 architect -> HOLD waiting for sources") == \
+        "waiting for sources"
+    assert stall_watch.clean_hold_reason("2026-12-04T13:42:20+00:00 added") == "on hold"
+    assert stall_watch.clean_hold_reason("waiting for the owner's answer") == "waiting for the owner's answer"

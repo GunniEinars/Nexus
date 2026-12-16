@@ -4540,3 +4540,11 @@ never silently using a possibly wrong base.
   after the keeper is enabled again. A later restart that finds the marker restores the keeper. An owner-disabled
   keeper without the marker stays off.
 - **Tests and mutation.** `tests/test_keeper_restore.py`. Mutation `keeper-restore-forgets-interrupted-restart`.
+
+## D196 — Hold reasons read in plain words
+
+- **Found (16 Dec, backwards proof of the hold blocker).** The honest status and the stall alert showed a task's raw
+  history line as the reason ("2026-12-16T01:19:43+00:00 architect -> HOLD ..."), against the plain-words rule.
+- **Fix.** `stall_watch.clean_hold_reason` drops the "<time> <who> -> HOLD" prefix (and a bare "<time> added" becomes
+  "on hold"); the API's honest status and the supervisor's stall check both use it.
+- **Test.** `tests/test_stall_acceptance.py::test_hold_reasons_read_in_plain_words`.
