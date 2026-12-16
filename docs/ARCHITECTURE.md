@@ -190,7 +190,10 @@ Runtime knobs (`runtime` block, overridden by `<state>/config.json`, re-read eve
 [120, 600, 1800], `auto_architect` false, `architect_model`, `architect_permission_mode` auto,
 `architect_max_activations_per_day` 12, `architect_advisor` none (D14), `architect_extra_args` [] (D13),
 `lease_stale_seconds` 5400, `worker_overrun_hours` 6,
-`housekeeping_every_ticks` 10, `janitor` {}, `architect_prompt_file`.
+`housekeeping_every_ticks` 10, `janitor` {}, `architect_prompt_file`, `worktree_retention_days` 2,
+`retention_every_s` 3600 (D200: the janitor removes finished, merged, clean worktrees; `orch retention [--apply]`
+shows or applies it now). The keeper raises the host-wide `disk-low` alert (warning below `disk_warn_free_gb` 25,
+action and a desktop notification below `disk_action_free_gb` 10; both in `<data root>/keeper/config.json`).
 
 **Execution profiles (D46).** `execution` {} — explicit overrides per role, e.g.
 `{"principal": {"reasoning_effort": "high"}, "worker": {"reasoning_effort": "medium"}}`. Also read from

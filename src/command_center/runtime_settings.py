@@ -80,6 +80,8 @@ REGISTRY: dict[str, dict] = {
                               "label": "Do not start a local-model worker below this much free RAM (GB)"},
     "visual_max_mb": {"group": "resources", "type": "int", "min": 64, "max": 65536,
                       "label": "Refuse new visual captures above this much stored capture data (MB)"},
+    "worktree_retention_days": {"group": "resources", "type": "int", "min": 0, "max": 365,
+                                "label": "Remove a finished, merged, clean task worktree after this many days (0 = keep)"},
 }
 
 

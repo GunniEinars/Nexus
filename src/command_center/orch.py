@@ -3533,6 +3533,30 @@ def ingest_pass(tasks: dict, cfg: dict) -> None:
 _TICKS = {"n": 0}
 
 
+def retention_pass(cfg: dict, apply: bool, force: bool = False) -> dict:
+    """D200: the janitor's worktree retention for this project: at most once per `retention_every_s`, the removal
+    of finished, merged, clean worktrees older than `worktree_retention_days` (see retention.py for every
+    condition). `force` ignores the interval (owner CLI). The low-disk alert is host-wide: the keeper raises it."""
+    import retention
+    rcfg = {k: cfg[k] for k in retention.DEFAULTS if k in cfg}
+    out: dict = {}
+    now = time.time()
+    marker = STATE / "retention.json"
+    if not (force or retention.due(marker, float(rcfg.get("retention_every_s", 3600)), now)):
+        return out
+    if apply:
+        retention.mark(marker, now)
+    with StateLock():
+        tasks = load_tasks()
+
+    def still_finished(tid: str) -> bool:
+        return load_tasks().get(tid, {}).get("state") in retention.TERMINAL
+
+    out.update(retention.run_worktrees(tasks, S.repo, [S.base_branch], S.worktree_parent, [S.repo, S.main_checkout],
+                                       rcfg, emit, apply=apply, now=now, lock=StateLock, confirm=still_finished))
+    return out
+
+
 def housekeeping(cfg: dict) -> None:
     """Every N ticks (default 10, first tick included): orphan detection (no termination), overrun notice."""
     _TICKS["n"] += 1
@@ -3545,6 +3569,10 @@ def housekeeping(cfg: dict) -> None:
         sweep_unregistered_apps()
     except Exception as exc:  # noqa: BLE001 - detection must never stop the supervisor
         emit("supervisor_error", "JANITOR", error=str(exc)[:300])
+    try:
+        retention_pass(cfg, apply=True)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - never stops the supervisor (a state.lock timeout is SystemExit)
+        emit("supervisor_error", "JANITOR", error=f"retention: {str(exc)[:280]}")
     limit = cfg.get("worker_overrun_hours", 6) * 3600
     with StateLock():
         tasks = load_tasks()
@@ -5034,6 +5062,8 @@ def main(argv: list[str] | None = None) -> None:
     gt = sub.add_parser("gate", help="D115: run the merge gate on the current base head (supervisor-owned; a "
                                      "gate_finished event reports the verdict)")
     gt.add_argument("--task", default="GATE"); gt.add_argument("--note", default="")
+    rt = sub.add_parser("retention", help="D200: show (default) or apply the janitor's worktree retention now")
+    rt.add_argument("--apply", action="store_true", help="remove the worktrees listed (finished, merged, clean, old)")
     ra.add_argument("prompt_file")
     ns = ap.parse_args(argv)
     if ns.cmd in ("set", "add", "new", "mission"):
@@ -5148,6 +5178,8 @@ def main(argv: list[str] | None = None) -> None:
         gid = request_gate(ns.task, ns.note)
         print(f"gate {gid} requested for {ns.task}; the supervisor starts it on its next tick and reports "
               f"gate_finished (you may end this activation)")
+    elif ns.cmd == "retention":
+        print(json.dumps(retention_pass(config(), apply=ns.apply, force=True), indent=2))
 
 
 if __name__ == "__main__":

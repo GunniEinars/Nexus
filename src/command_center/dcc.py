@@ -1415,6 +1415,19 @@ def keeper_run(once: bool = False) -> int:
                         alerts.clear(data_root(), "app-exit")
                 except Exception as exc:  # noqa: BLE001 - the watch never stops the keeper; it is logged
                     k.log(service="app", action="watch_failed", error=type(exc).__name__)
+                try:  # D200: one host-wide low-disk alert (thresholds in <data root>/keeper/config.json)
+                    import retention
+                    try:
+                        kcfg = read_json(kd / "config.json")
+                    except (OSError, ValueError):
+                        kcfg = {}
+                    level = retention.check_disk(data_root(), {k_: kcfg[k_] for k_ in
+                                                               ("disk_warn_free_gb", "disk_action_free_gb")
+                                                               if k_ in kcfg})
+                    if level in ("warning", "action"):
+                        k.log(service="disk", action=level)
+                except Exception as exc:  # noqa: BLE001 - the disk check never stops the keeper; it is logged
+                    k.log(service="disk", action="check_failed", error=type(exc).__name__)
                 try:
                     res = tailnet.check(tailnet.expected_port(data_root()))
                     act = tailnet.enforce(data_root(), res, gateway.RemoteState(data_root()))

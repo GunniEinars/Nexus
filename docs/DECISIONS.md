@@ -4581,3 +4581,38 @@ never silently using a possibly wrong base.
   other information alerts stay in the app.
 - **Test and mutation.** `tests/test_desknotify.py::test_the_end_of_an_autopilot_run_reaches_the_desktop_but_other_
   info_alerts_do_not`. Mutation `handback-ready-never-notified`.
+
+## D200 — Disk retention in the janitor and a host-wide low-disk alert (owner clean-up, 16 Dec)
+
+- **Found (16 Dec, 18:4x).** 2.13 GB free on C:. NEXUS held about 40 GB, almost all regenerable: 233 dcc-auto task
+  worktrees (13.3 GB; nothing ever removed a worktree after its merge), five `cargo-target-nexus*` folders and
+  `apps/desktop/src-tauri/target*` in the canonical checkout (12.6 GB; manual desktop builds, each in a new target
+  folder, none referenced by code), 15 pytest base-temp folders (2.35 GB). Runtime snapshots are ~10 MB each
+  (0.28 GB for 28): not a cause. AndroidControl's folders hold 0.06 GB; it is not a disk grower today.
+- **Owner authority.** The owner's clean-up instruction of 16 Dec authorizes deleting regenerable data and asks for
+  a retention policy in the janitor and a disk alert. This deliberately changes the default of the new setting from
+  "current behaviour" (keep every worktree) to retention on: the owner asked for it to stick.
+- **Worktree retention (janitor, `retention.py`).** Each supervisor's housekeeping, at most once per
+  `retention_every_s` (3600), removes a task worktree only when ALL hold: the task is MERGED or CANCELLED; its head
+  is an ancestor of the task's base or the project's base branch; `git status --porcelain` is empty; its last commit
+  is older than `worktree_retention_days` (2; 0 = off; owner runtime setting, "resources" group); it is a registered
+  worktree of the project's repository inside the project's worktree folder and neither the repository nor the main
+  checkout. The task's state is re-read under `state.lock` right before each removal. Junctions and symlinks inside
+  are unlinked first (the link only; a worktree junctions `node_modules` from the main checkout), then
+  `git worktree remove` runs WITHOUT `--force`, so git itself refuses a worktree that changed since the check. The
+  branch stays; `ensure_worktree` recreates a removed worktree from it on demand. Events `worktree_removed`,
+  `worktree_remove_failed`. Owner CLI: `dcc orch <project> retention [--apply]` (dry run by default). A retention
+  error, including a `state.lock` timeout (SystemExit), never stops the supervisor.
+- **Low-disk alert (keeper).** Every 5 minutes the keeper raises the host-wide alert `disk-low`: warning below
+  `disk_warn_free_gb` (25), action (and so a desktop notification while the app is closed, D176) below
+  `disk_action_free_gb` (10), both in `<data root>/keeper/config.json`. It clears only above the warning level plus
+  2 GB, so it cannot flap (the D197 lesson). The keeper, not each supervisor, owns it: one writer per host.
+- **Growth causes fixed.** Worktrees: retention above. Repository build folders: CLAUDE.md rule (build through
+  `dcc runtime update`, which reuses `~/.dcc/build/cargo-target`). pytest: `tmp_path_retention_policy = "failed"`,
+  count 1.
+- **Tests and mutations.** `tests/test_retention.py`: the legitimate removal (real git; the branch survives and the
+  worktree is recreated), each refusal (unmerged, dirty, running/held/accepted, young, unregistered, outside the
+  folder, reopened under the lock, retention off), a junction whose target survives, the owner CLI end to end, and
+  the alert's hysteresis. Mutations `retention-removes-unmerged-worktree`, `retention-removes-dirty-worktree`,
+  `retention-removes-unfinished-task-worktree`.
+- **Left for the owner (not deleted).** See `docs/status/DISK_CLEANUP_2026-12-16.md`.

@@ -36,4 +36,8 @@ very long).
 - Never rewrite a durable doc with `open(p, "w").write(open(p).read() + ...)`: the write truncates the file before the read. Read into a variable first; `tests/test_docs_integrity.py` guards DECISIONS/EVIDENCE/MANDATES (2026-12-05 incident).
 - Every safety gate needs a test that the legitimate path passes, not only that the bad path is stopped — D26.
 - Git Bash rewrites arguments that start with `/`; pass prompts to CLIs on stdin.
+- Disk (D200): never create a new `cargo-target-*` or `src-tauri/target*` folder in the repository for a manual
+  build (five of them held 12.6 GB on 16 Dec); build the desktop app through `dcc runtime update`, which reuses
+  `%USERPROFILE%\.dcc\build\cargo-target`, or set `CARGO_TARGET_DIR` to that folder. Finished worktrees are the
+  janitor's (`dcc orch <project> retention`).
 - The interpreter is the Microsoft Store Python: writes under `%LOCALAPPDATA%` are virtualized (D18).

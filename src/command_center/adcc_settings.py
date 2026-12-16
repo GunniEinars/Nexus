@@ -61,6 +61,8 @@ DEFAULT_RUNTIME = {
     "worker_overrun_hours": 6,
     "housekeeping_every_ticks": 10,          # original: every 10th tick (first tick included)
     "janitor": {},                           # janitor thresholds (min_age_s, idle_window_s, idle_cpu_s)
+    "worktree_retention_days": 2,            # D200 (owner): remove finished, merged, clean worktrees this old; 0 = off
+    "retention_every_s": 3600,               # D200: at most one worktree retention pass per this many seconds
     "execution": {},
     # D62 (D14): providers a worker model may use without a new billing authorization. Owner-editable; adding a
     # billed provider here IS the owner's authorization. Local providers never bill.

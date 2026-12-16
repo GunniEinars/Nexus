@@ -13,3 +13,6 @@ test = ["pytest>=8"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-p no:cacheprovider"
+# D200: keep only failed tests' tmp_path folders, from the last run (passed ones were 2.35 GB over 15 runs)
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1

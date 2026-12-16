@@ -1134,6 +1134,36 @@
    "tests": [
     "tests/test_desknotify.py::test_the_end_of_an_autopilot_run_reaches_the_desktop_but_other_info_alerts_do_not"
    ]
+  },
+  {
+   "id": "retention-removes-unmerged-worktree",
+   "guards": "the janitor never removes a worktree whose branch is not merged into its base (D200)",
+   "file": "src/command_center/retention.py",
+   "old": "        if r.get(\"merged\") is not True or r.get(\"dirty\") is not False:",
+   "new": "        if r.get(\"dirty\") is not False:",
+   "tests": [
+    "tests/test_retention.py"
+   ]
+  },
+  {
+   "id": "retention-removes-dirty-worktree",
+   "guards": "the janitor never removes a worktree with uncommitted or untracked changes (D200)",
+   "file": "src/command_center/retention.py",
+   "old": "        row[\"dirty\"] = None if st.returncode else bool(st.stdout.strip())",
+   "new": "        row[\"dirty\"] = False",
+   "tests": [
+    "tests/test_retention.py"
+   ]
+  },
+  {
+   "id": "retention-removes-unfinished-task-worktree",
+   "guards": "the janitor removes worktrees of finished tasks only, never a running or held one (D200)",
+   "file": "src/command_center/retention.py",
+   "old": "        if r.get(\"state\") not in TERMINAL:\n            continue\n        if not (r.get(\"registered\")",
+   "new": "        if not (r.get(\"registered\")",
+   "tests": [
+    "tests/test_retention.py"
+   ]
   }
  ],
  "_equivalent": [
