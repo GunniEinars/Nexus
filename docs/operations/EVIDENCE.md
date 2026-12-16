@@ -2217,3 +2217,31 @@ clean, cargo 15.
 - `dcc provider model deepseek` at 22:59:27 UTC: requested `deepseek-flash`, answered model `deepseek-flash`,
   system fingerprint `73542ed2c8053d571c85d712aa4ac397`, no error. The API does not name V4.1-Flash-1214; the
   fingerprint is recorded as the build identity from now on.
+
+## 2026-12-16 (Wed) — First real Autopilot run (R16 path): AndroidControl Mission 2 stage 1, installed runtime 0c4aecd
+
+- **Start:** `autopilot_start` (owner-approved stage 1), run until 7 hours, 00:12:27 UTC; mission M-20261216T001227446.
+  Preflight (installed runtime) ok. Project worker cap 2, principal allowance 30/day (weekly reserve 90% unchanged).
+- **Work:** the headless Opus principal planned two tasks; DeepSeek workers (deepseek/deepseek-flash, Low) built them;
+  the principal re-ran each in the Low sandbox (Gradle `testDebugUnitTest assembleDebug`, offline): M2-A merged
+  94088fa (01:09), M2-B merged a63b50d (01:37) on `nexus/integration`; 46 tests passed; a planted-defect check (2
+  deliberate bugs -> 5 failing tests) confirmed the tests bite; H3 bubble, mic switch and Wi-Fi watchdog unchanged.
+  Debug APK built at Low: `.nexus/build-m2s1/app/build/outputs/apk/debug/app-debug.apk`, SHA-256
+  `31927bee8efdd071f8bd39f09a32f438c4e10b893a51a3d682c46b0bcca3b749` (sandbox debug key; owner signing after the
+  update, D192). Nothing reached `main`; nothing was pushed. The project's merge gates reported "no tests ran": no
+  Gradle merge gate is configured (owner question M2S1-Q3).
+- **End:** the supervisor ended the run at 07:12:28 ("the time limit was reached"); PAUSE written; information alert
+  `autopilot-androidcontrol`; principal woken at 07:12:58 by `autopilot_ended`. No desktop notification (fixed: D199).
+- **Cost:** DeepSeek for the run about $0.04 (NEXUS estimate); principal 6 activations. Owner questions parked:
+  M2S1-Q1 (hotspot name, cached Wi-Fi list), Q2 (install and test drive), Q3 (Gradle merge gate).
+
+## 2026-12-16 (Wed) — Backwards proofs in the installed runtime and the full mutation catalogue
+
+- Killed supervisor: dcc-auto supervisor killed 01:18:51; keeper restarted it 01:19:12 (keeper had to be re-enabled
+  first: off since 14 Dec 23:24, D195).
+- Worker hold: a held task in dcc-auto showed as a blocker ("owner must act") in the honest status; the "Stuck" alert
+  did not fire after 12 quiet minutes: bug found and fixed (D197).
+- Restore from backup: `~/.dcc/backups/nexus-20261215T2309Z.bundle` verified, cloned, fsck clean, HEAD cbfe543.
+- Mutation catalogue against canonical cbfe543: 110 killed, 0 survived, 0 invalid (gate output
+  `~/.dcc/gates/20261216T001251+0000-mutate-cbfe54372d91`).
+- Full gates passed: cbfe543 (23:55), ee0edca (02:10), d88b73f (02:43); each pushed to backup (BACKUP2).

@@ -220,3 +220,14 @@ def test_an_alert_cleared_and_raised_again_is_notified_again(tmp_path):
     assert desknotify.notify_new(tmp_path / "s.json", first, runner, 1.0) == []          # same occurrence: once
     assert desknotify.notify_new(tmp_path / "s.json", again, runner, 2.0) == ["claude-limit-p"]
     assert len(calls) == 2
+
+
+def test_the_end_of_an_autopilot_run_reaches_the_desktop_but_other_info_alerts_do_not(tmp_path):
+    """D199: "Handback ready" (plan 7.2): the 16 Dec run ended with an info alert and no desktop notification."""
+    import desknotify
+    shown = []
+    alerts = [{"id": "autopilot-androidcontrol", "count": 1, "since": "2026-12-16T07:12:28Z", "severity": "info",
+               "message": "androidcontrol: Autopilot finished, the time limit was reached\nDetails."},
+              {"id": "note-x", "count": 1, "since": "2026-12-16T07:00:00Z", "severity": "info", "message": "FYI"}]
+    out = desknotify.notify_new(tmp_path / "n.json", alerts, lambda argv, env: shown.append(env) or 0, 0.0)
+    assert out == ["autopilot-androidcontrol"] and len(shown) == 1

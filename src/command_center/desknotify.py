@@ -114,7 +114,9 @@ def notify_new(state_file: Path, alerts: list[dict], runner, now_epoch: float) -
         severity = alert.get("severity")
         if severity is None:
             severity = "action"
-        if severity not in ("action", "stopped"):
+        # D199: an Autopilot run's end is the "Handback ready" notification (plan section 7.2), although it is
+        # information only; other information alerts stay in the app (16 Dec: the run ended without a toast).
+        if severity not in ("action", "stopped") and not alert_id.startswith("autopilot-"):
             continue
         try:
             count = int(alert.get("count"))

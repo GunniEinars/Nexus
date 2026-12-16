@@ -1124,6 +1124,16 @@
    "tests": [
     "tests/test_stall_acceptance.py::test_a_quiet_project_is_stuck_although_the_supervisor_rewrites_its_task_file"
    ]
+  },
+  {
+   "id": "handback-ready-never-notified",
+   "guards": "the end of an Autopilot run reaches the desktop as the Handback-ready notification (D199)",
+   "file": "src/command_center/desknotify.py",
+   "old": "        if severity not in (\"action\", \"stopped\") and not alert_id.startswith(\"autopilot-\"):",
+   "new": "        if severity not in (\"action\", \"stopped\"):",
+   "tests": [
+    "tests/test_desknotify.py::test_the_end_of_an_autopilot_run_reaches_the_desktop_but_other_info_alerts_do_not"
+   ]
   }
  ],
  "_equivalent": [

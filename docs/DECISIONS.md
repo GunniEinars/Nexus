@@ -4571,3 +4571,13 @@ never silently using a possibly wrong base.
   hours, until Wed 07:12 UTC).") and adds `problems`: the owner's own "Report a problem" entries for the project in
   the report window, newest first (D190's friction channel). Read-only. The panel shows both (worker task HB2).
 - **Test.** `tests/test_api.py::test_the_handback_report_names_the_autopilot_run_and_the_owners_problem_reports`.
+
+## D199 — The end of an Autopilot run is the "Handback ready" desktop notification
+
+- **Found (16 Dec, 07:13).** The first real run ended correctly at its time limit with an information alert, but no
+  desktop notification: only "action" and "stopped" alerts reach the desktop. The plan (APP_VISION_GAP 7.2) asks for a
+  "Handback ready" notification at the end of a run.
+- **Fix.** The Autopilot-finished alert (`autopilot-<project>`) reaches the desktop although it is information only;
+  other information alerts stay in the app.
+- **Test and mutation.** `tests/test_desknotify.py::test_the_end_of_an_autopilot_run_reaches_the_desktop_but_other_
+  info_alerts_do_not`. Mutation `handback-ready-never-notified`.
