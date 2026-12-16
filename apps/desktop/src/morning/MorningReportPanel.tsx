@@ -24,6 +24,17 @@ export const NOTHING_REJECTED = "Nothing was sent back.";
 export const NO_USAGE = "No usage was recorded in this period.";
 export const USAGE_NOT_MEASURED = "not measured";
 export const CLAUDE_SUBSCRIPTION_LABEL = "subscription, not billed per token";
+export const AUTOPILOT_LABEL = "Autopilot";
+export const PROBLEM_REPORTS_TITLE = "Your problem reports";
+
+const LOCAL_TIME_OPTIONS: Intl.DateTimeFormatOptions = { weekday: "short", hour: "2-digit", minute: "2-digit" };
+
+/** A report time as local "weekday HH:MM" (never the raw ISO string); "time not recorded" when unusable. */
+export function localReportTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "time not recorded";
+  return date.toLocaleString(undefined, LOCAL_TIME_OPTIONS);
+}
 
 export type MorningWindow = "12h" | "24h" | "custom";
 
@@ -220,13 +231,30 @@ function ReportBody({ report }: { report: MorningReport }): JSX.Element {
     key: `rejected-${i}`,
     body: entry.reason ? <span>{entry.reason}</span> : <span className="muted">No reason was given.</span>,
   }));
+  const problems = report.problems ?? [];
 
   return (
     <>
+      {report.autopilot && (
+        <p><strong>{AUTOPILOT_LABEL}</strong> {report.autopilot.summary}</p>
+      )}
       <p>{hoursUnattendedText(report.hours_unattended)}</p>
       <ListSection title="Parked for you" empty={NOTHING_PARKED} items={parked} highlight />
       <ListSection title="Done" empty={NOTHING_DONE} items={done} />
       <ListSection title="Sent back or rejected" empty={NOTHING_REJECTED} items={rejected} />
+      {problems.length > 0 && (
+        <section aria-label={PROBLEM_REPORTS_TITLE} style={{ marginBottom: "var(--s-3)" }}>
+          <h3 style={{ marginTop: 0, fontSize: "var(--text-sm)" }}>{PROBLEM_REPORTS_TITLE}</h3>
+          <ul style={{ margin: 0, paddingLeft: "var(--s-5)" }}>
+            {problems.map((entry, i) => (
+              <li key={`problem-${i}`}>
+                <span>{entry.text}</span>
+                <span className="muted"> — {localReportTime(entry.utc)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section aria-label="Usage for this period">
         <h3 style={{ marginTop: 0, fontSize: "var(--text-sm)" }}>Usage for this period</h3>
         <UsageSection usage={report.usage} />

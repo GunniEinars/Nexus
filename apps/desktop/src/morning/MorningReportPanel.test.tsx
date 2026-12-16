@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeBridge } from "../api/bridge";
 import type { MorningReport, UsageGroup, UsageReport } from "../api/bridge";
 import {
-  CLAUDE_SUBSCRIPTION_LABEL, MORNING_CHOOSE_TIME, MORNING_REPORT_UNAVAILABLE, MorningReportPanel,
-  NOTHING_DONE, NOTHING_PARKED, NOTHING_REJECTED, NO_USAGE,
+  AUTOPILOT_LABEL, CLAUDE_SUBSCRIPTION_LABEL, MORNING_CHOOSE_TIME, MORNING_REPORT_UNAVAILABLE,
+  MorningReportPanel, NOTHING_DONE, NOTHING_PARKED, NOTHING_REJECTED, NO_USAGE, PROBLEM_REPORTS_TITLE,
 } from "./MorningReportPanel";
 
 const PROJECT = "p1";
@@ -147,6 +147,71 @@ describe("MorningReportPanel unavailable and failure states", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("HTTP 500: boom");
+  });
+});
+
+describe("MorningReportPanel Autopilot run and problem reports", () => {
+  const TIME_OPTIONS: Intl.DateTimeFormatOptions = { weekday: "short", hour: "2-digit", minute: "2-digit" };
+  const PROBLEM_AT = new Date(2026, 11, 16, 7, 12, 0, 0);
+
+  it("shows the Autopilot summary line at the top when a run is present", async () => {
+    const summary = "Autopilot ran until the time limit was reached (7 hours, until Wed 07:12 UTC).";
+    render(<MorningReportPanel bridge={bridgeWith(report({
+      autopilot: {
+        active: false, limit: "7 hours", started_utc: "2026-12-16T00:12:00Z",
+        ended_utc: "2026-12-16T07:12:00Z", end_reason: "time limit", summary,
+      },
+    }))} projectId={PROJECT} />);
+
+    const line = await screen.findByText(AUTOPILOT_LABEL);
+    const lineParagraph = line.closest("p");
+    expect(lineParagraph).not.toBeNull();
+    expect(lineParagraph?.textContent).toBe(`${AUTOPILOT_LABEL} ${summary}`);
+    const unattended = screen.getByText("Unattended for 9.5 hours.");
+    expect(lineParagraph!.compareDocumentPosition(unattended) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows nothing for a missing or null autopilot run", async () => {
+    const { container, unmount } = render(<MorningReportPanel bridge={bridgeWith(report())} projectId={PROJECT} />);
+    expect(await screen.findByText("Unattended for 9.5 hours.")).toBeTruthy();
+    expect(screen.queryByText(AUTOPILOT_LABEL)).toBeNull();
+
+    unmount();
+    cleanup();
+    render(<MorningReportPanel bridge={bridgeWith(report({ autopilot: null }))} projectId={PROJECT} />);
+    expect(await screen.findByText("Unattended for 9.5 hours.")).toBeTruthy();
+    expect(screen.queryByText(AUTOPILOT_LABEL)).toBeNull();
+    expect(container.textContent).not.toContain(AUTOPILOT_LABEL);
+  });
+
+  it("lists problem reports with local weekday and time, never the raw ISO string", async () => {
+    const iso = PROBLEM_AT.toISOString();
+    const local = PROBLEM_AT.toLocaleString(undefined, TIME_OPTIONS);
+    const { container } = render(<MorningReportPanel bridge={bridgeWith(report({
+      problems: [
+        { id: "PR-1", utc: iso, text: "The app froze when I opened the project" },
+        { id: "PR-2", utc: "2026-12-15T18:30:00Z", text: "The report did not load" },
+      ],
+    }))} projectId={PROJECT} />);
+
+    const section = await screen.findByLabelText(PROBLEM_REPORTS_TITLE);
+    expect(section.textContent).toContain("The app froze when I opened the project");
+    expect(section.textContent).toContain("The report did not load");
+    expect(section.textContent).toContain(local);
+    expect(section.textContent).not.toContain(iso);
+    expect(section.textContent).not.toContain("2026-12-15T18:30:00Z");
+    expect(container.textContent).not.toContain("PR-1");
+  });
+
+  it("shows no problem reports section when absent or empty", async () => {
+    render(<MorningReportPanel bridge={bridgeWith(report())} projectId={PROJECT} />);
+    expect(await screen.findByText("Unattended for 9.5 hours.")).toBeTruthy();
+    expect(screen.queryByLabelText(PROBLEM_REPORTS_TITLE)).toBeNull();
+
+    cleanup();
+    render(<MorningReportPanel bridge={bridgeWith(report({ problems: [] }))} projectId={PROJECT} />);
+    expect(await screen.findByText("Unattended for 9.5 hours.")).toBeTruthy();
+    expect(screen.queryByLabelText(PROBLEM_REPORTS_TITLE)).toBeNull();
   });
 });
 
