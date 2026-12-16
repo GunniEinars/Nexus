@@ -2259,3 +2259,29 @@ clean, cargo 15.
   not count as stuck.
 - **Not done by design:** the stage 1 APK is not signed; the owner's rule (16 Dec) signs only gated candidates (D202,
   D204 pending).
+
+## Disk clean-up and D200 (2026-12-16 evening, owner-approved)
+
+- **Measured before (size-only walk):** 2.13 GB free on C:. `~/.dcc` 17.21 GB (dcc-auto worktrees 13.28, 233 of
+  them), canonical checkout 12.98 GB (Rust build folders), `%TEMP%` 9.50 GB (`pytest-of-goe` 2.35), `~/.rustup/tmp`
+  0.67 GB. AndroidControl folders 0.11 GB.
+- **Deleted (regenerable):** five `cargo-target-nexus*` and `apps/desktop/src-tauri/target*` (12.6 GB), all 15
+  pytest base-temp folders, `~/.rustup/tmp`. 203 merged, clean dcc-auto worktrees by the janitor itself (repo code
+  `3ebdd96`'s `orch retention --apply` with dcc-auto's config: dry run 203 candidates / 30 kept, then 203 removed,
+  0 failed; branches kept; the main checkout's `node_modules` intact, 190 entries). Owner decisions: worktrees AGQ1,
+  QPV1, R03, R2C removed (branches kept), `native-instances/qualw3ui` deleted (0.48 GB), nexus-r6-units supervisor
+  stopped and project archived.
+- **After:** `~/.dcc` 5.58 GB, checkout 0.36 GB, `%TEMP%` 7.17 GB; about 26 GB freed by this work (27.8 GB free).
+  Free space later read 306 GB: the teikningaryfirferð project cleaned itself (owner), not this work.
+- **Gate `3ebdd96` (`dcc gate run`, service Python 3.14 + test site):** passed. pytest 3192 passed, 5 xfailed
+  (24:47); tsc clean; vitest 1408 passed, 1 skipped; cargo 16 passed. Record `~/.dcc/gates/20261216T200019+0000-3ebdd961090f`.
+- **Mutations (`dcc gate mutate --only`):** `retention-removes-unmerged-worktree`, `retention-removes-dirty-worktree`,
+  `retention-removes-unfinished-task-worktree`: legitimate path passed, all three killed.
+- **Update (owner go 21:1x; `dcc runtime update --background`): FAILED at promote, nothing changed.** Promotion suite
+  5 failed, 3066 passed in 1:01:55 (normally ~15 min); log `~/.dcc/runtime/promotion-logs/3ebdd961090f-20261216T221726.log`.
+  Live runtime stays `7d8f10a`; supervisors, keeper and API stayed ok. Cause: `retention.py` ran git without
+  `CREATE_NO_WINDOW` (D93); under the windowless promotion each console child became a Windows Terminal tab:
+  1214 `OpenConsole.exe` + 1 `WindowsTerminal.exe` created 22:09–22:17, still open (not ended by automation, D1).
+  Fixed in `5658524`; the five failed tests pass from a console (43 passed). Not yet proven windowless.
+- **Test interpreter note:** under the Store `python3.12.exe`, 24 subprocess/supervisor tests fail on unchanged HEAD
+  as well (dispatch `WinError 2`); the gate's interpreter passes them.
