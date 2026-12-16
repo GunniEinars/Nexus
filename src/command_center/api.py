@@ -491,7 +491,7 @@ class Backend:
                        "preconditions": {"ok": True, "missing": []}}
         try:
             bal = json.loads((self.root / "providers" / "deepseek-balance.json").read_text(encoding="utf-8"))
-            usd = next((float(b.get("total_balance")) for b in bal.get("balances") or []
+            usd = next((float(b.get("total") or b.get("total_balance")) for b in bal.get("balances") or []
                         if b.get("currency") == "USD"), None)
         except (OSError, ValueError, TypeError):
             usd = None
