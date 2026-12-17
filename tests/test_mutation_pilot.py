@@ -33,8 +33,8 @@ def pilot_run():
         repo_root=ROOT,
         targets=[{"module": "integrate", "function": "check", "test": "tests/test_integrate.py"}],
         max_mutants=1,
-        timeout_seconds=180,
-        total_seconds=300,
+        timeout_seconds=600,  # 180 s timed out once under a loaded gate (13 Dec); the verdict, not the speed, is tested
+        total_seconds=900,
     )
     after = _status()
     return report, before, after

@@ -125,9 +125,22 @@ def config() -> dict:
     _need()
     cfg = dict(S.runtime_defaults)
     if CONFIG.exists():
-        over = json.loads(CONFIG.read_text(encoding="utf-8"))
+        over = json.loads(read_text_retry(CONFIG))
         cfg.update({k: v for k, v in over.items() if k not in OWNER_AUTHORITY_KEYS})
     return cfg
+
+
+def read_text_retry(path: Path, seconds: float = 5.0) -> str:
+    """Read a file another process replaces atomically. On Windows the open fails with a sharing violation while
+    the replace is in progress; retry briefly (D24; `test_goals` failed once on config.json, 11 Dec gate)."""
+    end = time.time() + seconds
+    while True:
+        try:
+            return Path(path).read_text(encoding="utf-8")
+        except PermissionError:
+            if time.time() >= end:
+                raise
+            time.sleep(0.05)
 
 
 # ---------------------------------------------------------------- process liveness (PID + creation time)

@@ -1267,10 +1267,10 @@
   },
   {
    "id": "stale-stdin-passed-on",
-   "guards": "a spawn in a console-less process or with an invalid standard input gets NUL, not a closed handle (D203)",
+   "guards": "a spawn gets NUL instead of a stale standard handle (stdin also in a console-less process) (D203)",
    "file": "src/command_center/nowindow.py",
-   "old": "if len(args) < 4 and kwargs.get(\"stdin\") is None and stdin_unusable():",
-   "new": "if False:",
+   "old": "            if len(args) <= pos and kwargs.get(name) is None and std_unusable(name):",
+   "new": "            if False:",
    "tests": [
     "tests/test_suite_stdin.py"
    ]
@@ -1303,6 +1303,16 @@
    "new": "                ):",
    "tests": [
     "tests/test_nexusupdate.py::test_only_a_full_clean_passing_gate_of_exactly_that_commit_is_evidence"
+   ]
+  },
+  {
+   "id": "config-read-no-retry",
+   "guards": "the supervisor's per-tick config.json read waits out a concurrent replace (D24, D206)",
+   "file": "src/command_center/orch.py",
+   "old": "        over = json.loads(read_text_retry(CONFIG))",
+   "new": "        over = json.loads(CONFIG.read_text(encoding=\"utf-8\"))",
+   "tests": [
+    "tests/test_config_read.py"
    ]
   }
  ],

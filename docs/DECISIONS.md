@@ -4757,3 +4757,28 @@ never silently using a possibly wrong base.
   `exit_code_first_run`). A gate green only after a rerun stays valid for other uses (merges), not for an update; the
   update then runs its own gate. Test: the evidence test's refusal list; mutation
   `update-accepts-gate-not-in-promotion-mode`.
+
+## D206 — Known load flakes fixed before the next install attempt; D203 covers all three standard handles (17 Dec)
+
+- **Owner request (17 Dec).** Before the next install, sweep EVIDENCE and the gate history for tests that failed
+  once under load and were only recorded, and fix or list them, so an install attempt is not lost to a known flake.
+- **Sweep.** EVIDENCE, 57 gate records (`~/.dcc/gates/*/gate.json`: isolated reruns) and 110 promotion logs. Already
+  fixed: crash-injection restart (6 Dec), the lifecycle test's `tasks.json` read, the `test_goals` cancel window,
+  `architect.lease` sharing, the update status write (retry since 15 Dec), the gateway audit lock (D204); the five
+  16 Dec evening failures came from the console-window storm (D201). Real failures, fixed at the time: the
+  credentials route lists. Open and fixed now: (1) `orch.config()` read `config.json` without retry (the 11 Dec
+  `test_goals` continuation failure, PermissionError 13): a product defect, now a bounded retry (`read_text_retry`);
+  (2) `test_r15` checked the limit alert the moment `PRINCIPAL_LIMIT` appeared, but the park writes the file first
+  (test race): it now waits for the alert; (3) the mutation pilot's 180 s mutant timeout under a loaded gate
+  (13 Dec): 600 s. Listed, not fixable: `test_mode1_preview ... rollback_restores` (6 Dec, unreproduced 20/20, prints
+  its cause on recurrence) and an unnamed 4 Dec promotion failure (only the summary line was kept then).
+- **D203 extended.** The `b0a0361` gate (promotion mode) failed one test on its first run: a D203 test spawned with
+  the rule forced off and hit the stale handle. A console-less run of the changed tests then showed the same for
+  stdout/stderr: pytest's capture closes fds 1 and 2 as it does fd 0. The rule now covers all three: a spawn that
+  names no stdin gets NUL when there is no console or the handle is invalid; one that names no stdout/stderr gets NUL
+  only when that handle is invalid (a valid redirected log, as the updater's, is still passed on). The decision test
+  no longer spawns with the rule forced off.
+- **Rule for new tests.** Changed tests are run in both modes before a gate: `python -m pytest` (console) and
+  detached `pythonw -m pytest` with stdin NUL (the promotion's mode).
+- **Tests.** `tests/test_config_read.py` (a real exclusive handle holds config.json 0.3 s; the tick read waits and
+  returns the owner's value). Mutations `config-read-no-retry`; `stale-stdin-passed-on` repointed.

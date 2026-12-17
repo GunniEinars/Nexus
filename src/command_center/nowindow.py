@@ -24,7 +24,8 @@ Forensics. With `NEXUS_SPAWN_AUDIT=<path prefix>` every spawn that arrived WITHO
 site, program and the running test (PYTEST_CURRENT_TEST) and written to `<prefix>.<pid>.json` at exit.
 
 D203 (17 Dec, the D201 install refused at promotion): a spawn that names no stdin gets NUL when this process has no
-console or its standard input handle is invalid (`stdin_unusable`).
+console or its standard input handle is invalid; one that names no stdout/stderr gets NUL when that handle is
+invalid (`std_unusable`).
 
 Standard library only; on other platforms install() is a no-op.
 """
@@ -88,27 +89,40 @@ def console_python(args, flags: int):
     return type(args)([str(sibling), *args[1:]]) if isinstance(args, tuple) else [str(sibling), *args[1:]]
 
 
-def stdin_unusable() -> bool:
-    """D203: a spawn that names no stdin passes this process's standard input on (Python duplicates
-    GetStdHandle(STD_INPUT_HANDLE)). In a process without a console (pythonw, DETACHED_PROCESS) that handle is often
-    stale: pytest's stdin capture (`dup2` onto fd 0) closes it, and a GUI-subsystem C runtime never updates the
-    standard handle, so every later spawn failed with WinError 6 (the 17 Dec promotion: 661 failures), or got whatever
-    object reused the number. True when there is no console, or the handle is invalid."""
+#: (Popen keyword, positional index, GetStdHandle id) of the three standard streams
+STD_STREAMS = (("stdin", 3, 0xFFFFFFF6), ("stdout", 4, 0xFFFFFFF5), ("stderr", 5, 0xFFFFFFF4))
+
+
+def std_handle_invalid(which: int) -> bool:
+    """True when this process's standard handle `which` is set but no longer valid."""
     if sys.platform != "win32":
         return False
     from ctypes import wintypes
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    if not k32.GetConsoleCP():
-        return True
     k32.GetStdHandle.restype = wintypes.HANDLE
     k32.GetStdHandle.argtypes = [wintypes.DWORD]
     k32.GetFileType.restype = wintypes.DWORD
     k32.GetFileType.argtypes = [wintypes.HANDLE]
-    h = k32.GetStdHandle(0xFFFFFFF6)  # STD_INPUT_HANDLE
+    h = k32.GetStdHandle(which)
     if not h or h == wintypes.HANDLE(-1).value:
         return False  # no handle: Python gives the child a fresh pipe itself
     ctypes.set_last_error(0)
     return k32.GetFileType(h) == 0 and ctypes.get_last_error() == 6  # FILE_TYPE_UNKNOWN + ERROR_INVALID_HANDLE
+
+
+def std_unusable(name: str) -> bool:
+    """D203: a spawn that names no stdin/stdout/stderr passes this process's standard handle on (Python duplicates
+    GetStdHandle). In a process without a console (pythonw, DETACHED_PROCESS) those handles are often stale: pytest's
+    capture (`dup2` onto fds 0-2) closes them, and a GUI-subsystem C runtime never updates the standard handles, so
+    later spawns failed with WinError 6 (the 17 Dec promotion: 661 failures), or got whatever object reused the number.
+    stdin: True when there is no console or the handle is invalid. stdout/stderr: True only when the handle is invalid
+    (a console-less process with a valid redirected log, such as the updater, still passes it on)."""
+    if sys.platform != "win32":
+        return False
+    which = {n: w for n, _, w in STD_STREAMS}[name]
+    if name == "stdin" and not ctypes.WinDLL("kernel32").GetConsoleCP():
+        return True
+    return std_handle_invalid(which)
 
 
 def host_limit() -> int:
@@ -244,8 +258,9 @@ def install() -> bool:
             args = (console_python(args[0], new), *args[1:])
         elif "args" in kwargs:
             kwargs["args"] = console_python(kwargs["args"], new)
-        if len(args) < 4 and kwargs.get("stdin") is None and stdin_unusable():
-            kwargs["stdin"] = subprocess.DEVNULL  # D203: never pass on a stale or console-less standard input
+        for name, pos, _ in STD_STREAMS:  # D203: never pass on a stale (or, for stdin, console-less) standard handle
+            if len(args) <= pos and kwargs.get(name) is None and std_unusable(name):
+                kwargs[name] = subprocess.DEVNULL
         guard()
         orig(self, *args, **kwargs)
 

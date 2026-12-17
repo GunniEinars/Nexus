@@ -28,12 +28,16 @@ import json, os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
 import nowindow
 nowindow.install()
-fd = os.open(os.devnull, os.O_RDONLY)
-os.dup2(fd, 0)                      # pytest's FDCapture(0): closes the original standard input handle
+fd = os.open(os.devnull, os.O_RDWR)
+for n in (0, 1, 2):
+    os.dup2(fd, n)                  # pytest's FDCapture(0..2): closes the original standard handles
 out = []
-for _ in range(5):
+for i in range(6):
     try:
-        subprocess.run([sys.argv[3], "-c", "pass"], capture_output=True, check=True, timeout=60)
+        if i % 2:
+            subprocess.run([sys.argv[3], "-c", "pass"], capture_output=True, check=True, timeout=60)
+        else:
+            subprocess.run([sys.argv[3], "-c", "pass"], check=True, timeout=60)   # nothing named at all
         out.append("ok")
     except OSError as e:
         out.append(f"{type(e).__name__}: {e}")
@@ -49,7 +53,7 @@ def test_a_console_less_process_whose_stdin_was_swapped_can_still_spawn(tmp_path
     out = tmp_path / "out.json"
     subprocess.run([str(PYTHONW), str(tmp_path / "child.py"), str(SRC), str(out), CONSOLE_PY], check=True,
                    timeout=180, stdin=subprocess.DEVNULL, creationflags=nowindow.DETACHED_PROCESS)  # as the updater
-    assert json.loads(out.read_text(encoding="utf-8")) == ["ok"] * 5
+    assert json.loads(out.read_text(encoding="utf-8")) == ["ok"] * 6
 
 
 @win
@@ -59,18 +63,26 @@ def test_a_named_stdin_and_a_console_process_stdin_are_left_alone(monkeypatch):
                        text=True, check=True)
     assert r.stdout.strip() == "hello"
     seen = {}
-    real = subprocess.Popen._get_handles
 
-    def spy(self, stdin, stdout, stderr):
-        seen["stdin"] = stdin
-        return real(self, stdin, stdout, stderr)
+    class Stop(Exception):
+        pass
+
+    def spy(self, stdin, stdout, stderr):  # the wrapper's decision, recorded before any handle is duplicated
+        seen.update(stdin=stdin, stdout=stdout, stderr=stderr)
+        raise Stop
+    # never spawn with the rule forced off: in a console-less suite (the gate, the promotion) that would pass on the
+    # stale handle this rule exists for (b0a0361 gate: WinError 6 here, first run)
     monkeypatch.setattr(subprocess.Popen, "_get_handles", spy)
-    monkeypatch.setattr(nowindow, "stdin_unusable", lambda: False)
-    subprocess.run([CONSOLE_PY, "-c", "pass"], capture_output=True, check=True)
-    assert seen["stdin"] is None                                   # usable: passed on as before
-    monkeypatch.setattr(nowindow, "stdin_unusable", lambda: True)
-    subprocess.run([CONSOLE_PY, "-c", "pass"], capture_output=True, check=True)
-    assert seen["stdin"] == subprocess.DEVNULL                     # unusable: NUL instead of a stale handle
+    for usable, expected in ((False, None), (True, subprocess.DEVNULL)):
+        monkeypatch.setattr(nowindow, "std_unusable", lambda name, u=usable: u)
+        with pytest.raises(Stop):
+            subprocess.Popen([CONSOLE_PY, "-c", "pass"])
+        # usable: passed on as before; unusable: NUL, never a stale handle
+        assert seen == {"stdin": expected, "stdout": expected, "stderr": expected}
+    with pytest.raises(Stop):
+        subprocess.Popen([CONSOLE_PY, "-c", "pass"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT)
+    assert seen == {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}  # named: kept
 
 
 def test_the_gate_and_the_promotion_run_pytest_in_the_same_console_less_mode(tmp_path, monkeypatch):

@@ -2409,3 +2409,17 @@ clean, cargo 15.
 - **Last gate/promotion difference closed (D205):** the gate passes a step after an isolated rerun of failing tests
   (load-related), the promotion never reruns, and a gate run by older code (pytest under python.exe) still counted.
   Update evidence now requires `suite_mode: promotion` and a first-run pytest pass. The `826b98b` gate needed no rerun.
+
+## Gate `b0a0361` not green first time; flake sweep; D206 (17 Dec 10:34–11:15 UTC)
+
+- **Mutations `b0a0361`** (`dcc gate mutate`, repository code): `audit-lock-init-race-raises`,
+  `update-accepts-gate-not-in-promotion-mode`, `update-partial-gate-accepted` (repointed): all killed.
+- **Gate `b0a0361`** (promotion mode, 10:34–10:58; record `~/.dcc/gates/20261217T103421+0000-b0a036144ce8`,
+  `suite_mode: promotion`): verdict passed only after an isolated rerun: first run 1 failed, 3218 passed, 5 xfailed
+  (`test_suite_stdin.py::test_a_named_stdin_and_a_console_process_stdin_are_left_alone`, WinError 6: the test spawned
+  with the D203 rule forced off in the console-less suite); rerun 1 passed. tsc clean; vitest 1408 passed, 1 skipped;
+  cargo 16. Console hosts 20–25 (147 samples), 0 OpenConsole. Not install evidence (owner's condition and D205: first
+  run must pass); the install of `b0a0361` was not started.
+- **Flake sweep** (EVIDENCE, 57 gate records, 110 promotion logs): see D206. Changed tests run in both modes: console
+  115 passed, 5 xfailed; detached pythonw with stdin NUL first 1 failed (the stdout/stderr case of D203), after the
+  D206 change 115 passed, 5 xfailed.
