@@ -28,16 +28,25 @@ import json, os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
 import nowindow
 nowindow.install()
-fd = os.open(os.devnull, os.O_RDWR)
-for n in (0, 1, 2):
-    os.dup2(fd, n)                  # pytest's FDCapture(0..2): closes the original standard handles
+import ctypes
+from ctypes import wintypes
+k = ctypes.WinDLL("kernel32")
+k.SetStdHandle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+k.CloseHandle.argtypes = [wintypes.HANDLE]
+import msvcrt
+for which in (0xFFFFFFF6, 0xFFFFFFF5, 0xFFFFFFF4):
+    # the state pytest's capture leaves (dup2 onto fds 0-2 in a GUI-subsystem process): the standard handle names a
+    # closed handle. A fresh handle is opened and closed, so the number is real but invalid.
+    fd = os.open(os.devnull, os.O_RDWR)
+    h = msvcrt.get_osfhandle(fd)
+    os.close(fd)
+    k.SetStdHandle(which, h)
+D = subprocess.DEVNULL
+cases = [dict(stdout=D, stderr=D), dict(stdin=D, stderr=D), dict(stdin=D, stdout=D), dict(capture_output=True)]
 out = []
-for i in range(6):
+for kw in cases:                    # each case leaves exactly one (or, last, the input) standard stream unnamed
     try:
-        if i % 2:
-            subprocess.run([sys.argv[3], "-c", "pass"], capture_output=True, check=True, timeout=60)
-        else:
-            subprocess.run([sys.argv[3], "-c", "pass"], check=True, timeout=60)   # nothing named at all
+        subprocess.run([sys.argv[3], "-c", "pass"], check=True, timeout=60, **kw)
         out.append("ok")
     except OSError as e:
         out.append(f"{type(e).__name__}: {e}")
@@ -53,7 +62,7 @@ def test_a_console_less_process_whose_stdin_was_swapped_can_still_spawn(tmp_path
     out = tmp_path / "out.json"
     subprocess.run([str(PYTHONW), str(tmp_path / "child.py"), str(SRC), str(out), CONSOLE_PY], check=True,
                    timeout=180, stdin=subprocess.DEVNULL, creationflags=nowindow.DETACHED_PROCESS)  # as the updater
-    assert json.loads(out.read_text(encoding="utf-8")) == ["ok"] * 6
+    assert json.loads(out.read_text(encoding="utf-8")) == ["ok"] * 4
 
 
 @win
