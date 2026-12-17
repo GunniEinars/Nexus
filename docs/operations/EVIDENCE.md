@@ -2330,3 +2330,30 @@ clean, cargo 15.
   proof runs the guard refused spawns once leftover windows pushed the machine over the limit (correct behaviour).
 - **Cost of the investigation:** the measurement runs before routes 2 and 3 were closed opened about 130 more
   terminal windows/tabs on the owner's desktop (OpenConsole 69 → 195); not ended by automation (D1).
+
+## Install of D201 after the owner's restart (2026-12-17 07:39 – 08:58 UTC)
+
+- **After the restart (boot 07:39):** 17 console hosts (`conhost`), 0 `OpenConsole`, no Windows Terminal;
+  `NEXUS_CONSOLE_HOST_LIMIT` unset in user, machine and shell env. Keeper running; dcc-auto, androidcontrol, API ok;
+  runtime `7d8f10a`; tree clean at `ea45a5b` (code = `8c16918`); app closed.
+- **Gate run 1 (`dcc gate run`, service Python 3.14, 08:05–08:27): failed, environment only.** pytest 3200 passed,
+  7 skipped, 5 xfailed (21:15); tsc did not start: `npx` not on the PATH of the principal's PowerShell tool (the
+  user PATH has `C:\Users\goe\nodejs`). Record `~/.dcc/gates/20261217T080549+0000-ea45a5b6b30a`.
+- **Gate run 2 (same, user PATH loaded, 08:28–08:54): passed at the normal limit (150).** pytest 3207 passed,
+  5 xfailed (22:29); tsc clean; vitest 1408 passed, 1 skipped; cargo 16 passed; tree clean before and after. Record
+  `~/.dcc/gates/20261217T082803+0000-ea45a5b6b30a`. Console hosts 19–27 (160 samples, 10 s), 0 `OpenConsole`.
+- **Update (owner's standing go; `dcc runtime update --background`, 08:54:34): FAILED at promote, nothing changed.**
+  Promotion suite 403 failed, 2418 passed, 53 skipped, 5 xfailed, 262 errors in 2:25; log
+  `~/.dcc/runtime/promotion-logs/ea45a5b6b30a-20261217T085713.log`. 661 of the failures are
+  `OSError: [WinError 6] The handle is invalid` from `subprocess._make_inheritable` duplicating the pytest
+  process's own stdin (handle 392) when a test spawns without a stdin (first: `tests/conftest.py:162` git). The
+  errors come in bursts with passing tests between them, which suggests the handle number is closed during the run
+  and later reused, not invalid from the start (hypothesis, not established). This is the fault seen in the 17 Dec
+  windowless proof run and taken for a harness artefact; it occurs in the real update (updater: pythonw, DETACHED,
+  stdin DEVNULL; promote: `subprocess.run([sys.executable, "-m", "pytest"], capture_output=True)` without stdin,
+  rewritten to python.exe with a hidden console by D201). Runtime stays `7d8f10a`; keeper, dcc-auto,
+  androidcontrol, API ok.
+- **Console hosts during the update:** 18–22 (26 samples); one `OpenConsole` seen in the 08:54:36 sample only, gone
+  by 08:54:46 (source not identified; the principal's own monitor was starting python.exe from Git Bash every 15 s).
+  After: 18 conhost, 0 `OpenConsole`. No windows reported.
+- **Not retried** (handoff rule: report, no retry without the owner).
