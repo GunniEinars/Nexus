@@ -1269,8 +1269,8 @@
    "id": "stale-stdin-passed-on",
    "guards": "a spawn gets NUL instead of a stale standard handle (stdin also in a console-less process) (D203)",
    "file": "src/command_center/nowindow.py",
-   "old": "            if len(args) <= pos and kwargs.get(name) is None and std_unusable(name):",
-   "new": "            if False:",
+   "old": "            elif std_unusable(name):  # D203: never pass on a stale standard handle\n                kwargs[name] = subprocess.DEVNULL",
+   "new": "            elif False:  # D203: never pass on a stale standard handle\n                kwargs[name] = subprocess.DEVNULL",
    "tests": [
     "tests/test_suite_stdin.py"
    ]
@@ -1313,6 +1313,36 @@
    "new": "        over = json.loads(CONFIG.read_text(encoding=\"utf-8\"))",
    "tests": [
     "tests/test_config_read.py"
+   ]
+  },
+  {
+   "id": "worker-binary-missing-not-alerted",
+   "guards": "a project's missing worker program raises the owner alert (D207)",
+   "file": "src/command_center/workerbin.py",
+   "old": "        return {\"state\": \"missing\",",
+   "new": "        return {\"state\": \"ok\",",
+   "tests": [
+    "tests/test_workerbin.py"
+   ]
+  },
+  {
+   "id": "worker-binary-change-not-alerted",
+   "guards": "a project's worker program that changed since NEXUS checked it raises the owner alert (D207)",
+   "file": "src/command_center/workerbin.py",
+   "old": "\"state\": \"ok\" if rec[\"sha256\"] == expected else \"changed\"",
+   "new": "\"state\": \"ok\"",
+   "tests": [
+    "tests/test_workerbin.py"
+   ]
+  },
+  {
+   "id": "child-output-swallowed-by-hidden-console",
+   "guards": "a child that names no stream writes where its caller does, not into its own hidden console (D207)",
+   "file": "src/command_center/nowindow.py",
+   "old": "                kwargs[name] = fd  # D207",
+   "new": "                pass  # D207",
+   "tests": [
+    "tests/test_suite_stdin.py::test_a_child_that_names_no_stream_writes_where_its_caller_does"
    ]
   }
  ],

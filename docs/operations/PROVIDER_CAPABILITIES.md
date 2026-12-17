@@ -11,7 +11,7 @@ provider CLI upgrade"). Raw probe output was kept outside the repository; only s
 |---|---|---|
 | Claude Code CLI | `%USERPROFILE%\.local\bin\claude.exe` | 2.1.336 |
 | Claude Code (IDE extension, owner's interactive sessions) | Trae extension `anthropic.claude-code-2.1.283` | 2.1.283 |
-| Kilo CLI | Trae extension `kilocode.kilo-code-7.8.40-win32-x64\bin\kilo.exe` | 7.8.40 |
+| Kilo CLI | **NEXUS's pinned copy** `%USERPROFILE%\.nexus-tools\kilo\7.9.0\kilo.exe` (D207; manifest `nexus-kilo.json`, SHA-256 `ef937118…478a`, Authenticode Valid, signer Anaconda, Inc.). Was the Trae extension `kilocode.kilo-code-7.8.40-win32-x64\bin\kilo.exe` until Trae's auto-update removed it (16 Dec 23:02 UTC) | 7.9.0 (event stream verified on 7.8.40 only; 7.9.0 probe pending) |
 | Python | Microsoft Store Python | 3.12.10 |
 | Git | user-space Git for Windows | 2.52.0 |
 

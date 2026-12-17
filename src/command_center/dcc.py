@@ -1472,6 +1472,14 @@ def keeper_run(once: bool = False) -> int:
                         k.log(service="disk", action=level)
                 except Exception as exc:  # noqa: BLE001 - the disk check never stops the keeper; it is logged
                     k.log(service="disk", action="check_failed", error=type(exc).__name__)
+                try:  # D207: a project's worker program missing or changed raises a plain owner alert
+                    import workerbin
+                    wb = workerbin.keeper_pass(data_root(), all_projects(), kd)
+                    bad = {p: s for p, s in wb.items() if s != "ok"}
+                    if bad:
+                        k.log(service="worker_binary", action="alert", projects=bad)
+                except Exception as exc:  # noqa: BLE001 - the check never stops the keeper; it is logged
+                    k.log(service="worker_binary", action="check_failed", error=type(exc).__name__)
                 try:
                     res = tailnet.check(tailnet.expected_port(data_root()))
                     act = tailnet.enforce(data_root(), res, gateway.RemoteState(data_root()))

@@ -4782,3 +4782,33 @@ never silently using a possibly wrong base.
   detached `pythonw -m pytest` with stdin NUL (the promotion's mode).
 - **Tests.** `tests/test_config_read.py` (a real exclusive handle holds config.json 0.3 s; the tick read waits and
   returns the owner's value). Mutations `config-read-no-retry`; `stale-stdin-passed-on` repointed.
+
+## D207 — NEXUS runs its own pinned, hash-checked Kilo; a missing or changed worker program alerts; child output is passed explicitly (17 Dec)
+
+- **Incident.** The `369376d` install promoted (3099 passed) and installed the app, then failed at "Restart NEXUS
+  services": "launch environment invalid: cannot resolve ['worker_command']" for androidcontrol and dcc-auto. Trae had
+  auto-updated its Kilo extension to 7.9.0 at 16 Dec 23:02 UTC and deleted the 7.8.40 folder that every project's
+  `worker_command` named. The supervisors that ran until then had resolved it at their start; workers could not have
+  started since 23:02. The keeper blocked both supervisors after three failed restarts (12:04:35).
+- **Owner decision (17 Dec).** NEXUS gets its own pinned, hash-verified copy of Kilo (7.9.0 for now), upgraded only by
+  the owner's or the principal's choice; a plain alert when the worker binary is missing or changed; the owner's
+  personal Kilo configuration is never read, only the binary.
+- **Pinned copy (done, configuration).** `~/.nexus-tools/kilo/7.9.0/` (D98 layout: a managed tool): the extension's
+  `bin` folder (40 files), each file's SHA-256 identical to the source; manifest `nexus-kilo.json` (source, time, signer,
+  hashes). `kilo.exe` Authenticode Valid, signer Anaconda, Inc. (DigiCert, valid to Dec 2027); Anaconda acquired Kilo
+  Code in July 2026, so the signer is consistent with the publisher (Kilo-Org, extension `kilocode.kilo-code` 7.9.0).
+  `worker_command` of androidcontrol, dcc-auto and dcc points there (backups `command_center.json.bak-*-kilo`);
+  archived projects are unchanged.
+- **Alert (code, `workerbin.py`).** Every five minutes the keeper checks each non-archived project's worker program:
+  missing, or SHA-256 different from the pinned manifest (or, for a program NEXUS did not pin, from the hash first
+  seen), raises `worker-binary-<project>` (action, plain words); otherwise it clears. Hashes are recomputed only when
+  size or modification time change.
+- **Regression found while proving the install (D201).** A child started without named streams gets, under D201's
+  CREATE_NO_WINDOW, a hidden console of its own and writes into it: every `dcc orch <project> ...` printed nothing,
+  from any caller (verified from a console and from pipes). The wrapper now passes the caller's own C-runtime streams
+  explicitly (fd 0/1/2) when it gives a child a hidden console; NUL remains the fallback for a console-less stdin and
+  for a stale handle with no open fd (D203).
+- **Tests.** `tests/test_workerbin.py` (intact pinned program; missing alerts and clears; changed pinned program;
+  unpinned program compared with its first hash); `test_a_child_that_names_no_stream_writes_where_its_caller_does`
+  (capfd, real child); the D203 decision test covers fd-first ordering. Mutations: `worker-binary-missing-not-alerted`,
+  `worker-binary-change-not-alerted`, `child-output-swallowed-by-hidden-console`; `stale-stdin-passed-on` repointed.

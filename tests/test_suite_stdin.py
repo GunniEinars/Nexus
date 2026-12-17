@@ -41,6 +41,11 @@ for which in (0xFFFFFFF6, 0xFFFFFFF5, 0xFFFFFFF4):
     h = msvcrt.get_osfhandle(fd)
     os.close(fd)
     k.SetStdHandle(which, h)
+for n in (0, 1, 2):
+    try:
+        os.close(n)  # and no C-runtime stream to fall back on: only NUL is safe
+    except OSError:
+        pass
 D = subprocess.DEVNULL
 cases = [dict(stdout=D, stderr=D), dict(stdin=D, stderr=D), dict(stdin=D, stdout=D), dict(capture_output=True)]
 out = []
@@ -82,12 +87,17 @@ def test_a_named_stdin_and_a_console_process_stdin_are_left_alone(monkeypatch):
     # never spawn with the rule forced off: in a console-less suite (the gate, the promotion) that would pass on the
     # stale handle this rule exists for (b0a0361 gate: WinError 6 here, first run)
     monkeypatch.setattr(subprocess.Popen, "_get_handles", spy)
-    for usable, expected in ((False, None), (True, subprocess.DEVNULL)):
-        monkeypatch.setattr(nowindow, "std_unusable", lambda name, u=usable: u)
+    D = subprocess.DEVNULL
+    real_fd = nowindow._std_fd
+    # (handle unusable, C-runtime fds open) -> stdin, stdout, stderr the child gets
+    for unusable, fds_open, expected in ((False, True, (0, 1, 2)),     # the caller's own streams, explicitly (D207)
+                                         (True, True, (D, 1, 2)),      # no console: never stdin; valid fds still win
+                                         (True, False, (D, D, D))):    # stale handle, no fd: NUL, never stale (D203)
+        monkeypatch.setattr(nowindow, "std_unusable", lambda name, u=unusable: u)
+        monkeypatch.setattr(nowindow, "_std_fd", real_fd if fds_open else (lambda name: None))
         with pytest.raises(Stop):
             subprocess.Popen([CONSOLE_PY, "-c", "pass"])
-        # usable: passed on as before; unusable: NUL, never a stale handle
-        assert seen == {"stdin": expected, "stdout": expected, "stderr": expected}
+        assert seen == dict(zip(("stdin", "stdout", "stderr"), expected)), (unusable, fds_open)
     with pytest.raises(Stop):
         subprocess.Popen([CONSOLE_PY, "-c", "pass"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT)
@@ -108,3 +118,13 @@ def test_the_gate_and_the_promotion_run_pytest_in_the_same_console_less_mode(tmp
     gate = text[text.index("    plan = {\"pytest\""):text.index("    try:\n        for name in GATE_STEPS:")]
     assert "suite_argv(" in promote and "creationflags=SUITE_FLAGS" in promote
     assert "suite_argv(" in gate and "SUITE_FLAGS if out_name.startswith(\"pytest\")" in gate
+
+
+@win
+def test_a_child_that_names_no_stream_writes_where_its_caller_does(capfd):
+    """D207 (17 Dec): with D201 every child gets a hidden console of its own, and a child started without named streams
+    wrote into it: `dcc orch <project> status` printed nothing. The caller's streams are now passed explicitly."""
+    subprocess.run([CONSOLE_PY, "-c", "import sys; print('to stdout'); print('to stderr', file=sys.stderr)"],
+                   check=True, timeout=60)
+    out, err = capfd.readouterr()
+    assert "to stdout" in out and "to stderr" in err

@@ -2423,3 +2423,37 @@ clean, cargo 15.
 - **Flake sweep** (EVIDENCE, 57 gate records, 110 promotion logs): see D206. Changed tests run in both modes: console
   115 passed, 5 xfailed; detached pythonw with stdin NUL first 1 failed (the stdout/stderr case of D203), after the
   D206 change 115 passed, 5 xfailed.
+
+## Install of `369376d` (D201–D206) and the pinned Kilo (17 Dec 11:38–15:10 UTC)
+
+- **Gate `369376d`** (promotion mode, 11:12–11:38; record `~/.dcc/gates/20261217T111252+0000-369376d176cd`,
+  `suite_mode: promotion`): passed first time, no rerun. pytest 3220 passed, 5 xfailed (20:59); tsc clean; vitest
+  1408 passed, 1 skipped; cargo 16. HEAD unchanged at install time, tree clean. Hosts 19–25, 0 OpenConsole.
+- **Install (owner's go; `dcc runtime update --background`, 11:38:38).** App closed (NEXUS.exe not running). Before:
+  20 conhost, 0 OpenConsole. Steps: check done; gate "Already passed"; snapshot; **promote done: 3099 passed, 50
+  skipped, 5 xfailed in 17:24** (log `369376d176cd-20261217T115612.log`); live runtime `369376d176cd`; build_app done;
+  install_app done ("Start-menu shortcut updated", `~/.dcc/app/369376d176cd/NEXUS.exe`); **restart FAILED** ("Could
+  not restart: androidcontrol, dcc-auto", D207); verify_app skipped. Console hosts during: one sample at 11:38:41
+  with 1 OpenConsole and 1 WindowsTerminal (the installed pre-D201 updater's first git calls, as at 08:54 and 10:08),
+  otherwise 19–23, 0 OpenConsole; after: 21 conhost, 0 OpenConsole.
+- **Recovery (D207).** Pinned Kilo 7.9.0 provisioned and verified; `worker_command` repointed; dcc-auto paused (PAUSE)
+  before any restart so nothing dispatches on unverified 7.9.0; androidcontrol was already paused. Keeper had blocked
+  both supervisors at 12:04:35 (three failed restarts, before the repoint); `dcc supervisor start androidcontrol`
+  14:48:42 (pid 1084) ok; `dcc supervisor start dcc-auto` 14:48:51 (pid 18436) "not ready within 60 s", ok within a
+  minute (keeper status ok for both).
+- **Kilo 7.9.0 probe: not run.** Task KPROBE (write one file, scope `nexus-probes/kilo-790.txt`) registered in
+  androidcontrol; resuming the paused project to dispatch it was refused by the principal's permission check, so the
+  task was set to HOLD and the project left paused. The 7.9.0 event stream is unverified.
+- **Stuck alert in the installed runtime (D202).** androidcontrol supervisor on `369376d` from 14:48:42, paused, tasks
+  4 MERGED + Q-AC HOLD + KPROBE HOLD: no `stall_detected` event, no `stuck-androidcontrol` alert, no notification
+  through 15:10 (the old code raised one ~10 min after start, then every ~10.5 min: 69 events up to 11:53:54). The
+  status the app reads (`Backend.honest_status`, installed runtime): androidcontrol **parked** ("Paused by the
+  project"), blockers `hold`, `hold`; dcc-auto parked.
+- **App from its shortcut** (`Start Menu\Programs\NEXUS.lnk` → `~/.dcc/app/369376d176cd/NEXUS.exe`, 14:53): running,
+  window "NEXUS — AI Development Command Center"; console hosts 21, 0 OpenConsole.
+- **Retention dry run** on the installed runtime (dcc-auto): 0 candidates, 9 kept, 0 removed.
+- **Keeper checks:** `spawn_guard` and the disk check log only on a trip or a failure; neither logged since 12:01
+  (checks passing). Forced-trip proofs (limit below idle, disk threshold above free space) not done: the first pauses
+  all autonomy, the second notifies the owner.
+- **Regression found (D207):** `dcc orch <project> ...` printed nothing on the installed runtime (child output went
+  to its own hidden console); the principal ran `orch.py` directly with the same environment for the steps above.

@@ -25,7 +25,8 @@ site, program and the running test (PYTEST_CURRENT_TEST) and written to `<prefix
 
 D203 (17 Dec, the D201 install refused at promotion): a spawn that names no stdin gets NUL when this process has no
 console or its standard input handle is invalid; one that names no stdout/stderr gets NUL when that handle is
-invalid (`std_unusable`).
+invalid (`std_unusable`). D207: otherwise a stream the caller did not name is passed explicitly (`_std_fd`), so a child
+with its own hidden console still writes where its caller does.
 
 Standard library only; on other platforms install() is a no-op.
 """
@@ -123,6 +124,18 @@ def std_unusable(name: str) -> bool:
     if name == "stdin" and not ctypes.WinDLL("kernel32").GetConsoleCP():
         return True
     return std_handle_invalid(which)
+
+
+def _std_fd(name: str) -> int | None:
+    """D207: this process's C-runtime fd 0/1/2 for `name` when it is open, else None. A child that gets a hidden console
+    of its own (CREATE_NO_WINDOW) does not inherit its caller's streams implicitly: `dcc orch ...` printed nothing
+    after D201 (17 Dec). Passing the fd makes Python hand the stream over explicitly (STARTF_USESTDHANDLES)."""
+    fd = {"stdin": 0, "stdout": 1, "stderr": 2}[name]
+    try:
+        import msvcrt
+        return fd if msvcrt.get_osfhandle(fd) not in (-1, -2) else None
+    except (OSError, ImportError):
+        return None
 
 
 def host_limit() -> int:
@@ -258,8 +271,15 @@ def install() -> bool:
             args = (console_python(args[0], new), *args[1:])
         elif "args" in kwargs:
             kwargs["args"] = console_python(kwargs["args"], new)
-        for name, pos, _ in STD_STREAMS:  # D203: never pass on a stale (or, for stdin, console-less) standard handle
-            if len(args) <= pos and kwargs.get(name) is None and std_unusable(name):
+        hidden_console = bool(new & CREATE_NO_WINDOW) and not new & (DETACHED_PROCESS | CREATE_NEW_CONSOLE)
+        for name, pos, _ in STD_STREAMS:
+            if len(args) > pos or kwargs.get(name) is not None:
+                continue  # the caller chose this stream
+            if name == "stdin" and std_unusable(name):  # D203: no console: never pass a standard input on
+                kwargs[name] = subprocess.DEVNULL
+            elif hidden_console and (fd := _std_fd(name)) is not None:
+                kwargs[name] = fd  # D207: passed explicitly, else the child's own hidden console swallows it
+            elif std_unusable(name):  # D203: never pass on a stale standard handle
                 kwargs[name] = subprocess.DEVNULL
         guard()
         orig(self, *args, **kwargs)
