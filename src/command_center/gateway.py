@@ -502,7 +502,7 @@ class RemoteState:
     def _audit_os_lock(self):
         """Best-effort cross-process advisory lock with a bounded wait (stdlib only)."""
         try:
-            f = open(self.dir / "audit.lock", "a+b")
+            f = open(self.dir / "audit.lock", "a+b", buffering=0)  # D204: a refused write leaves nothing buffered
         except OSError:
             yield False  # cannot even open the lock file: append anyway
             return
@@ -511,8 +511,11 @@ class RemoteState:
             if os.name == "nt":
                 f.seek(0, os.SEEK_END)
                 if f.tell() == 0:
-                    f.write(b"\0")  # msvcrt locks a byte range; a lock file needs at least one byte
-                    f.flush()
+                    try:
+                        f.write(b"\0")  # msvcrt locks a byte range; a lock file needs at least one byte
+                        f.flush()
+                    except PermissionError:
+                        pass  # D204: another writer saw it empty too and already holds byte 0; wait for its lock
             deadline = time.monotonic() + AUDIT_LOCK_TIMEOUT_S
             while True:
                 if _lock_audit_file(f):

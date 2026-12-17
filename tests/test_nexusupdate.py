@@ -112,7 +112,7 @@ def test_an_updater_that_died_mid_way_is_not_shown_as_running(tmp_path):
 
 def _gate(root, commit, **over):
     rec = {"verdict": "passed", "head": commit, "tree_before": "clean", "tree_after": "clean", "ended": "2026-12-09T19:26:00+00:00",
-           "steps": [{"step": s, "exit_code": 0} for s in ("pytest", "tsc", "vitest", "cargo")]}
+           "suite_mode": "promotion", "steps": [{"step": s, "exit_code": 0} for s in ("pytest", "tsc", "vitest", "cargo")]}
     rec.update(over)
     d = root / "gates" / f"20261209T191129+0000-{commit[:12]}"
     d.mkdir(parents=True, exist_ok=True)
@@ -126,7 +126,11 @@ def test_only_a_full_clean_passing_gate_of_exactly_that_commit_is_evidence(tmp_p
     assert nu.gate_evidence(tmp_path, "b" * 40) is None
     for bad in ({"verdict": "failed"}, {"tree_before": "dirty"}, {"tree_after": "dirty"}, {"head": "a" * 39 + "b"},
                 {"steps": [{"step": "pytest", "exit_code": 0}]},
-                {"steps": [{"step": s, "exit_code": 0} for s in ("pytest", "tsc", "vitest")] + [{"step": "cargo", "skipped": "x"}]}):
+                {"steps": [{"step": s, "exit_code": 0} for s in ("pytest", "tsc", "vitest")] + [{"step": "cargo", "skipped": "x"}]},
+                # D203: pytest not run as the promotion runs it (older gate code), or green only after a rerun
+                {"suite_mode": None},
+                {"steps": [{"step": "pytest", "exit_code": 0, "exit_code_first_run": 1}]
+                 + [{"step": s, "exit_code": 0} for s in ("tsc", "vitest", "cargo")]}):
         root = tmp_path / str(len(list(tmp_path.iterdir())))
         _gate(root, C, **bad)
         assert nu.gate_evidence(root, C) is None, bad

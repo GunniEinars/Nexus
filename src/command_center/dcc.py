@@ -1168,6 +1168,8 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float | None, max_wait
     load = cpu_busy_percent() if load is None else load
     prof = load_profile(load)
     rec["load"] = {"cpu_percent_at_start": load, "profile": prof}
+    import nexusupdate
+    rec["suite_mode"] = nexusupdate.SUITE_MODE  # D203: pytest runs below exactly as the promotion runs it
     out_dir = root / "gates" / f"{now().replace(':', '').replace('-', '')}-{head[:12]}"
     out_dir.mkdir(parents=True, exist_ok=True)
     desktop = repo / "apps" / "desktop"

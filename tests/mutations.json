@@ -516,8 +516,8 @@
    "id": "update-partial-gate-accepted",
    "guards": "only a full, clean, passing gate of exactly the commit lets an update skip running the gate (CP4)",
    "file": "src/command_center/nexusupdate.py",
-   "old": "and g.get(\"tree_after\") == \"clean\" and FULL_GATE <= ran):",
-   "new": "and g.get(\"tree_after\") == \"clean\"):",
+   "old": "and g.get(\"tree_after\") == \"clean\" and FULL_GATE <= ran\n",
+   "new": "and g.get(\"tree_after\") == \"clean\"\n",
    "tests": [
     "tests/test_nexusupdate.py::test_only_a_full_clean_passing_gate_of_exactly_that_commit_is_evidence"
    ]
@@ -1283,6 +1283,26 @@
    "new": "        flags = 0",
    "tests": [
     "tests/test_suite_stdin.py"
+   ]
+  },
+  {
+   "id": "audit-lock-init-race-raises",
+   "guards": "a writer that finds the audit lock file empty while another holds its byte still appends (D204)",
+   "file": "src/command_center/gateway.py",
+   "old": "                    except PermissionError:\n                        pass  # D204",
+   "new": "                    except NotImplementedError:\n                        pass  # D204",
+   "tests": [
+    "tests/test_gateway.py::test_g6g_a_writer_that_finds_the_lock_file_empty_while_another_holds_it_still_appends"
+   ]
+  },
+  {
+   "id": "update-accepts-gate-not-in-promotion-mode",
+   "guards": "the update counts only a gate whose pytest ran as the promotion runs it and passed on its first run (D205)",
+   "file": "src/command_center/nexusupdate.py",
+   "old": "                and g.get(\"suite_mode\") == SUITE_MODE and not rerun):",
+   "new": "                ):",
+   "tests": [
+    "tests/test_nexusupdate.py::test_only_a_full_clean_passing_gate_of_exactly_that_commit_is_evidence"
    ]
   }
  ],

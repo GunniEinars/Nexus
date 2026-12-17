@@ -693,6 +693,26 @@ def test_g6g_partial_trailing_line_is_terminated_and_hashed_as_previous(tmp_path
     assert rs.verify_audit() == {"ok": True, "records": 1, "first_bad": None, "legacy": 1}
 
 
+@pytest.mark.skipif(__import__("os").name != "nt", reason="msvcrt byte-range locks")
+def test_g6g_a_writer_that_finds_the_lock_file_empty_while_another_holds_it_still_appends(tmp_path):
+    """D204 (17 Dec promotion, PermissionError 13 in the concurrency test below): two writers both found audit.lock
+    empty; the first wrote its byte and locked it, the second's write into the locked byte was refused. Deterministic:
+    another handle holds byte 0 of the still-empty lock file."""
+    import msvcrt
+    rs = gw.RemoteState(tmp_path / "data")
+    rs.dir.mkdir(parents=True, exist_ok=True)
+    (rs.dir / "audit.lock").write_bytes(b"")
+    with open(rs.dir / "audit.lock", "a+b") as other:
+        msvcrt.locking(other.fileno(), msvcrt.LK_NBLCK, 1)
+        rs.audit(event="while-locked")                   # waits for the lock, then appends anyway (never dropped)
+        other.seek(0)
+        msvcrt.locking(other.fileno(), msvcrt.LK_UNLCK, 1)
+    rs.audit(event="after")                              # D26: the normal path still locks and chains
+    lines = [json.loads(x) for x in rs.audit_file.read_text(encoding="utf-8").splitlines()]
+    assert [r["event"] for r in lines] == ["while-locked", "after"] and [r["seq"] for r in lines] == [1, 2]
+    assert rs.verify_audit()["ok"]
+
+
 def test_g6g_concurrent_appends_from_two_states_keep_a_contiguous_chain(tmp_path):
     """G6g: N threads through one RemoteState plus a second RemoteState on the same root produce one chain whose
     seqs are contiguous (prev/seq read from the file at append time under a dedicated lock)."""

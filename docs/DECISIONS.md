@@ -4730,3 +4730,30 @@ never silently using a possibly wrong base.
 - **Tests.** `tests/test_suite_stdin.py`: a real console-less pythonw process that swaps fd 0 as pytest does still
   spawns; a named stdin and a usable inherited stdin are left alone (D26); gate and promotion share the launch mode.
   Mutations: `stale-stdin-passed-on`, `gate-pytest-not-in-promotion-mode`.
+
+## D204 — The gateway audit lock file's first byte is written race-free (17 Dec promotion)
+
+- **Incident.** The second D201+D202+D203 install (`826b98b`, owner's go, 17 Dec 10:08 UTC) was refused at promotion
+  by one test: `tests/test_gateway.py::test_g6g_concurrent_appends_from_two_states_keep_a_contiguous_chain`,
+  `PermissionError(13)` (3096 passed). Nothing changed. The same test had failed once under load before (EVIDENCE,
+  "Load-sensitive test (G24 class)") and was recorded, not fixed.
+- **Cause (reproduced deterministically).** `RemoteState._audit_os_lock` writes one byte into an empty `audit.lock`
+  before locking that byte (msvcrt locks byte ranges). Two writers that both find the file empty race: the first
+  writes and locks byte 0, the second's write into the locked byte is refused. A real defect, not load: load only
+  widens the window.
+- **Decision.** The lock file is opened unbuffered and a refused first-byte write is ignored (another writer holds
+  the byte); the writer then waits for the lock as before and, at worst, appends after the bounded wait (a decision
+  is never dropped). Test: another handle holds byte 0 of the empty lock file; the append succeeds and the chain
+  verifies; the normal path still chains (D26). Mutation `audit-lock-init-race-raises`.
+
+## D205 — Update evidence is only a gate run in the promotion's mode that passed pytest on its first run (17 Dec)
+
+- **Why.** The owner asked that a green gate predict a green install. D203 makes the gate run pytest as the promotion
+  does; two differences remained: a gate run by older code (pytest under python.exe) still counted as update
+  evidence, and the gate passes a step after an isolated rerun of a few failing tests (load-related, D149) while
+  the promotion never reruns.
+- **Decision.** Every gate record carries `suite_mode` ("promotion" when its pytest ran through `dcc.suite_argv`).
+  `nexusupdate.gate_evidence` accepts only a record with that mode whose pytest step passed on its first run (no
+  `exit_code_first_run`). A gate green only after a rerun stays valid for other uses (merges), not for an update; the
+  update then runs its own gate. Test: the evidence test's refusal list; mutation
+  `update-accepts-gate-not-in-promotion-mode`.

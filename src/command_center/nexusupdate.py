@@ -250,8 +250,13 @@ def version_label(when_iso: str | None, subject: str | None) -> str:
     return " - ".join(x for x in (when, words) if x) or "unnamed version"
 
 
+#: D203: the gate record's `suite_mode` when pytest ran as the promotion runs it (console-less pythonw, stdin NUL).
+SUITE_MODE = "promotion"
+
+
 def gate_evidence(root: Path, commit: str) -> dict | None:
-    """A recorded full gate that passed on exactly `commit` with a clean tree (D146), newest first."""
+    """A recorded full gate that passed on exactly `commit` with a clean tree (D146), newest first. D203: only a gate
+    whose pytest ran in the promotion's mode and passed on its first run predicts the promotion (which never reruns)."""
     gd = root / "gates"
     if not gd.is_dir() or not re.fullmatch(r"[0-9a-f]{40}", commit):
         return None
@@ -260,9 +265,12 @@ def gate_evidence(root: Path, commit: str) -> dict | None:
             g = json.loads((d / "gate.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        ran = {s.get("step") for s in g.get("steps", []) if isinstance(s, dict) and "skipped" not in s}
+        steps = [s for s in g.get("steps", []) if isinstance(s, dict)]
+        ran = {s.get("step") for s in steps if "skipped" not in s}
+        rerun = any(s.get("step") == "pytest" and "exit_code_first_run" in s for s in steps)
         if (g.get("verdict") == "passed" and g.get("head") == commit and g.get("tree_before") == "clean"
-                and g.get("tree_after") == "clean" and FULL_GATE <= ran):
+                and g.get("tree_after") == "clean" and FULL_GATE <= ran
+                and g.get("suite_mode") == SUITE_MODE and not rerun):
             return g
     return None
 

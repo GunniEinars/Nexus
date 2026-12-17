@@ -2357,3 +2357,55 @@ clean, cargo 15.
   by 08:54:46 (source not identified; the principal's own monitor was starting python.exe from Git Bash every 15 s).
   After: 18 conhost, 0 `OpenConsole`. No windows reported.
 - **Not retried** (handoff rule: report, no retry without the owner).
+
+## WinError 6 at promotion: bisect and D203; AndroidControl stuck alerts and D202; second install and D204 (17 Dec)
+
+- **Reproduction harness (scratch, not committed).** A launcher starts a detached `pythonw` with stdin NUL (as
+  `dcc runtime update --background`); that parent runs `python -m pytest` with `capture_output` and no stdin (as
+  `runtime_promote`); a pytest plugin records the process's standard input handle (GetStdHandle, GetFileType) at
+  session start and after each test.
+- **Probe 1** (parent with D201 installed, so pytest ran as python.exe with a hidden console; snapshot `ea45a5b`):
+  3086 passed, 50 skipped, 5 xfailed; stdin handle 328 (NUL) unchanged. Not the update's configuration.
+- **Probe 2** (parent without D201, as the installed updater `7d8f10a`, so pytest ran as pythonw; snapshot `ea45a5b`):
+  stdin handle 276 valid at session start, invalid (GetFileType error 6) from the first test on. Reproduced.
+- **Bisect with pytest alone (a 60-test spawn suite, no NEXUS code), pythonw parent:** default capture: stdin invalid
+  in 3/3 runs, 60, 51 and 59 of 60 tests failed; `-s` (no capture): 3/3 clean, 60 passed; NUL stdin from the parent:
+  still 3/3 invalid. Under python.exe (console) with capture: 10/10 clean. Old suite (`7d8f10a`) and new suite
+  (`ea45a5b`) under pythonw on a no-spawn test file: both lose the handle within the file.
+- **Finding.** pytest's stdin capture `dup2`s onto fd 0, which closes the standard input handle; a GUI-subsystem
+  (pythonw) C runtime does not update GetStdHandle, so later spawns duplicate a closed handle. Pre-existing for every
+  pythonw promotion; it became fatal with D201 (likely the guard's per-spawn snapshot handle keeps the stale number
+  free; not measured). The gate ran pytest under python.exe, where the handle stays current.
+- **Fix D203 (`826b98b`).** nowindow gives NUL to a spawn without a named stdin when the process has no console or
+  its stdin handle is invalid; gate and promotion launch pytest through `dcc.suite_argv`/`SUITE_FLAGS` (pythonw,
+  DETACHED_PROCESS, stdin NUL). Real check, a console-less pythonw that swaps fd 0 and spawns 5 times: fixed code
+  5/5 ok; with the rule mutated 5/5 `OSError: [WinError 6] The handle is invalid`.
+- **AndroidControl facts (D202).** PAUSE since 16 Dec 07:12 UTC (Autopilot 7 h run ended by the supervisor); tasks
+  4 MERGED, Q-AC HOLD since 8 Dec ("H1.2 qualification only: parked, never merged"). 69 `stall_detected` events
+  in its events folder; 65 between 16 Dec 21:00 and 17 Dec 09:03 (5–6 an hour), each followed ~30 s later by
+  `stall_cleared` (e.g. 08:31:40 / 08:32:10, 08:42:14 / 08:42:44). The 240-minute mitigation had expired ~21:13.
+- **Tests and mutations (`826b98b`).** Affected tests 109 passed, 5 xfailed. `dcc gate mutate` (repository code,
+  record `~/.dcc/gates/20261217T093626+0000-mutate-826b98bf5719`): all 10 killed, legitimate paths passed:
+  stall-own-event-counts-as-progress, stall-own-store-write-counts-as-progress, stall-paused-project-is-stuck,
+  stall-held-work-alone-is-stuck, stall-realert-without-interval, stale-stdin-passed-on,
+  gate-pytest-not-in-promotion-mode, and the repointed stall-check-never-alerts, stuck-alert-never-cleared,
+  stall-counts-task-file-as-progress.
+- **Gate `826b98b` in the promotion's mode** (repository `dcc.py`, pytest as `pythonw.exe -m pytest`, confirmed in
+  the process list; 09:37–10:01): passed. pytest 3218 passed, 5 xfailed (20:11); tsc clean; vitest 1408 passed,
+  1 skipped; cargo 16 passed; tree clean. Record `~/.dcc/gates/20261217T093750+0000-826b98bf5719`. Console hosts
+  20–26 (146 samples), 0 OpenConsole, 0 Windows Terminal.
+- **Second install (owner's go; `dcc runtime update --background`, 10:08:45): FAILED at promote, nothing changed.**
+  Promotion suite 1 failed, 3096 passed, 50 skipped, 5 xfailed in 18:29 (the WinError 6 class is gone):
+  `test_gateway.py::test_g6g_concurrent_appends_from_two_states_keep_a_contiguous_chain`, `PermissionError(13)`.
+  Log `~/.dcc/runtime/promotion-logs/826b98bf5719-20261217T102729.log`. Runtime stays `7d8f10a`.
+- **Console hosts during the second install:** 19–22; one sample (10:08:46) showed 1 OpenConsole and 1
+  WindowsTerminal, gone by 10:08:56. The principal's watcher started no process this time (it read the status file),
+  so the likely source is the installed updater (`7d8f10a`, before D201) starting git from a console-less pythonw
+  without CREATE_NO_WINDOW in its first steps; the same single flash was seen at 08:54:36. Not proven (no process
+  creation audit).
+- **D204.** The failing test is a real race, reproduced deterministically (another handle locks byte 0 of the empty
+  `audit.lock`; `audit` raised `PermissionError(13)`); fixed (unbuffered lock file, a refused first-byte write is
+  ignored). The g6g tests pass; the concurrency test passed 3 of 3 repeats.
+- **Last gate/promotion difference closed (D205):** the gate passes a step after an isolated rerun of failing tests
+  (load-related), the promotion never reruns, and a gate run by older code (pytest under python.exe) still counted.
+  Update evidence now requires `suite_mode: promotion` and a first-run pytest pass. The `826b98b` gate needed no rerun.
