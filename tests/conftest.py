@@ -24,8 +24,11 @@ STUBS = Path(__file__).resolve().parent / "stubs"
 sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(ROOT / "privacy"))
 
+import nowindow  # noqa: E402
 import orch  # noqa: E402
 import pi_adapter  # noqa: E402
+
+nowindow.install()  # D201: every spawn of the suite and the code it imports is windowless and runaway-guarded
 
 #: The user home as it was when this suite started, captured before any fixture redirects it. Only a test marked
 #: ``real_home`` may see it, and the regression tests compare against it.

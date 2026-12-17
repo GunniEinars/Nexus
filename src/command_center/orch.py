@@ -5183,4 +5183,6 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
+    import nowindow  # D201: every spawn of this process is windowless and runaway-guarded
+    nowindow.install()
     main()

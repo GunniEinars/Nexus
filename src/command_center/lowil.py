@@ -174,6 +174,17 @@ def resolve_exe(name: str) -> str:
     raise FileNotFoundError(f"executable not found: {name}")
 
 
+def console_flags(inherit_console: bool, has_console: bool) -> int:
+    """D201: inherit the caller's console only when there is one (the desktop terminal's pseudo console). From a
+    console-less caller (pythonw: the windowless suite, the update) "inherit" would give the child a NEW visible
+    console window, so it gets a hidden one instead."""
+    return 0 if inherit_console and has_console else CREATE_NO_WINDOW
+
+
+def _has_console() -> bool:
+    return bool(ctypes.windll.kernel32.GetConsoleOutputCP())
+
+
 def spawn_low(argv: list[str], cwd: str | None = None, env: dict | None = None, stdout=None, stderr=None,
               suspended: bool = False, stdin=None, inherit_console: bool = False) -> LowProcess:
     """Start argv at Low integrity. stdin/stdout/stderr may be open file objects or raw Windows handles (ints);
@@ -198,13 +209,17 @@ def spawn_low(argv: list[str], cwd: str | None = None, env: dict | None = None, 
             si.hStdInput = h(stdin)
             inherit = True
         pi = _PROCESS_INFORMATION()
+        import nowindow
+        cflags = console_flags(inherit_console, _has_console())
+        argv = nowindow.console_python(list(argv), cflags)  # D201: never a console-less pythonw child at Low either
         exe = resolve_exe(argv[0])  # full path: no search-order hijack
         cmdline = ctypes.create_unicode_buffer(subprocess.list2cmdline([exe, *argv[1:]]))
         envblock = None
         if env is not None:
             block = "".join(f"{kk}={vv}\0" for kk, vv in sorted(env.items(), key=lambda x: x[0].upper())) + "\0"
             envblock = ctypes.create_unicode_buffer(block, len(block))
-        flags = (0 if inherit_console else CREATE_NO_WINDOW) | CREATE_UNICODE_ENVIRONMENT |             (CREATE_SUSPENDED if suspended else 0)
+        flags = cflags | CREATE_UNICODE_ENVIRONMENT |             (CREATE_SUSPENDED if suspended else 0)
+        nowindow.guard()  # D201: direct CreateProcess spawns are runaway-guarded too
         if not a.CreateProcessAsUserW(tok, exe, cmdline, None, None, inherit, flags,
                                       ctypes.cast(envblock, ctypes.c_void_p) if envblock is not None else None,
                                       cwd, ctypes.byref(si), ctypes.byref(pi)):
@@ -401,6 +416,8 @@ def _upload_pack_main(repo: str) -> int:
 
 
 if __name__ == "__main__":
+    import nowindow  # D201: every spawn of this process is windowless and runaway-guarded
+    nowindow.install()
     if len(sys.argv) == 3 and sys.argv[1] == "upload-pack":
         sys.exit(_upload_pack_main(sys.argv[2]))
     sys.exit("usage: lowil.py upload-pack <repo>")

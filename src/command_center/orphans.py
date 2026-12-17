@@ -31,6 +31,8 @@ def verified() -> list[dict]:
 
 
 if __name__ == "__main__":
+    import nowindow  # D201: every spawn of this process is windowless and runaway-guarded
+    nowindow.install()
     cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
     if cmd != "list":
         raise SystemExit("only 'list' is supported; this project never terminates processes (DECISIONS D1)")

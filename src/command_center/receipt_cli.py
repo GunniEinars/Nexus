@@ -137,4 +137,6 @@ def main(argv=None, run_cmd=None) -> int:
 
 
 if __name__ == "__main__":
+    import nowindow  # D201: every spawn of this process is windowless and runaway-guarded
+    nowindow.install()
     sys.exit(main())

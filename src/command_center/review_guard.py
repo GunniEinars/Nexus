@@ -287,6 +287,8 @@ def review_section(task_id: str, worktree: Path, base: str) -> str:
 
 
 if __name__ == "__main__":  # `python review_guard.py <task id> <worktree> [base]`: the same section, for a principal
+    import nowindow  # D201: every spawn of this process is windowless and runaway-guarded
+    nowindow.install()
     import sys
     if len(sys.argv) < 3:
         raise SystemExit("usage: review_guard.py <task id> <worktree> [base]")

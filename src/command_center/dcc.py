@@ -910,15 +910,15 @@ def keeper_alive() -> bool:
         return False
 
 
-def autonomy(op: str, reason: str = "") -> dict:
+def autonomy(op: str, reason: str = "", by: str = "owner") -> dict:
     """D139 (H1DIR §4): "Pause all autonomy" for every project and principal. The switch is one file in the data root
     (read by every supervisor each tick); every change is appended to autonomy-audit.jsonl."""
     f = data_root() / "autonomy-paused.json"
     audit = data_root() / "autonomy-audit.jsonl"
     if op in ("pause", "resume"):
-        rec = {"utc": now(), "op": op, "reason": reason[:300], "by": "owner"}
+        rec = {"utc": now(), "op": op, "reason": reason[:300], "by": by}
         if op == "pause":
-            write_json(f, {"paused": True, "since": rec["utc"], "reason": reason[:300], "by": "owner"})
+            write_json(f, {"paused": True, "since": rec["utc"], "reason": reason[:300], "by": by})
         else:
             f.unlink(missing_ok=True)
         with open(audit, "a", encoding="utf-8") as fh:
@@ -1353,8 +1353,31 @@ def keeper_notify(kd: Path, root: Path, runner, app_open: bool) -> list[str]:
     return desknotify.notify_new(kd / "desknotify.json", alerts.active(root), runner, time.time())
 
 
+def keeper_spawn_guard(root: Path, hosts: int | None = None) -> dict | None:
+    """D201: above the console-host limit, pause all autonomy (once) and raise the "stopped" alert `spawn-runaway`
+    (banner, and a desktop notification while the app is closed). The alert clears below half the limit; autonomy
+    stays paused until the owner resumes it. Returns what tripped, or None."""
+    sys.path.insert(0, str(HERE))
+    import alerts
+    import nowindow
+    hosts = nowindow.console_hosts() if hosts is None else hosts
+    limit = nowindow.host_limit()
+    if nowindow.runaway(hosts, limit):
+        paused = (root / "autonomy-paused.json").exists()
+        if not paused:
+            autonomy("pause", f"runaway guard: {hosts} console hosts open (limit {limit})", by="keeper (D201)")
+        nowindow.raise_runaway_alert(root, hosts, limit)
+        return {"hosts": hosts, "limit": limit, "paused_now": not paused}
+    if hosts < limit // 2:
+        alerts.clear(root, nowindow.ALERT_ID)
+    return None
+
+
 def _toast_runner(argv: list[str], env: dict) -> int:
-    return subprocess.run(argv, env={**os.environ, **env}, capture_output=True, timeout=30,
+    sys.path.insert(0, str(HERE))
+    import nowindow
+    with nowindow.exempt():  # D201: the runaway banner's own desktop notification must still go out
+        return subprocess.run(argv, env={**os.environ, **env}, capture_output=True, timeout=30,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
 
 
@@ -1383,6 +1406,12 @@ def keeper_run(once: bool = False) -> int:
                 return 0
             if time.time() - last_notify >= 60:  # D176: owner alerts reach the desktop while the app is closed
                 last_notify = time.time()
+                try:  # D201: a runaway spawner anywhere on this machine pauses all autonomy and raises the banner
+                    tripped = keeper_spawn_guard(data_root())
+                    if tripped:
+                        k.log(service="spawn_guard", action="tripped", **tripped)
+                except Exception as exc:  # noqa: BLE001 - the guard check never stops the keeper; it is logged
+                    k.log(service="spawn_guard", action="check_failed", error=type(exc).__name__)
                 try:
                     import appinstall
                     app_open = bool(appinstall.exit_watch(data_root(), lambda pid: _alive(pid, None))["running"])
@@ -2125,4 +2154,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    import nowindow  # D201: every spawn of this process is windowless and runaway-guarded
+    nowindow.install()
     sys.exit(main())

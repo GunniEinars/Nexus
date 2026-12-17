@@ -1164,6 +1164,56 @@
    "tests": [
     "tests/test_retention.py"
    ]
+  },
+  {
+   "id": "spawn-without-no-window-flag",
+   "guards": "every spawn of a NEXUS process reaches CreateProcess with CREATE_NO_WINDOW (D201)",
+   "file": "src/command_center/nowindow.py",
+   "old": "    return flags | CREATE_NO_WINDOW\n",
+   "new": "    return flags\n",
+   "tests": [
+    "tests/test_nowindow.py"
+   ]
+  },
+  {
+   "id": "pythonw-child-stays-console-less",
+   "guards": "a windowless pythonw spawn runs as python.exe with a hidden console, so a helper's console children stay invisible (D201)",
+   "file": "src/command_center/nowindow.py",
+   "old": "    if p.name.lower() != \"pythonw.exe\":\n        return args\n",
+   "new": "    if True:\n        return args\n",
+   "tests": [
+    "tests/test_nowindow.py"
+   ]
+  },
+  {
+   "id": "low-sandbox-pythonw-stays-console-less",
+   "guards": "the Low sandbox applies the pythonw rule to its own CreateProcess spawns (D201)",
+   "file": "src/command_center/lowil.py",
+   "old": "        argv = nowindow.console_python(list(argv), cflags)",
+   "new": "        argv = list(argv)",
+   "tests": [
+    "tests/test_nowindow.py"
+   ]
+  },
+  {
+   "id": "runaway-guard-never-trips",
+   "guards": "a runaway spawner is refused above the console-host limit (D201)",
+   "file": "src/command_center/nowindow.py",
+   "old": "    return hosts > limit\n",
+   "new": "    return False\n",
+   "tests": [
+    "tests/test_nowindow.py"
+   ]
+  },
+  {
+   "id": "keeper-runaway-does-not-pause",
+   "guards": "the keeper pauses all autonomy when the console-host limit is exceeded (D201)",
+   "file": "src/command_center/dcc.py",
+   "old": "        if not paused:\n            autonomy(\"pause\", f\"runaway guard:",
+   "new": "        if False:\n            autonomy(\"pause\", f\"runaway guard:",
+   "tests": [
+    "tests/test_nowindow.py"
+   ]
   }
  ],
  "_equivalent": [

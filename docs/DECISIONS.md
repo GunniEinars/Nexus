@@ -4616,3 +4616,60 @@ never silently using a possibly wrong base.
   the alert's hysteresis. Mutations `retention-removes-unmerged-worktree`, `retention-removes-dirty-worktree`,
   `retention-removes-unfinished-task-worktree`.
 - **Left for the owner (not deleted).** See `docs/status/DISK_CLEANUP_2026-12-16.md`.
+
+## D201 — Every NEXUS spawn is windowless by construction; a runaway spawner is stopped (owner incident, 16 Dec)
+
+- **Incident (16 Dec).** During the update's promotion suite (`pythonw -m pytest`, windowless, 21:15–22:17 UTC) 1214
+  Windows Terminal console hosts (`OpenConsole.exe`, plus one `WindowsTerminal.exe`) were created 22:09–22:17, about
+  150 a minute, and stayed open. explorer.exe hung at 22:50:30 (Application log 1002); the owner restarted the PC at
+  22:55:42 (System log 1074, a clean restart). No NEXUS service restarted in a loop (keeper log), no task looped, and
+  nothing ran after 22:17 but the leftover windows. State after the restart: keeper, supervisors and API back by
+  23:02; all five state DBs pass `quick_check`; no stale locks; repositories pass `fsck`; the failed update had
+  changed nothing (runtime `7d8f10a`).
+- **Cause.** A console program started without CREATE_NO_WINDOW from a parent with no console becomes a terminal
+  window. D93 made the flag a per-call convention: 227 spawn calls in 93 files, about a third flagged. The new
+  retention code (`3ebdd96`) called git unflagged; it was flagged in `5658524`. Process creation is not audited on
+  this PC (no 4688 events, no Sysmon), so the exact spawning call cannot be proven from Windows logs. A windowless
+  re-run with the spawn audit (EVIDENCE) showed the class: one suite run makes 3385 console spawns without a window
+  choice (git 3120; the shared test helper 1390, `dcc.py`'s git helper 549, orch's worktree calls), and a second
+  route: the suite and the update run Python as `pythonw.exe` (no console at all), so a helper started that way that
+  does not install any guard (a test stub, a script) gives every console child a visible window; that re-run, with
+  only the entry-point guard, still left 64 visible Windows Terminal windows. A third route: the Low sandbox
+  (`lowil.spawn_low`) creates processes itself (CreateProcessAsUserW), outside subprocess; a Low worker started as
+  pythonw gave each of its unguarded git calls a window (about four per Low test, measured per test), and
+  `inherit_console` from a console-less caller gave the child a new visible console. Each delegated console keeps a conhost
+  and an OpenConsole while its terminal window stays open after the program exited. Why this morning's identical
+  windowless promotion left none and the evening's left 1214 is not established (Windows Terminal was not updated;
+  the Store re-registered Python 19:21–19:33).
+- **Class fix (`nowindow.py`).** `install()` wraps `subprocess.Popen.__init__` once per process: every spawn gets
+  CREATE_NO_WINDOW unless the caller explicitly chose DETACHED_PROCESS or CREATE_NEW_CONSOLE (no code asks for a
+  visible console; a test keeps it so). Every entry point (`if __name__ == "__main__":` in `src/command_center`)
+  calls it first; the test suite calls it in conftest. The child gets a hidden console, never none (D93). A
+  windowless spawn of `pythonw.exe` becomes its sibling `python.exe`, so even a helper that installs nothing passes
+  its hidden console on to its own console children. The Low sandbox applies the same rules to its own
+  CreateProcess calls: the pythonw rule, the guard, and "inherit the console" only when the caller has one (the
+  desktop terminal's pseudo console); a test keeps lowil the only raw CreateProcess caller.
+- **Runaway guard.** Before each spawn the wrapper counts console hosts on the machine (cached 1 s); above
+  `NEXUS_CONSOLE_HOST_LIMIT` (150; an idle desktop has about 20) the spawn is refused (`RunawaySpawn`), which ends a
+  spawning loop, and the alert `spawn-runaway` (severity "stopped": banner, desktop notification while the app is
+  closed) is written once. The keeper checks the count every minute: above the limit it pauses all autonomy
+  (`autonomy-paused.json`, `by: keeper (D201)`) and raises the same alert; the alert clears below half the limit;
+  autonomy stays paused until the owner resumes it. The keeper's own notification is exempt.
+- **Forensics.** `NEXUS_SPAWN_AUDIT=<prefix>` records every spawn that arrived without a window choice by call site,
+  program and running test.
+- **Tests and mutations.** `tests/test_nowindow.py`: every spawn reaches CreateProcess with the flag (run, Popen,
+  check_output, an unrelated flag); a child has a hidden console, not a window; every entry point installs the guard
+  first; no code asks for a visible console; the guard lets a normal desktop through, refuses above the limit and
+  raises the banner once, the exemption; a REAL runaway (hidden long-lived console children in a loop) stopped by the
+  guard; the keeper pauses autonomy and raises the banner above the limit, and does nothing on a normal desktop.
+  A pythonw helper without any guard, started normally and started in the Low sandbox: its unflagged console
+  child stays invisible; lowil never gives a console-less caller's child a new console. Mutations
+  `spawn-without-no-window-flag`, `pythonw-child-stays-console-less`, `low-sandbox-pythonw-stays-console-less`,
+  `runaway-guard-never-trips`, `keeper-runaway-does-not-pause`.
+- **If it ever happens again (owner).** Safest first action: close the NEXUS app and wait two minutes: the guard
+  refuses new spawns and the keeper pauses autonomy. Do not click inside the windows, do not start an update, a gate
+  or a supervisor, do not end processes in Task Manager (a supervisor ended mid-write can leave half-written state).
+  If the machine stays unusable, a normal Start → Restart is safe (proven 16 Dec: state intact, services back by
+  themselves); hold the power button only if Restart does not respond. Then tell the principal before resuming
+  autonomy.
+- **Numbering.** The handoff's planned D201–D204 take the next free numbers.

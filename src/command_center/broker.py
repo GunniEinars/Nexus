@@ -276,6 +276,8 @@ def parse_cli_args(items: list[str]) -> dict:
 
 
 if __name__ == "__main__":  # `python broker.py <verb> [key=value ...]` for agents; pipe from ADCC_BROKER_PIPE
+    import nowindow  # D201: every spawn of this process is windowless and runaway-guarded
+    nowindow.install()
     import sys
     pipe = os.environ.get("ADCC_BROKER_PIPE")
     if not pipe or len(sys.argv) < 2:
