@@ -29,6 +29,17 @@ Decisions taken alone (the assignment left these open):
   owner; any other type resets by itself and is reported as "nobody (resumes at <resume_utc>)"). Its reason is the
   detail, with a plain-English fallback when no reason is given.
 * **Times** in the gate detail are ``m:ss`` (truncated whole seconds, never negative).
+
+D202 (owner report 17 Dec: 65 "Stuck" notifications for a paused, finished AndroidControl, one every ~10 minutes):
+
+* **Paused is not stuck.** A paused project (its PAUSE, the global autonomy pause, the principal paused) waits by the
+  owner's choice; its Resume names the action. Its blockers are still reported.
+* **Holds alone are not stuck.** A task on hold is parked on purpose; a project whose only waiting work is held
+  (a finished mission with a parked task) is not stuck. Holds are still reported as blockers.
+* **The check's own events are not progress** (:data:`OWN_EVENT_KINDS`): counting them cleared the alert one tick
+  after it was raised, and ten quiet minutes later it was raised again, with a new desktop notification each time.
+* **One alert per episode** (:func:`alert_step`): raised once, re-raised (one new notification) only after the
+  re-alert interval while the same episode lasts, cleared when the episode ends.
 """
 from __future__ import annotations
 
@@ -45,6 +56,32 @@ _ACTOR_ORDER = {"owner": 0, "canonical": 1, "principal": 2, "gate": 3, "supervis
 
 #: A hold reason that needs the owner: the owner, an owner decision, approval, or an issue/decision number.
 _HOLD_OWNER_RE = re.compile(r"\bowner\b|\bapprov|#\s*\d+", re.IGNORECASE)
+
+
+#: D202: events the stall check writes itself; they are never progress.
+OWN_EVENT_KINDS = frozenset({"stall_detected", "stall_cleared", "worker_stalled"})
+
+
+def event_kind(filename: str) -> str:
+    """The kind of an event file named ``<stamp>-<task>-<kind>-<seq>.json`` (task ids may contain ``-``; kinds do
+    not). Returns "" for a name that does not have that shape."""
+    name = filename[:-5] if filename.endswith(".json") else filename
+    parts = name.rsplit("-", 2)
+    return parts[1] if len(parts) == 3 else ""
+
+
+def alert_step(stuck: bool, alert_active: bool, alerted_epoch: float | None, now_epoch: float,
+               realert_s: float) -> str:
+    """D202: what the supervisor does with the stuck alert this tick: "raise" (a new episode), "realert" (the same
+    episode has lasted the re-alert interval since the last notification), "clear" (the episode ended), or "keep"."""
+    if not stuck:
+        return "clear" if alert_active else "keep"
+    if not alert_active:
+        return "raise"
+    last = _number(alerted_epoch)
+    if last is not None and float(now_epoch) - last >= float(realert_s):
+        return "realert"
+    return "keep"
 
 
 _HISTORY_PREFIX = re.compile(r"^\d{4}-\d\d-\d\dT\S*\s+\S+\s+->\s+HOLD\b[:\s]*")
@@ -192,9 +229,11 @@ def _limit_blocker(limit: dict) -> dict:
 
 
 def _summary(waiting: list[str], running: list[str], gate_running: bool, gate_task: object,
-             principal_active: bool, stuck: bool, quiet_s: float, quiet_after_s: float) -> str:
+             principal_active: bool, stuck: bool, quiet_s: float, quiet_after_s: float, paused: bool = False) -> str:
     if not waiting:
         return "Nothing is waiting for action."
+    if paused:
+        return f"Paused: {len(waiting)} waiting task(s); nothing moves until the project is resumed."
     if stuck:
         return (f"Stuck: {len(waiting)} waiting task(s) and nobody is acting; "
                 f"no progress for {int(quiet_s)}s, the owner needs to look.")
@@ -212,8 +251,9 @@ def _summary(waiting: list[str], running: list[str], gate_running: bool, gate_ta
 
 def blockers(tasks: dict, now_epoch: float, *, running_workers: list[str], gate: dict | None,
              principal: dict | None, limit: dict | None, last_progress_epoch: float,
-             quiet_after_s: float = 600) -> dict:
-    """Report who must act for waiting work and whether the system is stuck."""
+             quiet_after_s: float = 600, paused: bool = False) -> dict:
+    """Report who must act for waiting work and whether the system is stuck (never while paused, never for holds
+    alone: D202)."""
     task_table = tasks if isinstance(tasks, dict) else {}
     running = list(running_workers) if isinstance(running_workers, (list, tuple)) else []
     principal_state = principal if isinstance(principal, dict) else {}
@@ -245,9 +285,10 @@ def blockers(tasks: dict, now_epoch: float, *, running_workers: list[str], gate:
     found.sort(key=lambda entry: _ACTOR_ORDER.get(entry["who_must_act"], 5))
 
     quiet_s = float(now_epoch) - float(last_progress_epoch)
-    stuck = bool(waiting) and not running and not gate_running and not principal_active \
+    movable = [tid for tid in waiting if _state(task_table[tid]) != "HOLD"]
+    stuck = bool(movable) and not paused and not running and not gate_running and not principal_active \
         and quiet_s >= quiet_after_s
     gate_task = gate.get("task") if gate_running else None
     summary = _summary(waiting, running, gate_running, gate_task, principal_active, stuck,
-                       quiet_s, quiet_after_s)
+                       quiet_s, quiet_after_s, paused)
     return {"stuck": stuck, "quiet_s": quiet_s, "blockers": found, "summary": summary}

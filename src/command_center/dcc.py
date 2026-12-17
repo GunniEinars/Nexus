@@ -394,6 +394,18 @@ def runtime_current() -> str | None:
     return read_json(c)["runtime"] if c.is_file() else None
 
 
+#: D203: the promotion suite and the gate's pytest run in one mode, the mode of the updater's promotion: the service
+#: interpreter's pythonw, no console (DETACHED_PROCESS, which D201 keeps), stdin NUL, output captured. The gate ran
+#: pytest under python.exe with a console, so a green gate did not predict the promotion (17 Dec: gate green, the
+#: install refused with 661 WinError 6 failures that only a console-less suite shows).
+SUITE_FLAGS = 0x00000008 if sys.platform == "win32" else 0
+
+
+def suite_argv(*pytest_args: str) -> list[str]:
+    pyw = Path(sys.executable).with_name("pythonw.exe")
+    return [str(pyw if pyw.is_file() else sys.executable), "-m", "pytest", *pytest_args]
+
+
 def runtime_promote(rid: str, skip_tests: str | None) -> None:
     refuse_inside_worker("promote a runtime")
     rid = resolve_runtime_id(rid)
@@ -415,8 +427,8 @@ def runtime_promote(rid: str, skip_tests: str | None) -> None:
         env["NEXUS_IN_HOST_LANE"] = "1"
         t0 = time.time()
         try:
-            r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=str(d), capture_output=True, text=True,
-                               env=env)
+            r = subprocess.run(suite_argv("-q"), cwd=str(d), capture_output=True, text=True, env=env,
+                               stdin=subprocess.DEVNULL, creationflags=SUITE_FLAGS)
         finally:
             hostlane.release(data_root(), f"promote {rid}")
         tail = (r.stdout.strip().splitlines() or [""])[-1]
@@ -1171,7 +1183,7 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float | None, max_wait
     vitest_json = out_dir / "vitest.json"
     vitest_settings = [f"--maxWorkers={prof['vitest_workers']}", f"--testTimeout={prof['test_timeout_ms']}",
                        f"--hookTimeout={prof['hook_timeout_ms']}"]
-    plan = {"pytest": ([sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider"], repo, py_env, 5400),
+    plan = {"pytest": (suite_argv("-q", "-rfE", "-p", "no:cacheprovider"), repo, py_env, 5400),  # D203: as promote
             "tsc": ([npx, "tsc", "--noEmit"], desktop, None, 900),
             # D138: --configLoader runner: the default loader writes node_modules/.vite-temp, which is read-only
             # in a Low worker's linked node_modules (H1.2 qualification Q-VT); the same loader everywhere.
@@ -1183,10 +1195,11 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float | None, max_wait
     def run(argv, cwd, env, limit, out_name):
         exe = shutil.which(argv[0], path=(env or os.environ).get("PATH"))  # resolve with the step's PATH (D144)
         argv = [exe or argv[0], *argv[1:]]
+        flags = SUITE_FLAGS if out_name.startswith("pytest") else 0  # D203: the promotion's mode
         with open(out_dir / out_name, "wb") as out:
             try:
                 return subprocess.run(argv, cwd=str(cwd), env=env, stdout=out, stderr=subprocess.STDOUT,
-                                      stdin=subprocess.DEVNULL, timeout=limit).returncode
+                                      stdin=subprocess.DEVNULL, timeout=limit, creationflags=flags).returncode
             except subprocess.TimeoutExpired:
                 return None
             except OSError as exc:
@@ -1211,7 +1224,7 @@ def gate_run(repo: Path, only: list[str] | None, max_cpu: float | None, max_wait
                 text = (out_dir / f"{name}.out").read_text(encoding="utf-8", errors="replace")
                 if name == "pytest":
                     failing = pytest_failures(text)
-                    rerun = [sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider", *failing]
+                    rerun = suite_argv("-q", "-rfE", "-p", "no:cacheprovider", *failing)
                 else:
                     try:
                         report = json.loads(vitest_json.read_text(encoding="utf-8"))

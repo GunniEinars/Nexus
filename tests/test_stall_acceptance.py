@@ -101,7 +101,8 @@ def test_a_quiet_project_is_stuck_although_the_supervisor_rewrites_its_task_file
               e.state / "dcc.sqlite3-wal"):
         if p.exists():
             os.utime(p, (old, old))
-    tasks = {"H1": {"state": "HOLD", "hold_reason": "waiting for the owner", "depends_on": [], "write_scope": ["a.py"]}}
+    # D202: a held task alone is no longer stuck; movable waiting work is
+    tasks = {"T1": {"state": "READY", "depends_on": [], "write_scope": ["a.py"]}}
     (e.state / "tasks.json").write_text(json.dumps(tasks), encoding="utf-8")       # rewritten "this tick"
     res = orch.stall_check(tasks, orch.config())
     assert res["stuck"] is True

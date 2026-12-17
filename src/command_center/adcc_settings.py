@@ -78,6 +78,7 @@ DEFAULT_RUNTIME = {
     "goal_verifications": {},               # D53 G2b: OWNER allow-list {name: {argv: [...], timeout_s, max_output_kb}}
     "visual_max_mb": 2048,                   # D58: refuse new captures when <state>/visual/ PNGs exceed this
     "stall_alert_minutes": 10,               # D174: "work is waiting and nobody is acting" alert threshold
+    "stall_realert_minutes": 240,            # D202: repeat the stuck notification this often while one episode lasts
     "worker_stall_minutes": 30,              # D189: a running worker silent and idle this long is reported stalled
     "principal_weekly_reserve": 0.9,         # D159/D166 (owner A4): park the principal at this share of the weekly Claude cap
     "goal_continuation": False,              # D53 G3: wake the principal for active goals with unmet criteria (opt-in)

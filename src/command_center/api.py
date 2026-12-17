@@ -440,8 +440,7 @@ class Backend:
                 pass
         workers = [{"task": tid, "model": t.get("model") or cfg.get("model"), "provider": "kilo"}
                    for tid, t in tasks.items() if isinstance(t, dict) and t.get("state") == "RUNNING"]
-        marks = [state / "events", vdir, state / "arch-logs", state / "dcc.sqlite3-wal"]  # D197: not tasks.json
-        progress = max((p.stat().st_mtime for p in marks if p.exists()), default=now_epoch)
+        progress = orch.last_progress_epoch(state, vdir)  # D197/D202: not tasks.json, not the stall check's own events
         view = {tid: {"state": t.get("state"), "depends_on": t.get("depends_on") or [],
                       "write_scope": t.get("write_scope") or [],
                       "hold_reason": stall_watch.clean_hold_reason(t.get("hold_reason") or (t.get("history") or [""])[-1])
@@ -449,7 +448,8 @@ class Backend:
                       "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
         stall = stall_watch.blockers(view, now_epoch, running_workers=[w["task"] for w in workers], gate=gate,
                                      principal={"active": active}, limit=limit, last_progress_epoch=progress,
-                                     quiet_after_s=60 * int(cfg.get("stall_alert_minutes", 10)))
+                                     quiet_after_s=60 * int(cfg.get("stall_alert_minutes", 10)),
+                                     paused=bool(paused))  # D202: a paused project is parked, never "stuck"
         out = honest_status.status(now_epoch, principal=principal, workers=workers, gate=gate, limit=limit,
                                    paused=paused, stall=stall)
         out["blockers"] = stall.get("blockers", [])[:6]

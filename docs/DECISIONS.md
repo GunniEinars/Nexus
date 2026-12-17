@@ -4673,3 +4673,60 @@ never silently using a possibly wrong base.
   themselves); hold the power button only if Restart does not respond. Then tell the principal before resuming
   autonomy.
 - **Numbering.** The handoff's planned D201–D204 take the next free numbers.
+
+## D202 — One stuck alert per episode; never for a paused project or for held work alone (owner report, 17 Dec)
+
+- **Report.** Since about 01:00 on 17 Dec the owner received a Windows notification "androidcontrol: Stuck, nothing
+  has moved for 10 min" again and again. Facts: AndroidControl has been paused since 16 Dec 07:12 UTC (its 7-hour
+  Autopilot run reached its limit: `PAUSE`, `AUTOPILOT.json` ended by the supervisor); its tasks are four MERGED and
+  Q-AC on HOLD since 8 Dec ("H1.2 qualification only: parked, never merged"). The stall check raised 65
+  `stall_detected` events between 16 Dec 21:00 and 17 Dec 09:03, five or six an hour, each followed 30 s later by
+  `stall_cleared`. The temporary mitigation (`stall_alert_minutes` 240, reverting itself 12 hours after 16 Dec 09:13)
+  had expired at about 21:13.
+- **Causes.** (1) Flapping: `stall_check` emitted `stall_detected`; the new event file (and the event store's write
+  mirroring it) moved the progress time, so the next tick (30 s) found "progress", cleared the alert, and after ten
+  quiet minutes raised it again, a new notification each time (the notification key is the alert's start time and
+  count, D181). (2) Pause ignored: a paused project with waiting work was "stuck", also in the app's status, where
+  stuck ranks above parked. (3) A task on hold, with its history line as the reason, counted as waiting work for
+  ever, so a finished mission with a parked task could never stop being stuck.
+- **Decision.** Progress ignores the stall check's own events (`stall_detected`, `stall_cleared`, `worker_stalled`)
+  and the event-store write that mirrors them (`STALL_WATCH.json` records the time of the check's own last event; the
+  store counts only when written after it). One computation (`orch.last_progress_epoch`) serves the supervisor and the
+  app's status. A paused project (its PAUSE, the global autonomy pause, the principal paused) is never stuck: the app
+  shows it parked and its blockers are still listed. Held work alone is not stuck (it is parked on purpose); holds are
+  still listed as blockers. One alert per episode: raised once, cleared when the episode ends, and while the same
+  episode lasts re-notified only every `stall_realert_minutes` (new owner setting, default 240, 30–1440), with the
+  title "Still stuck".
+- **Change to D174.** D174 counted a hold with a reason as waiting work that could make a project stuck; that rule is
+  withdrawn. A hold that needs the owner is shown in the app's blockers, not as a stuck alert.
+- **Tests.** `tests/test_stall_episode.py` (real file times and a real supervisor state): one notification across
+  ticks after its own event; real progress ends an episode and a new quiet spell starts a new one; re-alert at the
+  interval and the owner's setting; a paused project never alerts, its alert ends, and the resumed project alerts
+  (D26); global pause and paused principal; the AndroidControl shape (merged + parked) is not stuck while movable work
+  beside it is; the app shows a paused project parked. Mutations: own event counted, own store write counted, paused
+  is stuck, held work alone is stuck, re-alert without interval; the D174/D197 mutations were repointed at the new code.
+
+## D203 — The gate runs pytest in the promotion's mode; a console-less process never passes on a stale stdin (17 Dec)
+
+- **Incident.** The D201 install (owner's go, 17 Dec 08:54 UTC) passed its gate at the normal limit and was refused
+  at promotion: 403 failed and 262 errors, 661 of them `OSError: [WinError 6] The handle is invalid` from
+  `subprocess._make_inheritable` duplicating the test process's standard input. Nothing changed (runtime `7d8f10a`).
+- **Cause (established by reproduction, EVIDENCE).** The installed updater (`7d8f10a`, before D201) runs the
+  promotion suite as `pythonw -m pytest`, a GUI-subsystem process without a console. pytest's stdin capture `dup2`s a
+  file onto fd 0; that closes the original standard input handle, and a GUI-subsystem C runtime does not update
+  GetStdHandle (a console one does). Every later spawn that names no stdin duplicates the closed handle and fails, or,
+  when the number has been reused, passes some unrelated object on as the child's stdin. Reproduced with pytest
+  alone (no NEXUS code): under pythonw a 60-test spawn suite fails 51–60 tests per run; with `-s` (no capture) it
+  passes; a NUL stdin from the parent does not help. The old and the new suite both lose the handle within their first
+  test file under pythonw. The 16 Dec promotions passed with the same hazard; D201 most likely made it fatal by
+  opening and closing a snapshot handle before nearly every spawn, which keeps the stale number free (hypothesis,
+  not measured). The gate never saw it: it ran pytest as `python.exe` with a console.
+- **Decision.** (1) `nowindow` (every spawn of a NEXUS process and of the suite): a spawn that names no stdin gets NUL
+  when the process has no console or its standard input handle is invalid. (2) The gate's pytest step (and its isolated
+  rerun) and the promotion suite launch pytest through one definition (`dcc.suite_argv`, `SUITE_FLAGS`): the service
+  interpreter's `pythonw`, DETACHED_PROCESS (no console; D201 keeps an explicit choice and never rewrites it), stdin
+  NUL, output captured, the mode of the installed updater's promotion. A green gate now runs the suite as the
+  install will.
+- **Tests.** `tests/test_suite_stdin.py`: a real console-less pythonw process that swaps fd 0 as pytest does still
+  spawns; a named stdin and a usable inherited stdin are left alone (D26); gate and promotion share the launch mode.
+  Mutations: `stale-stdin-passed-on`, `gate-pytest-not-in-promotion-mode`.

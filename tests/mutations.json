@@ -848,8 +848,8 @@
    "id": "stall-check-never-alerts",
    "guards": "waiting work with nobody acting raises the owner's stuck alert (D174, 11 Dec stall 1)",
    "file": "src/command_center/orch.py",
-   "old": "        if res[\"stuck\"]:\n            if aid not in active:",
-   "new": "        if False:\n            if aid not in active:",
+   "old": "        if step in (\"raise\", \"realert\"):",
+   "new": "        if False:",
    "tests": [
     "tests/test_stall_acceptance.py::test_stall_1_a_parked_principal_with_waiting_reviews_alerts_the_owner"
    ]
@@ -858,7 +858,7 @@
    "id": "stuck-alert-never-cleared",
    "guards": "the stuck alert clears when work moves (D174)",
    "file": "src/command_center/orch.py",
-   "old": "        elif aid in active:\n            alerts.clear(root, aid)",
+   "old": "        elif step == \"clear\":\n            alerts.clear(root, aid)",
    "new": "        elif False:\n            alerts.clear(root, aid)",
    "tests": [
     "tests/test_stall_acceptance.py::test_legitimate_path_running_work_never_alerts_and_movement_clears_the_alert"
@@ -1119,8 +1119,8 @@
    "id": "stall-counts-task-file-as-progress",
    "guards": "a quiet project is reported stuck although the supervisor rewrites its task file every tick (D197)",
    "file": "src/command_center/orch.py",
-   "old": "    marks = [STATE / \"events\", _vdir(), STATE / \"arch-logs\", STATE / \"dcc.sqlite3-wal\", STATE / \"dcc.sqlite3\"]",
-   "new": "    marks = [STATE / \"events\", _vdir(), STATE / \"arch-logs\", TASKS, STATE / \"dcc.sqlite3-wal\", STATE / \"dcc.sqlite3\"]",
+   "old": "    for p in (vdir, state / \"arch-logs\"):",
+   "new": "    for p in (vdir, state / \"arch-logs\", state / \"tasks.json\"):",
    "tests": [
     "tests/test_stall_acceptance.py::test_a_quiet_project_is_stuck_although_the_supervisor_rewrites_its_task_file"
    ]
@@ -1213,6 +1213,76 @@
    "new": "        if False:\n            autonomy(\"pause\", f\"runaway guard:",
    "tests": [
     "tests/test_nowindow.py"
+   ]
+  },
+  {
+   "id": "stall-own-event-counts-as-progress",
+   "guards": "the stall check's own events are not progress, so one episode alerts once (D202)",
+   "file": "src/command_center/orch.py",
+   "old": "if f.name.endswith(\".json\") and stall_watch.event_kind(f.name) not in stall_watch.OWN_EVENT_KINDS:",
+   "new": "if f.name.endswith(\".json\"):",
+   "tests": [
+    "tests/test_stall_episode.py"
+   ]
+  },
+  {
+   "id": "stall-own-store-write-counts-as-progress",
+   "guards": "the event-store write that mirrors the stall check's own event is not progress (D202)",
+   "file": "src/command_center/orch.py",
+   "old": "        if p.exists() and p.stat().st_mtime > own:",
+   "new": "        if p.exists():",
+   "tests": [
+    "tests/test_stall_episode.py"
+   ]
+  },
+  {
+   "id": "stall-paused-project-is-stuck",
+   "guards": "a paused project is never reported or alerted as stuck (D202)",
+   "file": "src/command_center/stall_watch.py",
+   "old": "stuck = bool(movable) and not paused and not running",
+   "new": "stuck = bool(movable) and not running",
+   "tests": [
+    "tests/test_stall_episode.py"
+   ]
+  },
+  {
+   "id": "stall-held-work-alone-is-stuck",
+   "guards": "a project whose only waiting work is on hold is not stuck (D202)",
+   "file": "src/command_center/stall_watch.py",
+   "old": "    stuck = bool(movable) and",
+   "new": "    stuck = bool(waiting) and",
+   "tests": [
+    "tests/test_stall_episode.py"
+   ]
+  },
+  {
+   "id": "stall-realert-without-interval",
+   "guards": "a long stuck episode notifies again only after the re-alert interval (D202)",
+   "file": "src/command_center/stall_watch.py",
+   "old": "    if last is not None and float(now_epoch) - last >= float(realert_s):",
+   "new": "    if True:",
+   "tests": [
+    "tests/test_stall_episode.py"
+   ]
+  },
+  {
+   "id": "stale-stdin-passed-on",
+   "guards": "a spawn in a console-less process or with an invalid standard input gets NUL, not a closed handle (D203)",
+   "file": "src/command_center/nowindow.py",
+   "old": "if len(args) < 4 and kwargs.get(\"stdin\") is None and stdin_unusable():",
+   "new": "if False:",
+   "tests": [
+    "tests/test_suite_stdin.py"
+   ]
+  },
+  {
+   "id": "gate-pytest-not-in-promotion-mode",
+   "guards": "the gate runs pytest in the promotion's console-less mode, so a green gate predicts the install (D203)",
+   "file": "src/command_center/dcc.py",
+   "old": "        flags = SUITE_FLAGS if out_name.startswith(\"pytest\") else 0",
+   "new": "        flags = 0",
+   "tests": [
+    "tests/test_suite_stdin.py"
    ]
   }
  ],

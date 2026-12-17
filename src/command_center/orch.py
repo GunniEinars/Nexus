@@ -3694,6 +3694,62 @@ def _stuck_alert_id() -> str:
     return f"stuck-{re.sub(r'[^A-Za-z0-9_-]', '-', project_id())}"
 
 
+STALL_WATCH_FILE = "STALL_WATCH.json"  # D202: {own_emit_epoch, alerted_epoch}
+
+
+def _stall_watch_read(state: Path) -> dict:
+    try:
+        rec = json.loads((state / STALL_WATCH_FILE).read_text(encoding="utf-8"))
+        return rec if isinstance(rec, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _stall_watch_update(**fields) -> None:
+    rec = _stall_watch_read(STATE)
+    for k, v in fields.items():
+        if v is None:
+            rec.pop(k, None)
+        else:
+            rec[k] = v
+    write_json_atomic(STATE / STALL_WATCH_FILE, rec)
+
+
+def _stall_emit(kind: str, **data) -> None:
+    """D202: the stall check's own event; the time is recorded so its store write is not taken for progress."""
+    emit(kind, "SUPERVISOR", **data)
+    _stall_watch_update(own_emit_epoch=time.time())
+
+
+def last_progress_epoch(state: Path, vdir: Path) -> float:
+    """D174/D197/D202: the last time anything moved, from file times only. Event files count except the stall
+    check's own (stall_watch.OWN_EVENT_KINDS); the event store counts only when written after the check's own last
+    event (that write mirrors it); the task registry never counts (D197: it is rewritten every tick)."""
+    import stall_watch
+    own = _stall_watch_read(state).get("own_emit_epoch")
+    own = float(own) if isinstance(own, (int, float)) else 0.0
+    times = []
+    try:
+        with os.scandir(state / "events") as it:
+            for f in it:
+                if f.name.endswith(".json") and stall_watch.event_kind(f.name) not in stall_watch.OWN_EVENT_KINDS:
+                    times.append(f.stat().st_mtime)
+    except OSError:
+        pass
+    for p in (vdir, state / "arch-logs"):
+        if p.exists():
+            times.append(p.stat().st_mtime)
+    for p in (state / "dcc.sqlite3-wal", state / "dcc.sqlite3"):
+        if p.exists() and p.stat().st_mtime > own:
+            times.append(p.stat().st_mtime)
+    return max(times, default=time.time())
+
+
+def project_paused(cfg: dict) -> bool:
+    """D202: the project waits by the owner's choice (its PAUSE, the global autonomy pause, the principal paused)."""
+    return (STATE / "PAUSE").exists() or autonomy_paused() is not None or bool(cfg.get("principal_paused"))
+
+
 def stall_facts(tasks: dict) -> dict:
     """D174: the cheap facts the stall check needs. Progress is read from folder and file timestamps only (events,
     gate records, principal output, the task registry, the event store), never from transcript contents."""
@@ -3711,10 +3767,7 @@ def stall_facts(tasks: dict) -> dict:
             break
     ls = lease_read()
     principal_active = bool(ls and alive(ls.get("pid", 0), ls.get("pid_start")))
-    # D197: the task registry is rewritten on every tick even when nothing changed, so its timestamp is not progress
-    # (the 16 Dec backwards proof: with it, the stuck alert could never fire in a running supervisor).
-    marks = [STATE / "events", _vdir(), STATE / "arch-logs", STATE / "dcc.sqlite3-wal", STATE / "dcc.sqlite3"]
-    progress = max((p.stat().st_mtime for p in marks if p.exists()), default=time.time())
+    progress = last_progress_epoch(STATE, _vdir())
     lim = principal_limit()
     limit = None
     if lim:
@@ -4071,6 +4124,7 @@ def report_worker_stalls(stalled: list[dict]) -> None:
                                    project=project_id())
                 for b in stalled:
                     emit("worker_stalled", b["task"], detail=b["detail"][:300])
+                _stall_watch_update(own_emit_epoch=time.time())  # D202: its store write is not progress
         elif stall_id in active:
             alerts.clear(root, stall_id)
     except Exception:  # noqa: BLE001 - reporting must never break the tick
@@ -4079,8 +4133,9 @@ def report_worker_stalls(stalled: list[dict]) -> None:
 
 def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict | None:
     """D174 (no silent stalls, plan item 1): when work waits and nobody acts for `stall_alert_minutes`, raise one
-    owner alert naming each blocker and who must act; clear it as soon as something moves. Raised once (not every
-    tick), so a desktop notification fires once per stall. Never raises."""
+    owner alert naming each blocker and who must act; clear it as soon as something moves. D202: one alert (one
+    desktop notification) per episode, repeated only every `stall_realert_minutes` while the episode lasts; never for
+    a paused project or one whose only waiting work is held; the check's own events are not progress. Never raises."""
     try:
         import alerts
         import stall_watch
@@ -4092,22 +4147,27 @@ def stall_check(tasks: dict, cfg: dict, now_epoch: float | None = None) -> dict 
                       if t.get("state") == "HOLD" else None,
                       "title": t.get("title")} for tid, t in tasks.items() if isinstance(t, dict)}
         res = stall_watch.blockers(view, now_epoch, quiet_after_s=60 * int(cfg.get("stall_alert_minutes", 10)),
-                                   **facts)
+                                   paused=project_paused(cfg), **facts)
         stalled = worker_stalls(tasks, cfg, now_epoch, facts.get("last_progress_epoch"))
         res["blockers"] = stalled + list(res.get("blockers") or [])
         report_worker_stalls(stalled)
         root, aid = _data_root(), _stuck_alert_id()
         active = {a["id"] for a in alerts.active(root)} if root else set()
-        if res["stuck"]:
-            if aid not in active:
-                lines = "; ".join(f"{b['who_must_act']} must act: {b['detail']}" for b in res["blockers"][:3])
-                alerts.raise_alert(root, aid, f"{project_id()}: Stuck, nothing has moved for "
-                                              f"{int(res['quiet_s'] // 60)} min\nWork is waiting. {lines}"[:600],
-                                   severity="action", project=project_id())
-                emit("stall_detected", "SUPERVISOR", blockers=len(res["blockers"]), quiet_s=int(res["quiet_s"]))
-        elif aid in active:
+        step = stall_watch.alert_step(res["stuck"], aid in active, _stall_watch_read(STATE).get("alerted_epoch"),
+                                      now_epoch, 60 * int(cfg.get("stall_realert_minutes", 240)))
+        if step in ("raise", "realert"):
+            lines = "; ".join(f"{b['who_must_act']} must act: {b['detail']}" for b in res["blockers"][:3])
+            head = "Stuck" if step == "raise" else "Still stuck"
+            alerts.raise_alert(root, aid, f"{project_id()}: {head}, nothing has moved for "
+                                          f"{int(res['quiet_s'] // 60)} min\nWork is waiting. {lines}"[:600],
+                               severity="action", project=project_id())
+            _stall_watch_update(alerted_epoch=now_epoch)
+            if step == "raise":
+                _stall_emit("stall_detected", blockers=len(res["blockers"]), quiet_s=int(res["quiet_s"]))
+        elif step == "clear":
             alerts.clear(root, aid)
-            emit("stall_cleared", "SUPERVISOR")
+            _stall_watch_update(alerted_epoch=None)
+            _stall_emit("stall_cleared")
         return res
     except Exception as exc:  # noqa: BLE001 - the check must never break a tick
         _store_failure(exc) if "_store_failure" in globals() else None

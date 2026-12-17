@@ -1,0 +1,89 @@
+"""D203 (17 Dec): the D201 install was refused at promotion with 661 `OSError: [WinError 6] The handle is invalid`.
+
+The updater runs the promotion suite as pythonw (no console). pytest's stdin capture `dup2`s a file onto fd 0, which
+closes the process's standard input handle; a GUI-subsystem C runtime never updates GetStdHandle, so every later
+spawn that named no stdin duplicated a closed handle. The gate ran pytest as python.exe with a console, where the
+runtime keeps the handle current, so it stayed green. Real processes, no simulated handles."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import dcc
+import nowindow
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "command_center"
+win = pytest.mark.skipif(sys.platform != "win32", reason="Windows standard handles")
+CONSOLE_PY = str(Path(sys.executable).with_name("python.exe"))
+PYTHONW = Path(sys.executable).with_name("pythonw.exe")
+
+# A console-less process that does what pytest's stdin capture does, then spawns without naming a stdin.
+CHILD = r"""
+import json, os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import nowindow
+nowindow.install()
+fd = os.open(os.devnull, os.O_RDONLY)
+os.dup2(fd, 0)                      # pytest's FDCapture(0): closes the original standard input handle
+out = []
+for _ in range(5):
+    try:
+        subprocess.run([sys.argv[3], "-c", "pass"], capture_output=True, check=True, timeout=60)
+        out.append("ok")
+    except OSError as e:
+        out.append(f"{type(e).__name__}: {e}")
+open(sys.argv[2], "w").write(json.dumps(out))
+"""
+
+
+@win
+def test_a_console_less_process_whose_stdin_was_swapped_can_still_spawn(tmp_path):
+    if not PYTHONW.is_file():
+        pytest.skip("no pythonw.exe beside the interpreter")
+    (tmp_path / "child.py").write_text(CHILD, encoding="utf-8")
+    out = tmp_path / "out.json"
+    subprocess.run([str(PYTHONW), str(tmp_path / "child.py"), str(SRC), str(out), CONSOLE_PY], check=True,
+                   timeout=180, stdin=subprocess.DEVNULL, creationflags=nowindow.DETACHED_PROCESS)  # as the updater
+    assert json.loads(out.read_text(encoding="utf-8")) == ["ok"] * 5
+
+
+@win
+def test_a_named_stdin_and_a_console_process_stdin_are_left_alone(monkeypatch):
+    """D26 legitimate path: the rule changes only a spawn that names no stdin in a process where it is unusable."""
+    r = subprocess.run([CONSOLE_PY, "-c", "import sys; print(sys.stdin.read())"], input="hello", capture_output=True,
+                       text=True, check=True)
+    assert r.stdout.strip() == "hello"
+    seen = {}
+    real = subprocess.Popen._get_handles
+
+    def spy(self, stdin, stdout, stderr):
+        seen["stdin"] = stdin
+        return real(self, stdin, stdout, stderr)
+    monkeypatch.setattr(subprocess.Popen, "_get_handles", spy)
+    monkeypatch.setattr(nowindow, "stdin_unusable", lambda: False)
+    subprocess.run([CONSOLE_PY, "-c", "pass"], capture_output=True, check=True)
+    assert seen["stdin"] is None                                   # usable: passed on as before
+    monkeypatch.setattr(nowindow, "stdin_unusable", lambda: True)
+    subprocess.run([CONSOLE_PY, "-c", "pass"], capture_output=True, check=True)
+    assert seen["stdin"] == subprocess.DEVNULL                     # unusable: NUL instead of a stale handle
+
+
+def test_the_gate_and_the_promotion_run_pytest_in_the_same_console_less_mode(tmp_path, monkeypatch):
+    """A green gate must predict the promotion: both launch pytest through one definition, console-less."""
+    argv = dcc.suite_argv("-q")
+    assert Path(argv[0]).name.lower() == ("pythonw.exe" if PYTHONW.is_file() else Path(sys.executable).name.lower())
+    assert argv[1:3] == ["-m", "pytest"]
+    if sys.platform == "win32":
+        assert dcc.SUITE_FLAGS == nowindow.DETACHED_PROCESS
+        assert nowindow.effective_flags(dcc.SUITE_FLAGS) == dcc.SUITE_FLAGS          # D201 keeps it console-less
+        assert nowindow.console_python(argv, dcc.SUITE_FLAGS) == argv                # and never rewrites it
+    text = (SRC / "dcc.py").read_text(encoding="utf-8")
+    promote = text[text.index("def runtime_promote("):text.index("def update_steps(")]
+    gate = text[text.index("    plan = {\"pytest\""):text.index("    try:\n        for name in GATE_STEPS:")]
+    assert "suite_argv(" in promote and "creationflags=SUITE_FLAGS" in promote
+    assert "suite_argv(" in gate and "SUITE_FLAGS if out_name.startswith(\"pytest\")" in gate
