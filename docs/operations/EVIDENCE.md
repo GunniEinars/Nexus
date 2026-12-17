@@ -2285,3 +2285,48 @@ clean, cargo 15.
   Fixed in `5658524`; the five failed tests pass from a console (43 passed). Not yet proven windowless.
 - **Test interpreter note:** under the Store `python3.12.exe`, 24 subprocess/supervisor tests fail on unchanged HEAD
   as well (dispatch `WinError 2`); the gate's interpreter passes them.
+
+## Console-window incident and D201 (2026-12-16 22:09 – 2026-12-17)
+
+- **Facts (Windows logs, NEXUS state; process creation is not audited on this PC, no 4688/Sysmon).** Update started
+  21:15 UTC (`3ebdd96`); its promotion suite (pythonw) ran 21:15–22:17. 1214 `OpenConsole.exe` + 1203 `conhost.exe`
+  + one `WindowsTerminal.exe` were created 22:09–22:17 (~150/min) and stayed. explorer.exe hung 22:50:30 (App 1002).
+  Owner restart 22:55:42 (System 1074, winlogon, clean). Boot 22:56:38. Keeper log 21:00–22:55: no service restart,
+  five desktop notifications (the known stuck alert); no task or keeper loop. After the reboot the keeper restarted
+  androidcontrol (23:00:50), the API (23:01:53) and dcc-auto (first attempt "not ready", running by 23:12).
+- **State after the restart (checked 23:10–23:15):** runtime `7d8f10a` (the failed update changed nothing); all
+  five state DBs `PRAGMA quick_check` ok; no stale lock files; canonical, dcc-auto, AndroidControl `git fsck` clean
+  (one old `-r5-verify` worktree record in dcc-auto, pre-existing); latest backup bundle `nexus-20261215T2309Z`;
+  no gate or update half-done; autonomy not paused.
+- **Spawn surface (windowless re-run with `NEXUS_SPAWN_AUDIT`):** 3385 console spawns without a window choice in one
+  suite run (git 3120; `tests/conftest.py` git helper 1390; `dcc.py:66` git helper 549; orch worktree calls).
+- **Routes found and closed (each proven by counting `OpenConsole.exe`, i.e. terminal windows and tabs):**
+  1. unflagged spawns from processes without the guard: closed by the Popen wrapper in every entry point and conftest;
+  2. pythonw helpers that install nothing (the first proof run after route 1 still left 64 visible windows,
+     23:34–23:43): closed by the pythonw → python.exe rule (test with a real pythonw helper);
+  3. the Low sandbox's own CreateProcessAsUserW (per-test windowless measurement: each of seven Low tests in
+     `test_mode1_preview.py` and one in `test_goals.py` left 4–5 terminal hosts): closed in lowil; the same 33 tests
+     then left 0.
+- **Proof runs (pythonw launcher, pytest captured with a NUL stdin, as `dcc runtime promote`):** the two earlier
+  launcher attempts were invalid (an invalid stdin handle from the harness made every spawn fail; not NEXUS).
+  Run with routes 1+2 closed: 0 new visible top-level windows, but +50 terminal hosts from the Low tests (route 3).
+- **Commit `8c16918` (D201):** official gate (`dcc gate run`, console, `NEXUS_CONSOLE_HOST_LIMIT=400` because the
+  owner's leftover windows held ~280 hosts) passed: pytest 3207 passed, 5 xfailed (21:28); tsc clean; vitest 1408
+  passed, 1 skipped; cargo 16 passed; record `~/.dcc/gates/20261217T013801+0000-8c16918b0236`; terminal hosts
+  195 → 195 during the gate. Mutations (`dcc gate mutate --only`): `spawn-without-no-window-flag`,
+  `pythonw-child-stays-console-less`, `low-sandbox-pythonw-stays-console-less`, `runaway-guard-never-trips`,
+  `keeper-runaway-does-not-pause`: all killed (one window opened while a pythonw mutation was live).
+- **Windowless full run on `8c16918`:** terminal hosts (OpenConsole) 196 before / 196 peak / 196 after; all console
+  hosts 280 → peak 299 → 280 (no leak). The run itself had 311 harness errors (`DuplicateHandle` of the pytest
+  process's stdin: WinError 6, intermittent; not seen in run 3 nor in the real promotions), so those spawns never
+  ran: this run is a partial proof.
+- **Repeat windowless full run on `8c16918` (02:20–02:42): complete proof.** pytest 3207 passed, 5 xfailed, exit
+  0 (21:36), parent without a console; terminal hosts (OpenConsole) 196 before / 196 peak / 196 after: zero new
+  terminal windows or tabs; all console hosts 279 → peak 298 → 280 (no leak).
+- **Not yet proven:** the real update's promotion with the guard (needs the owner's install go and the leftover
+  windows closed); the cause of the intermittent stdin-handle fault in the harness; why the 16 Dec morning
+  promotion left no windows and the evening one 1214.
+- **Guard:** the real runaway test (hidden long-lived console children in a loop) is stopped after a handful; in the
+  proof runs the guard refused spawns once leftover windows pushed the machine over the limit (correct behaviour).
+- **Cost of the investigation:** the measurement runs before routes 2 and 3 were closed opened about 130 more
+  terminal windows/tabs on the owner's desktop (OpenConsole 69 → 195); not ended by automation (D1).
